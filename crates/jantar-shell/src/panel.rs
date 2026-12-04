@@ -5,9 +5,15 @@ use std::time::Instant;
 use jantar_config::{Align, Config, Edge, Length, Panel as PanelConfig};
 use jantar_ui::{Ctx, Rect as UiRect, Size, Text, Widget, layout};
 use smithay_client_toolkit::{
-    reexports::client::{
-        QueueHandle,
-        protocol::{wl_output::WlOutput, wl_shm::Format},
+    reexports::{
+        client::{
+            QueueHandle,
+            protocol::{wl_output::WlOutput, wl_shm::Format},
+        },
+        protocols::wp::{
+            fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
+            viewporter::client::wp_viewport::WpViewport,
+        },
     },
     shell::{
         WaylandSurface,
@@ -17,8 +23,8 @@ use smithay_client_toolkit::{
 };
 use tiny_skia::{Color, Paint, Pixmap, Rect, Transform};
 
-use crate::render;
-use crate::shell::{Globals, Shell};
+use crate::render::{self, Target};
+use crate::shell::{FractionalScale, Globals, Ignore, Shell};
 
 /// Where and how big the panel surface is, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +84,11 @@ pub struct Panel {
     pub layer: LayerSurface,
     geom: Geometry,
     size: (u32, u32),
-    scale: i32,
+    /// Scale in 1/120 units (wp_fractional_scale_v1), e.g. 180 = 1.5.
+    scale120: u32,
+    /// Present when the compositor supports fractional scaling (with wp_viewporter);
+    /// then the buffer is rendered at the exact device size and mapped by the viewport.
+    fractional: Option<(WpFractionalScaleV1, WpViewport)>,
     configured: bool,
     pool: Option<SlotPool>,
     format: Format,
@@ -113,11 +123,22 @@ impl Panel {
             Some("jantar-panel"),
             Some(output),
         );
+        let fractional = match (&globals.fractional_scale, &globals.viewporter) {
+            (Some(manager), Some(viewporter)) => {
+                let surface = layer.wl_surface();
+                Some((
+                    manager.get_fractional_scale(surface, qh, FractionalScale),
+                    viewporter.get_viewport(surface, qh, Ignore),
+                ))
+            }
+            _ => None,
+        };
         let panel = Self {
             layer,
             geom,
             size: (0, 0),
-            scale: scale.max(1),
+            scale120: scale.max(1) as u32 * 120,
+            fractional,
             configured: false,
             pool: None,
             format: render::pick_format(&globals.shm),
@@ -154,10 +175,22 @@ impl Panel {
         }
     }
 
+    /// Integer scale from wl_surface; ignored when fractional scaling is in use.
     pub fn set_scale(&mut self, env: &mut Env, scale: i32) {
-        let scale = scale.max(1);
-        if scale != self.scale {
-            self.scale = scale;
+        if self.fractional.is_none() {
+            self.set_scale120(env, scale.max(1) as u32 * 120);
+        }
+    }
+
+    pub fn is_fractional(&self, obj: &WpFractionalScaleV1) -> bool {
+        self.fractional.as_ref().is_some_and(|(f, _)| f == obj)
+    }
+
+    /// Preferred scale in 1/120 units (from wp_fractional_scale_v1 or integer * 120).
+    pub fn set_scale120(&mut self, env: &mut Env, scale120: u32) {
+        let scale120 = scale120.max(1);
+        if scale120 != self.scale120 {
+            self.scale120 = scale120;
             if self.configured {
                 self.draw(env);
             }
@@ -196,8 +229,10 @@ impl Panel {
         let cfg = &env.config.panel;
         let theme = &env.config.theme;
         let (w, h) = self.size;
-        let s = self.scale as u32;
-        let Some(mut pm) = Pixmap::new(w * s, h * s) else {
+        let f = self.scale120 as f32 / 120.0;
+        // Logical -> device pixels.
+        let px = |v: u32| (v as f32 * f).round() as u32;
+        let Some(mut pm) = Pixmap::new(px(w), px(h)) else {
             return;
         };
         let bg = theme.background;
@@ -205,7 +240,7 @@ impl Panel {
         pm.fill(Color::from_rgba8(bg.r, bg.g, bg.b, alpha));
 
         // Accent line on the side facing the screen center.
-        let line = 2.0 * s as f32;
+        let line = (2.0 * f).round().max(1.0);
         let (pw, ph) = (pm.width() as f32, pm.height() as f32);
         let rect = match cfg.edge {
             Edge::Bottom => Rect::from_xywh(0.0, 0.0, pw, line),
@@ -226,7 +261,7 @@ impl Panel {
         let mut ctx = Ctx {
             text: env.text,
             theme,
-            scale: s as f32,
+            scale: f,
             horizontal,
             thickness: cross,
         };
@@ -236,25 +271,27 @@ impl Panel {
             if len == 0 {
                 continue;
             }
+            // Round both ends so neighbouring widgets never overlap or leave gaps.
+            let (a, b) = (px(start), px(start + len));
             let r = if horizontal {
                 UiRect {
-                    x: start * s,
+                    x: a,
                     y: 0,
-                    w: len * s,
-                    h: cross * s,
+                    w: b - a,
+                    h: pm.height(),
                 }
             } else {
                 UiRect {
                     x: 0,
-                    y: start * s,
-                    w: cross * s,
-                    h: len * s,
+                    y: a,
+                    w: pm.width(),
+                    h: b - a,
                 }
             };
             wd.draw(&mut ctx, &mut pm, r);
         }
 
-        let len = (w * s * h * s * 4) as usize;
+        let len = (pm.width() * pm.height() * 4) as usize;
         let pool = match &mut self.pool {
             Some(p) => p,
             None => match SlotPool::new(len, &env.globals.shm) {
@@ -265,8 +302,30 @@ impl Panel {
                 }
             },
         };
-        render::present(pool, self.format, self.layer.wl_surface(), &pm, self.scale);
-        log::debug!("panel drawn {w}x{h} scale {}", self.scale);
+        let target = match &self.fractional {
+            Some((_, viewport)) => Target::Viewport(viewport, (w, h)),
+            None => Target::BufferScale((self.scale120 / 120) as i32),
+        };
+        render::present(pool, self.format, self.layer.wl_surface(), &pm, target);
+        log::debug!(
+            "panel drawn {w}x{h} scale {f} buffer {}x{}{}",
+            pm.width(),
+            pm.height(),
+            if self.fractional.is_some() {
+                " (fractional)"
+            } else {
+                ""
+            }
+        );
+    }
+}
+
+impl Drop for Panel {
+    fn drop(&mut self) {
+        if let Some((fractional, viewport)) = self.fractional.take() {
+            fractional.destroy();
+            viewport.destroy();
+        }
     }
 }
 

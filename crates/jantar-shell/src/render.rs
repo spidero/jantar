@@ -1,7 +1,10 @@
 //! Putting a tiny-skia pixmap on a surface through wl_shm.
 
 use smithay_client_toolkit::{
-    reexports::client::protocol::{wl_shm::Format, wl_surface::WlSurface},
+    reexports::{
+        client::protocol::{wl_shm::Format, wl_surface::WlSurface},
+        protocols::wp::viewporter::client::wp_viewport::WpViewport,
+    },
     shm::{Shm, slot::SlotPool},
 };
 use tiny_skia::Pixmap;
@@ -16,8 +19,16 @@ pub fn pick_format(shm: &Shm) -> Format {
     }
 }
 
+/// How the buffer maps to the surface's logical size.
+pub enum Target<'a> {
+    /// Integer scale: the buffer is `scale` times the logical size.
+    BufferScale(i32),
+    /// Fractional scale: the compositor scales the buffer to this logical size.
+    Viewport(&'a WpViewport, (u32, u32)),
+}
+
 /// Copy `pixmap` into a new shm buffer from `pool`, attach it to `surface` and commit.
-pub fn present(pool: &mut SlotPool, format: Format, surface: &WlSurface, pixmap: &Pixmap, scale: i32) {
+pub fn present(pool: &mut SlotPool, format: Format, surface: &WlSurface, pixmap: &Pixmap, target: Target) {
     let (w, h) = (pixmap.width() as i32, pixmap.height() as i32);
     let (buffer, canvas) = match pool.create_buffer(w, h, w * 4, format) {
         Ok(b) => b,
@@ -40,7 +51,13 @@ pub fn present(pool: &mut SlotPool, format: Format, surface: &WlSurface, pixmap:
             *d = [s[2], s[1], s[0], s[3]];
         }
     }
-    surface.set_buffer_scale(scale);
+    match target {
+        Target::BufferScale(scale) => surface.set_buffer_scale(scale),
+        Target::Viewport(viewport, (lw, lh)) => {
+            surface.set_buffer_scale(1);
+            viewport.set_destination(lw as i32, lh as i32);
+        }
+    }
     surface.damage_buffer(0, 0, w, h);
     match buffer.attach_to(surface) {
         Ok(()) => surface.commit(),

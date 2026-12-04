@@ -23,6 +23,10 @@ use smithay_client_toolkit::{
             protocol::{wl_output::WlOutput, wl_pointer::WlPointer, wl_seat::WlSeat, wl_surface::WlSurface},
         },
         protocols::wp::{
+            fractional_scale::v1::client::{
+                wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+                wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+            },
             single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
             viewporter::client::wp_viewporter::WpViewporter,
         },
@@ -64,6 +68,7 @@ pub struct Globals {
     pub shm: Shm,
     pub viewporter: Option<WpViewporter>,
     pub single_pixel: Option<WpSinglePixelBufferManagerV1>,
+    pub fractional_scale: Option<WpFractionalScaleManagerV1>,
 }
 
 /// User data for objects whose events we do not care about.
@@ -71,6 +76,24 @@ pub struct Ignore;
 
 impl<I: Proxy> Dispatch2<I, Shell> for Ignore {
     fn event(&self, _: &mut Shell, _: &I, _: I::Event, _: &Connection, _: &QueueHandle<Shell>) {}
+}
+
+/// User data for wp_fractional_scale_v1: forwards the preferred scale to the panel.
+pub struct FractionalScale;
+
+impl Dispatch2<WpFractionalScaleV1, Shell> for FractionalScale {
+    fn event(
+        &self,
+        shell: &mut Shell,
+        obj: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &Connection,
+        _: &QueueHandle<Shell>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            shell.fractional_scale_changed(obj, scale);
+        }
+    }
 }
 
 /// Per-output state.
@@ -120,6 +143,7 @@ fn bind_globals(globals: &GlobalList, qh: &QueueHandle<Shell>) -> Result<Globals
         shm: require(Shm::bind(globals, qh), "wl_shm")?,
         viewporter: globals.bind(qh, 1..=1, Ignore).ok(),
         single_pixel: globals.bind(qh, 1..=1, Ignore).ok(),
+        fractional_scale: globals.bind(qh, 1..=1, Ignore).ok(),
     })
 }
 
@@ -136,13 +160,11 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         .map_err(|e| StartError(format!("cannot watch the Wayland socket: {e}")))?;
 
     let bound = bind_globals(&globals, &qh)?;
+    let yes_no = |b: bool| if b { "yes" } else { "no" };
     log::info!(
-        "connected; single-pixel wallpaper: {}",
-        if bound.viewporter.is_some() && bound.single_pixel.is_some() {
-            "yes"
-        } else {
-            "no (shm fallback)"
-        }
+        "connected; single-pixel wallpaper: {}, fractional scale: {}",
+        yes_no(bound.viewporter.is_some() && bound.single_pixel.is_some()),
+        yes_no(bound.viewporter.is_some() && bound.fractional_scale.is_some()),
     );
 
     let mut shell = Shell {
@@ -185,6 +207,24 @@ fn describe(info: &OutputInfo) -> String {
 }
 
 impl Shell {
+    fn fractional_scale_changed(&mut self, obj: &WpFractionalScaleV1, scale120: u32) {
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
+        for entry in self.outputs.values_mut() {
+            if let Some(panel) = entry.panel.as_mut().filter(|p| p.is_fractional(obj)) {
+                log::debug!(
+                    "panel on {}: preferred scale {}",
+                    entry.name,
+                    scale120 as f32 / 120.0
+                );
+                panel.set_scale120(&mut env, scale120);
+            }
+        }
+    }
+
     /// (Re)start the single timer that drives all time-based widgets; it sleeps until the
     /// earliest update. Called when panels are created and after a config reload.
     fn arm_timer(&mut self) {
