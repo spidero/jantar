@@ -1,18 +1,36 @@
 //! Wallpaper: one background layer surface per output.
 //!
-//! Stage 1 draws `wallpaper.color` (changed live on config reload). When the compositor supports
-//! `wp_single_pixel_buffer_v1` + `wp_viewporter`, the color is a single pixel stretched by
-//! the compositor, so the wallpaper costs no buffer memory at all. Otherwise a full-size
-//! shm buffer is filled once.
+//! Without an image (or while it loads, or when it fails) the surface shows `wallpaper.color`.
+//! When the compositor supports `wp_single_pixel_buffer_v1` + `wp_viewporter`, the color is a
+//! single pixel stretched by the compositor, so it costs no buffer memory at all; otherwise
+//! a full-size shm buffer is filled once.
+//!
+//! Images are prepared by [`crate::loader`] at the exact device size (fractional scale via
+//! `wp_viewporter`, else integer `buffer_scale`) and arrive as a memfd, which becomes the
+//! surface's `wl_shm` buffer. When the compositor releases that buffer (it keeps its own
+//! copy), the buffer and pool are destroyed and the memory is returned; the surface keeps
+//! showing the image.
 
-use jantar_config::Color;
+use std::os::fd::AsFd;
+use std::path::Path;
+
+use jantar_config::{Color, Fit};
 use smithay_client_toolkit::{
+    dispatch2::Dispatch2,
     reexports::{
         client::{
-            QueueHandle,
-            protocol::{wl_buffer::WlBuffer, wl_output::WlOutput, wl_shm},
+            Connection, QueueHandle,
+            protocol::{
+                wl_buffer::{self, WlBuffer},
+                wl_output::WlOutput,
+                wl_shm::{self, Format},
+                wl_shm_pool::WlShmPool,
+            },
         },
-        protocols::wp::viewporter::client::wp_viewport::WpViewport,
+        protocols::wp::{
+            fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
+            viewporter::client::wp_viewport::WpViewport,
+        },
     },
     shell::{
         WaylandSurface,
@@ -21,21 +39,77 @@ use smithay_client_toolkit::{
     shm::slot::SlotPool,
 };
 
-use crate::shell::{Globals, Ignore, Shell};
+use crate::loader::{Frame, Key};
+use crate::shell::{FractionalScale, Globals, Ignore, Shell};
+
+/// User data of image buffers: tells the shell when the compositor lets go of one.
+pub struct ImageBuffer;
+
+impl Dispatch2<WlBuffer, Shell> for ImageBuffer {
+    fn event(
+        &self,
+        shell: &mut Shell,
+        obj: &WlBuffer,
+        event: wl_buffer::Event,
+        _: &Connection,
+        _: &QueueHandle<Shell>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            shell.wallpaper_buffer_released(obj);
+        }
+    }
+}
+
+/// The image buffer currently attached (until the compositor releases it).
+struct Attached {
+    pool: WlShmPool,
+    buffer: WlBuffer,
+}
+
+impl Attached {
+    fn destroy(self) {
+        self.buffer.destroy();
+        self.pool.destroy();
+    }
+}
 
 pub struct Wallpaper {
     pub layer: LayerSurface,
+    /// Logical size from the last configure.
     size: (u32, u32),
     configured: bool,
     color: Color,
+    /// Scale in 1/120 units (as wp_fractional_scale_v1), e.g. 180 = 1.5.
+    scale120: u32,
+    fractional: Option<WpFractionalScaleV1>,
     viewport: Option<WpViewport>,
     pixel: Option<WlBuffer>,
     pool: Option<SlotPool>,
+    /// The image on screen (or that failed to load), if any.
+    shown: Option<Key>,
+    failed: bool,
+    /// The job whose result should be shown next.
+    pending: Option<(u64, Key)>,
+    attached: Option<Attached>,
 }
 
 impl Wallpaper {
-    pub fn new(globals: &Globals, qh: &QueueHandle<Shell>, output: &WlOutput, color: Color) -> Self {
+    pub fn new(
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        output: &WlOutput,
+        color: Color,
+        scale: i32,
+    ) -> Self {
         let surface = globals.compositor.create_surface(qh);
+        let (fractional, viewport) = match (&globals.fractional_scale, &globals.viewporter) {
+            (Some(manager), Some(viewporter)) => (
+                Some(manager.get_fractional_scale(&surface, qh, FractionalScale)),
+                Some(viewporter.get_viewport(&surface, qh, Ignore)),
+            ),
+            (_, Some(viewporter)) => (None, Some(viewporter.get_viewport(&surface, qh, Ignore))),
+            _ => (None, None),
+        };
         let layer = globals.layer_shell.create_layer_surface(
             qh,
             surface,
@@ -53,9 +127,15 @@ impl Wallpaper {
             size: (0, 0),
             configured: false,
             color,
-            viewport: None,
+            scale120: scale.max(1) as u32 * 120,
+            fractional,
+            viewport,
             pixel: None,
             pool: None,
+            shown: None,
+            failed: false,
+            pending: None,
+            attached: None,
         }
     }
 
@@ -63,38 +143,226 @@ impl Wallpaper {
         let changed = !self.configured || size != self.size;
         self.size = size;
         self.configured = true;
-        if changed {
-            self.draw(globals, qh);
-        }
-    }
-
-    /// Change the color (config reload); redraws right away when already configured.
-    pub fn set_color(&mut self, globals: &Globals, qh: &QueueHandle<Shell>, color: Color) {
-        if color == self.color {
+        if !changed {
             return;
         }
-        self.color = color;
-        // Attach the new single-pixel buffer first, then release the old one.
-        let old = self.pixel.take();
-        if self.configured {
-            self.draw(globals, qh);
-        }
-        if let Some(b) = old {
-            b.destroy();
+        if self.shows_image() {
+            // Keep the old image (stretched by the viewport) until the new size is ready.
+            if let Some(viewport) = &self.viewport {
+                viewport.set_destination(size.0 as i32, size.1 as i32);
+                self.layer.wl_surface().commit();
+            }
+        } else {
+            self.draw_color(globals, qh);
         }
     }
 
-    fn draw(&mut self, globals: &Globals, qh: &QueueHandle<Shell>) {
+    pub fn is_fractional(&self, obj: &WpFractionalScaleV1) -> bool {
+        self.fractional.as_ref().is_some_and(|f| f == obj)
+    }
+
+    /// Integer scale from wl_surface; ignored when fractional scaling is in use.
+    /// Returns true when the device size changed.
+    pub fn set_scale(&mut self, scale: i32) -> bool {
+        self.fractional.is_none() && self.set_scale120(scale.max(1) as u32 * 120)
+    }
+
+    /// Returns true when the device size changed.
+    pub fn set_scale120(&mut self, scale120: u32) -> bool {
+        let scale120 = scale120.max(1);
+        let changed = scale120 != self.scale120;
+        self.scale120 = scale120;
+        changed
+    }
+
+    /// Size of an image buffer in device pixels; None before the first configure.
+    fn device_size(&self) -> Option<(u32, u32)> {
+        let (w, h) = self.size;
+        if !self.configured || w == 0 || h == 0 {
+            return None;
+        }
+        let px = |v: u32| {
+            if self.viewport.is_some() {
+                ((f64::from(v) * f64::from(self.scale120) / 120.0).round() as u32).max(1)
+            } else {
+                v * (self.scale120 / 120).max(1)
+            }
+        };
+        Some((px(w), px(h)))
+    }
+
+    /// The image this wallpaper should show, or None for the plain color. Returns None
+    /// as well when that image is already shown, failed or being loaded.
+    pub fn wanted(&self, image: Option<&Path>, fit: Fit, color: Color) -> Option<Key> {
+        let key = Key {
+            path: image?.to_path_buf(),
+            size: self.device_size()?,
+            fit,
+            color,
+        };
+        let known =
+            self.shown.as_ref() == Some(&key) || self.pending.as_ref().is_some_and(|(_, k)| *k == key);
+        (!known).then_some(key)
+    }
+
+    /// Remember the configured color (fallback while an image loads or when it fails).
+    pub fn note_color(&mut self, color: Color) {
+        if color != self.color {
+            self.color = color;
+            if let Some(b) = self.pixel.take() {
+                b.destroy();
+            }
+        }
+    }
+
+    pub fn pending_job(&self) -> Option<&(u64, Key)> {
+        self.pending.as_ref()
+    }
+
+    pub fn set_pending(&mut self, id: u64, key: Key) {
+        self.pending = Some((id, key));
+    }
+
+    /// Show the plain color instead of any image.
+    pub fn show_color(&mut self, globals: &Globals, qh: &QueueHandle<Shell>, color: Color) {
+        self.pending = None;
+        let had_image = self.shows_image();
+        self.shown = None;
+        self.failed = false;
+        let changed = color != self.color;
+        self.color = color;
+        // A new color needs a new single-pixel buffer; the old one goes after the attach.
+        let old_pixel = if changed { self.pixel.take() } else { None };
+        let drawn = self.pixel.is_some() || self.pool.is_some();
+        if self.configured && (had_image || changed || !drawn) {
+            self.draw_color(globals, qh);
+        }
+        if let Some(b) = old_pixel {
+            b.destroy();
+        }
+        self.drop_image();
+    }
+
+    /// The result of job `id` arrived. Returns false when it is no longer wanted.
+    pub fn job_done(
+        &mut self,
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        id: u64,
+        result: &Result<Frame, String>,
+    ) -> bool {
+        let Some((pending, _)) = &self.pending else {
+            return false;
+        };
+        if *pending != id {
+            return false;
+        }
+        let Some((_, key)) = self.pending.take() else {
+            return false;
+        };
+        match result {
+            Ok(frame) => match self.attach_image(globals, qh, frame) {
+                Ok(()) => {
+                    self.shown = Some(key);
+                    self.failed = false;
+                }
+                Err(e) => {
+                    log::warn!("wallpaper: {e}");
+                    self.shown = Some(key);
+                    self.failed = true;
+                }
+            },
+            Err(e) => {
+                log::warn!("wallpaper: cannot show {}: {e}", key.path.display());
+                if self.shows_image() {
+                    self.drop_image();
+                }
+                self.shown = Some(key);
+                self.failed = true;
+                if self.configured {
+                    self.draw_color(globals, qh);
+                }
+            }
+        }
+        true
+    }
+
+    /// The compositor released `buffer`; when it is ours, free its memory.
+    pub fn buffer_released(&mut self, buffer: &WlBuffer) -> bool {
+        if self.attached.as_ref().is_some_and(|a| a.buffer == *buffer) {
+            if let Some(a) = self.attached.take() {
+                a.destroy();
+            }
+            log::debug!("wallpaper buffer released by the compositor, memory freed");
+            return true;
+        }
+        false
+    }
+
+    fn shows_image(&self) -> bool {
+        self.shown.is_some() && !self.failed
+    }
+
+    fn drop_image(&mut self) {
+        if let Some(a) = self.attached.take() {
+            a.destroy();
+        }
+    }
+
+    fn attach_image(
+        &mut self,
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        frame: &Frame,
+    ) -> Result<(), String> {
+        let (w, h) = frame.size;
+        let stride = w.checked_mul(4).ok_or("image too large")?;
+        let len = i32::try_from(u64::from(stride) * u64::from(h)).map_err(|_| "image too large")?;
+        let pool = globals
+            .shm
+            .wl_shm()
+            .create_pool(frame.file.as_fd(), len, qh, Ignore);
+        let buffer = pool.create_buffer(
+            0,
+            w as i32,
+            h as i32,
+            stride as i32,
+            Format::Xrgb8888,
+            qh,
+            ImageBuffer,
+        );
+        let surface = self.layer.wl_surface();
+        match &self.viewport {
+            Some(viewport) => {
+                surface.set_buffer_scale(1);
+                viewport.set_destination(self.size.0 as i32, self.size.1 as i32);
+            }
+            None => surface.set_buffer_scale((self.scale120 / 120).max(1) as i32),
+        }
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+        surface.commit();
+        // The previous image buffer (if the compositor still holds it) is no longer needed.
+        if let Some(old) = self.attached.replace(Attached { pool, buffer }) {
+            old.destroy();
+        }
+        // Neither is the color fallback.
+        if let Some(b) = self.pixel.take() {
+            b.destroy();
+        }
+        self.pool = None;
+        log::debug!("wallpaper image attached: {w}x{h}");
+        Ok(())
+    }
+
+    fn draw_color(&mut self, globals: &Globals, qh: &QueueHandle<Shell>) {
         let color = self.color;
         let (w, h) = self.size;
         if w == 0 || h == 0 {
             return;
         }
         let surface = self.layer.wl_surface().clone();
-        if let (Some(spb), Some(viewporter)) = (&globals.single_pixel, &globals.viewporter) {
-            let viewport = self
-                .viewport
-                .get_or_insert_with(|| viewporter.get_viewport(&surface, qh, Ignore));
+        if let (Some(spb), Some(viewport)) = (&globals.single_pixel, &self.viewport) {
             let buffer = self.pixel.get_or_insert_with(|| {
                 // Premultiplied alpha, each channel scaled to the full u32 range.
                 let ch = |c: u8| (u32::from(c) * u32::from(color.a) / 255) * 0x0101_0101;
@@ -107,6 +375,8 @@ impl Wallpaper {
                     Ignore,
                 )
             });
+            // A 1x1 buffer only works with buffer scale 1.
+            surface.set_buffer_scale(1);
             viewport.set_destination(w as i32, h as i32);
             surface.attach(Some(buffer), 0, 0);
             surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
@@ -142,6 +412,10 @@ impl Wallpaper {
             *chunk = px;
         }
         let surface = self.layer.wl_surface();
+        surface.set_buffer_scale(1);
+        if let Some(viewport) = &self.viewport {
+            viewport.set_destination(w, h);
+        }
         surface.damage_buffer(0, 0, w, h);
         if buffer.attach_to(surface).is_ok() {
             surface.commit();
@@ -152,11 +426,15 @@ impl Wallpaper {
 
 impl Drop for Wallpaper {
     fn drop(&mut self) {
+        if let Some(f) = self.fractional.take() {
+            f.destroy();
+        }
         if let Some(v) = self.viewport.take() {
             v.destroy();
         }
         if let Some(b) = self.pixel.take() {
             b.destroy();
         }
+        self.drop_image();
     }
 }

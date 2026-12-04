@@ -13,9 +13,9 @@ font_size = 14             # logical pixels, 6-72
 
 [wallpaper]
 mode = "single"            # single | slideshow
-color = "#3a2c1e"          # used when there is no image
-image = ""                 # empty = plain color
-fit = "fill"               # fill | fit | center | tile
+color = "#3a2c1e"          # without an image, and around it with fit/center
+image = ""                 # JPEG, PNG or WebP: "~/..." or relative to this file; empty = plain color
+fit = "fill"               # fill (cover, crop) | fit (whole image) | center | tile (1:1 pixels)
 
 [wallpaper.slideshow]
 dir = ""                   # empty = $XDG_PICTURES_DIR/Tapety

@@ -1,6 +1,8 @@
 //! jantar-shell: wallpaper, panel and menus for Wayland (layer-shell client).
 
+mod fit;
 mod ipc;
+mod loader;
 mod logger;
 mod panel;
 mod render;

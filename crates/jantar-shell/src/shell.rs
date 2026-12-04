@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use jantar_config::Config;
@@ -15,6 +15,7 @@ use smithay_client_toolkit::{
     reexports::{
         calloop::{
             EventLoop, Interest, LoopHandle, Mode, PostAction, Readiness, RegistrationToken,
+            channel::{self, Channel},
             generic::{Generic, NoIoDrop},
             timer::{TimeoutAction, Timer},
         },
@@ -22,7 +23,10 @@ use smithay_client_toolkit::{
         client::{
             Connection, Proxy, QueueHandle,
             globals::{GlobalList, registry_queue_init},
-            protocol::{wl_output::WlOutput, wl_pointer::WlPointer, wl_seat::WlSeat, wl_surface::WlSurface},
+            protocol::{
+                wl_buffer::WlBuffer, wl_output::WlOutput, wl_pointer::WlPointer, wl_seat::WlSeat,
+                wl_surface::WlSurface,
+            },
         },
         protocols::wp::{
             fractional_scale::v1::client::{
@@ -49,6 +53,7 @@ use smithay_client_toolkit::{
 use jantar_config::Outputs;
 
 use crate::ipc;
+use crate::loader::{self, Loader};
 use crate::panel::{self, Env, Panel};
 use crate::timechange::TimeChange;
 use crate::wallpaper::Wallpaper;
@@ -128,6 +133,8 @@ pub struct Shell {
     reload_pending: bool,
     /// Cleared by the `quit` command; the event loop then ends.
     running: bool,
+    /// Decodes wallpaper images off the event loop.
+    loader: Loader,
 }
 
 /// A control connection must send its command within this time.
@@ -168,6 +175,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         .insert(event_loop.handle())
         .map_err(|e| StartError(format!("cannot watch the Wayland socket: {e}")))?;
 
+    let (done_tx, done_rx): (channel::Sender<loader::Done>, Channel<loader::Done>) = channel::channel();
+    event_loop
+        .handle()
+        .insert_source(done_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(done) = event {
+                shell.on_image_done(done);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the image thread: {e}")))?;
+
     let bound = bind_globals(&globals, &qh)?;
     let yes_no = |b: bool| if b { "yes" } else { "no" };
     log::info!(
@@ -192,6 +209,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         watcher: None,
         reload_pending: false,
         running: true,
+        loader: Loader::new(done_tx),
     };
     shell.watch_config();
     shell.watch_time_changes();
@@ -252,7 +270,16 @@ impl Shell {
             text: &mut self.text,
             config: &self.config,
         };
+        let mut wallpaper_changed = false;
         for entry in self.outputs.values_mut() {
+            if entry.wallpaper.is_fractional(obj) {
+                log::debug!(
+                    "wallpaper on {}: preferred scale {}",
+                    entry.name,
+                    scale120 as f32 / 120.0
+                );
+                wallpaper_changed |= entry.wallpaper.set_scale120(scale120);
+            }
             if let Some(panel) = entry.panel.as_mut().filter(|p| p.is_fractional(obj)) {
                 log::debug!(
                     "panel on {}: preferred scale {}",
@@ -262,6 +289,78 @@ impl Shell {
                 panel.set_scale120(&mut env, scale120);
             }
         }
+        if wallpaper_changed {
+            self.update_wallpapers();
+        }
+    }
+
+    /// The configured wallpaper image, resolved; None for a plain color.
+    fn wallpaper_image(&self) -> Option<PathBuf> {
+        let cfg = &self.config.wallpaper;
+        if cfg.mode != jantar_config::WallpaperMode::Single || cfg.image.is_empty() {
+            return None;
+        }
+        let dir = self
+            .config_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .or_else(jantar_config::config_dir)?;
+        jantar_config::resolve_path(&cfg.image, &dir)
+    }
+
+    /// Bring every wallpaper in line with the configuration, output size and scale:
+    /// request images that are not shown or loading yet, or fall back to the color.
+    fn update_wallpapers(&mut self) {
+        let image = self.wallpaper_image();
+        let cfg = &self.config.wallpaper;
+        // Outputs of the same size share one job.
+        let mut jobs: Vec<(u64, loader::Key)> = self
+            .outputs
+            .values()
+            .filter_map(|e| e.wallpaper.pending_job().cloned())
+            .collect();
+        for entry in self.outputs.values_mut() {
+            let wallpaper = &mut entry.wallpaper;
+            wallpaper.note_color(cfg.color);
+            if image.is_none() {
+                wallpaper.show_color(&self.globals, &self.qh, cfg.color);
+                continue;
+            }
+            let Some(key) = wallpaper.wanted(image.as_deref(), cfg.fit, cfg.color) else {
+                continue;
+            };
+            let id = match jobs.iter().find(|(_, k)| *k == key) {
+                Some((id, _)) => *id,
+                None => {
+                    let id = self.loader.submit(key.clone());
+                    jobs.push((id, key.clone()));
+                    id
+                }
+            };
+            wallpaper.set_pending(id, key);
+        }
+    }
+
+    fn on_image_done(&mut self, done: loader::Done) {
+        for entry in self.outputs.values_mut() {
+            if entry
+                .wallpaper
+                .job_done(&self.globals, &self.qh, done.id, &done.result)
+                && done.result.is_ok()
+            {
+                log::info!("wallpaper image shown on {}", entry.name);
+            }
+        }
+    }
+
+    pub fn wallpaper_buffer_released(&mut self, buffer: &WlBuffer) {
+        for entry in self.outputs.values_mut() {
+            if entry.wallpaper.buffer_released(buffer) {
+                return;
+            }
+        }
+        // Not ours any more (already replaced and destroyed).
     }
 
     /// (Re)start the single timer that drives all time-based widgets; it sleeps until the
@@ -478,11 +577,7 @@ impl Shell {
         let old = std::mem::replace(&mut self.config, new);
         let qh = self.qh.clone();
         if old.wallpaper != self.config.wallpaper {
-            for entry in self.outputs.values_mut() {
-                entry
-                    .wallpaper
-                    .set_color(&self.globals, &qh, self.config.wallpaper.color);
-            }
+            self.update_wallpapers();
         }
         if old.panel != self.config.panel || old.theme != self.config.theme {
             let mut env = Env {
@@ -533,7 +628,13 @@ impl Shell {
             return;
         };
         log::info!("output added: {}", describe(&info));
-        let wallpaper = Wallpaper::new(&self.globals, qh, &output, self.config.wallpaper.color);
+        let wallpaper = Wallpaper::new(
+            &self.globals,
+            qh,
+            &output,
+            self.config.wallpaper.color,
+            info.scale_factor,
+        );
         self.outputs.insert(
             info.id,
             OutputEntry {
@@ -633,10 +734,17 @@ impl CompositorHandler for Shell {
             text: &mut self.text,
             config: &self.config,
         };
+        let mut wallpaper_changed = false;
         for entry in self.outputs.values_mut() {
+            if entry.wallpaper.layer.wl_surface() == surface {
+                wallpaper_changed |= entry.wallpaper.set_scale(factor);
+            }
             if let Some(panel) = entry.panel.as_mut().filter(|p| p.layer.wl_surface() == surface) {
                 panel.set_scale(&mut env, factor);
             }
+        }
+        if wallpaper_changed {
+            self.update_wallpapers();
         }
     }
     fn transform_changed(
@@ -696,10 +804,10 @@ impl LayerShellHandler for Shell {
         let color = self.config.wallpaper.color;
         for entry in self.outputs.values_mut() {
             if entry.wallpaper.layer.wl_surface() == surface
-                && self.output_state.info(&entry.output).is_some()
+                && let Some(info) = self.output_state.info(&entry.output)
             {
                 log::info!("wallpaper on {} closed by the compositor, recreating", entry.name);
-                entry.wallpaper = Wallpaper::new(&self.globals, qh, &entry.output, color);
+                entry.wallpaper = Wallpaper::new(&self.globals, qh, &entry.output, color, info.scale_factor);
             }
             if entry
                 .panel
@@ -730,6 +838,7 @@ impl LayerShellHandler for Shell {
         for entry in self.outputs.values_mut() {
             if entry.wallpaper.layer.wl_surface() == surface {
                 entry.wallpaper.configure(env.globals, qh, cfg.new_size);
+                self.update_wallpapers();
                 return;
             }
             if let Some(panel) = entry.panel.as_mut().filter(|p| p.layer.wl_surface() == surface) {
