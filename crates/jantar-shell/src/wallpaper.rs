@@ -1,6 +1,6 @@
 //! Wallpaper: one background layer surface per output.
 //!
-//! Stage 1 draws the theme background color. When the compositor supports
+//! Stage 1 draws `wallpaper.color`. When the compositor supports
 //! `wp_single_pixel_buffer_v1` + `wp_viewporter`, the color is a single pixel stretched by
 //! the compositor, so the wallpaper costs no buffer memory at all. Otherwise a full-size
 //! shm buffer is filled once.

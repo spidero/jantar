@@ -34,6 +34,9 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler},
 };
 
+use jantar_config::Outputs;
+
+use crate::panel::{self, Panel};
 use crate::wallpaper::Wallpaper;
 
 /// Error shown when the compositor lacks something we cannot work without.
@@ -65,7 +68,9 @@ impl<I: Proxy> Dispatch2<I, Shell> for Ignore {
 /// Per-output state.
 struct OutputEntry {
     name: String,
+    output: WlOutput,
     wallpaper: Wallpaper,
+    panel: Option<Panel>,
 }
 
 pub struct Shell {
@@ -141,8 +146,9 @@ fn describe(info: &OutputInfo) -> String {
         .logical_size
         .map_or_else(|| "?".into(), |(w, h)| format!("{w}x{h}"));
     format!(
-        "{} {size} scale {} ({} {})",
+        "{} {size} at {:?} scale {} ({} {})",
         info.name.as_deref().unwrap_or("?"),
+        info.logical_position,
         info.scale_factor,
         info.make,
         info.model
@@ -160,14 +166,94 @@ impl Shell {
             info.id,
             OutputEntry {
                 name: info.name.unwrap_or_default(),
+                output,
                 wallpaper,
+                panel: None,
             },
         );
+        self.sync_panels(qh);
+    }
+
+    /// Registry names of the outputs that should have a panel.
+    fn panel_targets(&self) -> Vec<u32> {
+        let infos: Vec<OutputInfo> = self
+            .outputs
+            .values()
+            .filter_map(|e| self.output_state.info(&e.output))
+            .collect();
+        match &self.config.panel.outputs {
+            Outputs::All => infos.iter().map(|i| i.id).collect(),
+            Outputs::Named(names) => infos
+                .iter()
+                .filter(|i| i.name.as_ref().is_some_and(|n| names.contains(n)))
+                .map(|i| i.id)
+                .collect(),
+            // Wayland has no "primary" output: take the one at (0, 0), else the oldest.
+            Outputs::Primary => infos
+                .iter()
+                .find(|i| i.logical_position == Some((0, 0)))
+                .or_else(|| infos.iter().min_by_key(|i| i.id))
+                .map(|i| vec![i.id])
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Create, keep or remove panels so they match `panel.outputs`.
+    fn sync_panels(&mut self, qh: &QueueHandle<Self>) {
+        let targets = self.panel_targets();
+        for (id, entry) in &mut self.outputs {
+            let want = targets.contains(id);
+            match (&entry.panel, want) {
+                (None, true) => {
+                    let Some(info) = self.output_state.info(&entry.output) else {
+                        continue;
+                    };
+                    let geom = panel::geometry(&self.config.panel, output_size(&info));
+                    log::info!("panel on {}: {geom:?}", entry.name);
+                    entry.panel = Some(Panel::new(
+                        &self.globals,
+                        qh,
+                        &entry.output,
+                        geom,
+                        info.scale_factor,
+                    ));
+                }
+                (Some(_), false) => {
+                    log::info!("panel removed from {}", entry.name);
+                    entry.panel = None;
+                }
+                _ => {}
+            }
+        }
     }
 }
 
+/// Logical size of an output; falls back to the current mode divided by the scale.
+fn output_size(info: &OutputInfo) -> (u32, u32) {
+    if let Some((w, h)) = info.logical_size {
+        return (w.max(0) as u32, h.max(0) as u32);
+    }
+    let scale = info.scale_factor.max(1);
+    info.modes.iter().find(|m| m.current).map_or((0, 0), |m| {
+        ((m.dimensions.0 / scale) as u32, (m.dimensions.1 / scale) as u32)
+    })
+}
+
 impl CompositorHandler for Shell {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: i32) {}
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: &WlSurface,
+        factor: i32,
+    ) {
+        let (globals, config) = (&self.globals, &self.config);
+        for entry in self.outputs.values_mut() {
+            if let Some(panel) = entry.panel.as_mut().filter(|p| p.layer.wl_surface() == surface) {
+                panel.set_scale(globals, factor, &config.theme, &config.panel);
+            }
+        }
+    }
     fn transform_changed(
         &mut self,
         _: &Connection,
@@ -191,12 +277,16 @@ impl OutputHandler for Shell {
     }
 
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: WlOutput) {
-        if let Some(info) = self.output_state.info(&output) {
-            log::debug!("output changed: {}", describe(&info));
+        let Some(info) = self.output_state.info(&output) else {
+            return;
+        };
+        log::debug!("output changed: {}", describe(&info));
+        if let Some(panel) = self.outputs.get(&info.id).and_then(|e| e.panel.as_ref()) {
+            panel.apply_geometry(panel::geometry(&self.config.panel, output_size(&info)));
         }
     }
 
-    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, output: WlOutput) {
+    fn output_destroyed(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
         let id = output.id().protocol_id();
         let removed = self
             .output_state
@@ -206,14 +296,26 @@ impl OutputHandler for Shell {
             Some(entry) => log::info!("output removed: {}", entry.name),
             None => log::debug!("unknown output removed (wl_output {id})"),
         }
+        // The panel may have to move to another (new primary) output.
+        self.sync_panels(qh);
     }
 }
 
 impl LayerShellHandler for Shell {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         // The compositor closes our surfaces when their output goes away.
+        let surface = layer.wl_surface();
         self.outputs
-            .retain(|_, e| e.wallpaper.layer.wl_surface() != layer.wl_surface());
+            .retain(|_, e| e.wallpaper.layer.wl_surface() != surface);
+        for entry in self.outputs.values_mut() {
+            if entry
+                .panel
+                .as_ref()
+                .is_some_and(|p| p.layer.wl_surface() == surface)
+            {
+                entry.panel = None;
+            }
+        }
     }
 
     fn configure(
@@ -224,14 +326,19 @@ impl LayerShellHandler for Shell {
         cfg: LayerSurfaceConfigure,
         _: u32,
     ) {
-        let color = self.config.theme.background;
-        let globals = &self.globals;
-        if let Some(entry) = self
-            .outputs
-            .values_mut()
-            .find(|e| e.wallpaper.layer.wl_surface() == layer.wl_surface())
-        {
-            entry.wallpaper.configure(globals, qh, cfg.new_size, color);
+        let (globals, config) = (&self.globals, &self.config);
+        let surface = layer.wl_surface();
+        for entry in self.outputs.values_mut() {
+            if entry.wallpaper.layer.wl_surface() == surface {
+                entry
+                    .wallpaper
+                    .configure(globals, qh, cfg.new_size, config.wallpaper.color);
+                return;
+            }
+            if let Some(panel) = entry.panel.as_mut().filter(|p| p.layer.wl_surface() == surface) {
+                panel.configure(globals, cfg.new_size, &config.theme, &config.panel);
+                return;
+            }
         }
     }
 }

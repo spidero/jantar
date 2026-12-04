@@ -119,7 +119,9 @@ pub enum Transition {
 #[serde(default, deny_unknown_fields)]
 pub struct Wallpaper {
     pub mode: WallpaperMode,
-    /// Image path; empty = theme background color.
+    /// Color shown when there is no image (and behind letterboxed images).
+    pub color: Color,
+    /// Image path; empty = plain `color`.
     pub image: String,
     pub fit: Fit,
     pub slideshow: Slideshow,
@@ -129,6 +131,7 @@ impl Default for Wallpaper {
     fn default() -> Self {
         Self {
             mode: WallpaperMode::Single,
+            color: Color::rgb(0x3a, 0x2c, 0x1e),
             image: String::new(),
             fit: Fit::Fill,
             slideshow: Slideshow::default(),

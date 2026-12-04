@@ -12,6 +12,7 @@ publish.workspace = true
 jantar-config = { path = "../jantar-config" }
 smithay-client-toolkit.workspace = true
 log.workspace = true
+tiny-skia.workspace = true
 
 [lints]
 workspace = true

@@ -13,7 +13,8 @@ font_size = 14             # logical pixels, 6-72
 
 [wallpaper]
 mode = "single"            # single | slideshow
-image = ""                 # empty = theme background color
+color = "#3a2c1e"          # used when there is no image
+image = ""                 # empty = plain color
 fit = "fill"               # fill | fit | center | tile
 
 [wallpaper.slideshow]
