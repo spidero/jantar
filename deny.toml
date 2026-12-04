@@ -5,10 +5,14 @@ allow = [
   "ISC", "Zlib", "CC0-1.0", "Unlicense", "Unicode-3.0", "MPL-2.0", "GPL-3.0-or-later",
 ]
 confidence-threshold = 0.9
+# The allow list covers future dependencies too; do not warn about unused entries.
+unused-allowed-license = "allow"
 
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
+# Path dependencies between our own (unpublished) crates are fine.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"

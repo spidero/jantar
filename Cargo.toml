@@ -8,6 +8,7 @@ edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/spidero/jantar"
+publish = false
 
 # Versions accepted in step 0.2 (2026-12-04); crates opt in with `dep.workspace = true`.
 [workspace.dependencies]
