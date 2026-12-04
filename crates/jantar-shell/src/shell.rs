@@ -25,10 +25,11 @@ use smithay_client_toolkit::{
             globals::{GlobalList, registry_queue_init},
             protocol::{
                 wl_buffer::WlBuffer, wl_output::WlOutput, wl_pointer::WlPointer, wl_seat::WlSeat,
-                wl_surface::WlSurface,
+                wl_subcompositor::WlSubcompositor, wl_surface::WlSurface,
             },
         },
         protocols::wp::{
+            alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
             fractional_scale::v1::client::{
                 wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
                 wp_fractional_scale_v1::{self, WpFractionalScaleV1},
@@ -50,7 +51,7 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler},
 };
 
-use jantar_config::{Outputs, WallpaperMode};
+use jantar_config::{Outputs, Transition, WallpaperMode};
 
 use crate::ipc;
 use crate::loader::{self, Loader};
@@ -79,6 +80,9 @@ pub struct Globals {
     pub viewporter: Option<WpViewporter>,
     pub single_pixel: Option<WpSinglePixelBufferManagerV1>,
     pub fractional_scale: Option<WpFractionalScaleManagerV1>,
+    /// Both needed for the slideshow crossfade.
+    pub subcompositor: Option<WlSubcompositor>,
+    pub alpha_modifier: Option<WpAlphaModifierV1>,
 }
 
 /// User data for objects whose events we do not care about.
@@ -164,6 +168,8 @@ fn bind_globals(globals: &GlobalList, qh: &QueueHandle<Shell>) -> Result<Globals
         viewporter: globals.bind(qh, 1..=1, Ignore).ok(),
         single_pixel: globals.bind(qh, 1..=1, Ignore).ok(),
         fractional_scale: globals.bind(qh, 1..=1, Ignore).ok(),
+        subcompositor: globals.bind(qh, 1..=1, Ignore).ok(),
+        alpha_modifier: globals.bind(qh, 1..=1, Ignore).ok(),
     })
 }
 
@@ -192,9 +198,10 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     let bound = bind_globals(&globals, &qh)?;
     let yes_no = |b: bool| if b { "yes" } else { "no" };
     log::info!(
-        "connected; single-pixel wallpaper: {}, fractional scale: {}",
+        "connected; single-pixel wallpaper: {}, fractional scale: {}, crossfade: {}",
         yes_no(bound.viewporter.is_some() && bound.single_pixel.is_some()),
         yes_no(bound.viewporter.is_some() && bound.fractional_scale.is_some()),
+        yes_no(bound.subcompositor.is_some() && bound.alpha_modifier.is_some()),
     );
 
     let mut shell = Shell {
@@ -431,15 +438,53 @@ impl Shell {
         }
     }
 
+    /// Crossfade duration for slideshow changes; None for a plain switch.
+    fn crossfade(&self) -> Option<Duration> {
+        let cfg = &self.config.wallpaper;
+        let ms = cfg.slideshow.transition_ms.get();
+        (cfg.mode == WallpaperMode::Slideshow && cfg.slideshow.transition == Transition::Crossfade && ms > 0)
+            .then(|| Duration::from_millis(u64::from(ms)))
+    }
+
     fn on_image_done(&mut self, done: loader::Done) {
+        let crossfade = self.crossfade();
         for entry in self.outputs.values_mut() {
-            if entry
-                .wallpaper
-                .job_done(&self.globals, &self.qh, done.id, &done.result)
-                && done.result.is_ok()
+            if entry.wallpaper.job_done(
+                &self.globals,
+                &self.qh,
+                done.id,
+                &done.result,
+                crossfade.is_some(),
+            ) && done.result.is_ok()
             {
-                log::info!("wallpaper image shown on {}", entry.name);
+                log::debug!("wallpaper image ready on {}", entry.name);
             }
+        }
+        // Crossfades start together, once every output has its image.
+        let Some(duration) = crossfade else {
+            return;
+        };
+        if self.outputs.values().any(|e| e.wallpaper.pending_job().is_some())
+            || !self.outputs.values().any(|e| e.wallpaper.has_ready())
+        {
+            return;
+        }
+        for entry in self.outputs.values_mut() {
+            entry
+                .wallpaper
+                .start_transition(&self.globals, &self.qh, duration);
+        }
+        log::debug!("crossfade started ({} ms)", duration.as_millis());
+        // Frame callbacks stop when an output is off: end the crossfades anyway. Only
+        // overdue ones, so a crossfade started later is not cut short.
+        let timer = Timer::from_duration(duration + Duration::from_secs(1));
+        if let Err(e) = self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
+            for entry in shell.outputs.values_mut() {
+                entry.wallpaper.finish_overdue_transition();
+            }
+            TimeoutAction::Drop
+        }) {
+            log::warn!("cannot create crossfade timer: {e}");
         }
     }
 
@@ -861,7 +906,13 @@ impl CompositorHandler for Shell {
         _: smithay_client_toolkit::reexports::client::protocol::wl_output::Transform,
     ) {
     }
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: u32) {}
+    fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, surface: &WlSurface, _: u32) {
+        for entry in self.outputs.values_mut() {
+            if entry.wallpaper.on_frame(qh, surface) {
+                return;
+            }
+        }
+    }
     fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: &WlOutput) {}
     fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: &WlOutput) {}
 }

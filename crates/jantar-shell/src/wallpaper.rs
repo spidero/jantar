@@ -13,9 +13,11 @@
 
 use std::os::fd::AsFd;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use jantar_config::{Color, Fit};
 use smithay_client_toolkit::{
+    compositor::FrameCallbackData,
     dispatch2::Dispatch2,
     reexports::{
         client::{
@@ -25,9 +27,12 @@ use smithay_client_toolkit::{
                 wl_output::WlOutput,
                 wl_shm::{self, Format},
                 wl_shm_pool::WlShmPool,
+                wl_subsurface::WlSubsurface,
+                wl_surface::WlSurface,
             },
         },
         protocols::wp::{
+            alpha_modifier::v1::client::wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
             fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
             viewporter::client::wp_viewport::WpViewport,
         },
@@ -73,6 +78,65 @@ impl Attached {
     }
 }
 
+/// The surface above the wallpaper on which the next image fades in (created on the
+/// first crossfade, kept for later ones, without a buffer between transitions).
+struct Fade {
+    surface: WlSurface,
+    subsurface: WlSubsurface,
+    viewport: Option<WpViewport>,
+    alpha: WpAlphaModifierSurfaceV1,
+}
+
+impl Fade {
+    fn new(globals: &Globals, qh: &QueueHandle<Shell>, parent: &WlSurface) -> Option<Self> {
+        let (Some(subcompositor), Some(alpha)) = (&globals.subcompositor, &globals.alpha_modifier) else {
+            return None;
+        };
+        let surface = globals.compositor.create_surface(qh);
+        let subsurface = subcompositor.get_subsurface(&surface, parent, qh, Ignore);
+        // Frames are driven by the fade surface alone, without committing the parent.
+        subsurface.set_desync();
+        // Pointer input goes through to the wallpaper (menus in step 2.4).
+        let region = globals.compositor.wl_compositor().create_region(qh, Ignore);
+        surface.set_input_region(Some(&region));
+        region.destroy();
+        let viewport = globals
+            .viewporter
+            .as_ref()
+            .map(|v| v.get_viewport(&surface, qh, Ignore));
+        let alpha = alpha.get_surface(&surface, qh, Ignore);
+        Some(Self {
+            surface,
+            subsurface,
+            viewport,
+            alpha,
+        })
+    }
+
+    fn set_alpha(&self, a: f64) {
+        self.alpha
+            .set_multiplier((a.clamp(0.0, 1.0) * f64::from(u32::MAX)) as u32);
+    }
+
+    fn destroy(self) {
+        self.alpha.destroy();
+        if let Some(v) = self.viewport {
+            v.destroy();
+        }
+        self.subsurface.destroy();
+        self.surface.destroy();
+    }
+}
+
+/// A crossfade in progress: `next` fades in over the current image.
+struct Transition {
+    next: Attached,
+    key: Key,
+    start: Instant,
+    duration: Duration,
+    frames: u32,
+}
+
 pub struct Wallpaper {
     pub layer: LayerSurface,
     /// Logical size from the last configure.
@@ -91,6 +155,10 @@ pub struct Wallpaper {
     /// The job whose result should be shown next.
     pending: Option<(u64, Key)>,
     attached: Option<Attached>,
+    /// A decoded image waiting for the other outputs before its crossfade starts.
+    ready: Option<(Attached, Key)>,
+    transition: Option<Transition>,
+    fade: Option<Fade>,
 }
 
 impl Wallpaper {
@@ -136,6 +204,9 @@ impl Wallpaper {
             failed: false,
             pending: None,
             attached: None,
+            ready: None,
+            transition: None,
+            fade: None,
         }
     }
 
@@ -151,6 +222,12 @@ impl Wallpaper {
             if let Some(viewport) = &self.viewport {
                 viewport.set_destination(size.0 as i32, size.1 as i32);
                 self.layer.wl_surface().commit();
+            }
+            if let (Some(_), Some(fade)) = (&self.transition, &self.fade)
+                && let Some(viewport) = &fade.viewport
+            {
+                viewport.set_destination(size.0 as i32, size.1 as i32);
+                fade.surface.commit();
             }
         } else {
             self.draw_color(globals, qh);
@@ -200,8 +277,10 @@ impl Wallpaper {
             fit,
             color,
         };
-        let known =
-            self.shown.as_ref() == Some(&key) || self.pending.as_ref().is_some_and(|(_, k)| *k == key);
+        let known = self.shown.as_ref() == Some(&key)
+            || self.pending.as_ref().is_some_and(|(_, k)| *k == key)
+            || self.ready.as_ref().is_some_and(|(_, k)| *k == key)
+            || self.transition.as_ref().is_some_and(|t| t.key == key);
         (!known).then_some(key)
     }
 
@@ -226,6 +305,7 @@ impl Wallpaper {
     /// Show the plain color instead of any image.
     pub fn show_color(&mut self, globals: &Globals, qh: &QueueHandle<Shell>, color: Color) {
         self.pending = None;
+        self.cancel_transition();
         let had_image = self.shows_image();
         self.shown = None;
         self.failed = false;
@@ -243,48 +323,162 @@ impl Wallpaper {
         self.drop_image();
     }
 
-    /// The result of job `id` arrived. Returns false when it is no longer wanted.
+    /// The result of job `id` arrived. With `crossfade`, a new picture replacing another
+    /// one is kept as ready (see [`Self::start_transition`]); otherwise it is shown at once.
+    /// Returns false when the result is no longer wanted.
     pub fn job_done(
         &mut self,
         globals: &Globals,
         qh: &QueueHandle<Shell>,
         id: u64,
         result: &Result<Frame, String>,
+        crossfade: bool,
     ) -> bool {
-        let Some((pending, _)) = &self.pending else {
-            return false;
-        };
-        if *pending != id {
+        if self.pending.as_ref().is_none_or(|(p, _)| *p != id) {
             return false;
         }
         let Some((_, key)) = self.pending.take() else {
             return false;
         };
-        match result {
-            Ok(frame) => match self.attach_image(globals, qh, frame) {
-                Ok(()) => {
-                    self.shown = Some(key);
-                    self.failed = false;
-                }
-                Err(e) => {
-                    log::warn!("wallpaper: {e}");
-                    self.shown = Some(key);
-                    self.failed = true;
-                }
-            },
+        let attached = match result {
+            Ok(frame) => make_buffer(globals, qh, frame),
+            Err(e) => Err(format!("cannot show {}: {e}", key.path.display())),
+        };
+        let attached = match attached {
+            Ok(a) => a,
             Err(e) => {
-                log::warn!("wallpaper: cannot show {}: {e}", key.path.display());
-                if self.shows_image() {
-                    self.drop_image();
-                }
+                log::warn!("wallpaper: {e}");
+                self.finish_transition();
+                self.drop_image();
                 self.shown = Some(key);
                 self.failed = true;
                 if self.configured {
                     self.draw_color(globals, qh);
                 }
+                return true;
             }
+        };
+        let new_picture = self.shown.as_ref().is_some_and(|k| k.path != key.path);
+        let can_fade = globals.subcompositor.is_some() && globals.alpha_modifier.is_some();
+        if crossfade && can_fade && self.shows_image() && new_picture {
+            if let Some((old, _)) = self.ready.replace((attached, key)) {
+                old.destroy();
+            }
+        } else {
+            self.finish_transition();
+            self.show_on_parent(attached, key);
         }
         true
+    }
+
+    /// Start the crossfade to the ready image, if any. Returns true when one started.
+    pub fn start_transition(
+        &mut self,
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        duration: Duration,
+    ) -> bool {
+        let Some((next, key)) = self.ready.take() else {
+            return false;
+        };
+        // A crossfade still running ends now.
+        self.finish_transition();
+        if self.fade.is_none() {
+            self.fade = Fade::new(globals, qh, self.layer.wl_surface());
+            // A new subsurface joins the surface tree with the parent's next commit.
+            self.layer.wl_surface().commit();
+        }
+        let Some(fade) = &self.fade else {
+            self.show_on_parent(next, key);
+            return false;
+        };
+        match &fade.viewport {
+            Some(viewport) => {
+                fade.surface.set_buffer_scale(1);
+                viewport.set_destination(self.size.0 as i32, self.size.1 as i32);
+            }
+            None => fade.surface.set_buffer_scale((self.scale120 / 120).max(1) as i32),
+        }
+        fade.set_alpha(0.0);
+        fade.surface.attach(Some(&next.buffer), 0, 0);
+        fade.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+        fade.surface.frame(qh, FrameCallbackData(fade.surface.clone()));
+        fade.surface.commit();
+        self.transition = Some(Transition {
+            next,
+            key,
+            start: Instant::now(),
+            duration,
+            frames: 0,
+        });
+        true
+    }
+
+    /// A frame callback arrived for `surface`: advance the crossfade if it is ours.
+    pub fn on_frame(&mut self, qh: &QueueHandle<Shell>, surface: &WlSurface) -> bool {
+        let (Some(t), Some(fade)) = (&mut self.transition, &self.fade) else {
+            return false;
+        };
+        if fade.surface != *surface {
+            return false;
+        }
+        t.frames += 1;
+        let p = t.start.elapsed().as_secs_f64() / t.duration.as_secs_f64().max(1e-3);
+        if p >= 1.0 {
+            self.finish_transition();
+        } else {
+            // Smoothstep: gentle start and end.
+            fade.set_alpha(p * p * (3.0 - 2.0 * p));
+            fade.surface.frame(qh, FrameCallbackData(fade.surface.clone()));
+            fade.surface.commit();
+        }
+        true
+    }
+
+    pub fn has_ready(&self) -> bool {
+        self.ready.is_some()
+    }
+
+    /// End a running crossfade: the new image goes to the wallpaper surface and the fade
+    /// surface is emptied. Also used when frame callbacks stop (output off).
+    pub fn finish_transition(&mut self) {
+        let Some(t) = self.transition.take() else {
+            return;
+        };
+        log::debug!(
+            "crossfade done: {} frames in {} ms",
+            t.frames,
+            t.start.elapsed().as_millis()
+        );
+        self.show_on_parent(t.next, t.key);
+        if let Some(fade) = &self.fade {
+            fade.surface.attach(None, 0, 0);
+            fade.surface.commit();
+        }
+    }
+
+    /// End the crossfade if it has run its full time (frame callbacks may have stopped).
+    pub fn finish_overdue_transition(&mut self) {
+        if self
+            .transition
+            .as_ref()
+            .is_some_and(|t| t.start.elapsed() >= t.duration)
+        {
+            self.finish_transition();
+        }
+    }
+
+    fn cancel_transition(&mut self) {
+        if let Some((a, _)) = self.ready.take() {
+            a.destroy();
+        }
+        if let Some(t) = self.transition.take() {
+            if let Some(fade) = &self.fade {
+                fade.surface.attach(None, 0, 0);
+                fade.surface.commit();
+            }
+            t.next.destroy();
+        }
     }
 
     /// The compositor released `buffer`; when it is ours, free its memory.
@@ -309,28 +503,8 @@ impl Wallpaper {
         }
     }
 
-    fn attach_image(
-        &mut self,
-        globals: &Globals,
-        qh: &QueueHandle<Shell>,
-        frame: &Frame,
-    ) -> Result<(), String> {
-        let (w, h) = frame.size;
-        let stride = w.checked_mul(4).ok_or("image too large")?;
-        let len = i32::try_from(u64::from(stride) * u64::from(h)).map_err(|_| "image too large")?;
-        let pool = globals
-            .shm
-            .wl_shm()
-            .create_pool(frame.file.as_fd(), len, qh, Ignore);
-        let buffer = pool.create_buffer(
-            0,
-            w as i32,
-            h as i32,
-            stride as i32,
-            Format::Xrgb8888,
-            qh,
-            ImageBuffer,
-        );
+    /// Put `attached` on the wallpaper surface and forget the previous image.
+    fn show_on_parent(&mut self, attached: Attached, key: Key) {
         let surface = self.layer.wl_surface();
         match &self.viewport {
             Some(viewport) => {
@@ -339,11 +513,12 @@ impl Wallpaper {
             }
             None => surface.set_buffer_scale((self.scale120 / 120).max(1) as i32),
         }
-        surface.attach(Some(&buffer), 0, 0);
+        surface.attach(Some(&attached.buffer), 0, 0);
         surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
         surface.commit();
+        log::debug!("wallpaper image attached: {}x{}", key.size.0, key.size.1);
         // The previous image buffer (if the compositor still holds it) is no longer needed.
-        if let Some(old) = self.attached.replace(Attached { pool, buffer }) {
+        if let Some(old) = self.attached.replace(attached) {
             old.destroy();
         }
         // Neither is the color fallback.
@@ -351,8 +526,8 @@ impl Wallpaper {
             b.destroy();
         }
         self.pool = None;
-        log::debug!("wallpaper image attached: {w}x{h}");
-        Ok(())
+        self.shown = Some(key);
+        self.failed = false;
     }
 
     fn draw_color(&mut self, globals: &Globals, qh: &QueueHandle<Shell>) {
@@ -436,5 +611,30 @@ impl Drop for Wallpaper {
             b.destroy();
         }
         self.drop_image();
+        self.cancel_transition();
+        if let Some(f) = self.fade.take() {
+            f.destroy();
+        }
     }
+}
+
+/// Wrap a finished frame (memfd) in a wl_shm pool and buffer.
+fn make_buffer(globals: &Globals, qh: &QueueHandle<Shell>, frame: &Frame) -> Result<Attached, String> {
+    let (w, h) = frame.size;
+    let stride = w.checked_mul(4).ok_or("image too large")?;
+    let len = i32::try_from(u64::from(stride) * u64::from(h)).map_err(|_| "image too large")?;
+    let pool = globals
+        .shm
+        .wl_shm()
+        .create_pool(frame.file.as_fd(), len, qh, Ignore);
+    let buffer = pool.create_buffer(
+        0,
+        w as i32,
+        h as i32,
+        stride as i32,
+        Format::Xrgb8888,
+        qh,
+        ImageBuffer,
+    );
+    Ok(Attached { pool, buffer })
 }
