@@ -1,5 +1,6 @@
 //! Putting a tiny-skia pixmap on a surface through wl_shm.
 
+use jantar_ui::Rect;
 use smithay_client_toolkit::{
     reexports::{
         client::protocol::{wl_shm::Format, wl_surface::WlSurface},
@@ -28,7 +29,15 @@ pub enum Target<'a> {
 }
 
 /// Copy `pixmap` into a new shm buffer from `pool`, attach it to `surface` and commit.
-pub fn present(pool: &mut SlotPool, format: Format, surface: &WlSurface, pixmap: &Pixmap, target: Target) {
+/// `damage` lists the changed areas in buffer pixels; empty means the whole buffer.
+pub fn present(
+    pool: &mut SlotPool,
+    format: Format,
+    surface: &WlSurface,
+    pixmap: &Pixmap,
+    target: Target,
+    damage: &[Rect],
+) {
     let (w, h) = (pixmap.width() as i32, pixmap.height() as i32);
     let (buffer, canvas) = match pool.create_buffer(w, h, w * 4, format) {
         Ok(b) => b,
@@ -58,7 +67,12 @@ pub fn present(pool: &mut SlotPool, format: Format, surface: &WlSurface, pixmap:
             viewport.set_destination(lw as i32, lh as i32);
         }
     }
-    surface.damage_buffer(0, 0, w, h);
+    if damage.is_empty() {
+        surface.damage_buffer(0, 0, w, h);
+    }
+    for r in damage {
+        surface.damage_buffer(r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+    }
     match buffer.attach_to(surface) {
         Ok(()) => surface.commit(),
         Err(e) => log::error!("cannot attach buffer: {e}"),

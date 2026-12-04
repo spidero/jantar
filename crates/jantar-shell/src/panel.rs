@@ -93,6 +93,8 @@ pub struct Panel {
     pool: Option<SlotPool>,
     format: Format,
     widgets: Vec<Box<dyn Widget>>,
+    /// Where each widget was drawn last time (buffer pixels), to damage only what changed.
+    rects: Vec<UiRect>,
 }
 
 /// What drawing needs from the shell.
@@ -143,6 +145,7 @@ impl Panel {
             pool: None,
             format: render::pick_format(&globals.shm),
             widgets,
+            rects: Vec::new(),
         };
         panel.apply_geometry(geom);
         panel
@@ -214,18 +217,25 @@ impl Panel {
 
     /// Let due widgets update; redraw when any changed.
     pub fn update(&mut self, env: &mut Env, now: Instant) {
-        let mut changed = false;
-        for w in &mut self.widgets {
-            if w.next_update().is_some_and(|t| t <= now) {
-                changed |= w.update(now);
+        let mut changed = Vec::new();
+        for (i, w) in self.widgets.iter_mut().enumerate() {
+            if w.next_update().is_some_and(|t| t <= now) && w.update(now) {
+                changed.push(i);
             }
         }
-        if changed && self.configured {
-            self.draw(env);
+        if !changed.is_empty() && self.configured {
+            self.redraw(env, Some(&changed));
         }
     }
 
+    /// Draw everything and damage the whole surface.
     pub fn draw(&mut self, env: &mut Env) {
+        self.redraw(env, None);
+    }
+
+    /// Draw the panel. With `changed`, only those widgets' areas are reported as damaged,
+    /// as long as the layout stayed the same (e.g. the clock text kept its width).
+    fn redraw(&mut self, env: &mut Env, changed: Option<&[usize]>) {
         let cfg = &env.config.panel;
         let theme = &env.config.theme;
         let (w, h) = self.size;
@@ -267,8 +277,10 @@ impl Panel {
         };
         let sizes: Vec<Size> = self.widgets.iter_mut().map(|wd| wd.size(&mut ctx)).collect();
         let slots = layout(&sizes, main, PADDING, SPACING);
+        let mut rects = Vec::with_capacity(slots.len());
         for (wd, (start, len)) in self.widgets.iter_mut().zip(slots) {
             if len == 0 {
+                rects.push(UiRect::default());
                 continue;
             }
             // Round both ends so neighbouring widgets never overlap or leave gaps.
@@ -289,7 +301,13 @@ impl Panel {
                 }
             };
             wd.draw(&mut ctx, &mut pm, r);
+            rects.push(r);
         }
+        let damage: Vec<UiRect> = match changed {
+            Some(idx) if rects == self.rects => idx.iter().filter_map(|&i| rects.get(i).copied()).collect(),
+            _ => Vec::new(),
+        };
+        self.rects = rects;
 
         let len = (pm.width() * pm.height() * 4) as usize;
         let pool = match &mut self.pool {
@@ -306,11 +324,20 @@ impl Panel {
             Some((_, viewport)) => Target::Viewport(viewport, (w, h)),
             None => Target::BufferScale((self.scale120 / 120) as i32),
         };
-        render::present(pool, self.format, self.layer.wl_surface(), &pm, target);
+        render::present(pool, self.format, self.layer.wl_surface(), &pm, target, &damage);
         log::debug!(
-            "panel drawn {w}x{h} scale {f} buffer {}x{}{}",
+            "panel drawn {w}x{h} scale {f} buffer {}x{}, damage {}{}",
             pm.width(),
             pm.height(),
+            if damage.is_empty() {
+                "full".to_owned()
+            } else {
+                damage
+                    .iter()
+                    .map(|r| format!("{}x{}+{}+{}", r.w, r.h, r.x, r.y))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            },
             if self.fractional.is_some() {
                 " (fractional)"
             } else {
