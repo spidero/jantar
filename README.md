@@ -22,6 +22,26 @@ Requires Rust (version pinned in `rust-toolchain.toml`) and `libwayland-dev`, `l
 cargo build --release
 ```
 
+## Configuration and control
+
+The shell reads `~/.config/jantar/jantar.toml` (see `crates/jantar-config/jantar.example.toml`) and applies
+changes as soon as the file is saved. Check a file without starting the shell:
+
+```
+jantar-shell --check-config [PATH]
+```
+
+A running shell accepts commands on `$XDG_RUNTIME_DIR/jantar.$WAYLAND_DISPLAY.sock`:
+
+```
+jantar-shell msg reload      # re-read jantar.toml now
+jantar-shell msg quit
+jantar-shell msg version
+jantar-shell msg edit-panel  # panel edit mode (not implemented yet)
+```
+
+The reply is `ok` or `error: ...`; the exit code is 0 only for `ok`.
+
 ## License
 
 Jantar is free software: you can redistribute it and/or modify it under the terms of the

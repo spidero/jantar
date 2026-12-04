@@ -1,0 +1,216 @@
+//! Control socket: `$XDG_RUNTIME_DIR/jantar.$WAYLAND_DISPLAY.sock`.
+//!
+//! One plain-text command per connection, terminated by a newline; the reply is one line,
+//! `ok[: detail]` or `error: reason`. The socket name includes the Wayland display so a
+//! nested test session does not clash with the real one. A live socket also means "already
+//! running" on that display.
+
+use std::io::{self, Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// Longest accepted command line; anything longer is rejected.
+pub const MAX_LINE: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    /// Re-read `jantar.toml` now.
+    Reload,
+    /// Exit jantar-shell.
+    Quit,
+    /// Enter the panel edit mode (stage 4; for now only logged).
+    EditPanel,
+    /// Reply with the version.
+    Version,
+}
+
+impl Command {
+    pub const ALL: [&str; 4] = ["reload", "quit", "edit-panel", "version"];
+
+    pub fn parse(line: &str) -> Result<Self, String> {
+        match line.trim() {
+            "reload" => Ok(Self::Reload),
+            "quit" => Ok(Self::Quit),
+            "edit-panel" => Ok(Self::EditPanel),
+            "version" => Ok(Self::Version),
+            "" => Err("empty command".into()),
+            other => Err(format!(
+                "unknown command \"{other}\" (known: {})",
+                Self::ALL.join(", ")
+            )),
+        }
+    }
+}
+
+/// Path of the control socket for the current Wayland display.
+pub fn socket_path() -> Option<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty())?;
+    let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
+    // A display may be given as an absolute path; keep only its file name.
+    let display = display.rsplit('/').next().unwrap_or("wayland-0").to_owned();
+    Some(PathBuf::from(runtime).join(format!("jantar.{display}.sock")))
+}
+
+/// Bind the control socket. Fails if another jantar-shell answers on it; a stale socket
+/// file (left by a crash) is replaced.
+pub fn bind(path: &PathBuf) -> io::Result<UnixListener> {
+    if path.exists() {
+        if UnixStream::connect(path).is_ok() {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                format!("another jantar-shell is running ({})", path.display()),
+            ));
+        }
+        std::fs::remove_file(path)?;
+    }
+    let listener = UnixListener::bind(path)?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+/// Client side: send one command and return the reply line.
+pub fn send(command: &str) -> io::Result<String> {
+    let path = socket_path().ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is not set"))?;
+    let mut stream = UnixStream::connect(&path).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!(
+                "cannot connect to {} (is jantar-shell running?): {e}",
+                path.display()
+            ),
+        )
+    })?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.write_all(format!("{command}\n").as_bytes())?;
+    stream.shutdown(std::net::Shutdown::Write)?;
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply)?;
+    Ok(reply.trim_end().to_owned())
+}
+
+/// Server side: accumulate bytes of one connection until a full line arrives.
+#[derive(Default)]
+pub struct LineReader {
+    buf: Vec<u8>,
+}
+
+/// What reading from a connection produced.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Incoming {
+    /// No full line yet; wait for more data.
+    Pending,
+    /// A full line (without the newline), or what was sent before the client closed.
+    Line(String),
+    /// The client closed without sending anything, or sent garbage.
+    Invalid(String),
+}
+
+impl LineReader {
+    /// Read what is available from a non-blocking stream.
+    pub fn read_from(&mut self, mut stream: &UnixStream) -> Incoming {
+        let mut chunk = [0u8; 128];
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => return self.finish(true),
+                Ok(n) => {
+                    self.buf.extend_from_slice(&chunk[..n]);
+                    if self.buf.contains(&b'\n') || self.buf.len() > MAX_LINE {
+                        return self.finish(false);
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Incoming::Pending,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Incoming::Invalid(e.to_string()),
+            }
+        }
+    }
+
+    fn finish(&mut self, eof: bool) -> Incoming {
+        if self.buf.len() > MAX_LINE {
+            return Incoming::Invalid("command too long".into());
+        }
+        let line = match self.buf.iter().position(|&b| b == b'\n') {
+            Some(i) => &self.buf[..i],
+            None if eof && !self.buf.is_empty() => &self.buf[..],
+            None => return Incoming::Invalid("connection closed without a command".into()),
+        };
+        match std::str::from_utf8(line) {
+            Ok(s) => Incoming::Line(s.to_owned()),
+            Err(_) => Incoming::Invalid("command is not UTF-8".into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_commands() {
+        assert_eq!(Command::parse("reload\n"), Ok(Command::Reload));
+        assert_eq!(Command::parse("  quit "), Ok(Command::Quit));
+        assert_eq!(Command::parse("edit-panel"), Ok(Command::EditPanel));
+        assert!(Command::parse("").is_err());
+        assert!(
+            Command::parse("reboot")
+                .expect_err("unknown")
+                .contains("unknown command")
+        );
+    }
+
+    #[test]
+    fn reads_lines_in_pieces() {
+        let (a, mut b) = UnixStream::pair().expect("pair");
+        a.set_nonblocking(true).expect("nonblocking");
+        let mut r = LineReader::default();
+        assert_eq!(r.read_from(&a), Incoming::Pending);
+        b.write_all(b"rel").expect("write");
+        assert_eq!(r.read_from(&a), Incoming::Pending);
+        b.write_all(b"oad\n").expect("write");
+        assert_eq!(r.read_from(&a), Incoming::Line("reload".into()));
+    }
+
+    #[test]
+    fn line_without_newline_at_eof() {
+        let (a, mut b) = UnixStream::pair().expect("pair");
+        a.set_nonblocking(true).expect("nonblocking");
+        b.write_all(b"quit").expect("write");
+        drop(b);
+        assert_eq!(LineReader::default().read_from(&a), Incoming::Line("quit".into()));
+    }
+
+    #[test]
+    fn rejects_long_and_empty() {
+        let (a, mut b) = UnixStream::pair().expect("pair");
+        a.set_nonblocking(true).expect("nonblocking");
+        b.write_all(&[b'x'; MAX_LINE + 10]).expect("write");
+        assert!(matches!(
+            LineReader::default().read_from(&a),
+            Incoming::Invalid(_)
+        ));
+
+        let (a, b) = UnixStream::pair().expect("pair");
+        a.set_nonblocking(true).expect("nonblocking");
+        drop(b);
+        assert!(matches!(
+            LineReader::default().read_from(&a),
+            Incoming::Invalid(_)
+        ));
+    }
+
+    #[test]
+    fn bind_replaces_stale_and_refuses_live() {
+        let dir = std::env::temp_dir().join(format!("jantar-ipc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("test.sock");
+        // Stale: a socket file nobody listens on.
+        drop(UnixListener::bind(&path).expect("bind"));
+        let live = bind(&path).expect("stale socket replaced");
+        let err = bind(&path).expect_err("second instance refused");
+        assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
+        drop(live);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

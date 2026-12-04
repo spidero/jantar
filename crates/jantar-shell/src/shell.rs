@@ -1,6 +1,8 @@
 //! Wayland connection, globals, outputs, seat and the event loop.
 
 use std::collections::HashMap;
+use std::io::{self, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -12,8 +14,8 @@ use smithay_client_toolkit::{
     output::{OutputHandler, OutputInfo, OutputState},
     reexports::{
         calloop::{
-            EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
-            generic::Generic,
+            EventLoop, Interest, LoopHandle, Mode, PostAction, Readiness, RegistrationToken,
+            generic::{Generic, NoIoDrop},
             timer::{TimeoutAction, Timer},
         },
         calloop_wayland_source::WaylandSource,
@@ -46,6 +48,7 @@ use smithay_client_toolkit::{
 
 use jantar_config::Outputs;
 
+use crate::ipc;
 use crate::panel::{self, Env, Panel};
 use crate::wallpaper::Wallpaper;
 use crate::watch::ConfigWatcher;
@@ -122,6 +125,8 @@ pub struct Shell {
     watcher: Option<ConfigWatcher>,
     /// A reload is scheduled (editors write in several steps; wait for them to finish).
     reload_pending: bool,
+    /// Cleared by the `quit` command; the event loop then ends.
+    running: bool,
 }
 
 /// Delay between a change in the config directory and re-reading the file.
@@ -182,13 +187,42 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         config_path,
         watcher: None,
         reload_pending: false,
+        running: true,
     };
     shell.watch_config();
+    let socket = shell.listen()?;
 
-    loop {
-        event_loop
-            .dispatch(None, &mut shell)
-            .map_err(|e| StartError(format!("event loop failed: {e}")))?;
+    while shell.running {
+        if let Err(e) = event_loop.dispatch(None, &mut shell) {
+            remove_socket(socket.as_ref());
+            return Err(StartError(format!("event loop failed: {e}")));
+        }
+    }
+    log::info!("exiting");
+    remove_socket(socket.as_ref());
+    Ok(())
+}
+
+fn remove_socket(path: Option<&PathBuf>) {
+    if let Some(path) = path {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Answer one control connection; the connection is closed after the reply.
+fn serve() -> impl FnMut(Readiness, &mut NoIoDrop<UnixStream>, &mut Shell) -> io::Result<PostAction> {
+    let mut reader = ipc::LineReader::default();
+    move |_, stream, shell| {
+        let reply = match reader.read_from(stream) {
+            ipc::Incoming::Pending => return Ok(PostAction::Continue),
+            ipc::Incoming::Line(line) => shell.handle_command(&line),
+            ipc::Incoming::Invalid(reason) => format!("error: {reason}"),
+        };
+        let mut out: &UnixStream = stream;
+        if let Err(e) = out.write_all(format!("{reply}\n").as_bytes()) {
+            log::debug!("ipc: cannot send reply: {e}");
+        }
+        Ok(PostAction::Remove)
     }
 }
 
@@ -276,7 +310,8 @@ impl Shell {
             self.handle
                 .insert_source(Timer::from_duration(RELOAD_DELAY), |_, _, shell: &mut Shell| {
                     shell.reload_pending = false;
-                    shell.reload_config();
+                    // Errors are already logged; the previous configuration stays.
+                    let _ = shell.reload_config();
                     TimeoutAction::Drop
                 });
         match scheduled {
@@ -286,14 +321,98 @@ impl Shell {
     }
 
     /// Re-read the config file; on error keep the current configuration.
-    fn reload_config(&mut self) {
-        let Some(path) = self.config_path.clone() else {
-            return;
-        };
-        log::info!("configuration changed, reloading");
+    fn reload_config(&mut self) -> Result<(), String> {
+        let path = self
+            .config_path
+            .clone()
+            .ok_or("no configuration path (HOME not set)")?;
+        log::info!("reloading configuration");
         match crate::read_config(&path) {
-            Some(config) => self.apply_config(config),
-            None => log::warn!("keeping the previous configuration"),
+            Ok(config) => {
+                self.apply_config(config);
+                Ok(())
+            }
+            Err(e) => {
+                log::warn!("keeping the previous configuration");
+                Err(e)
+            }
+        }
+    }
+
+    /// Bind the control socket and accept connections in the event loop. Another running
+    /// instance is a start error; other failures only disable the socket.
+    fn listen(&mut self) -> Result<Option<PathBuf>, StartError> {
+        let Some(path) = ipc::socket_path() else {
+            log::warn!("XDG_RUNTIME_DIR not set, control socket disabled");
+            return Ok(None);
+        };
+        let listener = match ipc::bind(&path) {
+            Ok(l) => l,
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse => return Err(StartError(e.to_string())),
+            Err(e) => {
+                log::warn!("control socket disabled: {}: {e}", path.display());
+                return Ok(None);
+            }
+        };
+        let accept = |_: Readiness, listener: &mut NoIoDrop<UnixListener>, shell: &mut Shell| {
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        if let Err(e) = stream.set_nonblocking(true) {
+                            log::debug!("ipc: {e}");
+                            continue;
+                        }
+                        let source = Generic::new(stream, Interest::READ, Mode::Level);
+                        if let Err(e) = shell.handle.insert_source(source, serve()) {
+                            log::warn!("ipc: cannot watch connection: {e}");
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) => {
+                        log::warn!("ipc: accept failed: {e}");
+                        break;
+                    }
+                }
+            }
+            Ok(PostAction::Continue)
+        };
+        match self
+            .handle
+            .insert_source(Generic::new(listener, Interest::READ, Mode::Level), accept)
+        {
+            Ok(_) => {
+                log::info!("control socket: {}", path.display());
+                Ok(Some(path))
+            }
+            Err(e) => {
+                log::warn!("control socket disabled: {e}");
+                let _ = std::fs::remove_file(&path);
+                Ok(None)
+            }
+        }
+    }
+
+    /// Run one control command and return the reply line.
+    fn handle_command(&mut self, line: &str) -> String {
+        let command = match ipc::Command::parse(line) {
+            Ok(c) => c,
+            Err(e) => return format!("error: {e}"),
+        };
+        log::info!("ipc: {command:?}");
+        match command {
+            ipc::Command::Reload => match self.reload_config() {
+                Ok(()) => "ok".into(),
+                Err(e) => format!("error: {}", e.replace('\n', " | ")),
+            },
+            ipc::Command::Quit => {
+                self.running = false;
+                "ok".into()
+            }
+            ipc::Command::EditPanel => {
+                log::info!("panel edit mode: not implemented yet (stage 4)");
+                "ok: edit mode not implemented yet".into()
+            }
+            ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
         }
     }
 

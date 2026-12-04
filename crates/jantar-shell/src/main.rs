@@ -1,5 +1,6 @@
 //! jantar-shell: wallpaper, panel and menus for Wayland (layer-shell client).
 
+mod ipc;
 mod logger;
 mod panel;
 mod render;
@@ -15,13 +16,16 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--check-config") => check_config(args.get(1).map(PathBuf::from)),
+        Some("msg") => msg(&args[1..]),
         Some("--version") => {
             println!("jantar-shell {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         None => run(),
         Some(other) => {
-            eprintln!("unknown argument: {other}\nusage: jantar-shell [--check-config [PATH] | --version]");
+            eprintln!(
+                "unknown argument: {other}\nusage: jantar-shell [--check-config [PATH] | msg COMMAND | --version]"
+            );
             ExitCode::from(2)
         }
     }
@@ -32,7 +36,7 @@ fn run() -> ExitCode {
     log::info!("jantar-shell {}", env!("CARGO_PKG_VERSION"));
     let path = jantar_config::default_path();
     let config = match &path {
-        Some(p) => read_config(p).unwrap_or_else(|| {
+        Some(p) => read_config(p).unwrap_or_else(|_| {
             log::warn!("using default configuration");
             jantar_config::Config::default()
         }),
@@ -50,9 +54,9 @@ fn run() -> ExitCode {
     }
 }
 
-/// Read the config, logging warnings; on error log it and return `None`.
+/// Read the config, logging warnings; on error log it and return its message.
 /// A missing file is not an error: it means "all defaults".
-pub fn read_config(path: &Path) -> Option<jantar_config::Config> {
+pub fn read_config(path: &Path) -> Result<jantar_config::Config, String> {
     match jantar_config::load(path) {
         Ok(loaded) => {
             for w in &loaded.warnings {
@@ -63,11 +67,36 @@ pub fn read_config(path: &Path) -> Option<jantar_config::Config> {
             } else {
                 log::info!("no {} yet, using defaults", path.display());
             }
-            Some(loaded.config)
+            Ok(loaded.config)
         }
         Err(e) => {
             log::error!("{e}");
-            None
+            Err(e.to_string())
+        }
+    }
+}
+
+/// Send a command to the running jantar-shell and print the reply.
+fn msg(args: &[String]) -> ExitCode {
+    let [command] = args else {
+        eprintln!(
+            "usage: jantar-shell msg COMMAND\ncommands: {}",
+            ipc::Command::ALL.join(", ")
+        );
+        return ExitCode::from(2);
+    };
+    match ipc::send(command) {
+        Ok(reply) => {
+            println!("{reply}");
+            if reply.starts_with("ok") {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
         }
     }
 }
