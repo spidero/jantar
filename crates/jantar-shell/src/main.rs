@@ -5,6 +5,7 @@ mod panel;
 mod render;
 mod shell;
 mod wallpaper;
+mod widgets;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

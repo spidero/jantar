@@ -1,6 +1,9 @@
 //! The panel: a layer surface on one edge of an output.
 
-use jantar_config::{Align, Edge, Length, Panel as PanelConfig, Theme};
+use std::time::Instant;
+
+use jantar_config::{Align, Config, Edge, Length, Panel as PanelConfig};
+use jantar_ui::{Ctx, Rect as UiRect, Size, Text, Widget, layout};
 use smithay_client_toolkit::{
     reexports::client::{
         QueueHandle,
@@ -78,7 +81,19 @@ pub struct Panel {
     configured: bool,
     pool: Option<SlotPool>,
     format: Format,
+    widgets: Vec<Box<dyn Widget>>,
 }
+
+/// What drawing needs from the shell.
+pub struct Env<'a> {
+    pub globals: &'a Globals,
+    pub text: &'a mut Text,
+    pub config: &'a Config,
+}
+
+/// Padding at both ends of the panel and spacing between widgets (logical px).
+const PADDING: u32 = 4;
+const SPACING: u32 = 6;
 
 impl Panel {
     pub fn new(
@@ -87,6 +102,7 @@ impl Panel {
         output: &WlOutput,
         geom: Geometry,
         scale: i32,
+        widgets: Vec<Box<dyn Widget>>,
     ) -> Self {
         let surface = globals.compositor.create_surface(qh);
         let layer = globals.layer_shell.create_layer_surface(
@@ -103,6 +119,7 @@ impl Panel {
             configured: false,
             pool: None,
             format: render::pick_format(&globals.shm),
+            widgets,
         };
         panel.apply_geometry(geom);
         panel
@@ -117,23 +134,47 @@ impl Panel {
         self.layer.commit();
     }
 
-    pub fn set_scale(&mut self, globals: &Globals, scale: i32, theme: &Theme, cfg: &PanelConfig) {
+    pub fn set_scale(&mut self, env: &mut Env, scale: i32) {
         let scale = scale.max(1);
         if scale != self.scale {
             self.scale = scale;
             if self.configured {
-                self.draw(globals, theme, cfg);
+                self.draw(env);
             }
         }
     }
 
-    pub fn configure(&mut self, globals: &Globals, size: (u32, u32), theme: &Theme, cfg: &PanelConfig) {
+    pub fn configure(&mut self, env: &mut Env, size: (u32, u32)) {
+        // labwc re-sends the same configure after our commits; only redraw on a change.
+        if self.configured && size == self.size {
+            return;
+        }
         self.size = size;
         self.configured = true;
-        self.draw(globals, theme, cfg);
+        self.draw(env);
     }
 
-    pub fn draw(&mut self, globals: &Globals, theme: &Theme, cfg: &PanelConfig) {
+    /// Earliest time any widget wants to update.
+    pub fn next_update(&self) -> Option<Instant> {
+        self.widgets.iter().filter_map(|w| w.next_update()).min()
+    }
+
+    /// Let due widgets update; redraw when any changed.
+    pub fn update(&mut self, env: &mut Env, now: Instant) {
+        let mut changed = false;
+        for w in &mut self.widgets {
+            if w.next_update().is_some_and(|t| t <= now) {
+                changed |= w.update(now);
+            }
+        }
+        if changed && self.configured {
+            self.draw(env);
+        }
+    }
+
+    pub fn draw(&mut self, env: &mut Env) {
+        let cfg = &env.config.panel;
+        let theme = &env.config.theme;
         let (w, h) = self.size;
         let s = self.scale as u32;
         let Some(mut pm) = Pixmap::new(w * s, h * s) else {
@@ -159,10 +200,44 @@ impl Panel {
             pm.fill_rect(rect, &paint, Transform::identity(), None);
         }
 
+        // Widgets along the main axis.
+        let horizontal = cfg.edge.is_horizontal();
+        let (main, cross) = if horizontal { (w, h) } else { (h, w) };
+        let mut ctx = Ctx {
+            text: env.text,
+            theme,
+            scale: s as f32,
+            horizontal,
+            thickness: cross,
+        };
+        let sizes: Vec<Size> = self.widgets.iter_mut().map(|wd| wd.size(&mut ctx)).collect();
+        let slots = layout(&sizes, main, PADDING, SPACING);
+        for (wd, (start, len)) in self.widgets.iter_mut().zip(slots) {
+            if len == 0 {
+                continue;
+            }
+            let r = if horizontal {
+                UiRect {
+                    x: start * s,
+                    y: 0,
+                    w: len * s,
+                    h: cross * s,
+                }
+            } else {
+                UiRect {
+                    x: 0,
+                    y: start * s,
+                    w: cross * s,
+                    h: len * s,
+                }
+            };
+            wd.draw(&mut ctx, &mut pm, r);
+        }
+
         let len = (w * s * h * s * 4) as usize;
         let pool = match &mut self.pool {
             Some(p) => p,
-            None => match SlotPool::new(len, &globals.shm) {
+            None => match SlotPool::new(len, &env.globals.shm) {
                 Ok(p) => self.pool.insert(p),
                 Err(e) => {
                     log::error!("panel: cannot create shm pool: {e}");

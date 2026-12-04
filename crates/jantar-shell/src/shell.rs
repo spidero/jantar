@@ -1,6 +1,7 @@
 //! Wayland connection, globals, outputs, seat and the event loop.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use jantar_config::Config;
 use smithay_client_toolkit::{
@@ -9,7 +10,10 @@ use smithay_client_toolkit::{
     dispatch2::Dispatch2,
     output::{OutputHandler, OutputInfo, OutputState},
     reexports::{
-        calloop::EventLoop,
+        calloop::{
+            EventLoop,
+            timer::{TimeoutAction, Timer},
+        },
         calloop_wayland_source::WaylandSource,
         client::{
             Connection, Proxy, QueueHandle,
@@ -36,8 +40,9 @@ use smithay_client_toolkit::{
 
 use jantar_config::Outputs;
 
-use crate::panel::{self, Panel};
+use crate::panel::{self, Env, Panel};
 use crate::wallpaper::Wallpaper;
+use crate::widgets;
 
 /// Error shown when the compositor lacks something we cannot work without.
 #[derive(Debug)]
@@ -81,6 +86,8 @@ pub struct Shell {
     config: Config,
     outputs: HashMap<u32, OutputEntry>,
     pointer: Option<WlPointer>,
+    /// Font database and glyph cache shared by all panels.
+    text: jantar_ui::Text,
 }
 
 fn require<T, E: std::fmt::Display>(r: Result<T, E>, what: &str) -> Result<T, StartError> {
@@ -132,7 +139,14 @@ pub fn run(config: Config) -> Result<(), StartError> {
         config,
         outputs: HashMap::new(),
         pointer: None,
+        text: jantar_ui::Text::new(),
     };
+
+    // One timer drives all time-based widgets; it sleeps until the earliest update.
+    event_loop
+        .handle()
+        .insert_source(Timer::immediate(), |_, _, shell: &mut Shell| shell.on_timer())
+        .map_err(|e| StartError(format!("cannot create timer: {e}")))?;
 
     loop {
         event_loop
@@ -156,6 +170,32 @@ fn describe(info: &OutputInfo) -> String {
 }
 
 impl Shell {
+    /// Update due widgets and schedule the next wake-up.
+    fn on_timer(&mut self) -> TimeoutAction {
+        let now = Instant::now();
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
+        let mut any_panel = false;
+        let mut next: Option<Instant> = None;
+        for panel in self.outputs.values_mut().filter_map(|e| e.panel.as_mut()) {
+            any_panel = true;
+            panel.update(&mut env, now);
+            next = match (next, panel.next_update()) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+        }
+        match next {
+            Some(t) => TimeoutAction::ToInstant(t),
+            // No panel yet (startup): check again soon; otherwise nothing is time-based.
+            None if !any_panel => TimeoutAction::ToDuration(Duration::from_secs(1)),
+            None => TimeoutAction::ToDuration(Duration::from_secs(3600)),
+        }
+    }
+
     fn add_output(&mut self, qh: &QueueHandle<Self>, output: WlOutput) {
         let Some(info) = self.output_state.info(&output) else {
             return;
@@ -216,6 +256,7 @@ impl Shell {
                         &entry.output,
                         geom,
                         info.scale_factor,
+                        widgets::build(&self.config),
                     ));
                 }
                 (Some(_), false) => {
@@ -247,10 +288,14 @@ impl CompositorHandler for Shell {
         surface: &WlSurface,
         factor: i32,
     ) {
-        let (globals, config) = (&self.globals, &self.config);
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
         for entry in self.outputs.values_mut() {
             if let Some(panel) = entry.panel.as_mut().filter(|p| p.layer.wl_surface() == surface) {
-                panel.set_scale(globals, factor, &config.theme, &config.panel);
+                panel.set_scale(&mut env, factor);
             }
         }
     }
@@ -326,17 +371,21 @@ impl LayerShellHandler for Shell {
         cfg: LayerSurfaceConfigure,
         _: u32,
     ) {
-        let (globals, config) = (&self.globals, &self.config);
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
         let surface = layer.wl_surface();
         for entry in self.outputs.values_mut() {
             if entry.wallpaper.layer.wl_surface() == surface {
                 entry
                     .wallpaper
-                    .configure(globals, qh, cfg.new_size, config.wallpaper.color);
+                    .configure(env.globals, qh, cfg.new_size, env.config.wallpaper.color);
                 return;
             }
             if let Some(panel) = entry.panel.as_mut().filter(|p| p.layer.wl_surface() == surface) {
-                panel.configure(globals, cfg.new_size, &config.theme, &config.panel);
+                panel.configure(&mut env, cfg.new_size);
                 return;
             }
         }
