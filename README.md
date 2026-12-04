@@ -22,6 +22,28 @@ Requires Rust (version pinned in `rust-toolchain.toml`) and `libwayland-dev`, `l
 cargo build --release
 ```
 
+## Installing as a login session
+
+Jantar runs on top of the [labwc](https://labwc.github.io/) compositor (`sudo apt install labwc`).
+
+```
+tools/install.sh              # builds, then asks for sudo to copy files to /usr/local
+tools/install.sh --uninstall
+```
+
+Log out and choose **Jantar** in the session menu of GDM, SDDM or another display manager. Until the Jantar
+launcher exists, Super+Space opens a temporary application menu and Super+Return opens a terminal. The other
+labwc keys stay the same (Alt+Tab, Alt+F4, Super+arrows). The shell log is in
+`~/.local/state/jantar/jantar-shell.log`; after a crash the shell is restarted (up to 5 times in a row).
+
+Per-user files, all optional:
+
+| File | Purpose |
+|---|---|
+| `~/.config/jantar/session.env` | `KEY=VALUE` lines for the session, e.g. `XKB_DEFAULT_LAYOUT=pl` |
+| `~/.config/jantar/autostart` | shell script run at login, e.g. `wlr-randr --output eDP-1 --scale 1.25` |
+| `~/.config/jantar/labwc/` | your own labwc configuration (start from a copy of `/usr/local/share/jantar/labwc`) |
+
 ## Configuration and control
 
 The shell reads `~/.config/jantar/jantar.toml` (see `crates/jantar-config/jantar.example.toml`) and applies

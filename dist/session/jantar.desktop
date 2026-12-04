@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Jantar
+Comment=Jantar desktop (labwc compositor + jantar-shell)
+Exec=jantar-session
+Type=Application
+DesktopNames=jantar;wlroots

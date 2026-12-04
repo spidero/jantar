@@ -1,0 +1,39 @@
+# Run by labwc when the Jantar session starts (sh syntax).
+# labwc itself exports WAYLAND_DISPLAY and XDG_CURRENT_DESKTOP to D-Bus and systemd.
+
+state=${XDG_STATE_HOME:-$HOME/.local/state}/jantar
+mkdir -p "$state"
+
+# jantar-shell, restarted after a crash (at most 5 times in a row); `jantar-shell msg quit`
+# exits cleanly and is not restarted. The log of the previous session is kept as
+# jantar-shell.log.old; restarts within one session append to the same log.
+case "${WAYLAND_DISPLAY:-wayland-0}" in
+    /*) socket=$WAYLAND_DISPLAY ;;
+    *) socket=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/${WAYLAND_DISPLAY:-wayland-0} ;;
+esac
+log=$state/jantar-shell.log
+[ -f "$log" ] && mv "$log" "$log.old"
+(
+    crashes=0
+    while [ "$crashes" -lt 5 ]; do
+        started=$(date +%s)
+        echo "--- jantar-shell started $(date '+%F %T')" >>"$log"
+        jantar-shell >>"$log" 2>&1 && break
+        status=$?
+        # The compositor is gone (logout): nothing to restart into. Its socket may outlive
+        # the connection for a moment, hence the pause before the check.
+        sleep 1
+        if [ ! -S "$socket" ]; then
+            echo "--- exit status $status, compositor gone, not restarting" >>"$log"
+            break
+        fi
+        echo "--- exit status $status, restarting" >>"$log"
+        # A run longer than a minute was not a crash loop: start counting again.
+        [ $(( $(date +%s) - started )) -gt 60 ] && crashes=0
+        crashes=$((crashes + 1))
+    done
+) &
+
+# Per-user additions (monitor layout with wlr-randr or kanshi, notifications, ...).
+user_autostart=${XDG_CONFIG_HOME:-$HOME/.config}/jantar/autostart
+[ -r "$user_autostart" ] && sh "$user_autostart" &

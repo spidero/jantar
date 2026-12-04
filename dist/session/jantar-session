@@ -1,0 +1,47 @@
+#!/bin/sh
+# Start a Jantar session: labwc with the Jantar configuration, which starts jantar-shell.
+# Installed as a Wayland session (jantar.desktop), so GDM and SDDM can offer it.
+#
+# Per-user overrides:
+#   ~/.config/jantar/labwc/       labwc configuration used instead of the shipped one
+#                                 (start from a copy of the shipped directory)
+#   ~/.config/jantar/session.env  KEY=VALUE lines exported before labwc starts,
+#                                 e.g. XKB_DEFAULT_LAYOUT=pl
+#   ~/.config/jantar/autostart    script run after jantar-shell (wlr-randr, kanshi, mako ...)
+
+export XDG_CURRENT_DESKTOP=jantar:wlroots
+export XDG_SESSION_DESKTOP=jantar
+export XDG_SESSION_TYPE=wayland
+export MOZ_ENABLE_WAYLAND=1
+
+config_home=${XDG_CONFIG_HOME:-$HOME/.config}
+
+# Keyboard layout from the system settings, unless already set.
+if [ -z "${XKB_DEFAULT_LAYOUT:-}" ] && [ -r /etc/default/keyboard ]; then
+    # shellcheck disable=SC1091
+    . /etc/default/keyboard
+    [ -n "${XKBLAYOUT:-}" ] && export XKB_DEFAULT_LAYOUT="$XKBLAYOUT"
+    [ -n "${XKBVARIANT:-}" ] && export XKB_DEFAULT_VARIANT="$XKBVARIANT"
+    [ -n "${XKBOPTIONS:-}" ] && export XKB_DEFAULT_OPTIONS="$XKBOPTIONS"
+    [ -n "${XKBMODEL:-}" ] && export XKB_DEFAULT_MODEL="$XKBMODEL"
+fi
+
+if [ -r "$config_home/jantar/session.env" ]; then
+    set -a
+    # shellcheck disable=SC1091
+    . "$config_home/jantar/session.env"
+    set +a
+fi
+
+# The shipped labwc configuration sits next to the binary: <prefix>/share/jantar/labwc.
+here=$(dirname "$(readlink -f "$0")")
+labwc_config=${JANTAR_LABWC_CONFIG:-}
+if [ -z "$labwc_config" ]; then
+    if [ -d "$config_home/jantar/labwc" ]; then
+        labwc_config="$config_home/jantar/labwc"
+    else
+        labwc_config="$here/../share/jantar/labwc"
+    fi
+fi
+
+exec labwc -C "$labwc_config" "$@"

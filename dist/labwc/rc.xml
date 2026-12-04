@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<!--
+  labwc configuration of the Jantar session. To customise it, copy this directory to
+  ~/.config/jantar/labwc/ and edit the copy (jantar-session then uses it instead).
+-->
+<labwc_config>
+  <core>
+    <decoration>server</decoration>
+  </core>
+  <theme>
+    <cornerRadius>6</cornerRadius>
+  </theme>
+  <keyboard>
+    <!-- labwc defaults: Alt+Tab, Super+Return terminal, Alt+F4 close, Super+A maximize,
+         Super+arrows snap, media keys. -->
+    <default />
+    <!-- Application menu until the Jantar launcher exists. -->
+    <keybind key="W-space"><action name="ShowMenu" menu="root-menu" atCursor="no" /></keybind>
+    <keybind key="W-e"><action name="Execute" command="xdg-open ." /></keybind>
+    <!-- Re-read jantar.toml and labwc's own configuration. -->
+    <keybind key="W-S-r">
+      <action name="Execute" command="jantar-shell msg reload" />
+      <action name="Reconfigure" />
+    </keybind>
+  </keyboard>
+</labwc_config>
