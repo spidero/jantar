@@ -76,7 +76,9 @@ AUTO_EXIT=0
     echo '#!/usr/bin/env bash'
     printf 'BIN=%q; LOG=%q; RESULT=%q; SHOT=%q; MEASURE=%q; WAIT=%q; FOOT=%q; AUTO_EXIT=%q\n' \
         "$BIN" "$LOG" "$RESULT" "$SHOT" "$MEASURE" "$WAIT" "$FOOT" "$AUTO_EXIT"
-    printf 'ARGS=('; printf '%q ' "${SHELL_ARGS[@]+"${SHELL_ARGS[@]}"}"; printf ')\n'
+    printf 'ARGS=('
+    [[ ${#SHELL_ARGS[@]} -gt 0 ]] && printf '%q ' "${SHELL_ARGS[@]}"
+    printf ')\n'
     cat <<'IN'
 [[ $FOOT -eq 1 ]] && foot >/dev/null 2>&1 &
 "$BIN" "${ARGS[@]}" >"$LOG" 2>&1 &
