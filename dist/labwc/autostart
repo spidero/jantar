@@ -5,17 +5,32 @@ state=${XDG_STATE_HOME:-$HOME/.local/state}/jantar
 mkdir -p "$state"
 
 # jantar-shell, restarted after a crash (at most 5 times in a row); `jantar-shell msg quit`
-# exits cleanly and is not restarted. The previous log is kept as jantar-shell.log.old.
+# exits cleanly and is not restarted. The log of the previous session is kept as
+# jantar-shell.log.old; restarts within one session append to the same log.
+case "${WAYLAND_DISPLAY:-wayland-0}" in
+    /*) socket=$WAYLAND_DISPLAY ;;
+    *) socket=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/${WAYLAND_DISPLAY:-wayland-0} ;;
+esac
+log=$state/jantar-shell.log
+[ -f "$log" ] && mv "$log" "$log.old"
 (
     crashes=0
     while [ "$crashes" -lt 5 ]; do
-        [ -f "$state/jantar-shell.log" ] && mv "$state/jantar-shell.log" "$state/jantar-shell.log.old"
         started=$(date +%s)
-        jantar-shell >"$state/jantar-shell.log" 2>&1 && break
+        echo "--- jantar-shell started $(date '+%F %T')" >>"$log"
+        jantar-shell >>"$log" 2>&1 && break
+        status=$?
+        # The compositor is gone (logout): nothing to restart into. Its socket may outlive
+        # the connection for a moment, hence the pause before the check.
+        sleep 1
+        if [ ! -S "$socket" ]; then
+            echo "--- exit status $status, compositor gone, not restarting" >>"$log"
+            break
+        fi
+        echo "--- exit status $status, restarting" >>"$log"
         # A run longer than a minute was not a crash loop: start counting again.
         [ $(( $(date +%s) - started )) -gt 60 ] && crashes=0
         crashes=$((crashes + 1))
-        sleep 1
     done
 ) &
 
