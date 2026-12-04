@@ -4,6 +4,8 @@ use cosmic_text::{Attrs, Buffer, Color as TColor, Family, FontSystem, Metrics, S
 use jantar_config::Color;
 use tiny_skia::{Pixmap, PremultipliedColorU8};
 
+use crate::Rect;
+
 /// Font, size (physical pixels) and color of a piece of text.
 #[derive(Debug, Clone, Copy)]
 pub struct Style<'a> {
@@ -61,10 +63,15 @@ impl Text {
     }
 
     /// Draw `text` with its top-left corner at (x, y), clipped to the pixmap.
-    pub fn draw(&mut self, pixmap: &mut Pixmap, text: &str, style: &Style, x: i32, y: i32) {
+    /// Draw `text` with its top-left corner at (`x`, `y`); nothing is drawn outside `clip`
+    /// (the widget's rectangle), so partial damage of that rectangle is always enough.
+    pub fn draw(&mut self, pixmap: &mut Pixmap, text: &str, style: &Style, x: i32, y: i32, clip: Rect) {
         let mut buf = self.buffer(text, style.font, style.px);
         let color = style.color;
-        let (w, h) = (pixmap.width() as i32, pixmap.height() as i32);
+        let w = pixmap.width() as i32;
+        let (x0, y0) = (clip.x as i32, clip.y as i32);
+        let x1 = (x0 + clip.w as i32).min(w);
+        let y1 = (y0 + clip.h as i32).min(pixmap.height() as i32);
         let pixels = pixmap.pixels_mut();
         let fg = TColor::rgba(color.r, color.g, color.b, color.a);
         buf.draw(&mut self.fonts, &mut self.cache, fg, |gx, gy, gw, gh, c| {
@@ -72,8 +79,8 @@ impl Text {
             if a == 0 {
                 return;
             }
-            for yy in (gy + y).max(0)..(gy + y + gh as i32).min(h) {
-                for xx in (gx + x).max(0)..(gx + x + gw as i32).min(w) {
+            for yy in (gy + y).max(y0)..(gy + y + gh as i32).min(y1) {
+                for xx in (gx + x).max(x0)..(gx + x + gw as i32).min(x1) {
                     let p = &mut pixels[(yy * w + xx) as usize];
                     // Source-over onto a premultiplied destination.
                     let inv = 255 - a;

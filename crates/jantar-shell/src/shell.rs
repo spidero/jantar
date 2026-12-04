@@ -50,6 +50,7 @@ use jantar_config::Outputs;
 
 use crate::ipc;
 use crate::panel::{self, Env, Panel};
+use crate::timechange::TimeChange;
 use crate::wallpaper::Wallpaper;
 use crate::watch::ConfigWatcher;
 use crate::widgets;
@@ -129,6 +130,9 @@ pub struct Shell {
     running: bool,
 }
 
+/// A control connection must send its command within this time.
+const IPC_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Delay between a change in the config directory and re-reading the file.
 const RELOAD_DELAY: Duration = Duration::from_millis(150);
 
@@ -190,6 +194,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         running: true,
     };
     shell.watch_config();
+    shell.watch_time_changes();
     let socket = shell.listen()?;
 
     while shell.running {
@@ -301,6 +306,38 @@ impl Shell {
         }
     }
 
+    /// Refresh time-based widgets right after resume from suspend or a clock change.
+    fn watch_time_changes(&mut self) {
+        let result = TimeChange::new().and_then(|tc| {
+            let source = Generic::new(tc.fd()?, Interest::READ, Mode::Level);
+            self.handle
+                .insert_source(source, move |_, _, shell: &mut Shell| {
+                    if tc.check() {
+                        shell.on_time_change();
+                    }
+                    Ok(PostAction::Continue)
+                })
+                .map_err(|e| io::Error::other(e.to_string()))
+        });
+        if let Err(e) = result {
+            log::warn!("cannot watch for clock changes: {e}");
+        }
+    }
+
+    fn on_time_change(&mut self) {
+        log::info!("wall clock changed (resume or time set), refreshing");
+        let now = Instant::now();
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
+        for panel in self.outputs.values_mut().filter_map(|e| e.panel.as_mut()) {
+            panel.time_changed(&mut env, now);
+        }
+        self.arm_timer();
+    }
+
     fn on_config_event(&mut self) {
         let changed = self.watcher.as_mut().is_some_and(|w| w.read());
         if !changed || self.reload_pending {
@@ -363,8 +400,24 @@ impl Shell {
                             continue;
                         }
                         let source = Generic::new(stream, Interest::READ, Mode::Level);
-                        if let Err(e) = shell.handle.insert_source(source, serve()) {
-                            log::warn!("ipc: cannot watch connection: {e}");
+                        let token = match shell.handle.insert_source(source, serve()) {
+                            Ok(t) => t,
+                            Err(e) => {
+                                log::warn!("ipc: cannot watch connection: {e}");
+                                continue;
+                            }
+                        };
+                        // Drop clients that never send a full command. Removing an already
+                        // finished connection is a no-op (tokens are versioned).
+                        let timeout = Timer::from_duration(IPC_TIMEOUT);
+                        let dropped = shell
+                            .handle
+                            .insert_source(timeout, move |_, _, shell: &mut Shell| {
+                                shell.handle.remove(token);
+                                TimeoutAction::Drop
+                            });
+                        if let Err(e) = dropped {
+                            log::warn!("ipc: cannot time out connection: {e}");
                         }
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
@@ -508,9 +561,12 @@ impl Shell {
                 .map(|i| i.id)
                 .collect(),
             // Wayland has no "primary" output: take the one at (0, 0), else the oldest.
+            // During a layout change two outputs may briefly share (0, 0); the lowest id
+            // keeps the choice deterministic, and `update_output` re-checks it.
             Outputs::Primary => infos
                 .iter()
-                .find(|i| i.logical_position == Some((0, 0)))
+                .filter(|i| i.logical_position == Some((0, 0)))
+                .min_by_key(|i| i.id)
                 .or_else(|| infos.iter().min_by_key(|i| i.id))
                 .map(|i| vec![i.id])
                 .unwrap_or_default(),
@@ -605,7 +661,7 @@ impl OutputHandler for Shell {
         self.add_output(qh, output);
     }
 
-    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: WlOutput) {
+    fn update_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
         let Some(info) = self.output_state.info(&output) else {
             return;
         };
@@ -613,6 +669,8 @@ impl OutputHandler for Shell {
         if let Some(panel) = self.outputs.get_mut(&info.id).and_then(|e| e.panel.as_mut()) {
             panel.set_geometry(panel::geometry(&self.config.panel, output_size(&info)));
         }
+        // A position change may make another output the primary one.
+        self.sync_panels(qh);
     }
 
     fn output_destroyed(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
@@ -631,20 +689,28 @@ impl OutputHandler for Shell {
 }
 
 impl LayerShellHandler for Shell {
-    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
-        // The compositor closes our surfaces when their output goes away.
+    fn closed(&mut self, _: &Connection, qh: &QueueHandle<Self>, layer: &LayerSurface) {
+        // Usually the output is going away (output_destroyed then drops the entry). If the
+        // output is still there, recreate the surface so the desktop does not stay empty.
         let surface = layer.wl_surface();
-        self.outputs
-            .retain(|_, e| e.wallpaper.layer.wl_surface() != surface);
+        let color = self.config.wallpaper.color;
         for entry in self.outputs.values_mut() {
+            if entry.wallpaper.layer.wl_surface() == surface
+                && self.output_state.info(&entry.output).is_some()
+            {
+                log::info!("wallpaper on {} closed by the compositor, recreating", entry.name);
+                entry.wallpaper = Wallpaper::new(&self.globals, qh, &entry.output, color);
+            }
             if entry
                 .panel
                 .as_ref()
                 .is_some_and(|p| p.layer.wl_surface() == surface)
             {
+                log::info!("panel on {} closed by the compositor", entry.name);
                 entry.panel = None;
             }
         }
+        self.sync_panels(qh);
     }
 
     fn configure(

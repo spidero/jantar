@@ -40,6 +40,38 @@ impl TryFrom<String> for Color {
     }
 }
 
+/// A strftime format (chrono syntax), e.g. `"%H:%M"`; checked when the file is read.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct TimeFormat(String);
+
+impl TimeFormat {
+    /// For defaults; the caller guarantees the format is valid.
+    pub fn new_unchecked(s: &str) -> Self {
+        Self(s.to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for TimeFormat {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        if s.is_empty() {
+            return Err("empty time format".into());
+        }
+        match chrono::format::StrftimeItems::new(&s).parse() {
+            Ok(_) => Ok(Self(s)),
+            Err(_) => Err(format!(
+                "invalid time format \"{s}\" (strftime, e.g. \"%H:%M\" or \"%a %d.%m %H:%M\")"
+            )),
+        }
+    }
+}
+
 /// Opacity from 0.0 (transparent) to 1.0 (opaque).
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
 #[serde(try_from = "f64")]

@@ -4,6 +4,7 @@
 //! a temporary file and renaming it over the original (which would drop a file watch).
 //! When the directory does not exist yet, the nearest existing ancestor is watched until
 //! the next path component appears, step by step down to the config directory.
+//! When `jantar.toml` is a symlink (dotfiles), the directory of its target is watched too.
 
 use std::ffi::OsString;
 use std::io;
@@ -21,6 +22,8 @@ pub struct ConfigWatcher {
     /// While the config directory is missing: watch on the nearest existing ancestor and
     /// the name of the component below it that we wait for.
     ancestor_watch: Option<(WatchDescriptor, OsString)>,
+    /// When the config file is a symlink: watch on the target's directory and its name.
+    target_watch: Option<(WatchDescriptor, OsString)>,
 }
 
 const DIR_MASK: WatchMask = WatchMask::CLOSE_WRITE
@@ -44,8 +47,10 @@ impl ConfigWatcher {
             file_name,
             dir_watch: None,
             ancestor_watch: None,
+            target_watch: None,
         };
         watcher.rewatch()?;
+        watcher.retarget();
         Ok(watcher)
     }
 
@@ -90,6 +95,32 @@ impl ConfigWatcher {
         Err(io::Error::new(io::ErrorKind::NotFound, "no existing ancestor"))
     }
 
+    /// Follow a symlinked config file: watch the directory of its current target.
+    fn retarget(&mut self) {
+        let old = self.target_watch.take();
+        let path = self.dir.join(&self.file_name);
+        let is_link = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
+        let target = is_link.then(|| std::fs::canonicalize(&path).ok()).flatten();
+        if let Some((parent, name)) = target.as_ref().and_then(|t| Some((t.parent()?, t.file_name()?))) {
+            // The same mask as the config directory, so re-adding a shared directory is harmless.
+            match self.inotify.watches().add(parent, DIR_MASK) {
+                Ok(wd) => {
+                    log::debug!("config is a symlink; also watching {}", parent.display());
+                    self.target_watch = Some((wd, name.to_owned()));
+                }
+                Err(e) => log::warn!("config watch: cannot watch {}: {e}", parent.display()),
+            }
+        }
+        if let Some((wd, _)) = old {
+            // inotify returns the same descriptor for the same directory: keep shared ones.
+            let shared = Some(&wd) == self.dir_watch.as_ref()
+                || self.target_watch.as_ref().is_some_and(|(t, _)| *t == wd);
+            if !shared {
+                let _ = self.inotify.watches().remove(wd);
+            }
+        }
+    }
+
     /// Drain pending events; returns true when the config file may have changed.
     pub fn read(&mut self) -> bool {
         let mut buffer = [0u8; 4096];
@@ -115,6 +146,13 @@ impl ConfigWatcher {
                 if in_dir && ev.name == Some(self.file_name.as_os_str()) {
                     changed = true;
                 }
+                if self
+                    .target_watch
+                    .as_ref()
+                    .is_some_and(|(wd, name)| *wd == ev.wd && ev.name == Some(name.as_os_str()))
+                {
+                    changed = true;
+                }
                 if in_dir && ev.mask.intersects(EventMask::DELETE_SELF | EventMask::MOVE_SELF) {
                     // The directory itself went away (the file with it): watch an ancestor.
                     rewatch = true;
@@ -137,6 +175,10 @@ impl ConfigWatcher {
             if let Err(e) = self.rewatch() {
                 log::warn!("config watch: cannot watch {}: {e}", self.dir.display());
             }
+        }
+        if changed {
+            // The link may now point elsewhere (or the file may have become a link).
+            self.retarget();
         }
         changed
     }
@@ -172,6 +214,27 @@ mod tests {
 
         // Other files in the directory are ignored.
         fs::write(base.join("other.txt"), "z").expect("write other");
+        assert!(!w.read());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn follows_symlinked_config() {
+        let base = temp_dir("link");
+        let (conf, dots) = (base.join("conf"), base.join("dotfiles"));
+        fs::create_dir_all(&conf).expect("mkdir conf");
+        fs::create_dir_all(&dots).expect("mkdir dotfiles");
+        let real = dots.join("jantar.toml");
+        fs::write(&real, "x").expect("write");
+        std::os::unix::fs::symlink(&real, conf.join("jantar.toml")).expect("symlink");
+        let mut w = ConfigWatcher::new(&conf.join("jantar.toml")).expect("watcher");
+        assert!(!w.read());
+
+        // Editing the target in the dotfiles directory is noticed.
+        fs::write(&real, "y").expect("write target");
+        assert!(w.read());
+        // Other files next to the target are not.
+        fs::write(dots.join("other.toml"), "z").expect("write other");
         assert!(!w.read());
         let _ = fs::remove_dir_all(&base);
     }

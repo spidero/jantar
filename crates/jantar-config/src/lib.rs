@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 pub use error::ConfigError;
 pub use schema::*;
-pub use values::{Bounded, Color, Interval, Length, Opacity, Scale};
+pub use values::{Bounded, Color, Interval, Length, Opacity, Scale, TimeFormat};
 
 /// Schema version written by this build.
 pub const SCHEMA_VERSION: u32 = 1;

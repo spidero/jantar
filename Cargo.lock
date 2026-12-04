@@ -348,6 +348,7 @@ dependencies = [
 name = "jantar-config"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "serde",
  "toml",
 ]
@@ -361,6 +362,7 @@ dependencies = [
  "jantar-config",
  "jantar-ui",
  "log",
+ "rustix",
  "smithay-client-toolkit",
  "tiny-skia",
 ]

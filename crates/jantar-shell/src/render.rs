@@ -30,6 +30,7 @@ pub enum Target<'a> {
 
 /// Copy `pixmap` into a new shm buffer from `pool`, attach it to `surface` and commit.
 /// `damage` lists the changed areas in buffer pixels; empty means the whole buffer.
+/// Returns false when nothing was committed.
 pub fn present(
     pool: &mut SlotPool,
     format: Format,
@@ -37,13 +38,13 @@ pub fn present(
     pixmap: &Pixmap,
     target: Target,
     damage: &[Rect],
-) {
+) -> bool {
     let (w, h) = (pixmap.width() as i32, pixmap.height() as i32);
     let (buffer, canvas) = match pool.create_buffer(w, h, w * 4, format) {
         Ok(b) => b,
         Err(e) => {
             log::error!("cannot create shm buffer {w}x{h}: {e}");
-            return;
+            return false;
         }
     };
     let src = pixmap.data();
@@ -74,7 +75,13 @@ pub fn present(
         surface.damage_buffer(r.x as i32, r.y as i32, r.w as i32, r.h as i32);
     }
     match buffer.attach_to(surface) {
-        Ok(()) => surface.commit(),
-        Err(e) => log::error!("cannot attach buffer: {e}"),
+        Ok(()) => {
+            surface.commit();
+            true
+        }
+        Err(e) => {
+            log::error!("cannot attach buffer: {e}");
+            false
+        }
     }
 }

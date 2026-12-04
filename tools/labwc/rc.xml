@@ -11,4 +11,9 @@
     <keybind key="W-Return"><action name="Execute" command="foot" /></keybind>
     <keybind key="W-q"><action name="Exit" /></keybind>
   </keyboard>
+  <!-- Test windows start maximized, so screenshots show whether the panel's exclusive
+       zone is respected. -->
+  <windowRules>
+    <windowRule identifier="foot"><action name="Maximize" /></windowRule>
+  </windowRules>
 </labwc_config>

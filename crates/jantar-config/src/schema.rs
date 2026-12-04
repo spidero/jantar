@@ -3,7 +3,7 @@
 
 use serde::Deserialize;
 
-use crate::values::{Bounded, Color, Interval, Length, Opacity, Scale};
+use crate::values::{Bounded, Color, Interval, Length, Opacity, Scale, TimeFormat};
 use crate::{BUILTIN_WIDGETS, SCHEMA_VERSION};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -315,16 +315,16 @@ pub struct WidgetSettings {
 #[serde(default, deny_unknown_fields)]
 pub struct ClockSettings {
     /// strftime format shown on the panel.
-    pub format: String,
+    pub format: TimeFormat,
     /// strftime format of the tooltip.
-    pub tooltip: String,
+    pub tooltip: TimeFormat,
 }
 
 impl Default for ClockSettings {
     fn default() -> Self {
         Self {
-            format: "%H:%M".into(),
-            tooltip: "%A, %d %B %Y".into(),
+            format: TimeFormat::new_unchecked("%H:%M"),
+            tooltip: TimeFormat::new_unchecked("%A, %d %B %Y"),
         }
     }
 }

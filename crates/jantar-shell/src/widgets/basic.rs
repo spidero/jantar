@@ -71,6 +71,6 @@ impl Widget for Launcher {
         let (tw, th) = ctx.text.measure(label, &st);
         let x = rect.x as i32 + (rect.w as i32 - tw as i32) / 2;
         let y = rect.y as i32 + (rect.h as i32 - th as i32) / 2;
-        ctx.text.draw(pixmap, label, &st, x, y);
+        ctx.text.draw(pixmap, label, &st, x, y, rect);
     }
 }

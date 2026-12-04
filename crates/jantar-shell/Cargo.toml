@@ -16,6 +16,7 @@ log.workspace = true
 tiny-skia.workspace = true
 chrono.workspace = true
 inotify.workspace = true
+rustix.workspace = true
 
 [lints]
 workspace = true

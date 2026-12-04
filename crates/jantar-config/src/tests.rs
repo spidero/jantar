@@ -99,6 +99,18 @@ fn colors() {
 }
 
 #[test]
+fn time_formats() {
+    let l = ok("[panel.widget.clock]\nformat = \"%a %d.%m  %H:%M:%-S\"\n");
+    assert_eq!(l.config.panel.widget.clock.format.as_str(), "%a %d.%m  %H:%M:%-S");
+    for bad in ["\"%Q\"", "\"\"", "\"%H:%\""] {
+        let e = err(&format!("[panel.widget.clock]\nformat = {bad}\n"));
+        assert_eq!(e.line, Some(2), "{bad}");
+        assert!(e.message.contains("time format"), "{bad}: {}", e.message);
+    }
+    err("[panel.widget.clock]\ntooltip = \"%Q\"\n");
+}
+
+#[test]
 fn lengths() {
     let len = |v: &str| ok(&format!("[panel]\nlength = {v}\n")).config.panel.length;
     assert_eq!(len("\"50%\""), Length::Percent(50.0));

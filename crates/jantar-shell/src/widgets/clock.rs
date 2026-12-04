@@ -3,14 +3,12 @@
 
 use std::time::{Duration, Instant};
 
-use chrono::format::StrftimeItems;
+use chrono::format::{Item, Numeric, StrftimeItems};
 use jantar_config::ClockSettings;
 use jantar_ui::{Ctx, Rect, Size, Widget};
 use tiny_skia::Pixmap;
 
 use super::basic::style;
-
-const FALLBACK: &str = "%H:%M";
 
 pub struct Clock {
     format: String,
@@ -19,31 +17,36 @@ pub struct Clock {
     next: Instant,
 }
 
-/// Seconds between possible text changes for a strftime format.
+/// Seconds between possible text changes for a strftime format: 1 when it shows seconds
+/// (in any form: `%S`, `%-S`, `%T`, `%c`, `%s`, ...), otherwise 60. Composite specifiers
+/// are already expanded by the parser, so checking the numeric items is enough.
 fn period_for(format: &str) -> u64 {
-    // Specifiers that show seconds (or a full timestamp).
-    const SECONDS: [&str; 7] = ["%S", "%T", "%X", "%r", "%c", "%s", "%+"];
-    if SECONDS.iter().any(|s| format.contains(s)) {
-        1
-    } else {
-        60
-    }
+    let seconds = StrftimeItems::new(format).any(|item| match item {
+        Item::Numeric(n, _) => matches!(n, Numeric::Second | Numeric::Timestamp | Numeric::Nanosecond),
+        Item::Fixed(f) => shows_seconds(&f),
+        _ => false,
+    });
+    if seconds { 1 } else { 60 }
 }
 
-/// Validate a strftime format; invalid formats fall back to `%H:%M` with a warning.
-fn checked_format(format: &str) -> String {
-    match StrftimeItems::new(format).parse() {
-        Ok(_) if !format.is_empty() => format.to_owned(),
-        _ => {
-            log::warn!("panel.widget.clock.format: invalid format \"{format}\", using \"{FALLBACK}\"");
-            FALLBACK.to_owned()
-        }
-    }
+/// Fixed items that include seconds (RFC 2822/3339 timestamps, fractional seconds).
+fn shows_seconds(f: &chrono::format::Fixed) -> bool {
+    use chrono::format::Fixed;
+    matches!(
+        f,
+        Fixed::RFC2822
+            | Fixed::RFC3339
+            | Fixed::Nanosecond
+            | Fixed::Nanosecond3
+            | Fixed::Nanosecond6
+            | Fixed::Nanosecond9
+    )
 }
 
 impl Clock {
     pub fn new(settings: &ClockSettings) -> Self {
-        let format = checked_format(&settings.format);
+        // Validated by jantar-config when the file was read.
+        let format = settings.format.as_str().to_owned();
         let period = period_for(&format);
         let mut clock = Self {
             format,
@@ -82,7 +85,7 @@ impl Widget for Clock {
         let (tw, th) = ctx.text.measure(&self.text, &st);
         let x = rect.x as i32 + (rect.w as i32 - tw as i32) / 2;
         let y = rect.y as i32 + (rect.h as i32 - th as i32) / 2;
-        ctx.text.draw(pixmap, &self.text, &st, x, y);
+        ctx.text.draw(pixmap, &self.text, &st, x, y, rect);
     }
 
     fn next_update(&self) -> Option<Instant> {
@@ -106,13 +109,14 @@ mod tests {
         assert_eq!(period_for("%H:%M:%S"), 1);
         assert_eq!(period_for("%T"), 1);
         assert_eq!(period_for("%a %d %b %H:%M"), 60);
-    }
-
-    #[test]
-    fn invalid_format_falls_back() {
-        assert_eq!(checked_format("%H:%M"), "%H:%M");
-        assert_eq!(checked_format("%Q"), FALLBACK);
-        assert_eq!(checked_format(""), FALLBACK);
+        // Padding modifiers and composite specifiers.
+        assert_eq!(period_for("%H:%M:%-S"), 1);
+        assert_eq!(period_for("%H:%M:%_S"), 1);
+        assert_eq!(period_for("%c"), 1);
+        assert_eq!(period_for("%s"), 1);
+        assert_eq!(period_for("%+"), 1);
+        assert_eq!(period_for("%R"), 60);
+        assert_eq!(period_for("%A, %d %B %Y"), 60);
     }
 
     #[test]

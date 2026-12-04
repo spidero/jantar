@@ -34,6 +34,8 @@ pub struct Geometry {
     pub width: u32,
     pub height: u32,
     pub exclusive_zone: i32,
+    /// Margins (top, right, bottom, left) that place a shorter panel at the start or end.
+    pub margin: (i32, i32, i32, i32),
 }
 
 /// Compute the panel geometry for an output of logical size `output` (w, h).
@@ -59,14 +61,23 @@ pub fn geometry(cfg: &PanelConfig, output: (u32, u32)) -> Geometry {
     } else {
         (Anchor::TOP, Anchor::BOTTOM)
     };
-    let side = match (along, cfg.align) {
-        (None, _) => start | end,
-        (Some(_), Align::Start) => start,
-        (Some(_), Align::End) => end,
+    // The exclusive zone only works when the surface is anchored to its edge alone or to
+    // the edge and both perpendicular edges (not to a corner). So a shorter panel at the
+    // start/end is anchored to all three, stretched (length 0) and shortened by a margin:
+    // with a fixed length and both side anchors wlroots centers it and ignores margins.
+    let rest = along.map_or(0, |l| edge_len.saturating_sub(l)) as i32;
+    let (side, len, before, after) = match (along, cfg.align) {
+        (None, _) => (start | end, 0, 0, 0),
+        (Some(_), Align::Start) => (start | end, 0, 0, rest),
+        (Some(_), Align::End) => (start | end, 0, rest, 0),
         // Anchoring only the edge centers the surface along it.
-        (Some(_), Align::Center) => Anchor::empty(),
+        (Some(l), Align::Center) => (Anchor::empty(), l, 0, 0),
     };
-    let len = along.unwrap_or(0);
+    let margin = if horizontal {
+        (0, after, 0, before)
+    } else {
+        (before, 0, after, 0)
+    };
     let (width, height) = if horizontal {
         (len, thickness)
     } else {
@@ -77,6 +88,7 @@ pub fn geometry(cfg: &PanelConfig, output: (u32, u32)) -> Geometry {
         width,
         height,
         exclusive_zone: thickness as i32,
+        margin,
     }
 }
 
@@ -164,6 +176,8 @@ impl Panel {
         self.layer.set_anchor(geom.anchor);
         self.layer.set_size(geom.width, geom.height);
         self.layer.set_exclusive_zone(geom.exclusive_zone);
+        let (top, right, bottom, left) = geom.margin;
+        self.layer.set_margin(top, right, bottom, left);
         self.layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         self.layer.commit();
     }
@@ -213,6 +227,19 @@ impl Panel {
     /// Earliest time any widget wants to update.
     pub fn next_update(&self) -> Option<Instant> {
         self.widgets.iter().filter_map(|w| w.next_update()).min()
+    }
+
+    /// The wall clock jumped (resume, NTP, manual change): refresh every time-based widget
+    /// now instead of waiting for its old timer, and redraw.
+    pub fn time_changed(&mut self, env: &mut Env, now: Instant) {
+        for w in &mut self.widgets {
+            if w.next_update().is_some() {
+                w.update(now);
+            }
+        }
+        if self.configured {
+            self.draw(env);
+        }
     }
 
     /// Let due widgets update; redraw when any changed.
@@ -307,7 +334,9 @@ impl Panel {
             Some(idx) if rects == self.rects => idx.iter().filter_map(|&i| rects.get(i).copied()).collect(),
             _ => Vec::new(),
         };
-        self.rects = rects;
+        // Forget the layout until this frame is really on screen; a failed present must
+        // lead to full damage next time.
+        self.rects.clear();
 
         let len = (pm.width() * pm.height() * 4) as usize;
         let pool = match &mut self.pool {
@@ -324,7 +353,10 @@ impl Panel {
             Some((_, viewport)) => Target::Viewport(viewport, (w, h)),
             None => Target::BufferScale((self.scale120 / 120) as i32),
         };
-        render::present(pool, self.format, self.layer.wl_surface(), &pm, target, &damage);
+        if !render::present(pool, self.format, self.layer.wl_surface(), &pm, target, &damage) {
+            return;
+        }
+        self.rects = rects;
         log::debug!(
             "panel drawn {w}x{h} scale {f} buffer {}x{}, damage {}{}",
             pm.width(),
@@ -396,8 +428,19 @@ mod tests {
     #[test]
     fn pixels_aligned_end_right() {
         let g = geometry(&cfg(Edge::Right, Length::Px(600), Align::End), OUT);
-        assert_eq!(g.anchor, Anchor::RIGHT | Anchor::BOTTOM);
-        assert_eq!((g.width, g.height), (40, 600));
+        // Not a corner anchor: the exclusive zone must stay effective.
+        assert_eq!(g.anchor, Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM);
+        assert_eq!((g.width, g.height), (40, 0));
+        assert_eq!(g.margin, (480, 0, 0, 0));
+        assert_eq!(g.exclusive_zone, 40);
+    }
+
+    #[test]
+    fn half_width_aligned_start_bottom() {
+        let g = geometry(&cfg(Edge::Bottom, Length::Percent(50.0), Align::Start), OUT);
+        assert_eq!(g.anchor, Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        assert_eq!(g.width, 0);
+        assert_eq!(g.margin, (0, 960, 0, 0));
     }
 
     #[test]
