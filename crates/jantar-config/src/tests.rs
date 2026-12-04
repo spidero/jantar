@@ -196,3 +196,26 @@ fn resolve_paths() {
         assert_eq!(resolve_path("~/Obrazy", dir), Some(home.join("Obrazy")));
     }
 }
+
+#[test]
+fn user_dirs_pictures() {
+    let home = Path::new("/home/u");
+    let text = "# comment\nXDG_DESKTOP_DIR=\"$HOME/Desktop\"\nXDG_PICTURES_DIR=\"$HOME/Obrazy\"\n";
+    assert_eq!(
+        user_dir(text, "XDG_PICTURES_DIR", home),
+        Some(PathBuf::from("/home/u/Obrazy"))
+    );
+    let abs = "XDG_PICTURES_DIR=\"/data/pics\"";
+    assert_eq!(
+        user_dir(abs, "XDG_PICTURES_DIR", home),
+        Some(PathBuf::from("/data/pics"))
+    );
+    assert_eq!(
+        user_dir("XDG_PICTURES_DIR=\"$HOME/\"", "XDG_PICTURES_DIR", home),
+        None
+    );
+    assert_eq!(
+        user_dir("XDG_PICTURES_DIRX=\"$HOME/a\"", "XDG_PICTURES_DIR", home),
+        None
+    );
+}

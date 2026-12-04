@@ -18,11 +18,11 @@ image = ""                 # JPEG, PNG or WebP: "~/..." or relative to this file
 fit = "fill"               # fill (cover, crop) | fit (whole image) | center | tile (1:1 pixels)
 
 [wallpaper.slideshow]
-dir = ""                   # empty = $XDG_PICTURES_DIR/Tapety
+dir = ""                   # empty = $XDG_PICTURES_DIR/Tapety; jpg, png, webp, re-read at every change
 interval = "10m"           # e.g. "30s", "10m", "1h"
 transition = "crossfade"   # crossfade | none
 transition_ms = 800
-shuffle = true
+shuffle = true             # false = alphabetical order
 
 [desktop]
 icons = true

@@ -7,6 +7,7 @@ mod logger;
 mod panel;
 mod render;
 mod shell;
+mod slideshow;
 mod timechange;
 mod wallpaper;
 mod watch;

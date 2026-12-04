@@ -89,5 +89,52 @@ pub fn resolve_path(value: &str, config_dir: &Path) -> Option<PathBuf> {
     Some(config_dir.join(value))
 }
 
+/// Default slideshow directory name inside the XDG pictures directory.
+pub const SLIDESHOW_SUBDIR: &str = "Tapety";
+
+/// The slideshow directory: `wallpaper.slideshow.dir` resolved like other paths, or
+/// `$XDG_PICTURES_DIR/Tapety` when empty.
+pub fn slideshow_dir(value: &str, config_dir: &Path) -> Option<PathBuf> {
+    if value.is_empty() {
+        return pictures_dir().map(|d| d.join(SLIDESHOW_SUBDIR));
+    }
+    resolve_path(value, config_dir)
+}
+
+/// `XDG_PICTURES_DIR` from the environment or `user-dirs.dirs`, else `~/Pictures`.
+pub fn pictures_dir() -> Option<PathBuf> {
+    let home = home_dir()?;
+    if let Some(dir) = std::env::var_os("XDG_PICTURES_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => home.join(".config"),
+    };
+    std::fs::read_to_string(base.join("user-dirs.dirs"))
+        .ok()
+        .and_then(|text| user_dir(&text, "XDG_PICTURES_DIR", &home))
+        .or_else(|| Some(home.join("Pictures")))
+}
+
+/// Read one entry of `user-dirs.dirs` (lines like `XDG_PICTURES_DIR="$HOME/Pictures"`).
+fn user_dir(text: &str, key: &str, home: &Path) -> Option<PathBuf> {
+    text.lines().find_map(|line| {
+        let value = line
+            .trim()
+            .strip_prefix(key)?
+            .trim_start()
+            .strip_prefix('=')?
+            .trim();
+        let value = value.strip_prefix('"')?.strip_suffix('"')?;
+        if let Some(rest) = value.strip_prefix("$HOME") {
+            let rest = rest.trim_start_matches('/');
+            // "$HOME/" alone means the directory is disabled (it points at home).
+            return (!rest.is_empty()).then(|| home.join(rest));
+        }
+        value.starts_with('/').then(|| PathBuf::from(value))
+    })
+}
+
 #[cfg(test)]
 mod tests;

@@ -50,11 +50,12 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler},
 };
 
-use jantar_config::Outputs;
+use jantar_config::{Outputs, WallpaperMode};
 
 use crate::ipc;
 use crate::loader::{self, Loader};
 use crate::panel::{self, Env, Panel};
+use crate::slideshow::Slideshow;
 use crate::timechange::TimeChange;
 use crate::wallpaper::Wallpaper;
 use crate::watch::ConfigWatcher;
@@ -135,6 +136,9 @@ pub struct Shell {
     running: bool,
     /// Decodes wallpaper images off the event loop.
     loader: Loader,
+    /// Present in `wallpaper.mode = "slideshow"`, with the timer that advances it.
+    slideshow: Option<Slideshow>,
+    slideshow_timer: Option<RegistrationToken>,
 }
 
 /// A control connection must send its command within this time.
@@ -210,7 +214,10 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         reload_pending: false,
         running: true,
         loader: Loader::new(done_tx),
+        slideshow: None,
+        slideshow_timer: None,
     };
+    shell.sync_slideshow();
     shell.watch_config();
     shell.watch_time_changes();
     let socket = shell.listen()?;
@@ -294,19 +301,101 @@ impl Shell {
         }
     }
 
-    /// The configured wallpaper image, resolved; None for a plain color.
-    fn wallpaper_image(&self) -> Option<PathBuf> {
-        let cfg = &self.config.wallpaper;
-        if cfg.mode != jantar_config::WallpaperMode::Single || cfg.image.is_empty() {
-            return None;
-        }
-        let dir = self
-            .config_path
+    /// Directory of `jantar.toml`; relative paths in it are resolved against this.
+    fn config_dir(&self) -> Option<PathBuf> {
+        self.config_path
             .as_deref()
             .and_then(Path::parent)
             .map(Path::to_path_buf)
-            .or_else(jantar_config::config_dir)?;
-        jantar_config::resolve_path(&cfg.image, &dir)
+            .or_else(jantar_config::config_dir)
+    }
+
+    /// The wallpaper image to show now, resolved; None for a plain color.
+    fn wallpaper_image(&self) -> Option<PathBuf> {
+        let cfg = &self.config.wallpaper;
+        match cfg.mode {
+            WallpaperMode::Slideshow => self.slideshow.as_ref()?.current().map(Path::to_path_buf),
+            WallpaperMode::Single => jantar_config::resolve_path(&cfg.image, &self.config_dir()?),
+        }
+    }
+
+    /// Start, restart or stop the slideshow to match the configuration.
+    fn sync_slideshow(&mut self) {
+        let cfg = &self.config.wallpaper;
+        let dir = match cfg.mode {
+            WallpaperMode::Slideshow => self
+                .config_dir()
+                .and_then(|c| jantar_config::slideshow_dir(&cfg.slideshow.dir, &c)),
+            WallpaperMode::Single => None,
+        };
+        let Some(dir) = dir else {
+            self.slideshow = None;
+            if let Some(token) = self.slideshow_timer.take() {
+                self.handle.remove(token);
+            }
+            return;
+        };
+        let shuffle = cfg.slideshow.shuffle;
+        // A new directory or order starts over; other changes (interval) keep the image.
+        if self
+            .slideshow
+            .as_ref()
+            .is_none_or(|s| s.dir() != dir || s.shuffles() != shuffle)
+        {
+            let mut slideshow = Slideshow::new(dir, shuffle);
+            match slideshow.next() {
+                Some(first) => log::info!("slideshow: {}", first.display()),
+                None => log::warn!(
+                    "slideshow: no images (jpg, png, webp) in {}",
+                    slideshow.dir().display()
+                ),
+            }
+            self.slideshow = Some(slideshow);
+        }
+        self.arm_slideshow_timer();
+    }
+
+    /// (Re)start the slideshow timer: the next image comes one interval from now.
+    fn arm_slideshow_timer(&mut self) {
+        if let Some(token) = self.slideshow_timer.take() {
+            self.handle.remove(token);
+        }
+        if self.slideshow.is_none() {
+            return;
+        }
+        let interval = self.config.wallpaper.slideshow.interval.0;
+        let timer = Timer::from_duration(interval);
+        match self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
+            shell.slideshow_step(true);
+            TimeoutAction::ToDuration(shell.config.wallpaper.slideshow.interval.0)
+        }) {
+            Ok(token) => self.slideshow_timer = Some(token),
+            Err(e) => log::error!("cannot create slideshow timer: {e}"),
+        }
+    }
+
+    /// Show the next (or previous) slideshow image; returns its file name.
+    fn slideshow_step(&mut self, forward: bool) -> Option<String> {
+        let slideshow = self.slideshow.as_mut()?;
+        let before = slideshow.current().map(Path::to_path_buf);
+        let path = if forward {
+            slideshow.next()
+        } else {
+            slideshow.prev()
+        };
+        let name = path
+            .and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned());
+        match path {
+            Some(p) if before.as_deref() != Some(p) => log::info!("slideshow: {}", p.display()),
+            Some(_) => {}
+            None => log::warn!(
+                "slideshow: no images (jpg, png, webp) in {}",
+                slideshow.dir().display()
+            ),
+        }
+        self.update_wallpapers();
+        name
     }
 
     /// Bring every wallpaper in line with the configuration, output size and scale:
@@ -565,6 +654,18 @@ impl Shell {
                 "ok: edit mode not implemented yet".into()
             }
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
+            ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
+                if self.slideshow.is_none() {
+                    return "error: the slideshow is off (wallpaper.mode is not \"slideshow\")".into();
+                }
+                let name = self.slideshow_step(command == ipc::Command::WallpaperNext);
+                // The next automatic change comes a full interval after this one.
+                self.arm_slideshow_timer();
+                match name {
+                    Some(n) => format!("ok: {n}"),
+                    None => "error: no images in the slideshow directory".into(),
+                }
+            }
         }
     }
 
@@ -577,6 +678,11 @@ impl Shell {
         let old = std::mem::replace(&mut self.config, new);
         let qh = self.qh.clone();
         if old.wallpaper != self.config.wallpaper {
+            if old.wallpaper.mode != self.config.wallpaper.mode
+                || old.wallpaper.slideshow != self.config.wallpaper.slideshow
+            {
+                self.sync_slideshow();
+            }
             self.update_wallpapers();
         }
         if old.panel != self.config.panel || old.theme != self.config.theme {

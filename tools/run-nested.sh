@@ -127,7 +127,7 @@ if [[ $HEADLESS -eq 1 ]]; then
     ENVV=(WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS="$OUTPUTS" WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman)
 fi
 TIMEOUT=()
-[[ $AUTO_EXIT -eq 1 ]] && TIMEOUT=(timeout $((WAIT + MEASURE + 30)))
+[[ $AUTO_EXIT -eq 1 ]] && TIMEOUT=(timeout $((${WAIT%.*} + 1 + MEASURE + 30)))
 
 set +e
 env "${ENVV[@]+"${ENVV[@]}"}" "${TIMEOUT[@]+"${TIMEOUT[@]}"}" \

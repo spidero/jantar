@@ -23,10 +23,20 @@ pub enum Command {
     EditPanel,
     /// Reply with the version.
     Version,
+    /// Slideshow: show the next / previous image now.
+    WallpaperNext,
+    WallpaperPrev,
 }
 
 impl Command {
-    pub const ALL: [&str; 4] = ["reload", "quit", "edit-panel", "version"];
+    pub const ALL: [&str; 6] = [
+        "reload",
+        "quit",
+        "edit-panel",
+        "version",
+        "wallpaper-next",
+        "wallpaper-prev",
+    ];
 
     pub fn parse(line: &str) -> Result<Self, String> {
         match line.trim() {
@@ -34,6 +44,8 @@ impl Command {
             "quit" => Ok(Self::Quit),
             "edit-panel" => Ok(Self::EditPanel),
             "version" => Ok(Self::Version),
+            "wallpaper-next" => Ok(Self::WallpaperNext),
+            "wallpaper-prev" => Ok(Self::WallpaperPrev),
             "" => Err("empty command".into()),
             other => Err(format!(
                 "unknown command \"{other}\" (known: {})",
