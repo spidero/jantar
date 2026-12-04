@@ -232,13 +232,13 @@ impl Shell {
         if !changed || self.reload_pending {
             return;
         }
-        let scheduled = self
-            .handle
-            .insert_source(Timer::from_duration(RELOAD_DELAY), |_, _, shell: &mut Shell| {
-                shell.reload_pending = false;
-                shell.reload_config();
-                TimeoutAction::Drop
-            });
+        let scheduled =
+            self.handle
+                .insert_source(Timer::from_duration(RELOAD_DELAY), |_, _, shell: &mut Shell| {
+                    shell.reload_pending = false;
+                    shell.reload_config();
+                    TimeoutAction::Drop
+                });
         match scheduled {
             Ok(_) => self.reload_pending = true,
             Err(e) => log::error!("cannot schedule config reload: {e}"),
@@ -247,7 +247,9 @@ impl Shell {
 
     /// Re-read the config file; on error keep the current configuration.
     fn reload_config(&mut self) {
-        let Some(path) = self.config_path.clone() else { return };
+        let Some(path) = self.config_path.clone() else {
+            return;
+        };
         log::info!("configuration changed, reloading");
         match crate::read_config(&path) {
             Some(config) => self.apply_config(config),
