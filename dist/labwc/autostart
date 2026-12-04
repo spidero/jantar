@@ -1,0 +1,24 @@
+# Run by labwc when the Jantar session starts (sh syntax).
+# labwc itself exports WAYLAND_DISPLAY and XDG_CURRENT_DESKTOP to D-Bus and systemd.
+
+state=${XDG_STATE_HOME:-$HOME/.local/state}/jantar
+mkdir -p "$state"
+
+# jantar-shell, restarted after a crash (at most 5 times in a row); `jantar-shell msg quit`
+# exits cleanly and is not restarted. The previous log is kept as jantar-shell.log.old.
+(
+    crashes=0
+    while [ "$crashes" -lt 5 ]; do
+        [ -f "$state/jantar-shell.log" ] && mv "$state/jantar-shell.log" "$state/jantar-shell.log.old"
+        started=$(date +%s)
+        jantar-shell >"$state/jantar-shell.log" 2>&1 && break
+        # A run longer than a minute was not a crash loop: start counting again.
+        [ $(( $(date +%s) - started )) -gt 60 ] && crashes=0
+        crashes=$((crashes + 1))
+        sleep 1
+    done
+) &
+
+# Per-user additions (monitor layout with wlr-randr or kanshi, notifications, ...).
+user_autostart=${XDG_CONFIG_HOME:-$HOME/.config}/jantar/autostart
+[ -r "$user_autostart" ] && sh "$user_autostart" &

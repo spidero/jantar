@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!-- Temporary application menu of the Jantar session (Super+Space). -->
+<openbox_menu>
+  <menu id="root-menu">
+    <item label="Terminal"><action name="Execute" command="lab-sensible-terminal" /></item>
+    <item label="Pliki"><action name="Execute" command="xdg-open ." /></item>
+    <item label="Przeglądarka"><action name="Execute" command="x-www-browser" /></item>
+    <separator />
+    <item label="Przeładuj Jantar">
+      <action name="Execute" command="jantar-shell msg reload" />
+      <action name="Reconfigure" />
+    </item>
+    <item label="Wyloguj"><action name="Exit" /></item>
+  </menu>
+</openbox_menu>
