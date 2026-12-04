@@ -1,0 +1,17 @@
+[package]
+name = "jantar-ui"
+description = "Jantar UI toolkit: text rendering, widget trait and layout for the shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+jantar-config = { path = "../jantar-config" }
+tiny-skia.workspace = true
+cosmic-text.workspace = true
+
+[lints]
+workspace = true

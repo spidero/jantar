@@ -1,0 +1,87 @@
+//! Putting a tiny-skia pixmap on a surface through wl_shm.
+
+use jantar_ui::Rect;
+use smithay_client_toolkit::{
+    reexports::{
+        client::protocol::{wl_shm::Format, wl_surface::WlSurface},
+        protocols::wp::viewporter::client::wp_viewport::WpViewport,
+    },
+    shm::{Shm, slot::SlotPool},
+};
+use tiny_skia::Pixmap;
+
+/// Pick the shm format: tiny-skia stores premultiplied RGBA bytes, which is `Abgr8888`
+/// on little-endian, so no conversion is needed when the compositor supports it.
+pub fn pick_format(shm: &Shm) -> Format {
+    if cfg!(target_endian = "little") && shm.formats().contains(&Format::Abgr8888) {
+        Format::Abgr8888
+    } else {
+        Format::Argb8888
+    }
+}
+
+/// How the buffer maps to the surface's logical size.
+pub enum Target<'a> {
+    /// Integer scale: the buffer is `scale` times the logical size.
+    BufferScale(i32),
+    /// Fractional scale: the compositor scales the buffer to this logical size.
+    Viewport(&'a WpViewport, (u32, u32)),
+}
+
+/// Copy `pixmap` into a new shm buffer from `pool`, attach it to `surface` and commit.
+/// `damage` lists the changed areas in buffer pixels; empty means the whole buffer.
+/// Returns false when nothing was committed.
+pub fn present(
+    pool: &mut SlotPool,
+    format: Format,
+    surface: &WlSurface,
+    pixmap: &Pixmap,
+    target: Target,
+    damage: &[Rect],
+) -> bool {
+    let (w, h) = (pixmap.width() as i32, pixmap.height() as i32);
+    let (buffer, canvas) = match pool.create_buffer(w, h, w * 4, format) {
+        Ok(b) => b,
+        Err(e) => {
+            log::error!("cannot create shm buffer {w}x{h}: {e}");
+            return false;
+        }
+    };
+    let src = pixmap.data();
+    if format == Format::Abgr8888 {
+        canvas.copy_from_slice(src);
+    } else {
+        // Argb8888 little-endian = B, G, R, A.
+        for (d, s) in canvas
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(src.as_chunks::<4>().0)
+        {
+            *d = [s[2], s[1], s[0], s[3]];
+        }
+    }
+    match target {
+        Target::BufferScale(scale) => surface.set_buffer_scale(scale),
+        Target::Viewport(viewport, (lw, lh)) => {
+            surface.set_buffer_scale(1);
+            viewport.set_destination(lw as i32, lh as i32);
+        }
+    }
+    if damage.is_empty() {
+        surface.damage_buffer(0, 0, w, h);
+    }
+    for r in damage {
+        surface.damage_buffer(r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+    }
+    match buffer.attach_to(surface) {
+        Ok(()) => {
+            surface.commit();
+            true
+        }
+        Err(e) => {
+            log::error!("cannot attach buffer: {e}");
+            false
+        }
+    }
+}
