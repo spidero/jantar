@@ -1,0 +1,50 @@
+# Jantar configuration: ~/.config/jantar/jantar.toml
+# Every key is optional; the values below are the defaults.
+# Paths: "~/..." is relative to your home directory, other relative paths to ~/.config/jantar/.
+
+version = 1
+
+[theme]
+accent = "#e8a030"         # "#rrggbb" or "#rrggbbaa"
+background = "#1c1610"
+foreground = "#f0e1c8"
+font = "sans-serif"
+font_size = 14             # logical pixels, 6-72
+
+[wallpaper]
+mode = "single"            # single | slideshow
+image = ""                 # empty = theme background color
+fit = "fill"               # fill | fit | center | tile
+
+[wallpaper.slideshow]
+dir = ""                   # empty = $XDG_PICTURES_DIR/Tapety
+interval = "10m"           # e.g. "30s", "10m", "1h"
+transition = "crossfade"   # crossfade | none
+transition_ms = 800
+shuffle = true
+
+[desktop]
+icons = true
+system_icons = ["computer", "trash"]
+icon_size = 48             # 16-256
+
+[panel]
+edge = "bottom"            # bottom | top | left | right
+size = 40                  # thickness, 16-200
+length = "100%"            # "100%", "800px" or 800
+align = "center"           # start | center | end (when shorter than the edge)
+opacity = 0.9              # 0.0-1.0
+outputs = "primary"        # "primary", "all" or a list of names, e.g. ["DP-1", "HDMI-A-1"]
+magnify = { enabled = false, scale = 1.6, range = 3 }
+widgets = ["launcher", "pinned", "tasklist", "spacer", "network", "clock"]
+
+[panel.widget.clock]
+format = "%H:%M"           # strftime
+tooltip = "%A, %d %B %Y"
+
+[panel.widget.pinned]
+apps = ["firefox.desktop", "org.gnome.Nautilus.desktop"]
+
+# Plugin settings live here too, one table per plugin:
+# [plugins.example]
+# key = "value"

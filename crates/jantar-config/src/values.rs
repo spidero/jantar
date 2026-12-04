@@ -1,0 +1,210 @@
+//! Value types validated while deserializing, so errors carry the position in the file.
+
+use std::fmt;
+use std::time::Duration;
+
+use serde::Deserialize;
+
+/// RGBA color written as `"#rrggbb"` or `"#rrggbbaa"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Color {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl Color {
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b, a: 255 }
+    }
+}
+
+impl TryFrom<String> for Color {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        let bad = || format!("invalid color \"{s}\", expected \"#rrggbb\" or \"#rrggbbaa\"");
+        let hex = s.strip_prefix('#').ok_or_else(bad)?;
+        if !(hex.len() == 6 || hex.len() == 8) || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(bad());
+        }
+        let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| bad());
+        Ok(Self {
+            r: byte(0)?,
+            g: byte(2)?,
+            b: byte(4)?,
+            a: if hex.len() == 8 { byte(6)? } else { 255 },
+        })
+    }
+}
+
+/// Opacity from 0.0 (transparent) to 1.0 (opaque).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct Opacity(f32);
+
+impl Opacity {
+    pub const OPAQUE: Self = Self(1.0);
+
+    pub const fn new_unchecked(v: f32) -> Self {
+        Self(v)
+    }
+
+    pub fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for Opacity {
+    type Error = String;
+
+    fn try_from(v: f64) -> Result<Self, String> {
+        if (0.0..=1.0).contains(&v) {
+            Ok(Self(v as f32))
+        } else {
+            Err(format!("opacity {v} out of range, expected 0.0 to 1.0"))
+        }
+    }
+}
+
+/// A length: percent of the available space or logical pixels.
+/// Written as `"100%"`, `"800px"` or a bare integer (pixels).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(try_from = "RawLength")]
+pub enum Length {
+    Percent(f32),
+    Px(u32),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawLength {
+    Px(i64),
+    Text(String),
+}
+
+impl TryFrom<RawLength> for Length {
+    type Error = String;
+
+    fn try_from(raw: RawLength) -> Result<Self, String> {
+        let px = |n: i64| {
+            u32::try_from(n)
+                .ok()
+                .filter(|&n| n > 0)
+                .map(Length::Px)
+                .ok_or_else(|| format!("length {n} must be a positive number of pixels"))
+        };
+        match raw {
+            RawLength::Px(n) => px(n),
+            RawLength::Text(s) => {
+                let t = s.trim();
+                if let Some(p) = t.strip_suffix('%') {
+                    match p.trim().parse::<f32>() {
+                        Ok(v) if v > 0.0 && v <= 100.0 => Ok(Length::Percent(v)),
+                        _ => Err(format!("invalid length \"{s}\", percent must be in (0, 100]")),
+                    }
+                } else if let Some(n) = t.strip_suffix("px") {
+                    n.trim()
+                        .parse::<i64>()
+                        .map_err(|_| format!("invalid length \"{s}\""))
+                        .and_then(px)
+                } else {
+                    Err(format!(
+                        "invalid length \"{s}\", expected e.g. \"100%\" or \"800px\""
+                    ))
+                }
+            }
+        }
+    }
+}
+
+/// A time interval written as `"90s"`, `"10m"` or `"1h"` (at least one second).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Interval(pub Duration);
+
+impl TryFrom<String> for Interval {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        let bad = || format!("invalid interval \"{s}\", expected e.g. \"30s\", \"10m\" or \"1h\"");
+        let t = s.trim();
+        let split = t.find(|c: char| !c.is_ascii_digit()).ok_or_else(bad)?;
+        let (num, unit) = t.split_at(split);
+        let n: u64 = num.parse().map_err(|_| bad())?;
+        let secs = match unit.trim() {
+            "s" => n,
+            "m" => n.checked_mul(60).ok_or_else(bad)?,
+            "h" => n.checked_mul(3600).ok_or_else(bad)?,
+            _ => return Err(bad()),
+        };
+        if secs == 0 {
+            return Err(format!("interval \"{s}\" must be at least 1s"));
+        }
+        Ok(Self(Duration::from_secs(secs)))
+    }
+}
+
+impl fmt::Display for Interval {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}s", self.0.as_secs())
+    }
+}
+
+/// An integer within `[MIN, MAX]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(try_from = "i64")]
+pub struct Bounded<const MIN: u32, const MAX: u32>(u32);
+
+impl<const MIN: u32, const MAX: u32> Bounded<MIN, MAX> {
+    /// Panics at compile time (in const contexts) if out of range.
+    pub const fn new(v: u32) -> Self {
+        assert!(v >= MIN && v <= MAX);
+        Self(v)
+    }
+
+    pub fn get(self) -> u32 {
+        self.0
+    }
+}
+
+impl<const MIN: u32, const MAX: u32> TryFrom<i64> for Bounded<MIN, MAX> {
+    type Error = String;
+
+    fn try_from(v: i64) -> Result<Self, String> {
+        u32::try_from(v)
+            .ok()
+            .filter(|n| (MIN..=MAX).contains(n))
+            .map(Self)
+            .ok_or_else(|| format!("value {v} out of range, expected {MIN} to {MAX}"))
+    }
+}
+
+/// Magnification factor for the panel icon zoom, 1.0 to 3.0.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct Scale(f32);
+
+impl Scale {
+    pub const fn new_unchecked(v: f32) -> Self {
+        Self(v)
+    }
+
+    pub fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for Scale {
+    type Error = String;
+
+    fn try_from(v: f64) -> Result<Self, String> {
+        if (1.0..=3.0).contains(&v) {
+            Ok(Self(v as f32))
+        } else {
+            Err(format!("scale {v} out of range, expected 1.0 to 3.0"))
+        }
+    }
+}

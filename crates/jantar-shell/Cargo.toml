@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+jantar-config = { path = "../jantar-config" }
 
 [lints]
 workspace = true

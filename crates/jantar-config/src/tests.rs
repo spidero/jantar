@@ -1,0 +1,186 @@
+use std::time::Duration;
+
+use super::*;
+
+fn ok(text: &str) -> Loaded {
+    match parse(text) {
+        Ok(l) => l,
+        Err(e) => panic!("expected success, got: {e}"),
+    }
+}
+
+fn err(text: &str) -> ConfigError {
+    match parse(text) {
+        Ok(_) => panic!("expected an error for:\n{text}"),
+        Err(e) => e,
+    }
+}
+
+#[test]
+fn empty_file_gives_defaults() {
+    let l = ok("");
+    assert_eq!(l.config, Config::default());
+    assert!(l.warnings.is_empty());
+}
+
+#[test]
+fn example_file_matches_defaults() {
+    let l = ok(include_str!("../jantar.example.toml"));
+    assert_eq!(l.config, Config::default());
+    assert!(l.warnings.is_empty(), "{:?}", l.warnings);
+}
+
+#[test]
+fn partial_section_keeps_other_defaults() {
+    let l = ok("[panel]\nedge = \"left\"\nsize = 56\n");
+    assert_eq!(l.config.panel.edge, Edge::Left);
+    assert_eq!(l.config.panel.size.get(), 56);
+    assert_eq!(l.config.panel.opacity, Panel::default().opacity);
+    assert_eq!(l.config.theme, Theme::default());
+}
+
+#[test]
+fn unknown_key_is_error_with_line() {
+    let e = err("[panel]\nedge = \"top\"\nsiez = 30\n");
+    assert_eq!(e.line, Some(3));
+    assert!(e.message.contains("siez"), "{}", e.message);
+    assert_eq!(e.source_line.as_deref(), Some("siez = 30"));
+}
+
+#[test]
+fn unknown_section_is_error() {
+    let e = err("[pannel]\nsize = 30\n");
+    assert_eq!(e.line, Some(1));
+}
+
+#[test]
+fn wrong_enum_value_is_error() {
+    let e = err("[panel]\nedge = \"middle\"\n");
+    assert_eq!(e.line, Some(2));
+    assert!(e.message.contains("middle"), "{}", e.message);
+}
+
+#[test]
+fn out_of_range_values_are_errors() {
+    for (text, line) in [
+        ("[panel]\nopacity = 1.5\n", 2),
+        ("[panel]\nsize = 4\n", 2),
+        ("[desktop]\nicon_size = 1000\n", 2),
+        ("[panel]\nmagnify = { scale = 5.0 }\n", 2),
+    ] {
+        let e = err(text);
+        assert_eq!(e.line, Some(line), "{text}: {e}");
+        assert!(e.message.contains("out of range"), "{text}: {}", e.message);
+    }
+}
+
+#[test]
+fn wrong_type_is_error() {
+    let e = err("[panel]\nsize = \"big\"\n");
+    assert_eq!(e.line, Some(2));
+}
+
+#[test]
+fn syntax_error_has_position() {
+    let e = err("[panel\nsize = 30\n");
+    assert_eq!(e.line, Some(1));
+    assert!(e.column.is_some());
+}
+
+#[test]
+fn colors() {
+    let l = ok("[theme]\naccent = \"#ff8000\"\nbackground = \"#00000080\"\n");
+    assert_eq!(l.config.theme.accent, Color::rgb(255, 128, 0));
+    assert_eq!(l.config.theme.background.a, 0x80);
+    for bad in ["\"ff8000\"", "\"#ff80\"", "\"#gg8000\""] {
+        let e = err(&format!("[theme]\naccent = {bad}\n"));
+        assert!(e.message.contains("invalid color"), "{bad}: {}", e.message);
+    }
+}
+
+#[test]
+fn lengths() {
+    let len = |v: &str| ok(&format!("[panel]\nlength = {v}\n")).config.panel.length;
+    assert_eq!(len("\"50%\""), Length::Percent(50.0));
+    assert_eq!(len("\"800px\""), Length::Px(800));
+    assert_eq!(len("640"), Length::Px(640));
+    for bad in ["\"150%\"", "\"0%\"", "0", "-5", "\"wide\""] {
+        err(&format!("[panel]\nlength = {bad}\n"));
+    }
+}
+
+#[test]
+fn intervals() {
+    let iv = |v: &str| ok(&format!("[wallpaper.slideshow]\ninterval = \"{v}\"\n")).config;
+    assert_eq!(iv("30s").wallpaper.slideshow.interval.0, Duration::from_secs(30));
+    assert_eq!(iv("2h").wallpaper.slideshow.interval.0, Duration::from_secs(7200));
+    for bad in ["0s", "10", "m", "5 days"] {
+        err(&format!("[wallpaper.slideshow]\ninterval = \"{bad}\"\n"));
+    }
+}
+
+#[test]
+fn outputs() {
+    let out = |v: &str| ok(&format!("[panel]\noutputs = {v}\n")).config.panel.outputs;
+    assert_eq!(out("\"all\""), Outputs::All);
+    assert_eq!(out("[\"DP-1\"]"), Outputs::Named(vec!["DP-1".into()]));
+    err("[panel]\noutputs = \"some\"\n");
+    err("[panel]\noutputs = []\n");
+}
+
+#[test]
+fn unknown_widget_is_warning_not_error() {
+    let l = ok("[panel]\nwidgets = [\"clock\", \"weather\"]\n");
+    assert_eq!(l.warnings.len(), 1);
+    assert!(l.warnings[0].contains("weather"));
+}
+
+#[test]
+fn absolute_path_is_warning() {
+    let l = ok("[wallpaper]\nimage = \"/home/someone/a.jpg\"\n");
+    assert_eq!(l.warnings.len(), 1);
+    assert!(l.warnings[0].contains("wallpaper.image"));
+}
+
+#[test]
+fn plugins_section_is_free_form() {
+    let l = ok("[plugins.weather]\ncity = \"Ustrzyki\"\nunits = 1\n");
+    let w = l.config.plugins.get("weather").and_then(|v| v.as_table());
+    assert_eq!(
+        w.and_then(|t| t.get("city")).and_then(|v| v.as_str()),
+        Some("Ustrzyki")
+    );
+}
+
+#[test]
+fn unsupported_version() {
+    let e = err("version = 2\n");
+    assert!(e.message.contains("version 2"), "{}", e.message);
+}
+
+#[test]
+fn missing_file_gives_defaults() {
+    let l = load(Path::new("/nonexistent/jantar/jantar.toml")).ok();
+    assert_eq!(l.map(|l| l.config), Some(Config::default()));
+}
+
+#[test]
+fn error_display_contains_location_and_source() {
+    let e = err("[panel]\nopacity = 2.0\n").with_path(Path::new("/x/jantar.toml"));
+    let s = e.to_string();
+    assert!(s.starts_with("/x/jantar.toml:2:"), "{s}");
+    assert!(s.contains("opacity = 2.0"), "{s}");
+}
+
+#[test]
+fn resolve_paths() {
+    let dir = Path::new("/cfg/jantar");
+    assert_eq!(resolve_path("", dir), None);
+    assert_eq!(
+        resolve_path("walls/a.jpg", dir),
+        Some(PathBuf::from("/cfg/jantar/walls/a.jpg"))
+    );
+    if let Some(home) = home_dir() {
+        assert_eq!(resolve_path("~/Obrazy", dir), Some(home.join("Obrazy")));
+    }
+}

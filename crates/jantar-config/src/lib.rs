@@ -1,0 +1,93 @@
+//! Jantar configuration: the whole environment is configured by a single file,
+//! `~/.config/jantar/jantar.toml`.
+//!
+//! - Every setting has a default, so an empty (or missing) file gives a working desktop.
+//! - Values are validated while parsing, so errors point to a line and column.
+//! - Unknown keys are errors (typos must not be silently ignored); unknown widget
+//!   names are only warnings, because plugins may add widgets later.
+
+mod error;
+mod schema;
+mod values;
+
+use std::path::{Path, PathBuf};
+
+pub use error::ConfigError;
+pub use schema::*;
+pub use values::{Bounded, Color, Interval, Length, Opacity, Scale};
+
+/// Schema version written by this build.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// Widgets built into the shell. Other names produce a warning.
+pub const BUILTIN_WIDGETS: &[&str] = &["launcher", "pinned", "tasklist", "spacer", "network", "clock"];
+
+/// A successfully loaded configuration together with non-fatal warnings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Loaded {
+    pub config: Config,
+    pub warnings: Vec<String>,
+}
+
+/// Default location: `$XDG_CONFIG_HOME/jantar/jantar.toml`, falling back to `~/.config`.
+pub fn default_path() -> Option<PathBuf> {
+    config_dir().map(|d| d.join("jantar.toml"))
+}
+
+/// Directory holding `jantar.toml`; relative paths in the file are resolved against it.
+pub fn config_dir() -> Option<PathBuf> {
+    let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => home_dir()?.join(".config"),
+    };
+    Some(base.join("jantar"))
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Load the configuration from `path`. A missing file is not an error: defaults are used.
+pub fn load(path: &Path) -> Result<Loaded, ConfigError> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text).map_err(|e| e.with_path(path)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Loaded {
+            config: Config::default(),
+            warnings: Vec::new(),
+        }),
+        Err(e) => Err(ConfigError::io(path, &e)),
+    }
+}
+
+/// Parse configuration text.
+pub fn parse(text: &str) -> Result<Loaded, ConfigError> {
+    let config: Config = toml::from_str(text).map_err(|e| ConfigError::from_toml(&e, text))?;
+    if config.version != SCHEMA_VERSION {
+        return Err(ConfigError::message(format!(
+            "unsupported schema version {} (this build understands version {SCHEMA_VERSION})",
+            config.version
+        )));
+    }
+    let warnings = config.warnings();
+    Ok(Loaded { config, warnings })
+}
+
+/// Resolve a path written in the config file: `~/...` is relative to the home directory,
+/// other relative paths to the config directory. Empty means "not set".
+pub fn resolve_path(value: &str, config_dir: &Path) -> Option<PathBuf> {
+    if value.is_empty() {
+        return None;
+    }
+    if value == "~" {
+        return home_dir();
+    }
+    if let Some(rest) = value.strip_prefix("~/") {
+        return home_dir().map(|h| h.join(rest));
+    }
+    Some(config_dir.join(value))
+}
+
+#[cfg(test)]
+mod tests;

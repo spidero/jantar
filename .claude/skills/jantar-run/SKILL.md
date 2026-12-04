@@ -26,7 +26,8 @@ Notes:
 
 ## After running
 
-1. Look at the screenshot with the Read tool before claiming anything about the visuals.
+1. Look at the screenshot with the Read tool before claiming anything about the visuals. For bigger visible
+   changes show the screenshot to the owner in the reply (owner rule 2026-12-04).
 2. Report measurements as given in `result.txt` (rss_kb, pss_kb, threads, idle_cpu_ms over N s).
 3. When measuring for the record (stage ends, before/after a performance change), append a row to
    `pomiary.md` in the project notes (`ustalenia/projekty/jantar/`) with date, commit, mode and numbers.
