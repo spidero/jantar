@@ -11,7 +11,10 @@
 #   --shot [FILE]    take a screenshot with grim after startup (default target/run-nested/shot.png)
 #   --measure SECS   measure idle RSS/PSS/CPU of jantar-shell over SECS seconds
 #   --foot           also start a foot terminal (window mode)
-#   --wait SECS      delay before screenshot/measure (default 2)
+#   --wait SECS      delay before screenshot/measure/script (default 2)
+#   --script FILE    after the delay, source FILE inside labwc (bash). It can use
+#                    `shot FILE` (grim screenshot), $P (jantar-shell pid), $LOG and $RESULT;
+#                    e.g. edit jantar.toml under $XDG_CONFIG_HOME and take screenshots.
 #
 # Without --shot/--measure in window mode labwc runs until closed (Super+Q or closing the window).
 set -euo pipefail
@@ -27,6 +30,7 @@ SHOT=""
 MEASURE=0
 FOOT=0
 WAIT=2
+SCRIPT=""
 SHELL_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -40,6 +44,7 @@ while [[ $# -gt 0 ]]; do
         --measure) MEASURE=$2; shift ;;
         --foot) FOOT=1 ;;
         --wait) WAIT=$2; shift ;;
+        --script) SCRIPT=$(realpath "$2"); shift ;;
         --) shift; SHELL_ARGS=("$@"); break ;;
         -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -48,8 +53,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 command -v labwc >/dev/null || { echo "labwc not installed" >&2; exit 1; }
-if [[ $HEADLESS -eq 1 && -z $SHOT && $MEASURE -eq 0 ]]; then
-    echo "--headless needs --shot or --measure" >&2; exit 2
+if [[ $HEADLESS -eq 1 && -z $SHOT && $MEASURE -eq 0 && -z $SCRIPT ]]; then
+    echo "--headless needs --shot, --measure or --script" >&2; exit 2
 fi
 if [[ $HEADLESS -eq 0 && $OUTPUTS -ne 1 ]]; then
     echo "multiple outputs work only with --headless (nested wlroots ignores WLR_WAYLAND_OUTPUTS)" >&2; exit 2
@@ -71,11 +76,11 @@ RESULT="$OUT/result.txt"
 LOG="$OUT/jantar-shell.log"
 rm -f "$RESULT"
 AUTO_EXIT=0
-[[ -n $SHOT || $MEASURE -gt 0 ]] && AUTO_EXIT=1
+[[ -n $SHOT || $MEASURE -gt 0 || -n $SCRIPT ]] && AUTO_EXIT=1
 {
     echo '#!/usr/bin/env bash'
-    printf 'BIN=%q; LOG=%q; RESULT=%q; SHOT=%q; MEASURE=%q; WAIT=%q; FOOT=%q; AUTO_EXIT=%q\n' \
-        "$BIN" "$LOG" "$RESULT" "$SHOT" "$MEASURE" "$WAIT" "$FOOT" "$AUTO_EXIT"
+    printf 'BIN=%q; LOG=%q; RESULT=%q; SHOT=%q; MEASURE=%q; WAIT=%q; FOOT=%q; AUTO_EXIT=%q; SCRIPT=%q\n' \
+        "$BIN" "$LOG" "$RESULT" "$SHOT" "$MEASURE" "$WAIT" "$FOOT" "$AUTO_EXIT" "$SCRIPT"
     printf 'ARGS=('
     [[ ${#SHELL_ARGS[@]} -gt 0 ]] && printf '%q ' "${SHELL_ARGS[@]}"
     printf ')\n'
@@ -85,8 +90,13 @@ AUTO_EXIT=0
 P=$!
 alive() { kill -0 "$P" 2>/dev/null; }
 ticks() { awk '{print $14+$15}' "/proc/$P/stat"; }
+shot() { grim "$1" && echo "screenshot: $1" >>"$RESULT"; }
 sleep "$WAIT"
-if [[ -n $SHOT ]]; then grim "$SHOT" && echo "screenshot: $SHOT" >>"$RESULT"; fi
+if [[ -n $SHOT ]]; then shot "$SHOT"; fi
+if [[ -n $SCRIPT ]]; then
+    # shellcheck disable=SC1090
+    source "$SCRIPT" || echo "script failed: $SCRIPT" >>"$RESULT"
+fi
 if [[ $MEASURE -gt 0 ]]; then
     if alive; then
         t1=$(ticks); sleep "$MEASURE"

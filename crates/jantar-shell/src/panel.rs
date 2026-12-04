@@ -76,6 +76,7 @@ pub fn geometry(cfg: &PanelConfig, output: (u32, u32)) -> Geometry {
 
 pub struct Panel {
     pub layer: LayerSurface,
+    geom: Geometry,
     size: (u32, u32),
     scale: i32,
     configured: bool,
@@ -114,6 +115,7 @@ impl Panel {
         );
         let panel = Self {
             layer,
+            geom,
             size: (0, 0),
             scale: scale.max(1),
             configured: false,
@@ -125,13 +127,31 @@ impl Panel {
         panel
     }
 
-    /// Send a new geometry (e.g. after a config change); takes effect on the next configure.
-    pub fn apply_geometry(&self, geom: Geometry) {
+    /// Send a new geometry when it differs from the current one; takes effect on the next
+    /// configure.
+    pub fn set_geometry(&mut self, geom: Geometry) {
+        if geom != self.geom {
+            self.geom = geom;
+            self.apply_geometry(geom);
+        }
+    }
+
+    fn apply_geometry(&self, geom: Geometry) {
         self.layer.set_anchor(geom.anchor);
         self.layer.set_size(geom.width, geom.height);
         self.layer.set_exclusive_zone(geom.exclusive_zone);
         self.layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         self.layer.commit();
+    }
+
+    /// Apply a reloaded config: new widgets and geometry, then redraw. A size change also
+    /// brings a configure, which redraws again at the new size.
+    pub fn reconfigure(&mut self, env: &mut Env, geom: Geometry, widgets: Vec<Box<dyn Widget>>) {
+        self.widgets = widgets;
+        self.set_geometry(geom);
+        if self.configured {
+            self.draw(env);
+        }
     }
 
     pub fn set_scale(&mut self, env: &mut Env, scale: i32) {

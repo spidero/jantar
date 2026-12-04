@@ -15,6 +15,7 @@ smithay-client-toolkit.workspace = true
 log.workspace = true
 tiny-skia.workspace = true
 chrono.workspace = true
+inotify.workspace = true
 
 [lints]
 workspace = true

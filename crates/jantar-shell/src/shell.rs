@@ -1,6 +1,7 @@
 //! Wayland connection, globals, outputs, seat and the event loop.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use jantar_config::Config;
@@ -11,7 +12,8 @@ use smithay_client_toolkit::{
     output::{OutputHandler, OutputInfo, OutputState},
     reexports::{
         calloop::{
-            EventLoop,
+            EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+            generic::Generic,
             timer::{TimeoutAction, Timer},
         },
         calloop_wayland_source::WaylandSource,
@@ -42,6 +44,7 @@ use jantar_config::Outputs;
 
 use crate::panel::{self, Env, Panel};
 use crate::wallpaper::Wallpaper;
+use crate::watch::ConfigWatcher;
 use crate::widgets;
 
 /// Error shown when the compositor lacks something we cannot work without.
@@ -88,7 +91,18 @@ pub struct Shell {
     pointer: Option<WlPointer>,
     /// Font database and glyph cache shared by all panels.
     text: jantar_ui::Text,
+    qh: QueueHandle<Shell>,
+    handle: LoopHandle<'static, Shell>,
+    /// The widget timer; re-armed when panels or widgets change.
+    timer: Option<RegistrationToken>,
+    config_path: Option<PathBuf>,
+    watcher: Option<ConfigWatcher>,
+    /// A reload is scheduled (editors write in several steps; wait for them to finish).
+    reload_pending: bool,
 }
+
+/// Delay between a change in the config directory and re-reading the file.
+const RELOAD_DELAY: Duration = Duration::from_millis(150);
 
 fn require<T, E: std::fmt::Display>(r: Result<T, E>, what: &str) -> Result<T, StartError> {
     r.map_err(|e| {
@@ -109,13 +123,13 @@ fn bind_globals(globals: &GlobalList, qh: &QueueHandle<Shell>) -> Result<Globals
     })
 }
 
-pub fn run(config: Config) -> Result<(), StartError> {
+pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartError> {
     let conn = Connection::connect_to_env()
         .map_err(|e| StartError(format!("cannot connect to the Wayland compositor: {e}")))?;
     let (globals, event_queue) = registry_queue_init::<Shell>(&conn)
         .map_err(|e| StartError(format!("cannot read Wayland globals: {e}")))?;
     let qh = event_queue.handle();
-    let mut event_loop: EventLoop<Shell> =
+    let mut event_loop: EventLoop<'static, Shell> =
         EventLoop::try_new().map_err(|e| StartError(format!("cannot create event loop: {e}")))?;
     WaylandSource::new(conn.clone(), event_queue)
         .insert(event_loop.handle())
@@ -140,13 +154,14 @@ pub fn run(config: Config) -> Result<(), StartError> {
         outputs: HashMap::new(),
         pointer: None,
         text: jantar_ui::Text::new(),
+        qh: qh.clone(),
+        handle: event_loop.handle(),
+        timer: None,
+        config_path,
+        watcher: None,
+        reload_pending: false,
     };
-
-    // One timer drives all time-based widgets; it sleeps until the earliest update.
-    event_loop
-        .handle()
-        .insert_source(Timer::immediate(), |_, _, shell: &mut Shell| shell.on_timer())
-        .map_err(|e| StartError(format!("cannot create timer: {e}")))?;
+    shell.watch_config();
 
     loop {
         event_loop
@@ -170,6 +185,112 @@ fn describe(info: &OutputInfo) -> String {
 }
 
 impl Shell {
+    /// (Re)start the single timer that drives all time-based widgets; it sleeps until the
+    /// earliest update. Called when panels are created and after a config reload.
+    fn arm_timer(&mut self) {
+        if let Some(token) = self.timer.take() {
+            self.handle.remove(token);
+        }
+        match self
+            .handle
+            .insert_source(Timer::immediate(), |_, _, shell: &mut Shell| shell.on_timer())
+        {
+            Ok(token) => self.timer = Some(token),
+            Err(e) => log::error!("cannot create timer: {e}"),
+        }
+    }
+
+    /// Watch the config file; reloads are best effort, so failures are only logged.
+    fn watch_config(&mut self) {
+        let Some(path) = &self.config_path else { return };
+        let watcher = match ConfigWatcher::new(path) {
+            Ok(w) => w,
+            Err(e) => {
+                log::warn!("cannot watch {} for changes: {e}", path.display());
+                return;
+            }
+        };
+        let source = match watcher.fd() {
+            Ok(fd) => Generic::new(fd, Interest::READ, Mode::Level),
+            Err(e) => {
+                log::warn!("cannot watch {} for changes: {e}", path.display());
+                return;
+            }
+        };
+        let inserted = self.handle.insert_source(source, |_, _, shell: &mut Shell| {
+            shell.on_config_event();
+            Ok(PostAction::Continue)
+        });
+        match inserted {
+            Ok(_) => self.watcher = Some(watcher),
+            Err(e) => log::warn!("cannot watch {} for changes: {e}", path.display()),
+        }
+    }
+
+    fn on_config_event(&mut self) {
+        let changed = self.watcher.as_mut().is_some_and(|w| w.read());
+        if !changed || self.reload_pending {
+            return;
+        }
+        let scheduled = self
+            .handle
+            .insert_source(Timer::from_duration(RELOAD_DELAY), |_, _, shell: &mut Shell| {
+                shell.reload_pending = false;
+                shell.reload_config();
+                TimeoutAction::Drop
+            });
+        match scheduled {
+            Ok(_) => self.reload_pending = true,
+            Err(e) => log::error!("cannot schedule config reload: {e}"),
+        }
+    }
+
+    /// Re-read the config file; on error keep the current configuration.
+    fn reload_config(&mut self) {
+        let Some(path) = self.config_path.clone() else { return };
+        log::info!("configuration changed, reloading");
+        match crate::read_config(&path) {
+            Some(config) => self.apply_config(config),
+            None => log::warn!("keeping the previous configuration"),
+        }
+    }
+
+    /// Bring wallpapers and panels in line with a new configuration.
+    fn apply_config(&mut self, new: Config) {
+        if new == self.config {
+            log::info!("configuration unchanged");
+            return;
+        }
+        let old = std::mem::replace(&mut self.config, new);
+        let qh = self.qh.clone();
+        if old.wallpaper != self.config.wallpaper {
+            for entry in self.outputs.values_mut() {
+                entry
+                    .wallpaper
+                    .set_color(&self.globals, &qh, self.config.wallpaper.color);
+            }
+        }
+        if old.panel != self.config.panel || old.theme != self.config.theme {
+            let mut env = Env {
+                globals: &self.globals,
+                text: &mut self.text,
+                config: &self.config,
+            };
+            for entry in self.outputs.values_mut() {
+                let (Some(panel), Some(info)) = (entry.panel.as_mut(), self.output_state.info(&entry.output))
+                else {
+                    continue;
+                };
+                let geom = panel::geometry(&env.config.panel, output_size(&info));
+                let widgets = widgets::build(env.config);
+                panel.reconfigure(&mut env, geom, widgets);
+            }
+            // `panel.outputs` may have changed.
+            self.sync_panels(&qh);
+            self.arm_timer();
+        }
+    }
+
     /// Update due widgets and schedule the next wake-up.
     fn on_timer(&mut self) -> TimeoutAction {
         let now = Instant::now();
@@ -178,10 +299,8 @@ impl Shell {
             text: &mut self.text,
             config: &self.config,
         };
-        let mut any_panel = false;
         let mut next: Option<Instant> = None;
         for panel in self.outputs.values_mut().filter_map(|e| e.panel.as_mut()) {
-            any_panel = true;
             panel.update(&mut env, now);
             next = match (next, panel.next_update()) {
                 (Some(a), Some(b)) => Some(a.min(b)),
@@ -190,9 +309,8 @@ impl Shell {
         }
         match next {
             Some(t) => TimeoutAction::ToInstant(t),
-            // No panel yet (startup): check again soon; otherwise nothing is time-based.
-            None if !any_panel => TimeoutAction::ToDuration(Duration::from_secs(1)),
-            None => TimeoutAction::ToDuration(Duration::from_secs(3600)),
+            // Nothing is time-based; the timer is re-armed when that changes.
+            None => TimeoutAction::Drop,
         }
     }
 
@@ -201,7 +319,7 @@ impl Shell {
             return;
         };
         log::info!("output added: {}", describe(&info));
-        let wallpaper = Wallpaper::new(&self.globals, qh, &output);
+        let wallpaper = Wallpaper::new(&self.globals, qh, &output, self.config.wallpaper.color);
         self.outputs.insert(
             info.id,
             OutputEntry {
@@ -241,6 +359,7 @@ impl Shell {
     /// Create, keep or remove panels so they match `panel.outputs`.
     fn sync_panels(&mut self, qh: &QueueHandle<Self>) {
         let targets = self.panel_targets();
+        let mut created = false;
         for (id, entry) in &mut self.outputs {
             let want = targets.contains(id);
             match (&entry.panel, want) {
@@ -258,6 +377,7 @@ impl Shell {
                         info.scale_factor,
                         widgets::build(&self.config),
                     ));
+                    created = true;
                 }
                 (Some(_), false) => {
                     log::info!("panel removed from {}", entry.name);
@@ -265,6 +385,9 @@ impl Shell {
                 }
                 _ => {}
             }
+        }
+        if created {
+            self.arm_timer();
         }
     }
 }
@@ -326,8 +449,8 @@ impl OutputHandler for Shell {
             return;
         };
         log::debug!("output changed: {}", describe(&info));
-        if let Some(panel) = self.outputs.get(&info.id).and_then(|e| e.panel.as_ref()) {
-            panel.apply_geometry(panel::geometry(&self.config.panel, output_size(&info)));
+        if let Some(panel) = self.outputs.get_mut(&info.id).and_then(|e| e.panel.as_mut()) {
+            panel.set_geometry(panel::geometry(&self.config.panel, output_size(&info)));
         }
     }
 
@@ -379,9 +502,7 @@ impl LayerShellHandler for Shell {
         let surface = layer.wl_surface();
         for entry in self.outputs.values_mut() {
             if entry.wallpaper.layer.wl_surface() == surface {
-                entry
-                    .wallpaper
-                    .configure(env.globals, qh, cfg.new_size, env.config.wallpaper.color);
+                entry.wallpaper.configure(env.globals, qh, cfg.new_size);
                 return;
             }
             if let Some(panel) = entry.panel.as_mut().filter(|p| p.layer.wl_surface() == surface) {

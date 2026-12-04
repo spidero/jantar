@@ -5,9 +5,10 @@ mod panel;
 mod render;
 mod shell;
 mod wallpaper;
+mod watch;
 mod widgets;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -29,8 +30,18 @@ fn main() -> ExitCode {
 fn run() -> ExitCode {
     logger::init();
     log::info!("jantar-shell {}", env!("CARGO_PKG_VERSION"));
-    let config = load_config();
-    match shell::run(config) {
+    let path = jantar_config::default_path();
+    let config = match &path {
+        Some(p) => read_config(p).unwrap_or_else(|| {
+            log::warn!("using default configuration");
+            jantar_config::Config::default()
+        }),
+        None => {
+            log::warn!("HOME not set, using default configuration");
+            jantar_config::Config::default()
+        }
+    };
+    match shell::run(config, path) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             log::error!("{e}");
@@ -39,13 +50,10 @@ fn run() -> ExitCode {
     }
 }
 
-/// Load the config; on error log it and fall back to defaults so the desktop still starts.
-fn load_config() -> jantar_config::Config {
-    let Some(path) = jantar_config::default_path() else {
-        log::warn!("HOME not set, using default configuration");
-        return jantar_config::Config::default();
-    };
-    match jantar_config::load(&path) {
+/// Read the config, logging warnings; on error log it and return `None`.
+/// A missing file is not an error: it means "all defaults".
+pub fn read_config(path: &Path) -> Option<jantar_config::Config> {
+    match jantar_config::load(path) {
         Ok(loaded) => {
             for w in &loaded.warnings {
                 log::warn!("{w}");
@@ -55,12 +63,11 @@ fn load_config() -> jantar_config::Config {
             } else {
                 log::info!("no {} yet, using defaults", path.display());
             }
-            loaded.config
+            Some(loaded.config)
         }
         Err(e) => {
             log::error!("{e}");
-            log::warn!("using default configuration");
-            jantar_config::Config::default()
+            None
         }
     }
 }

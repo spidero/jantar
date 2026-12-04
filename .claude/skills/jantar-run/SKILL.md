@@ -15,13 +15,15 @@ Output lands in `target/run-nested/` (screenshot, `result.txt`, `jantar-shell.lo
 | Quick check + screenshot (no window, works anywhere) | `tools/run-nested.sh --headless --shot` |
 | Several monitors | `tools/run-nested.sh --headless --outputs 2 --shot` (screenshot spans all outputs side by side) |
 | Idle RAM/CPU (always release) | `tools/run-nested.sh --release --headless --measure 30` |
+| Scenario: change `jantar.toml` while running, screenshots between steps | `XDG_CONFIG_HOME=<scratch dir> tools/run-nested.sh --headless --script steps.sh` (the script is sourced inside labwc after `--wait`; it can call `shot FILE` and use `$P`, `$LOG`, `$RESULT`) |
 | Interactive test by the owner (window in the KDE session) | `tools/run-nested.sh --foot` (closes with Super+Q or the window's close button) |
 
 Notes:
 - Headless uses the pixman renderer and has no input devices: clicks, hover and keyboard cannot be tested
   there. For input, ask the owner to run the window mode.
 - Nested window mode supports only one output (wlroots ignores `WLR_WAYLAND_OUTPUTS` when nested).
-- Pass arguments to jantar-shell after `--`, e.g. `tools/run-nested.sh --headless --shot -- --config path`.
+- Pass arguments to jantar-shell after `--`. To use a test config, set `XDG_CONFIG_HOME` to a scratch directory
+  (jantar-shell reads `$XDG_CONFIG_HOME/jantar/jantar.toml`); never touch the owner's real `~/.config/jantar`.
 - If `result.txt` says jantar-shell exited early, read `target/run-nested/jantar-shell.log` first.
 
 ## After running

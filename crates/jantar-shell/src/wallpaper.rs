@@ -1,6 +1,6 @@
 //! Wallpaper: one background layer surface per output.
 //!
-//! Stage 1 draws `wallpaper.color`. When the compositor supports
+//! Stage 1 draws `wallpaper.color` (changed live on config reload). When the compositor supports
 //! `wp_single_pixel_buffer_v1` + `wp_viewporter`, the color is a single pixel stretched by
 //! the compositor, so the wallpaper costs no buffer memory at all. Otherwise a full-size
 //! shm buffer is filled once.
@@ -27,13 +27,14 @@ pub struct Wallpaper {
     pub layer: LayerSurface,
     size: (u32, u32),
     configured: bool,
+    color: Color,
     viewport: Option<WpViewport>,
     pixel: Option<WlBuffer>,
     pool: Option<SlotPool>,
 }
 
 impl Wallpaper {
-    pub fn new(globals: &Globals, qh: &QueueHandle<Shell>, output: &WlOutput) -> Self {
+    pub fn new(globals: &Globals, qh: &QueueHandle<Shell>, output: &WlOutput, color: Color) -> Self {
         let surface = globals.compositor.create_surface(qh);
         let layer = globals.layer_shell.create_layer_surface(
             qh,
@@ -51,22 +52,40 @@ impl Wallpaper {
             layer,
             size: (0, 0),
             configured: false,
+            color,
             viewport: None,
             pixel: None,
             pool: None,
         }
     }
 
-    pub fn configure(&mut self, globals: &Globals, qh: &QueueHandle<Shell>, size: (u32, u32), color: Color) {
+    pub fn configure(&mut self, globals: &Globals, qh: &QueueHandle<Shell>, size: (u32, u32)) {
         let changed = !self.configured || size != self.size;
         self.size = size;
         self.configured = true;
         if changed {
-            self.draw(globals, qh, color);
+            self.draw(globals, qh);
         }
     }
 
-    fn draw(&mut self, globals: &Globals, qh: &QueueHandle<Shell>, color: Color) {
+    /// Change the color (config reload); redraws right away when already configured.
+    pub fn set_color(&mut self, globals: &Globals, qh: &QueueHandle<Shell>, color: Color) {
+        if color == self.color {
+            return;
+        }
+        self.color = color;
+        // Attach the new single-pixel buffer first, then release the old one.
+        let old = self.pixel.take();
+        if self.configured {
+            self.draw(globals, qh);
+        }
+        if let Some(b) = old {
+            b.destroy();
+        }
+    }
+
+    fn draw(&mut self, globals: &Globals, qh: &QueueHandle<Shell>) {
+        let color = self.color;
         let (w, h) = self.size;
         if w == 0 || h == 0 {
             return;
@@ -95,10 +114,11 @@ impl Wallpaper {
             log::debug!("wallpaper {w}x{h}: single-pixel buffer");
             return;
         }
-        self.draw_shm(globals, color);
+        self.draw_shm(globals);
     }
 
-    fn draw_shm(&mut self, globals: &Globals, color: Color) {
+    fn draw_shm(&mut self, globals: &Globals) {
+        let color = self.color;
         let (w, h) = (self.size.0 as i32, self.size.1 as i32);
         let len = (w * h * 4) as usize;
         let pool = match &mut self.pool {
