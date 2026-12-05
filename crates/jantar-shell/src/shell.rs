@@ -70,6 +70,7 @@ use crate::panel::{self, Env, Panel};
 use crate::slideshow::Slideshow;
 use crate::spawn;
 use crate::timechange::TimeChange;
+use crate::toplevels;
 use crate::tr::{self, Lang, Msg};
 use crate::wallpaper::Wallpaper;
 use crate::watch::ConfigWatcher;
@@ -188,6 +189,8 @@ pub struct Shell {
     /// Installed applications (re-read when `applications/` directories change).
     apps: Vec<App>,
     keyboard: Option<WlKeyboard>,
+    /// Other programs' windows (the window list).
+    toplevels: toplevels::Toplevels,
     /// Key repeat: the compositor's delay and interval, and the timer of the held key
     /// (its raw code). Done here, not by smithay-client-toolkit: 0.21 panics when a
     /// keyboard with its repeat is released (the repeat data removes a calloop source
@@ -297,6 +300,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         app_menu_closed: None,
         apps: Vec::new(),
         keyboard: None,
+        toplevels: toplevels::Toplevels::bind(&globals, &qh),
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
@@ -1288,6 +1292,30 @@ impl Shell {
             }
             appmenu::Event::ItemMenu(app, at) => self.open_app_item_menu(&app.id, ItemMenuOn::AppMenu(at)),
             appmenu::Event::Close => self.close_app_menu(),
+        }
+    }
+
+    pub fn toplevels_mut(&mut self) -> &mut toplevels::Toplevels {
+        &mut self.toplevels
+    }
+
+    /// The set of windows or one of them changed.
+    pub fn windows_changed(&mut self) {
+        if log::log_enabled!(log::Level::Debug) {
+            let list: Vec<String> = self
+                .toplevels
+                .windows()
+                .map(|w| {
+                    let mut flags = String::new();
+                    for (on, c) in [(w.activated, 'A'), (w.minimized, 'm'), (w.maximized, 'M')] {
+                        if on {
+                            flags.push(c);
+                        }
+                    }
+                    format!("{}:{}[{}]{flags}", w.key, w.app_id, w.title)
+                })
+                .collect();
+            log::debug!("windows: {}", list.join(" "));
         }
     }
 

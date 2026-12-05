@@ -16,6 +16,7 @@ mod shell;
 mod slideshow;
 mod spawn;
 mod timechange;
+mod toplevels;
 mod tr;
 mod wallpaper;
 mod watch;
