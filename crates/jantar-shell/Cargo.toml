@@ -12,6 +12,7 @@ publish.workspace = true
 jantar-config = { path = "../jantar-config" }
 jantar-displays = { path = "../jantar-displays" }
 jantar-ui = { path = "../jantar-ui" }
+jantar-xdg = { path = "../jantar-xdg" }
 smithay-client-toolkit.workspace = true
 log.workspace = true
 tiny-skia.workspace = true

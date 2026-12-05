@@ -96,6 +96,8 @@ impl Fade {
         };
         let surface = globals.compositor.create_surface(qh);
         let subsurface = subcompositor.get_subsurface(&surface, parent, qh, Ignore);
+        // Right above the wallpaper, below the desktop icons (also subsurfaces).
+        subsurface.place_above(parent);
         // Frames are driven by the fade surface alone, without committing the parent.
         subsurface.set_desync();
         // Pointer input goes through to the wallpaper (menus in step 2.4).

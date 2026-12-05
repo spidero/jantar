@@ -1196,6 +1196,7 @@ dependencies = [
  "jantar-config",
  "jantar-displays",
  "jantar-ui",
+ "jantar-xdg",
  "log",
  "rustix 1.1.6",
  "smithay-client-toolkit 0.21.1",
