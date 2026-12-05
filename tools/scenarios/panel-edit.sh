@@ -74,6 +74,10 @@ $TI move 400 700 press left sleep 100 move 400 500 sleep 100 move 400 30 sleep 2
 check "dragging off the panel moves it to another edge" 'edge' '"top"'
 shot "$D/edit-3.png"
 
+# The panel menu ("Done editing") opens in edit mode too; a click elsewhere closes it.
+$TI move 600 20 sleep 200 click right sleep 500 >>"$D/ti.log" 2>&1
+[[ $(grep -c 'panel menu opened' "$LOG") -ge 2 ]] && pass "the panel menu opens in edit mode" || fail "no panel menu in edit mode"
+$TI move 900 400 sleep 100 click left sleep 400 >>"$D/ti.log" 2>&1
 # Esc ends the mode (the panel has the keyboard after a click on it).
 $TI move 600 20 sleep 200 click left sleep 300 key Escape sleep 500 >>"$D/ti.log" 2>&1
 grep -q 'panel edit mode off' "$LOG" && pass "Esc ends the edit mode" || fail "Esc did not end the edit mode"

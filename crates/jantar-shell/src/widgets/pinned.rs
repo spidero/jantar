@@ -256,9 +256,19 @@ impl Widget for Pinned {
             }
             PointerEvent::Motion { x, y } => {
                 self.hovered = self.index_at(ctx, rect, x, y);
-                if ctx.magnify.is_some() {
-                    self.pointer = Some(if ctx.horizontal { x } else { y });
-                    magnified = true;
+                if let Some(m) = ctx.magnify {
+                    // Redraw only while some icon is (or was) grown: within `range` cells
+                    // of the widget.
+                    let (start, len, cell) = if ctx.horizontal {
+                        (rect.x as f32, rect.w as f32, rect.h as f32)
+                    } else {
+                        (rect.y as f32, rect.h as f32, rect.w as f32)
+                    };
+                    let reach = m.range as f32 * cell;
+                    let near = |p: f32| p > start - reach && p < start + len + reach;
+                    let p = if ctx.horizontal { x } else { y };
+                    magnified = near(p) || self.pointer.is_some_and(near);
+                    self.pointer = Some(p);
                 }
             }
             PointerEvent::Press { button, x, y } => {

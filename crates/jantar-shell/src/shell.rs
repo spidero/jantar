@@ -199,6 +199,8 @@ pub struct Shell {
     task_apps: HashMap<String, (Option<String>, Option<PathBuf>)>,
     /// A panel update for the windows is scheduled.
     windows_dirty: bool,
+    /// The panels are in edit mode (new panels too).
+    editing: bool,
     /// The last state NetworkManager reported.
     nm_state: network::NetState,
     /// Key repeat: the compositor's delay and interval, and the timer of the held key
@@ -344,6 +346,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         task_apps: HashMap::new(),
         windows_dirty: false,
         nm_state: network::NetState::default(),
+        editing: false,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
@@ -846,12 +849,12 @@ impl Shell {
                 "ok".into()
             }
             ipc::Command::EditPanel => {
-                let editing = self
-                    .outputs
-                    .values()
-                    .any(|e| e.panel.as_ref().is_some_and(Panel::is_editing));
-                self.set_editing(!editing);
-                format!("ok: edit mode {}", if editing { "off" } else { "on" })
+                if !self.outputs.values().any(|e| e.panel.is_some()) {
+                    return "error: no panel to edit".into();
+                }
+                let on = !self.editing;
+                self.set_editing(on);
+                format!("ok: edit mode {}", if on { "on" } else { "off" })
             }
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
             ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
@@ -1512,6 +1515,10 @@ impl Shell {
 
     /// Every panel in or out of the edit mode.
     fn set_editing(&mut self, on: bool) {
+        if on == self.editing {
+            return;
+        }
+        self.editing = on;
         if on {
             self.close_app_menu();
             self.menu = None;
@@ -2062,14 +2069,19 @@ impl Shell {
                     };
                     let geom = panel::geometry(&self.config.panel, output_size(&info));
                     log::info!("panel on {}: {geom:?}", entry.name);
-                    entry.panel = Some(Panel::new(
+                    let mut panel = Panel::new(
                         &self.globals,
                         qh,
                         &entry.output,
                         geom,
                         info.scale_factor,
                         widgets::build(&self.config, &pinned, &self.shared, *id),
-                    ));
+                    );
+                    // A panel on a monitor plugged in during the edit mode joins it.
+                    if self.editing {
+                        panel.begin_editing(self.config.panel.edge);
+                    }
+                    entry.panel = Some(panel);
                     created = true;
                 }
                 (Some(_), false) => {

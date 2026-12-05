@@ -209,11 +209,14 @@ impl Panel {
 
     /// Send a new geometry when it differs from the current one; takes effect on the next
     /// configure.
-    pub fn set_geometry(&mut self, geom: Geometry) {
-        if geom != self.geom {
-            self.geom = geom;
-            self.apply_geometry(geom);
+    /// True when it changed (a configure with the new size follows).
+    pub fn set_geometry(&mut self, geom: Geometry) -> bool {
+        if geom == self.geom {
+            return false;
         }
+        self.geom = geom;
+        self.apply_geometry(geom);
+        true
     }
 
     fn apply_geometry(&self, geom: Geometry) {
@@ -260,10 +263,33 @@ impl Panel {
         self.edit.is_some()
     }
 
+    /// A new panel starts in edit mode (drawn on its first configure).
+    pub fn begin_editing(&mut self, edge: Edge) {
+        self.edit = Some(Edit::new(edge));
+        self.layer.set_keyboard_interactivity(self.interactivity());
+    }
+
     /// Turn the edit mode on or off; `edge` is the panel's current one.
     pub fn set_editing(&mut self, env: &mut Env, on: bool) {
         if on == self.edit.is_some() {
             return;
+        }
+        // The widget under the pointer hears that it left (e.g. magnified icons shrink).
+        let cfg = &env.config.panel;
+        let (thickness, magnify) = (self.thickness(cfg.edge), self.magnify(cfg));
+        if let Some(i) = self.hovered.take()
+            && let (Some(w), Some(&rect)) = (self.widgets.get_mut(i), self.hit.get(i))
+        {
+            let mut ctx = Ctx {
+                text: env.text,
+                theme: &env.config.theme,
+                scale: self.scale.factor(),
+                horizontal: cfg.edge.is_horizontal(),
+                inner: inner_side(cfg.edge),
+                thickness,
+                magnify,
+            };
+            w.pointer(&mut ctx, rect, PointerEvent::Leave);
         }
         self.edit = on.then(|| Edit::new(env.config.panel.edge));
         (self.hovered, self.pressed) = (None, None);
@@ -300,8 +326,9 @@ impl Panel {
         }
         (self.hovered, self.pressed) = (None, None);
         self.hit.clear();
-        self.set_geometry(geom);
-        if self.configured {
+        // A new geometry is drawn on its configure: the size, the room for magnified
+        // icons or the edge drawn now would not match the surface yet.
+        if !self.set_geometry(geom) && self.configured {
             self.draw(env);
         }
     }
@@ -564,6 +591,16 @@ impl Panel {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => edit.motion(rects, f, pos),
             PointerEventKind::Leave { .. } => edit.leave(),
             PointerEventKind::Press { button: 0x110, .. } => edit.press(rects, f, pos, thickness),
+            // The panel menu ("Done editing", the settings) works in edit mode too.
+            PointerEventKind::Press { button: 0x111, .. } => {
+                return Some(PanelOut::Widget(PanelRequest {
+                    request: jantar_ui::Request::PanelMenu {
+                        x: pos.0 / f,
+                        y: pos.1 / f,
+                    },
+                    widget: (f64::from(pos.0 / f), f64::from(pos.1 / f), 1.0, 1.0),
+                }));
+            }
             PointerEventKind::Release { button: 0x110, .. } => {
                 out = edit.release(rects, f, pos).map(PanelOut::Edit);
                 true
@@ -696,15 +733,10 @@ impl Panel {
                     color: theme.foreground,
                 };
                 let (tw, th) = ctx.text.measure(&label, &st);
-                let clip = UiRect {
-                    x: 0,
-                    y: 0,
-                    w: pm.width(),
-                    h: pm.height(),
-                };
-                let x = (pm.width() as i32 - tw as i32) / 2;
-                let y = (pm.height() as i32 - th as i32) / 2;
-                ctx.text.draw(&mut pm, &label, &st, x, y, clip);
+                // On the bar, not over the transparent room.
+                let x = bar.x as i32 + (bar.w as i32 - tw as i32) / 2;
+                let y = bar.y as i32 + (bar.h as i32 - th as i32) / 2;
+                ctx.text.draw(&mut pm, &label, &st, x, y, bar);
             }
         }
         self.hit.clone_from(&rects);

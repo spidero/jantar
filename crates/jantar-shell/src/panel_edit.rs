@@ -127,6 +127,17 @@ impl Edit {
         if let Some(i) = self.controls.iter().position(inside) {
             return Some(Hit::Control(CONTROLS[i]));
         }
+        // The remove button of the hovered widget first: it overlaps the handle strip.
+        if let Some(Hit::Widget(i) | Hit::Remove(i)) = self.hovered
+            && let Some(&r) = rects.get(i)
+            && inside(&r)
+        {
+            let (cx, cy) = remove_center(r, f);
+            let rr = REMOVE_R * f;
+            if (x - cx).powi(2) + (y - cy).powi(2) <= rr * rr {
+                return Some(Hit::Remove(i));
+            }
+        }
         let b = self.bar;
         let (x0, y0, x1, y1) = (b.x as f32, b.y as f32, (b.x + b.w) as f32, (b.y + b.h) as f32);
         let grab = HANDLE * f;
@@ -139,17 +150,7 @@ impl Edit {
         if on_handle && x >= x0 && y >= y0 && x < x1 && y < y1 {
             return Some(Hit::Handle);
         }
-        let i = rects.iter().position(inside)?;
-        let (cx, cy) = remove_center(rects[i], f);
-        let r = REMOVE_R * f;
-        if self
-            .hovered
-            .is_some_and(|h| matches!(h, Hit::Widget(j) | Hit::Remove(j) if j == i))
-            && (x - cx).powi(2) + (y - cy).powi(2) <= r * r
-        {
-            return Some(Hit::Remove(i));
-        }
-        Some(Hit::Widget(i))
+        rects.iter().position(inside).map(Hit::Widget)
     }
 
     /// The pointer moved (`pos` device px; outside the surface while a button is held).
@@ -165,7 +166,8 @@ impl Edit {
                     Edge::Left => pos.0 - from.0,
                     Edge::Right => from.0 - pos.0,
                 } / f;
-                *now = (*s0 as f32 + d).round().clamp(24.0, 96.0) as u32;
+                // The bounds of panel.size in jantar.toml.
+                *now = (*s0 as f32 + d).round().clamp(16.0, 200.0) as u32;
             }
             None => {
                 // A press on a widget becomes a drag once the pointer moves.
@@ -395,20 +397,26 @@ fn remove_center(r: Rect, f: f32) -> (f32, f32) {
 
 /// Where the dragged widget `from` goes for a pointer at `p` along the panel: the number
 /// of other widgets whose middle is before `p`.
+/// The result is an index in the list without `from`, hidden widgets (no room on a short
+/// panel) included: the place before the first shown widget whose middle is after `p`.
 fn insertion(rects: &[Rect], from: usize, p: f32, horizontal: bool) -> usize {
-    rects
+    let others: Vec<&Rect> = rects
         .iter()
         .enumerate()
-        .filter(|(i, r)| *i != from && r.w > 0 && r.h > 0)
-        .filter(|(_, r)| {
+        .filter(|(i, _)| *i != from)
+        .map(|(_, r)| r)
+        .collect();
+    others
+        .iter()
+        .position(|r| {
             let mid = if horizontal {
                 r.x as f32 + r.w as f32 / 2.0
             } else {
                 r.y as f32 + r.h as f32 / 2.0
             };
-            mid < p
+            r.w > 0 && r.h > 0 && mid >= p
         })
-        .count()
+        .unwrap_or(others.len())
 }
 
 /// Position (device px along the panel) of the gap before the `to`-th other widget.
@@ -416,12 +424,15 @@ fn marker(rects: &[Rect], from: usize, to: usize, horizontal: bool) -> Option<u3
     let others: Vec<Rect> = rects
         .iter()
         .enumerate()
-        .filter(|(i, r)| *i != from && r.w > 0 && r.h > 0)
+        .filter(|(i, _)| *i != from)
         .map(|(_, r)| *r)
         .collect();
+    let shown = |r: &&Rect| r.w > 0 && r.h > 0;
     let start = |r: &Rect| if horizontal { r.x } else { r.y };
     let end = |r: &Rect| if horizontal { r.x + r.w } else { r.y + r.h };
-    match (to.checked_sub(1).and_then(|i| others.get(i)), others.get(to)) {
+    let before = others[..to.min(others.len())].iter().rev().find(shown);
+    let after = others.get(to..).and_then(|rest| rest.iter().find(shown));
+    match (before, after) {
         (Some(a), Some(b)) => Some((end(a) + start(b)) / 2),
         (None, Some(b)) => Some(start(b)),
         (Some(a), None) => Some(end(a)),
@@ -505,5 +516,12 @@ mod tests {
         assert_eq!(insertion(&rects, 1, 500.0, true), 3);
         assert_eq!(marker(&rects, 3, 0, true), Some(0));
         assert_eq!(marker(&rects, 0, 3, true), Some(220));
+        // A hidden widget (no room) keeps its index: the index and the marker agree
+        // (dropping widget 3 after widget 0 goes after the hidden widget 1, at the gap
+        // between widgets 0 and 2).
+        let mut rects = row(&[40, 100, 40, 40]);
+        rects[1].w = 0;
+        assert_eq!(insertion(&rects, 3, 45.0, true), 2);
+        assert_eq!(marker(&rects, 3, 2, true), Some(90));
     }
 }
