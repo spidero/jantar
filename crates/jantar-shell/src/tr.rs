@@ -5,6 +5,7 @@ pub use jantar_config::Lang;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Msg {
     WallpaperSettings,
+    ClockSettings,
     Computer,
     Trash,
     Open,
@@ -46,6 +47,8 @@ pub enum Msg {
 
 pub fn tr(lang: Lang, msg: Msg) -> &'static str {
     match (lang, msg) {
+        (Lang::Pl, Msg::ClockSettings) => "Ustawienia zegara…",
+        (Lang::En, Msg::ClockSettings) => "Clock settings…",
         (Lang::Pl, Msg::WallpaperSettings) => "Ustawienia tapety…",
         (Lang::En, Msg::WallpaperSettings) => "Wallpaper settings…",
         (Lang::Pl, Msg::Computer) => "Komputer",

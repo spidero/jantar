@@ -93,7 +93,7 @@ impl Widget for Clock {
         ctx.text.draw(pixmap, &self.text, &st, x, y, rect);
     }
 
-    fn pointer(&mut self, _: &mut Ctx, _: Rect, ev: PointerEvent) -> Response {
+    fn pointer(&mut self, ctx: &mut Ctx, _: Rect, ev: PointerEvent) -> Response {
         let was = self.hovered;
         let mut request = None;
         match ev {
@@ -102,6 +102,16 @@ impl Widget for Clock {
             PointerEvent::Press {
                 button: Button::Left, ..
             } => request = Some(Request::Calendar),
+            PointerEvent::Press {
+                button: Button::Right,
+                x,
+                y,
+            } => {
+                request = Some(Request::ClockMenu {
+                    x: x / ctx.scale,
+                    y: y / ctx.scale,
+                })
+            }
             _ => {}
         }
         Response {

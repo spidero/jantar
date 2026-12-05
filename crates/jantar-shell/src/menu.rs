@@ -33,8 +33,8 @@ use crate::shell::{Globals, Shell};
 /// What a menu item does.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    /// Start the settings program found when the menu opened.
-    WallpaperSettings(std::path::PathBuf),
+    /// Start the settings program found when the menu opened, on this page.
+    Settings(std::path::PathBuf, &'static str),
     /// Open a desktop item.
     Open(crate::desktop::Open),
     /// Ask before emptying the trash (a second menu at this place).

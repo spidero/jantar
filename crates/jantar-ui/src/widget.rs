@@ -99,6 +99,8 @@ pub enum Request {
     NetworkMenu { x: f32, y: f32 },
     /// The calendar next to the widget.
     Calendar,
+    /// The clock's menu at this position of the panel (logical px).
+    ClockMenu { x: f32, y: f32 },
 }
 
 /// The outcome of a pointer event.

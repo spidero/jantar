@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # jantar-settings and jantar-shell together in headless labwc: clicking a thumbnail in the
 # settings window writes jantar.toml and the shell shows that wallpaper; the Displays page
-# lists the output. Thumbnails are found on a screenshot by their color (solid PNGs).
+# lists the output; the displays and clock pages start. Thumbnails are found on a screenshot by their color (solid PNGs).
 #
 #   tools/scenarios/settings.sh [--no-build]
 #
@@ -118,4 +118,14 @@ sleep 2
 shot "$D/settings-3-displays.png"
 kill -0 "$SP" 2>/dev/null && pass "displays page runs" || fail "displays page exited: $(tail -2 "$D/settings.log")"
 kill "$SP" 2>/dev/null
+wait "$SP" 2>/dev/null
+
+# Clock page: a ready-made format is written to jantar.toml and the panel clock follows.
+"$REL/jantar-settings" --page clock >>"$D/settings.log" 2>&1 &
+SP=$!
+sleep 2
+shot "$D/settings-4-clock.png"
+kill -0 "$SP" 2>/dev/null && pass "clock page runs" || fail "clock page exited: $(tail -2 "$D/settings.log")"
+kill "$SP" 2>/dev/null
+wait "$SP" 2>/dev/null
 grep -iE 'panic|error' "$D/settings.log" >>"$RESULT" && fail "errors in the settings log" || pass "settings log clean"

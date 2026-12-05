@@ -1095,6 +1095,9 @@ impl Shell {
                 self.open_network_menu(output, (f64::from(x), f64::from(y)));
             }
             jantar_ui::Request::Calendar => self.open_calendar(output, r.widget),
+            jantar_ui::Request::ClockMenu { x, y } => {
+                self.open_clock_menu(output, (f64::from(x), f64::from(y)))
+            }
             jantar_ui::Request::WindowMenu { key, x, y } => {
                 self.open_window_menu(output, key, (f64::from(x), f64::from(y)));
             }
@@ -1488,6 +1491,40 @@ impl Shell {
         }
     }
 
+    /// The clock's menu: its settings page.
+    fn open_clock_menu(&mut self, output: u32, at: (f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        let label = tr::tr(self.lang, Msg::ClockSettings);
+        let entries = vec![match spawn::find_own(SETTINGS) {
+            Some(path) => (
+                jantar_ui::Item::action(label),
+                Some(Action::Settings(path, "clock")),
+            ),
+            None => (jantar_ui::Item::disabled(label), None),
+        }];
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at,
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        self.menu = ContextMenu::open(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            entries,
+        );
+    }
+
     /// The network menu: what the connection is, and the connection editor.
     fn open_network_menu(&mut self, output: u32, at: (f64, f64)) {
         let Some(seat) = self.seat.clone() else { return };
@@ -1864,7 +1901,7 @@ impl Shell {
         let entries = vec![match spawn::find_own(SETTINGS) {
             Some(path) => (
                 jantar_ui::Item::action(settings),
-                Some(Action::WallpaperSettings(path)),
+                Some(Action::Settings(path, "wallpaper")),
             ),
             None => (jantar_ui::Item::disabled(settings), None),
         }];
@@ -1923,8 +1960,8 @@ impl Shell {
     fn run_action(&mut self, action: Action) {
         log::info!("menu: {action:?}");
         match action {
-            Action::WallpaperSettings(path) => {
-                if let Err(e) = spawn::spawn(&self.handle, &path, &["--page", "wallpaper"]) {
+            Action::Settings(path, page) => {
+                if let Err(e) = spawn::spawn(&self.handle, &path, &["--page", page]) {
                     log::warn!("cannot start {}: {e}", path.display());
                 }
             }
