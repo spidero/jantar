@@ -234,6 +234,11 @@ impl Wallpaper {
         }
     }
 
+    /// Current scale in 1/120 units.
+    pub fn scale120(&self) -> u32 {
+        self.scale120
+    }
+
     pub fn is_fractional(&self, obj: &WpFractionalScaleV1) -> bool {
         self.fractional.as_ref().is_some_and(|f| f == obj)
     }

@@ -11,6 +11,8 @@ use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
     delegate_registry,
     dispatch2::Dispatch2,
+    error::GlobalError,
+    globals::{GlobalData, ProvidesBoundGlobal},
     output::{OutputHandler, OutputInfo, OutputState},
     reexports::{
         calloop::{
@@ -30,6 +32,7 @@ use smithay_client_toolkit::{
         },
         protocols::wp::{
             alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
+            cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
             fractional_scale::v1::client::{
                 wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
                 wp_fractional_scale_v1::{self, WpFractionalScaleV1},
@@ -37,16 +40,18 @@ use smithay_client_toolkit::{
             single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
             viewporter::client::wp_viewporter::WpViewporter,
         },
+        protocols::xdg::shell::client::xdg_wm_base::XdgWmBase,
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
         Capability, SeatHandler, SeatState,
-        pointer::{PointerEvent, PointerHandler},
+        pointer::{PointerEvent, PointerEventKind, PointerHandler, cursor_shape::CursorShapeManager},
     },
     shell::{
         WaylandSurface,
         wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure},
+        xdg::popup::{Popup, PopupConfigure, PopupHandler},
     },
     shm::{Shm, ShmHandler},
 };
@@ -55,9 +60,12 @@ use jantar_config::{Outputs, Transition, WallpaperMode};
 
 use crate::ipc;
 use crate::loader::{self, Loader};
+use crate::menu::{Action, ContextMenu, Placement};
 use crate::panel::{self, Env, Panel};
 use crate::slideshow::Slideshow;
+use crate::spawn;
 use crate::timechange::TimeChange;
+use crate::tr::{self, Lang, Msg};
 use crate::wallpaper::Wallpaper;
 use crate::watch::ConfigWatcher;
 use crate::widgets;
@@ -83,6 +91,25 @@ pub struct Globals {
     /// Both needed for the slideshow crossfade.
     pub subcompositor: Option<WlSubcompositor>,
     pub alpha_modifier: Option<WpAlphaModifierV1>,
+    /// Popups (context menus); without it there are no menus.
+    pub xdg_shell: Option<WmBase>,
+    pub cursor_shape: Option<CursorShapeManager>,
+}
+
+/// xdg_wm_base alone. sctk's `XdgShell` also binds the window decoration manager, which
+/// would require window handling the shell does not have; popups only need the base.
+pub struct WmBase(XdgWmBase);
+
+impl ProvidesBoundGlobal<XdgWmBase, 5> for WmBase {
+    fn bound_global(&self) -> Result<XdgWmBase, GlobalError> {
+        Ok(self.0.clone())
+    }
+}
+
+impl ProvidesBoundGlobal<XdgWmBase, 6> for WmBase {
+    fn bound_global(&self) -> Result<XdgWmBase, GlobalError> {
+        Ok(self.0.clone())
+    }
 }
 
 /// User data for objects whose events we do not care about.
@@ -126,6 +153,13 @@ pub struct Shell {
     config: Config,
     outputs: HashMap<u32, OutputEntry>,
     pointer: Option<WlPointer>,
+    seat: Option<WlSeat>,
+    /// Sets our cursor (default arrow) when the pointer enters one of our surfaces.
+    cursor: Option<WpCursorShapeDeviceV1>,
+    /// The open context menu, if any (one at a time).
+    menu: Option<ContextMenu>,
+    /// Language of menu texts.
+    lang: Lang,
     /// Font database and glyph cache shared by all panels.
     text: jantar_ui::Text,
     qh: QueueHandle<Shell>,
@@ -144,6 +178,13 @@ pub struct Shell {
     slideshow: Option<Slideshow>,
     slideshow_timer: Option<RegistrationToken>,
 }
+
+/// Linux input button codes (linux/input-event-codes.h).
+const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
+
+/// The settings program, started from menus.
+const SETTINGS: &str = "jantar-settings";
 
 /// A control connection must send its command within this time.
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
@@ -170,6 +211,8 @@ fn bind_globals(globals: &GlobalList, qh: &QueueHandle<Shell>) -> Result<Globals
         fractional_scale: globals.bind(qh, 1..=1, Ignore).ok(),
         subcompositor: globals.bind(qh, 1..=1, Ignore).ok(),
         alpha_modifier: globals.bind(qh, 1..=1, Ignore).ok(),
+        xdg_shell: globals.bind(qh, 1..=6, GlobalData).ok().map(WmBase),
+        cursor_shape: CursorShapeManager::bind(globals, qh).ok(),
     })
 }
 
@@ -212,6 +255,10 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         config,
         outputs: HashMap::new(),
         pointer: None,
+        seat: None,
+        cursor: None,
+        menu: None,
+        lang: tr::detect(),
         text: jantar_ui::Text::new(),
         qh: qh.clone(),
         handle: event_loop.handle(),
@@ -302,6 +349,9 @@ impl Shell {
                 );
                 panel.set_scale120(&mut env, scale120);
             }
+        }
+        if let Some(menu) = self.menu.as_mut().filter(|m| m.is_fractional(obj)) {
+            menu.set_scale120(&self.globals, &mut self.text, &self.config.theme, scale120);
         }
         if wallpaper_changed {
             self.update_wallpapers();
@@ -861,6 +911,83 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// Right click on a wallpaper: open the desktop menu at the pointer.
+    fn open_desktop_menu(&mut self, surface: &WlSurface, at: (f64, f64), serial: u32) {
+        let Some(seat) = self.seat.clone() else { return };
+        let Some((&id, entry)) = self
+            .outputs
+            .iter()
+            .find(|(_, e)| e.wallpaper.layer.wl_surface() == surface)
+        else {
+            return;
+        };
+        // Only the settings entry (owner's decision); the slideshow is controlled there and
+        // through `jantar-shell msg wallpaper-next`. Disabled until jantar-settings is
+        // installed (or built next to this binary).
+        let settings = tr::tr(self.lang, Msg::WallpaperSettings);
+        let entries = vec![match spawn::find_own(SETTINGS) {
+            Some(_) => (jantar_ui::Item::action(settings), Some(Action::WallpaperSettings)),
+            None => (jantar_ui::Item::disabled(settings), None),
+        }];
+        let place = Placement {
+            parent: &entry.wallpaper.layer,
+            output: id,
+            at,
+            seat: &seat,
+            serial,
+            scale120: entry.wallpaper.scale120(),
+        };
+        self.menu = ContextMenu::open(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            entries,
+        );
+        if self.menu.is_some() {
+            log::debug!("desktop menu opened on {} at {at:?}", entry.name);
+        }
+    }
+
+    /// Pointer events on the open menu: hover highlight, activation on button release.
+    fn menu_pointer(&mut self, ev: &PointerEvent) {
+        let Some(menu) = self.menu.as_mut() else { return };
+        let theme = &self.config.theme;
+        match ev.kind {
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                menu.hover(&self.globals, &mut self.text, theme, Some(ev.position));
+            }
+            PointerEventKind::Leave { .. } => menu.hover(&self.globals, &mut self.text, theme, None),
+            PointerEventKind::Release {
+                button: BTN_LEFT | BTN_RIGHT,
+                ..
+            } => {
+                if let Some(action) = menu.action_at(theme, ev.position) {
+                    self.menu = None;
+                    self.run_action(action);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn run_action(&mut self, action: Action) {
+        log::info!("menu: {action:?}");
+        match action {
+            Action::WallpaperSettings => match spawn::find_own(SETTINGS) {
+                Some(path) => {
+                    if let Err(e) = spawn::spawn(&self.handle, &path, &["--page", "wallpaper"]) {
+                        log::warn!("cannot start {}: {e}", path.display());
+                    }
+                }
+                None => log::warn!("{SETTINGS} not found"),
+            },
+        }
+    }
+}
+
 /// Logical size of an output; falls back to the current mode divided by the scale.
 fn output_size(info: &OutputInfo) -> (u32, u32) {
     if let Some((w, h)) = info.logical_size {
@@ -948,6 +1075,8 @@ impl OutputHandler for Shell {
             Some(entry) => log::info!("output removed: {}", entry.name),
             None => log::debug!("unknown output removed (wl_output {id})"),
         }
+        // A menu on that output has lost its parent surface.
+        self.menu.take_if(|m| !self.outputs.contains_key(&m.output));
         // The panel may have to move to another (new primary) output.
         self.sync_panels(qh);
     }
@@ -964,6 +1093,8 @@ impl LayerShellHandler for Shell {
                 && let Some(info) = self.output_state.info(&entry.output)
             {
                 log::info!("wallpaper on {} closed by the compositor, recreating", entry.name);
+                // Its popup goes with it.
+                self.menu = None;
                 entry.wallpaper = Wallpaper::new(&self.globals, qh, &entry.output, color, info.scale_factor);
             }
             if entry
@@ -1016,7 +1147,13 @@ impl SeatHandler for Shell {
             match self.seat_state.get_pointer(qh, &seat) {
                 Ok(p) => {
                     log::debug!("pointer available");
+                    self.cursor = self
+                        .globals
+                        .cursor_shape
+                        .as_ref()
+                        .map(|m| m.get_shape_device(&p, qh));
                     self.pointer = Some(p);
+                    self.seat = Some(seat);
                 }
                 Err(e) => log::warn!("cannot get pointer: {e}"),
             }
@@ -1026,6 +1163,10 @@ impl SeatHandler for Shell {
         if cap == Capability::Pointer
             && let Some(p) = self.pointer.take()
         {
+            if let Some(c) = self.cursor.take() {
+                c.destroy();
+            }
+            self.menu = None;
             p.release();
         }
     }
@@ -1042,6 +1183,46 @@ impl PointerHandler for Shell {
     ) {
         for ev in events {
             log::trace!("pointer {:?} at {:?}", ev.kind, ev.position);
+            // Without this the cursor keeps whatever shape it had (e.g. a resize arrow).
+            if let PointerEventKind::Enter { serial } = ev.kind
+                && let Some(cursor) = &self.cursor
+            {
+                cursor.set_shape(serial, Shape::Default);
+            }
+            if self.menu.as_ref().is_some_and(|m| m.surface() == &ev.surface) {
+                self.menu_pointer(ev);
+                continue;
+            }
+            if let PointerEventKind::Press { button, serial, .. } = ev.kind {
+                // A click anywhere else on our surfaces closes the menu (clicks into other
+                // clients are handled by the compositor through the grab).
+                if self.menu.take().is_some() {
+                    log::debug!("menu closed (click outside)");
+                }
+                if button == BTN_RIGHT {
+                    self.open_desktop_menu(&ev.surface, ev.position, serial);
+                }
+            }
+        }
+    }
+}
+
+impl PopupHandler for Shell {
+    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup, cfg: PopupConfigure) {
+        if let Some(menu) = self.menu.as_mut().filter(|m| m.is(popup)) {
+            menu.configure(
+                &self.globals,
+                &mut self.text,
+                &self.config.theme,
+                (cfg.width, cfg.height),
+            );
+        }
+    }
+
+    fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+        if self.menu.as_ref().is_some_and(|m| m.is(popup)) {
+            log::debug!("menu closed by the compositor");
+            self.menu = None;
         }
     }
 }

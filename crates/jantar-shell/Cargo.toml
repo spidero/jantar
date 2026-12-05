@@ -16,7 +16,7 @@ log.workspace = true
 tiny-skia.workspace = true
 chrono.workspace = true
 inotify.workspace = true
-rustix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["fs", "process"] }
 image.workspace = true
 fast_image_resize.workspace = true
 

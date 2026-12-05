@@ -2,9 +2,11 @@
 //! Kept deliberately minimal; rich controls belong to jantar-settings (iced).
 
 mod layout;
+mod menu;
 mod text;
 mod widget;
 
 pub use layout::{Size, layout};
+pub use menu::{Item, Menu};
 pub use text::{Style, Text};
 pub use widget::{Ctx, Rect, Widget};
