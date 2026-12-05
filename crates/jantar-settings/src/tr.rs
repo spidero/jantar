@@ -54,7 +54,10 @@ pub enum Msg {
     Position,
     PhysicalSize,
     Serial,
-    Modes,
+    Keep,
+    KeepAsk,
+    Reverted,
+    LastOn,
 }
 
 pub fn tr(lang: Lang, msg: Msg) -> &'static str {
@@ -131,7 +134,19 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
         Position => ("Pozycja", "Position"),
         PhysicalSize => ("Wymiary", "Physical size"),
         Serial => ("Numer seryjny", "Serial number"),
-        Modes => ("Tryby", "Modes"),
+        Keep => ("Zachowaj", "Keep"),
+        KeepAsk => (
+            "Zachować nowe ustawienia? Powrót do poprzednich za {} s.",
+            "Keep the new settings? Going back to the previous ones in {} s.",
+        ),
+        Reverted => (
+            "Przywrócono poprzednie ustawienia.",
+            "The previous settings are back.",
+        ),
+        LastOn => (
+            "Ostatni włączony monitor — nie można go wyłączyć.",
+            "The last monitor that is on cannot be turned off.",
+        ),
     };
     match lang {
         Lang::Pl => pl,

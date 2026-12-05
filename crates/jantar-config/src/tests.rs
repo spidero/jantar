@@ -294,3 +294,16 @@ fn display_layout() {
     assert!(c.displays[1].matches("HEADLESS-1", "", "", ""));
     assert!(!c.displays[1].matches("HEADLESS-2", "", "", ""));
 }
+
+#[test]
+fn display_modes_and_problems() {
+    assert_eq!(parse_mode("1920x1080@60"), Some((1920, 1080, 60_000)));
+    assert_eq!(parse_mode("1920x1080@59.94"), Some((1920, 1080, 59_940)));
+    assert_eq!(parse_mode("1280x1024"), Some((1280, 1024, 0)));
+    assert_eq!(parse_mode("1280"), None);
+    assert_eq!(parse_mode("0x10"), None);
+    let text = "version = 1\n[[display]]\nname = \"DP-1\"\nmode = \"big\"\nrotation = 45\n";
+    let l = parse(text).expect("valid");
+    assert_eq!(l.warnings.len(), 1, "{:?}", l.warnings);
+    assert!(l.config.displays[0].enabled, "enabled by default");
+}

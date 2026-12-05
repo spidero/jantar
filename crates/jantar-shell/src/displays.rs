@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use jantar_config::DisplayLayout;
-use jantar_displays::{Display, Displays, Outcome, Setting};
+use jantar_displays::{Display, Displays, Outcome, Setting, saved};
 
 /// Let a burst of output events (several monitors at once) settle first.
 const SETTLE: Duration = Duration::from_millis(300);
@@ -69,7 +69,7 @@ fn apply(saved: &[DisplayLayout]) {
             return Ok(None);
         }
         let names: Vec<&str> = changes.iter().map(|s| s.name.as_str()).collect();
-        log::info!("display layout: moving {}", names.join(", "));
+        log::info!("display layout: restoring {}", names.join(", "));
         displays.configure(&changes, true).map(Some)
     });
     match result {
@@ -79,20 +79,32 @@ fn apply(saved: &[DisplayLayout]) {
     }
 }
 
-/// Monitors that are on and stand elsewhere than saved, with their saved position.
+/// Monitors whose saved state (place, mode, scale, rotation, on/off) differs from what
+/// they show now, set as saved. Nothing when that would turn every monitor off.
 fn changes(list: &[Display], saved: &[DisplayLayout]) -> Vec<Setting> {
-    list.iter()
-        .filter(|d| d.enabled)
+    let wanted: Vec<(&Display, Setting)> = list
+        .iter()
         .filter_map(|d| {
             let s = saved
                 .iter()
                 .find(|s| s.matches(&d.name, &d.make, &d.model, &d.serial))?;
-            let at = (s.position[0], s.position[1]);
-            (d.position != at).then(|| Setting {
-                position: Some(at),
-                ..Setting::current(d)
-            })
+            Some((d, saved::wanted(d, s)))
         })
+        .collect();
+    let stays_on = |d: &Display| {
+        wanted
+            .iter()
+            .find(|(w, _)| w.name == d.name)
+            .map_or(d.enabled, |(_, s)| s.enabled)
+    };
+    if !list.iter().any(stays_on) {
+        log::warn!("display layout: it would turn every monitor off, not restored");
+        return Vec::new();
+    }
+    wanted
+        .into_iter()
+        .filter(|(d, s)| saved::differs(d, s))
+        .map(|(_, s)| s)
         .collect()
 }
 
@@ -126,11 +138,13 @@ mod tests {
     }
 
     fn saved(serial: &str, x: i32) -> DisplayLayout {
+        // Mode and rotation as the monitor has them, so only the position decides.
         DisplayLayout {
             make: "BNQ".into(),
             model: "BenQ".into(),
             serial: serial.into(),
             position: [x, 0],
+            mode: "1920x1080@60".into(),
             ..DisplayLayout::default()
         }
     }
@@ -146,5 +160,12 @@ mod tests {
         assert!(changes(&list, &[saved("A", 0), saved("B", 1920)]).is_empty());
         // Unknown monitors are left alone.
         assert!(changes(&list, &[saved("C", 500)]).is_empty());
+        // Never all off.
+        let off = |serial, x| DisplayLayout {
+            enabled: false,
+            ..saved(serial, x)
+        };
+        assert!(changes(&list, &[off("A", 0), off("B", 1920)]).is_empty());
+        assert_eq!(changes(&list, &[off("A", 0), saved("B", 1920)]).len(), 1);
     }
 }

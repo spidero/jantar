@@ -39,7 +39,7 @@ fail() { echo "FAIL $1" >>"$RESULT"; }
 pos() { wlr-randr | awk -v o="$1" '/^[^ ]/ { cur = $1 } cur == o && $1 == "Position:" { print $2; exit }'; }
 
 # find MODE R G B: "x y" of the pixels of that color on screen: the centre of all of them
-# (MODE=all) or of the lowest, rightmost group (MODE=low), or nothing.
+# (MODE=all) or of the lowest group at the right edge (MODE=low), or nothing.
 find() {
     grim -t ppm - | python3 -c '
 import sys
@@ -53,11 +53,11 @@ want = bytes(int(v) for v in sys.argv[2:5])
 pts = [(x, y) for y in range(0, h - 40, 2) for x in range(0, w, 2)
        if px[(y * w + x) * 3:(y * w + x) * 3 + 3] == want]
 if mode == "low" and pts:
-    # The lowest row of such pixels, and in it the rightmost button.
-    bottom = max(y for _, y in pts)
-    pts = [(x, y) for x, y in pts if y > bottom - 40]
+    # The buttons at the right edge (Refresh, Apply): the lowest of them.
     right = max(x for x, _ in pts)
     pts = [(x, y) for x, y in pts if x > right - 50]
+    bottom = max(y for _, y in pts)
+    pts = [(x, y) for x, y in pts if y > bottom - 40]
 if len(pts) > 10:
     xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
     print((min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2)
@@ -99,6 +99,41 @@ else
             || fail "no [[display]] in jantar.toml"
         sed -n '/\[\[display\]\]/,$p' "$CONF" >>"$RESULT"
     fi
+fi
+
+# Scale 150 % on the selected monitor, Apply, no "Keep": back to 100 % after the countdown.
+# The scale list stands at a fixed offset from the Apply button (same window size).
+scale_of() { wlr-randr | awk -v o="$1" '/^[^ ]/ { cur = $1 } cur == o && $1 == "Scale:" { print $2; exit }'; }
+pick_scale() {
+    $TI move $((ax - 250)) $((ay + 160)) click left sleep 400
+    shot "$D/scale-$1-open.png"
+    # The list opens upwards (little room below): 300, 250, 200, 175, 150 above the box.
+    $TI move $((ax - 250)) $((ay + 160 - 31 * 5)) click left sleep 300
+}
+if [[ -n ${ax:-} ]]; then
+    SELNAME=$(wlr-randr | awk '/^[^ ]/ { print $1 }' | while read -r o; do
+        [[ $(pos "$o") == 0,0 ]] || echo "$o"; done | head -1)
+    # The window stays where it was on screen and the dragged monitor stays selected.
+    pick_scale undo
+    $TI move "$ax" "$ay" click left sleep 1500
+    shot "$D/scale-undo-ask.png"
+    s1=$(scale_of "$SELNAME"); echo "scale while asking: $s1 ($SELNAME)" >>"$RESULT"
+    sleep 15
+    s2=$(scale_of "$SELNAME"); echo "scale after the countdown: $s2" >>"$RESULT"
+    [[ $s1 == 1.5* && $s2 == 1.0* ]] && pass "new scale undone without Keep" \
+        || fail "scale not undone ($s1 -> $s2)"
+    grep -q '^scale = 1.5' "$CONF" && fail "undone scale was saved" || pass "undone scale not saved"
+    # Again, and "Keep" (where Apply was): it stays and is saved.
+    pick_scale keep
+    $TI move "$ax" "$ay" click left sleep 1500
+    shot "$D/scale-keep-ask.png"
+    # The pointer maps onto the whole layout, now 1280 + 1280/1.5 wide.
+    "$REL/jantar-testinput" extent 2133 720 move "$ax" "$ay" click left sleep 500
+    shot "$D/scale-keep-done.png"
+    sleep 15   # past the countdown: kept means it stays
+    s3=$(scale_of "$SELNAME"); echo "scale after Keep: $s3" >>"$RESULT"
+    [[ $s3 == 1.5* ]] && grep -q '^scale = 1.5' "$CONF" && pass "kept scale stays and is saved" \
+        || fail "kept scale lost ($s3)"
 fi
 kill "$SP" 2>/dev/null
 

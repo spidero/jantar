@@ -1,12 +1,18 @@
 //! The "Displays" page (stage 11): the monitor layout drawn to scale, monitors moved by
-//! dragging, "Apply" changes the layout at once and saves it in `jantar.toml`
-//! (`[[display]]`), from where the shell restores it at login and when a monitor is
-//! plugged in. Resolution, scale and rotation are shown, changed in a later step.
+//! dragging; resolution, scale, rotation and on/off set per monitor. "Apply" changes the
+//! monitors at once and saves them in `jantar.toml` (`[[display]]`), from where the shell
+//! restores them at login and when a monitor is plugged in. A change of anything but the
+//! place must be confirmed within [`CONFIRM_SECS`], otherwise it is undone (a mode the
+//! monitor cannot show leaves the user with a black screen and no way to click).
 
-use iced::widget::{Space, button, column, container, mouse_area, row, rule, stack, text};
+use std::time::Duration;
+
+use iced::widget::{
+    Space, button, column, container, mouse_area, pick_list, row, rule, stack, text, toggler,
+};
 use iced::{Background, Border, Color as IColor, Element, Length, Padding, Point, Task, Theme};
-use jantar_config::{DisplayLayout, Lang};
-use jantar_displays::{Display, Displays, Mode, Outcome, Setting, Transform, layout};
+use jantar_config::{DisplayLayout, Lang, parse_mode};
+use jantar_displays::{Display, Displays, Mode, Outcome, Setting, layout, saved};
 
 use crate::tr::{Msg, tr};
 
@@ -14,21 +20,32 @@ use crate::tr::{Msg, tr};
 const AREA: (f32, f32) = (560.0, 220.0);
 /// Gap between monitors in the preview, so neighbours stay apart.
 const GAP: f32 = 4.0;
+/// Time to confirm a new mode, scale, rotation or on/off before it is undone.
+pub const CONFIRM_SECS: u32 = 15;
+/// Scales offered (the current one is added when it is not among them).
+const SCALES: [f64; 7] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
 #[derive(Default)]
 pub struct DisplaysPage {
     state: State,
+    /// The monitors as last read (kept while they are read again).
+    displays: Vec<Display>,
     /// Connector name of the selected monitor.
     selected: String,
-    /// Edited top-left corners, parallel to the list (equal to it when nothing changed).
-    positions: Vec<(i32, i32)>,
+    /// Edited settings, parallel to the list (equal to it when nothing changed).
+    edits: Vec<Setting>,
     /// Cursor in the preview (from the preview's mouse area).
     cursor: Point,
     drag: Option<Drag>,
     busy: bool,
     note: Option<Note>,
-    /// The layout being applied, saved when the compositor accepts it.
-    pending_save: Option<Vec<DisplayLayout>>,
+    /// The layout being applied, saved when the compositor accepts it (and, for more
+    /// than a move, when the user keeps it).
+    pending: Option<Pending>,
+    /// Applied, waiting for "Keep" or the end of the countdown.
+    confirm: Option<Confirm>,
+    /// Tells the countdown ticks of one confirmation from those of an earlier one.
+    confirm_id: u32,
     /// A layout applied successfully, waiting for the app to save it.
     to_save: Option<Vec<DisplayLayout>>,
 }
@@ -38,7 +55,7 @@ enum State {
     #[default]
     NotLoaded,
     Loading,
-    Ready(Vec<Display>),
+    Ready,
     Failed(String),
 }
 
@@ -51,9 +68,43 @@ struct Drag {
     fit: Fit,
 }
 
+struct Pending {
+    save: Vec<DisplayLayout>,
+    /// The monitors as they were, to go back to; None when only places change.
+    previous: Option<Vec<Setting>>,
+}
+
+struct Confirm {
+    seconds: u32,
+    save: Vec<DisplayLayout>,
+    previous: Vec<Setting>,
+}
+
 enum Note {
     Applied,
+    Reverted,
+    LastOn,
     Error(String),
+}
+
+/// A scale choice in the list ("125 %").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scale(f64);
+
+impl std::fmt::Display for Scale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} %", (self.0 * 100.0).round())
+    }
+}
+
+/// A rotation choice in the list (clockwise degrees).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rotation(u16);
+
+impl std::fmt::Display for Rotation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}°", self.0)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -63,9 +114,34 @@ pub enum Message {
     Moved(Point),
     Grab(usize),
     Drop,
+    SetEnabled(bool),
+    SetMode(String),
+    SetScale(Scale),
+    SetRotation(Rotation),
     Apply,
     Applied(Result<Outcome, String>),
+    Tick(u32),
+    Keep,
+    Undo,
+    Undone(Result<Outcome, String>),
     Revert,
+}
+
+fn configure(settings: Vec<Setting>, done: fn(Result<Outcome, String>) -> Message) -> Task<Message> {
+    Task::perform(
+        async move {
+            let mut displays = Displays::connect().map_err(|e| e.to_string())?;
+            displays.configure(&settings, true).map_err(|e| e.to_string())
+        },
+        done,
+    )
+}
+
+fn tick(id: u32) -> Task<Message> {
+    // Sleeps on one of the executor's threads; a second is coarse enough for a countdown.
+    Task::perform(async { std::thread::sleep(Duration::from_secs(1)) }, move |()| {
+        Message::Tick(id)
+    })
 }
 
 impl DisplaysPage {
@@ -96,20 +172,24 @@ impl DisplaysPage {
     }
 
     fn list(&self) -> &[Display] {
-        match &self.state {
-            State::Ready(list) => list,
-            _ => &[],
-        }
+        &self.displays
     }
 
-    /// Enabled monitors with their edited corners: (index, global rectangle).
+    fn selected_index(&self) -> Option<usize> {
+        let list = self.list();
+        list.iter()
+            .position(|d| d.name == self.selected)
+            .or((!list.is_empty()).then_some(0))
+    }
+
+    /// Enabled monitors with their edited settings: (index, global rectangle).
     fn rects(&self) -> Vec<(usize, layout::Rect)> {
-        self.list()
+        self.edits
             .iter()
-            .zip(&self.positions)
             .enumerate()
-            .filter_map(|(i, (d, &(x, y)))| {
-                let (w, h) = d.logical_size()?;
+            .filter_map(|(i, s)| {
+                let (w, h) = s.logical_size()?;
+                let (x, y) = s.position?;
                 Some((i, (x, y, w, h)))
             })
             .collect()
@@ -118,8 +198,38 @@ impl DisplaysPage {
     fn changed(&self) -> bool {
         self.list()
             .iter()
-            .zip(&self.positions)
-            .any(|(d, p)| d.enabled && d.position != *p)
+            .zip(&self.edits)
+            .any(|(d, s)| saved::differs(d, s))
+    }
+
+    /// Whether the edits change more than where monitors stand.
+    fn risky(&self) -> bool {
+        self.list().iter().zip(&self.edits).any(|(d, s)| {
+            let placed = Setting {
+                position: Some(d.position),
+                ..s.clone()
+            };
+            saved::differs(d, &placed)
+        })
+    }
+
+    /// Put monitor `index` against its neighbours again after its size changed (no
+    /// overlaps, no gap), the layout starting at (0, 0).
+    fn replace(&mut self, index: usize) {
+        let rects = self.rects();
+        let Some(moved) = rects.iter().position(|(i, _)| *i == index) else {
+            return;
+        };
+        let only: Vec<layout::Rect> = rects.iter().map(|(_, r)| *r).collect();
+        let (x, y, ..) = only[moved];
+        let corners = if only.len() > 1 {
+            layout::snap(&only, moved, (x, y))
+        } else {
+            vec![(0, 0)]
+        };
+        for ((i, _), p) in rects.iter().zip(corners) {
+            self.edits[*i].position = Some(p);
+        }
     }
 
     pub fn update(&mut self, message: Message, saved: &[DisplayLayout]) -> Task<Message> {
@@ -130,9 +240,10 @@ impl DisplaysPage {
                 if !list.iter().any(|d| d.name == self.selected) {
                     self.selected = list.first().map(|d| d.name.clone()).unwrap_or_default();
                 }
-                self.positions = list.iter().map(|d| d.position).collect();
+                self.edits = list.iter().map(Setting::current).collect();
                 self.drag = None;
-                self.state = State::Ready(list);
+                self.displays = list;
+                self.state = State::Ready;
             }
             Message::Loaded(Err(e)) => self.state = State::Failed(e),
             Message::Reload => {
@@ -168,50 +279,130 @@ impl DisplaysPage {
                     .to_global((self.cursor.x - drag.grab.0, self.cursor.y - drag.grab.1));
                 let only: Vec<layout::Rect> = rects.iter().map(|(_, r)| *r).collect();
                 for ((i, _), p) in rects.iter().zip(layout::snap(&only, moved, to)) {
-                    self.positions[*i] = p;
+                    self.edits[*i].position = Some(p);
                 }
                 self.note = None;
             }
+            Message::SetEnabled(on) => {
+                let Some(i) = self.selected_index() else {
+                    return Task::none();
+                };
+                if !on && self.edits.iter().enumerate().all(|(j, s)| j == i || !s.enabled) {
+                    self.note = Some(Note::LastOn);
+                    return Task::none();
+                }
+                let d = &self.list()[i];
+                let preferred = d.modes.iter().find(|m| m.preferred).or(d.modes.first());
+                let fallback = preferred.map(|m| (m.width, m.height, m.refresh));
+                // Turned on: to the right of the others, then snapped.
+                let right = self.rects().iter().map(|(_, r)| r.0 + r.2).max().unwrap_or(0);
+                let s = &mut self.edits[i];
+                s.enabled = on;
+                if on {
+                    s.mode = s.mode.or(fallback);
+                    s.position = Some((right, 0));
+                }
+                self.note = None;
+                self.replace(i);
+            }
+            Message::SetMode(label) => {
+                if let (Some(i), Some(mode)) = (self.selected_index(), parse_mode(&label)) {
+                    self.edits[i].mode = Some(mode);
+                    self.note = None;
+                    self.replace(i);
+                }
+            }
+            Message::SetScale(Scale(v)) => {
+                if let Some(i) = self.selected_index() {
+                    self.edits[i].scale = Some(v);
+                    self.note = None;
+                    self.replace(i);
+                }
+            }
+            Message::SetRotation(Rotation(deg)) => {
+                if let Some(i) = self.selected_index() {
+                    self.edits[i].transform = Some(saved::transform(deg));
+                    self.note = None;
+                    self.replace(i);
+                }
+            }
             Message::Revert => {
-                self.positions = self.list().iter().map(|d| d.position).collect();
+                self.edits = self.list().iter().map(Setting::current).collect();
                 self.note = None;
             }
             Message::Apply => {
-                if self.busy || !self.changed() {
+                if self.busy || self.confirm.is_some() || !self.changed() {
                     return Task::none();
                 }
                 self.busy = true;
-                let settings: Vec<Setting> = self
-                    .list()
-                    .iter()
-                    .zip(&self.positions)
-                    .map(|(d, &p)| Setting {
-                        position: Some(p),
-                        ..Setting::current(d)
-                    })
-                    .collect();
-                let saved = merged_layout(saved, self.list(), &self.positions);
+                let previous = self
+                    .risky()
+                    .then(|| self.list().iter().map(Setting::current).collect());
+                self.pending = Some(Pending {
+                    save: merged_layout(saved, self.list(), &self.edits),
+                    previous,
+                });
                 self.to_save = None;
-                self.pending_save = Some(saved);
-                return Task::perform(
-                    async move {
-                        let mut displays = Displays::connect().map_err(|e| e.to_string())?;
-                        displays.configure(&settings, true).map_err(|e| e.to_string())
-                    },
-                    Message::Applied,
-                );
+                return configure(self.edits.clone(), Message::Applied);
             }
             Message::Applied(result) => {
                 self.busy = false;
-                let pending = self.pending_save.take();
-                match result {
-                    Ok(Outcome::Succeeded) => {
-                        self.to_save = pending;
+                let pending = self.pending.take();
+                match (result, pending) {
+                    (
+                        Ok(Outcome::Succeeded),
+                        Some(Pending {
+                            save,
+                            previous: Some(previous),
+                        }),
+                    ) => {
+                        self.confirm_id += 1;
+                        self.confirm = Some(Confirm {
+                            seconds: CONFIRM_SECS,
+                            save,
+                            previous,
+                        });
+                        self.note = None;
+                        return Task::batch([self.load(), tick(self.confirm_id)]);
+                    }
+                    (Ok(Outcome::Succeeded), pending) => {
+                        self.to_save = pending.map(|p| p.save);
                         self.note = Some(Note::Applied);
                     }
-                    Ok(other) => self.note = Some(Note::Error(format!("{other:?}"))),
-                    Err(e) => self.note = Some(Note::Error(e)),
+                    (Ok(other), _) => self.note = Some(Note::Error(format!("{other:?}"))),
+                    (Err(e), _) => self.note = Some(Note::Error(e)),
                 }
+                return self.load();
+            }
+            Message::Tick(id) => {
+                let Some(c) = self.confirm.as_mut().filter(|_| id == self.confirm_id) else {
+                    return Task::none();
+                };
+                c.seconds = c.seconds.saturating_sub(1);
+                if c.seconds == 0 {
+                    return self.update(Message::Undo, saved);
+                }
+                return tick(id);
+            }
+            Message::Keep => {
+                if let Some(c) = self.confirm.take() {
+                    self.to_save = Some(c.save);
+                    self.note = Some(Note::Applied);
+                }
+            }
+            Message::Undo => {
+                if let Some(c) = self.confirm.take() {
+                    self.busy = true;
+                    return configure(c.previous, Message::Undone);
+                }
+            }
+            Message::Undone(result) => {
+                self.busy = false;
+                self.note = Some(match result {
+                    Ok(Outcome::Succeeded) => Note::Reverted,
+                    Ok(other) => Note::Error(format!("{other:?}")),
+                    Err(e) => Note::Error(e),
+                });
                 return self.load();
             }
         }
@@ -221,35 +412,51 @@ impl DisplaysPage {
     pub fn view(&self, lang: Lang) -> Element<'_, Message> {
         let t = |m| tr(lang, m);
         let body: Element<'_, Message> = match &self.state {
-            State::NotLoaded | State::Loading if self.positions.is_empty() => text(t(Msg::Reading)).into(),
+            State::NotLoaded | State::Loading if self.edits.is_empty() => text(t(Msg::Reading)).into(),
             State::Failed(e) => text(format!("{}: {e}", t(Msg::NoDisplays)))
                 .style(text::danger)
                 .into(),
-            State::Ready(list) if list.is_empty() => text(t(Msg::NoOutputs)).into(),
+            State::Ready if self.displays.is_empty() => text(t(Msg::NoOutputs)).into(),
             _ => {
-                let list = self.list();
-                let selected = list.iter().find(|d| d.name == self.selected).or(list.first());
                 let changed = self.changed();
-                let note = match &self.note {
-                    Some(Note::Applied) => text(t(Msg::LayoutSaved)).style(text::success),
-                    Some(Note::Error(e)) => {
-                        text(format!("{}: {e}", t(Msg::LayoutFailed))).style(text::danger)
-                    }
-                    None if changed => text(t(Msg::LayoutChanged)),
-                    None => text(t(Msg::DragHint)).style(text::secondary),
-                };
-                let actions = row![
-                    note.size(13).width(Length::Fill),
-                    button(text(t(Msg::Revert)))
-                        .on_press_maybe((changed && !self.busy).then_some(Message::Revert)),
-                    button(text(t(Msg::Apply)))
-                        .on_press_maybe((changed && !self.busy).then_some(Message::Apply)),
-                ]
+                let actions = if let Some(c) = &self.confirm {
+                    row![
+                        text(t(Msg::KeepAsk).replace("{}", &c.seconds.to_string()))
+                            .size(13)
+                            .width(Length::Fill),
+                        button(text(t(Msg::Revert))).on_press(Message::Undo),
+                        button(text(t(Msg::Keep))).on_press(Message::Keep),
+                    ]
+                } else {
+                    let note = match &self.note {
+                        Some(Note::Applied) => text(t(Msg::LayoutSaved)).style(text::success),
+                        Some(Note::Reverted) => text(t(Msg::Reverted)),
+                        Some(Note::LastOn) => text(t(Msg::LastOn)).style(text::danger),
+                        Some(Note::Error(e)) => {
+                            text(format!("{}: {e}", t(Msg::LayoutFailed))).style(text::danger)
+                        }
+                        None if changed => text(t(Msg::LayoutChanged)),
+                        None => text(t(Msg::DragHint)).style(text::secondary),
+                    };
+                    row![
+                        note.size(13).width(Length::Fill),
+                        button(text(t(Msg::Revert)))
+                            .on_press_maybe((changed && !self.busy).then_some(Message::Revert)),
+                        button(text(t(Msg::Apply)))
+                            .on_press_maybe((changed && !self.busy).then_some(Message::Apply)),
+                    ]
+                }
                 .spacing(8)
                 .align_y(iced::Center);
                 let mut col = column![self.preview(), actions].spacing(16);
-                if let Some(d) = selected {
-                    col = col.push(rule::horizontal(1)).push(details(d, lang));
+                if let Some(i) = self.selected_index() {
+                    let locked = self.busy || self.confirm.is_some();
+                    col = col.push(rule::horizontal(1)).push(details(
+                        &self.list()[i],
+                        &self.edits[i],
+                        locked,
+                        lang,
+                    ));
                 }
                 col.into()
             }
@@ -258,7 +465,8 @@ impl DisplaysPage {
             row![
                 text(t(Msg::Displays)).size(22),
                 Space::new().width(Length::Fill),
-                button(text(t(Msg::Reload))).on_press(Message::Reload),
+                button(text(t(Msg::Reload)))
+                    .on_press_maybe(self.confirm.is_none().then_some(Message::Reload)),
             ]
             .align_y(iced::Center),
             rule::horizontal(1),
@@ -292,7 +500,7 @@ impl DisplaysPage {
             let selected = d.name == self.selected;
             let label = column![
                 text(d.name.clone()).size(14),
-                text(d.current_mode.map(|m| m.label()).unwrap_or_default()).size(12),
+                text(self.edits[i].mode.map(saved::mode_text).unwrap_or_default()).size(12),
             ]
             .align_x(iced::Center);
             let monitor = container(label)
@@ -320,9 +528,9 @@ impl DisplaysPage {
     }
 }
 
-/// The saved layout after applying `positions` to the monitors in `list`: their entries
+/// The saved layout after applying `edits` to the monitors in `list`: their entries
 /// replaced, entries of monitors not connected now kept (another desk, another day).
-fn merged_layout(saved: &[DisplayLayout], list: &[Display], positions: &[(i32, i32)]) -> Vec<DisplayLayout> {
+fn merged_layout(saved: &[DisplayLayout], list: &[Display], edits: &[Setting]) -> Vec<DisplayLayout> {
     let mut out: Vec<DisplayLayout> = saved
         .iter()
         .filter(|s| {
@@ -332,16 +540,7 @@ fn merged_layout(saved: &[DisplayLayout], list: &[Display], positions: &[(i32, i
         })
         .cloned()
         .collect();
-    for (d, p) in list.iter().zip(positions).filter(|(d, _)| d.enabled) {
-        let identified = !(d.make.is_empty() && d.model.is_empty() && d.serial.is_empty());
-        out.push(DisplayLayout {
-            make: d.make.clone(),
-            model: d.model.clone(),
-            serial: d.serial.clone(),
-            name: if identified { String::new() } else { d.name.clone() },
-            position: [p.0, p.1],
-        });
-    }
+    out.extend(list.iter().zip(edits).map(|(d, s)| saved::to_saved(d, s)));
     out
 }
 
@@ -420,15 +619,20 @@ fn monitor_style(theme: &Theme, selected: bool) -> container::Style {
     }
 }
 
-fn details(d: &Display, lang: Lang) -> Element<'_, Message> {
+fn details<'a>(d: &'a Display, s: &Setting, locked: bool, lang: Lang) -> Element<'a, Message> {
     let t = |m| tr(lang, m);
-    let line = |label: Msg, value: String| row![text(t(label)).width(170), text(value)].spacing(12);
+    let line = |label: Msg, value: Element<'a, Message>| {
+        row![text(t(label)).width(170), value]
+            .spacing(12)
+            .align_y(iced::Center)
+    };
     let name = [d.make.as_str(), d.model.as_str()]
         .iter()
         .filter(|s| !s.is_empty())
         .copied()
         .collect::<Vec<_>>()
         .join(" ");
+    let on = toggler(s.enabled).on_toggle_maybe((!locked).then_some(Message::SetEnabled));
     let mut col = column![
         text(format!(
             "{} — {}",
@@ -436,27 +640,63 @@ fn details(d: &Display, lang: Lang) -> Element<'_, Message> {
             if name.is_empty() { &d.description } else { &name }
         ))
         .size(16),
-        line(Msg::DisplayOn, yes_no(d.enabled, lang).into()),
-        line(
-            Msg::Resolution,
-            d.current_mode.map(|m| m.label()).unwrap_or_else(|| "—".into())
-        ),
-        line(Msg::Scale, format!("{} %", (d.scale * 100.0).round())),
-        line(Msg::Rotation, rotation(d.transform).into()),
-        line(Msg::Position, format!("{}, {}", d.position.0, d.position.1)),
+        line(Msg::DisplayOn, on.into()),
     ]
     .spacing(8);
+    if s.enabled {
+        let mut scales: Vec<Scale> = SCALES.iter().map(|&v| Scale(v)).collect();
+        let scale = Scale(s.scale.unwrap_or(d.scale));
+        if !scales.contains(&scale) {
+            scales.push(scale);
+        }
+        let rotations: Vec<Rotation> = [0, 90, 180, 270].map(Rotation).to_vec();
+        let rotation = Rotation(saved::degrees(s.transform.unwrap_or(d.transform)));
+        let mode = s.mode.map(saved::mode_text);
+        // While applying or waiting for "Keep" the values are shown as text.
+        col = col
+            .push(line(
+                Msg::Resolution,
+                if locked {
+                    text(mode.unwrap_or_else(|| "—".into())).into()
+                } else {
+                    pick_list(modes(&d.modes), mode, Message::SetMode).into()
+                },
+            ))
+            .push(line(
+                Msg::Scale,
+                if locked {
+                    text(scale.to_string()).into()
+                } else {
+                    pick_list(scales, Some(scale), Message::SetScale).into()
+                },
+            ))
+            .push(line(
+                Msg::Rotation,
+                if locked {
+                    text(rotation.to_string()).into()
+                } else {
+                    pick_list(rotations, Some(rotation), Message::SetRotation).into()
+                },
+            ));
+        if let Some((x, y)) = s.position {
+            col = col.push(line(Msg::Position, text(format!("{x}, {y}")).into()));
+        }
+    }
     if d.physical_mm.0 > 0 && d.physical_mm.1 > 0 {
         let inches = f64::from(d.physical_mm.0).hypot(f64::from(d.physical_mm.1)) / 25.4;
         col = col.push(line(
             Msg::PhysicalSize,
-            format!("{} × {} mm ({inches:.1}\")", d.physical_mm.0, d.physical_mm.1),
+            text(format!(
+                "{} × {} mm ({inches:.1}\")",
+                d.physical_mm.0, d.physical_mm.1
+            ))
+            .into(),
         ));
     }
     if !d.serial.is_empty() {
-        col = col.push(line(Msg::Serial, d.serial.clone()));
+        col = col.push(line(Msg::Serial, text(d.serial.clone()).into()));
     }
-    col.push(line(Msg::Modes, modes(&d.modes).join("  "))).into()
+    col.into()
 }
 
 /// Mode labels without repeats (the protocol lists variants that look the same).
@@ -469,29 +709,6 @@ fn modes(modes: &[Mode]) -> Vec<String> {
         }
     }
     out
-}
-
-fn rotation(t: Transform) -> &'static str {
-    match t {
-        Transform::Normal => "0°",
-        Transform::_90 => "90°",
-        Transform::_180 => "180°",
-        Transform::_270 => "270°",
-        Transform::Flipped => "0° ⇋",
-        Transform::Flipped90 => "90° ⇋",
-        Transform::Flipped180 => "180° ⇋",
-        Transform::Flipped270 => "270° ⇋",
-        _ => "?",
-    }
-}
-
-fn yes_no(v: bool, lang: Lang) -> &'static str {
-    match (v, lang) {
-        (true, Lang::Pl) => "tak",
-        (false, Lang::Pl) => "nie",
-        (true, Lang::En) => "yes",
-        (false, Lang::En) => "no",
-    }
 }
 
 #[cfg(test)]

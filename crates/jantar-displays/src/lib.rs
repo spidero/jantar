@@ -9,6 +9,7 @@
 //! not change are sent with their current state.
 
 pub mod layout;
+pub mod saved;
 
 use std::collections::HashMap;
 
@@ -107,6 +108,22 @@ pub struct Setting {
 }
 
 impl Setting {
+    /// Size in the global space for the mode, scale and rotation set here; None when off
+    /// or without a mode.
+    pub fn logical_size(&self) -> Option<(i32, i32)> {
+        let (w, h, _) = self.mode.filter(|_| self.enabled)?;
+        let scale = self.scale.filter(|s| *s > 0.0).unwrap_or(1.0);
+        let (w, h) = (
+            (f64::from(w) / scale).round() as i32,
+            (f64::from(h) / scale).round() as i32,
+        );
+        Some(if self.transform.is_some_and(rotated) {
+            (h, w)
+        } else {
+            (w, h)
+        })
+    }
+
     /// The monitor as it is now.
     pub fn current(d: &Display) -> Self {
         Self {

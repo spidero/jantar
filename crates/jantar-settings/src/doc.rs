@@ -106,6 +106,18 @@ impl ConfigDoc {
             }
             let position: Array = l.position.iter().map(|&v| i64::from(v)).collect();
             t.insert("position", value(position));
+            if !l.enabled {
+                t.insert("enabled", value(false));
+            }
+            if !l.mode.is_empty() {
+                t.insert("mode", value(l.mode.as_str()));
+            }
+            if l.scale > 0.0 {
+                t.insert("scale", value(l.scale));
+            }
+            if l.rotation != 0 {
+                t.insert("rotation", value(i64::from(l.rotation)));
+            }
             tables.push(t);
         }
         if tables.is_empty() {
