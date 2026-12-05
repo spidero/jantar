@@ -16,6 +16,7 @@ use iced::{Background, Border, Color as IColor, Element, Length, Task, Theme, th
 use jantar_config::{Color, Config, Fit, Lang, Transition, WallpaperMode};
 
 use crate::displays_page::{self, DisplaysPage};
+use crate::panel_page::{self, PanelPage};
 use crate::portal::{self, Kind};
 use crate::thumbs::{self, Rgba};
 use crate::tr::{Msg, tr};
@@ -26,6 +27,7 @@ use jantar_config::edit::ConfigDoc;
 pub enum Page {
     Wallpaper,
     Displays,
+    Panel,
     Clock,
 }
 
@@ -41,6 +43,7 @@ const CLOCK_PRESETS: [(&str, Msg); 5] = [
 pub struct App {
     page: Page,
     displays: DisplaysPage,
+    panel: PanelPage,
     doc: ConfigDoc,
     config: Config,
     lang: Lang,
@@ -107,6 +110,7 @@ enum Field {
 pub enum Message {
     Page(Page),
     Displays(displays_page::Message),
+    Panel(panel_page::Message),
     /// One of `CLOCK_PRESETS`.
     ClockPreset(usize),
     ClockText(String),
@@ -180,6 +184,7 @@ impl App {
         Self {
             page: Page::Wallpaper,
             displays: DisplaysPage::default(),
+            panel: PanelPage::default(),
             image: w.image.clone(),
             clock: config.panel.widget.clock.format.as_str().to_string(),
             ticking: false,
@@ -349,6 +354,17 @@ impl App {
                 self.color = c.to_string();
                 self.write(|d| d.set(&["wallpaper", "color"], c.to_string()));
             }
+            Message::Panel(m) => {
+                if let Some(w) = self.panel.update(m, &self.config) {
+                    self.write(|d| match w {
+                        panel_page::Write::Str(k, v) => d.set(k, v),
+                        panel_page::Write::Int(k, v) => d.set(k, v),
+                        panel_page::Write::Float(k, v) => d.set(k, v),
+                        panel_page::Write::Bool(k, v) => d.set(k, v),
+                        panel_page::Write::List(k, v) => d.set_strings(k, &v),
+                    });
+                }
+            }
             Message::ClockTick => {
                 self.ticking = false;
                 if self.page == Page::Clock {
@@ -503,6 +519,7 @@ impl App {
         let sidebar = column![
             entry(Page::Wallpaper, Msg::Wallpaper),
             entry(Page::Displays, Msg::Displays),
+            entry(Page::Panel, Msg::Panel),
             entry(Page::Clock, Msg::Clock),
         ]
         .spacing(4)
@@ -511,6 +528,19 @@ impl App {
         let content = match self.page {
             Page::Wallpaper => self.wallpaper_page(),
             Page::Clock => self.clock_page(),
+            Page::Panel => {
+                let page = column![
+                    self.panel.view(&self.config, self.lang).map(Message::Panel),
+                    self.status_line(),
+                    text(self.doc.path().display().to_string())
+                        .size(12)
+                        .style(text::secondary),
+                ]
+                .spacing(16)
+                .padding(24)
+                .max_width(640);
+                container(scrollable(page)).height(Length::Fill).into()
+            }
             Page::Displays => container(scrollable(
                 container(self.displays.view(self.lang).map(Message::Displays))
                     .padding(24)
