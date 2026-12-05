@@ -11,6 +11,7 @@ Release:        1
 Summary:        Lightweight graphical shell for Wayland (on labwc)
 License:        GPL-3.0-or-later
 URL:            https://github.com/spidero/jantar
+Packager:       Piotr Skwarna <piotr@skwarna.eu>
 Requires:       labwc
 Recommends:     xdg-utils
 

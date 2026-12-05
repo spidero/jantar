@@ -75,7 +75,7 @@ if [[ $DEB -eq 1 ]]; then
 Package: jantar
 Version: $VERSION
 Architecture: amd64
-Maintainer: spidero <spidero@users.noreply.github.com>
+Maintainer: Piotr Skwarna <piotr@skwarna.eu>
 Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
 Depends: labwc, libc6 (>= $glibc)
 Recommends: xdg-utils
