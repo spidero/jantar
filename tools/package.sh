@@ -77,7 +77,7 @@ Version: $VERSION
 Architecture: amd64
 Maintainer: Piotr Skwarna <piotr@skwarna.eu>
 Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
-Depends: labwc, libc6 (>= $glibc)
+Depends: labwc, libc6 (>= $glibc), libxkbcommon0
 Recommends: xdg-utils
 Section: x11
 Priority: optional
