@@ -12,11 +12,11 @@ use smithay_client_toolkit::{
         },
         protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
     },
+    seat::pointer::PointerEventKind,
     shell::{
         WaylandSurface,
         wlr_layer::{Anchor, KeyboardInteractivity, Layer, LayerSurface},
     },
-    seat::pointer::PointerEventKind,
     shm::slot::SlotPool,
 };
 use tiny_skia::{Color, Paint, Pixmap, Rect, Transform};
@@ -255,7 +255,12 @@ impl Panel {
 
     /// Draw everything and damage the whole surface.
     /// A pointer event on the panel (position in logical px of the panel surface).
-    pub fn pointer(&mut self, env: &mut Env, kind: &PointerEventKind, pos: (f64, f64)) -> Option<PanelRequest> {
+    pub fn pointer(
+        &mut self,
+        env: &mut Env,
+        kind: &PointerEventKind,
+        pos: (f64, f64),
+    ) -> Option<PanelRequest> {
         let f = self.scale.factor();
         let (x, y) = ((pos.0 * f64::from(f)) as f32, (pos.1 * f64::from(f)) as f32);
         let under = self.hit.iter().position(|r| {
@@ -320,7 +325,11 @@ impl Panel {
             theme: &env.config.theme,
             scale: f,
             horizontal: cfg.edge.is_horizontal(),
-            thickness: if cfg.edge.is_horizontal() { self.size.1 } else { self.size.0 },
+            thickness: if cfg.edge.is_horizontal() {
+                self.size.1
+            } else {
+                self.size.0
+            },
         };
         let mut changed = Vec::new();
         let mut out = None;

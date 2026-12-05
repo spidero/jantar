@@ -223,6 +223,11 @@ impl Icons {
         if name.starts_with('/') {
             return Path::new(name).is_file().then(|| PathBuf::from(name));
         }
+        // `Icon=myapp.png` (older entries): the theme lookup adds the extension itself.
+        let name = [".png", ".svg", ".xpm"]
+            .iter()
+            .find_map(|ext| name.strip_suffix(ext))
+            .unwrap_or(name);
         let key = (name.to_string(), size, scale);
         if let Some(hit) = self.cache.get(&key) {
             return hit.clone();

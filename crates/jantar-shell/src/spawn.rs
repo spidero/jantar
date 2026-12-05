@@ -13,7 +13,11 @@ use smithay_client_toolkit::reexports::calloop::{Interest, LoopHandle, Mode, Pos
 use crate::shell::Shell;
 
 /// Start `program` with `args`; its exit is logged when it ends.
-pub fn spawn(handle: &LoopHandle<'static, Shell>, program: &Path, args: &[&str]) -> io::Result<()> {
+pub fn spawn<S: AsRef<std::ffi::OsStr>>(
+    handle: &LoopHandle<'static, Shell>,
+    program: &Path,
+    args: &[S],
+) -> io::Result<()> {
     use std::os::unix::process::CommandExt;
     let mut child = Command::new(program)
         .args(args)

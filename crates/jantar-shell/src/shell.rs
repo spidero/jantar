@@ -799,12 +799,12 @@ impl Shell {
             // The primary monitor (where the panel stands) may have changed.
             self.sync_panels(&qh);
         }
-        if old.desktop != self.config.desktop
-            || old.theme != self.config.theme
-            || old.panel != self.config.panel
+        // A changed panel moves the icons' area: `sync_panels` above (`sync_desktop`) did it.
+        if (old.desktop != self.config.desktop || old.theme != self.config.theme)
+            && !self
+                .desktop
+                .rescan(&self.globals, &self.qh, &mut self.text, &self.config, self.lang)
         {
-            self.desktop
-                .rescan(&self.globals, &self.qh, &mut self.text, &self.config, self.lang);
             self.desktop
                 .rebuild(&self.globals, &self.qh, &mut self.text, &self.config);
         }
@@ -1004,26 +1004,31 @@ impl Shell {
 
     /// What a panel widget asked for.
     fn panel_request(&mut self, output: u32, r: panel::PanelRequest) {
-        log::debug!("panel on output {output}: {:?} from widget at {:?}", r.request, r.widget);
+        log::debug!(
+            "panel on output {output}: {:?} from widget at {:?}",
+            r.request,
+            r.widget
+        );
     }
 
     /// Open a desktop item with the system's handler (`xdg-open`) or its own program.
     fn open_item(&mut self, open: &desktop::Open) {
         log::info!("desktop: open {open:?}");
-        let xdg_open = |target: &str| ("xdg-open".to_string(), vec![target.to_string()]);
+        use std::ffi::OsString;
+        // Arguments as OsString: a file name need not be UTF-8.
+        let xdg_open = |target: OsString| (OsString::from("xdg-open"), vec![target]);
         let (program, args) = match open {
-            desktop::Open::Computer => xdg_open("file:///"),
-            desktop::Open::Trash => xdg_open("trash:///"),
-            desktop::Open::Path(p) => xdg_open(&p.to_string_lossy()),
-            desktop::Open::Url(u) => xdg_open(u),
+            desktop::Open::Computer => xdg_open("file:///".into()),
+            desktop::Open::Trash => xdg_open("trash:///".into()),
+            desktop::Open::Path(p) => xdg_open(p.clone().into_os_string()),
+            desktop::Open::Url(u) => xdg_open(u.into()),
             desktop::Open::Command(args) => match args.split_first() {
-                Some((p, rest)) => (p.clone(), rest.to_vec()),
+                Some((p, rest)) => (p.into(), rest.iter().map(OsString::from).collect()),
                 None => return,
             },
         };
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         if let Err(e) = spawn::spawn(&self.handle, Path::new(&program), &args) {
-            log::warn!("cannot start {program}: {e}");
+            log::warn!("cannot start {}: {e}", program.to_string_lossy());
         }
     }
 
@@ -1431,12 +1436,13 @@ impl PointerHandler for Shell {
             {
                 cursor.set_shape(serial, Shape::Default);
             }
+            // Every press, menus included: a menu opened from a menu item grabs with it.
+            if let PointerEventKind::Press { serial, .. } = ev.kind {
+                self.last_press = serial;
+            }
             if self.menu.as_ref().is_some_and(|m| m.surface() == &ev.surface) {
                 self.menu_pointer(ev);
                 continue;
-            }
-            if let PointerEventKind::Press { serial, .. } = ev.kind {
-                self.last_press = serial;
             }
             if self.desktop.owns(&ev.surface) {
                 if matches!(ev.kind, PointerEventKind::Press { .. }) && self.menu.take().is_some() {

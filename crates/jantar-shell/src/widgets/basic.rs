@@ -92,12 +92,16 @@ impl Widget for Launcher {
         match ev {
             PointerEvent::Enter | PointerEvent::Motion { .. } => self.hovered = true,
             PointerEvent::Leave => (self.hovered, self.pressed) = (false, false),
-            PointerEvent::Press { button: Button::Left, .. } => {
+            PointerEvent::Press {
+                button: Button::Left, ..
+            } => {
                 self.pressed = true;
                 // On press, as menus usually open: no wait for the release.
                 request = Some(Request::AppMenu);
             }
-            PointerEvent::Release { button: Button::Left, .. } => self.pressed = false,
+            PointerEvent::Release {
+                button: Button::Left, ..
+            } => self.pressed = false,
             _ => {}
         }
         Response {

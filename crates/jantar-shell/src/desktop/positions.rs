@@ -39,7 +39,7 @@ impl Positions {
         let mut lines: Vec<String> = self
             .cells
             .iter()
-            .map(|(id, (c, r))| format!("{c}\t{r}\t{id}"))
+            .map(|(id, (c, r))| format!("{c}\t{r}\t{}", escape(id)))
             .collect();
         lines.sort();
         let write = || -> std::io::Result<()> {
@@ -65,9 +65,32 @@ fn parse(text: &str) -> HashMap<String, (u32, u32)> {
             let c = parts.next()?.parse().ok()?;
             let r = parts.next()?.parse().ok()?;
             let id = parts.next()?;
-            (!id.is_empty()).then(|| (id.to_string(), (c, r)))
+            (!id.is_empty()).then(|| (unescape(id), (c, r)))
         })
         .collect()
+}
+
+/// A file name may contain a newline (and a backslash): one line per icon needs them
+/// escaped.
+fn escape(id: &str) -> String {
+    id.replace('\\', "\\\\").replace('\n', "\\n")
+}
+
+fn unescape(id: &str) -> String {
+    let mut out = String::with_capacity(id.len());
+    let mut chars = id.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some(o) => out.push(o),
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -79,5 +102,14 @@ mod tests {
         let cells = parse("0\t1\tcomputer\n2\t0\tMy file.pdf\nbad line\n1\tx\tz\n");
         assert_eq!(cells.len(), 2);
         assert_eq!(cells.get("My file.pdf"), Some(&(2, 0)));
+    }
+
+    #[test]
+    fn newlines_and_backslashes_round_trip() {
+        for id in ["a\nb", "c:\\dir\\n", "plain"] {
+            let line = format!("1\t2\t{}", escape(id));
+            assert!(!line.contains('\n'));
+            assert_eq!(parse(&line).get(id), Some(&(1, 2)), "{id:?}");
+        }
     }
 }
