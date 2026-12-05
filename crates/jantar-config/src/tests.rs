@@ -219,3 +219,21 @@ fn user_dirs_pictures() {
         None
     );
 }
+
+#[test]
+fn wallpaper_files_follow_links_to_files_only() {
+    let dir = std::env::temp_dir().join(format!("jantar-config-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sub.jpg")).expect("mkdir");
+    std::fs::write(dir.join("a.jpg"), b"x").expect("write");
+    std::fs::write(dir.join("notes.txt"), b"x").expect("write");
+    std::os::unix::fs::symlink(dir.join("a.jpg"), dir.join("link.png")).expect("symlink");
+    std::os::unix::fs::symlink(dir.join("sub.jpg"), dir.join("dirlink.jpg")).expect("symlink");
+    std::os::unix::fs::symlink(dir.join("gone.jpg"), dir.join("broken.webp")).expect("symlink");
+    let names: Vec<String> = crate::wallpaper_files(&dir)
+        .iter()
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    assert_eq!(names, ["a.jpg", "link.png"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

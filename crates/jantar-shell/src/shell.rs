@@ -473,7 +473,7 @@ impl Shell {
                 wallpaper.show_color(&self.globals, &self.qh, cfg.color);
                 continue;
             }
-            let Some(key) = wallpaper.wanted(image.as_deref(), cfg.fit, cfg.color) else {
+            let Some(key) = wallpaper.want(image.as_deref(), cfg.fit, cfg.color) else {
                 continue;
             };
             let id = match jobs.iter().find(|(_, k)| *k == key) {
@@ -512,6 +512,10 @@ impl Shell {
         }
         // Crossfades start together, once every output has its image.
         let Some(duration) = crossfade else {
+            // Turned off while images waited for the others: show them now.
+            for entry in self.outputs.values_mut() {
+                entry.wallpaper.show_ready_now();
+            }
             return;
         };
         if self.outputs.values().any(|e| e.wallpaper.pending_job().is_some())
@@ -1067,16 +1071,16 @@ impl OutputHandler for Shell {
 
     fn output_destroyed(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
         let id = output.id().protocol_id();
-        let removed = self
-            .output_state
-            .info(&output)
-            .and_then(|info| self.outputs.remove(&info.id));
+        let info = self.output_state.info(&output);
+        // A menu on that output goes before its parent surface (the wallpaper).
+        if let Some(info) = &info {
+            self.menu.take_if(|m| m.output == info.id);
+        }
+        let removed = info.and_then(|info| self.outputs.remove(&info.id));
         match removed {
             Some(entry) => log::info!("output removed: {}", entry.name),
             None => log::debug!("unknown output removed (wl_output {id})"),
         }
-        // A menu on that output has lost its parent surface.
-        self.menu.take_if(|m| !self.outputs.contains_key(&m.output));
         // The panel may have to move to another (new primary) output.
         self.sync_panels(qh);
     }

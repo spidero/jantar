@@ -199,3 +199,13 @@ impl ContextMenu {
         render::present(pool, self.format, self.popup.wl_surface(), &pm, target, &[]);
     }
 }
+
+impl Drop for ContextMenu {
+    fn drop(&mut self) {
+        // sctk's Popup destroys the popup, xdg_surface and wl_surface; these are ours.
+        if let Some((fractional, viewport)) = self.fractional.take() {
+            fractional.destroy();
+            viewport.destroy();
+        }
+    }
+}

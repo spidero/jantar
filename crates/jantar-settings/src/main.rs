@@ -42,9 +42,14 @@ fn main() -> ExitCode {
 
     let _lock = match single_instance() {
         Ok(lock) => lock,
-        Err(msg) => {
-            eprintln!("jantar-settings: {msg}");
+        Err(Lock::Taken) => {
+            eprintln!("jantar-settings: already running");
             return ExitCode::SUCCESS;
+        }
+        // Without a lock a second window is possible, which is better than none.
+        Err(Lock::Unavailable(msg)) => {
+            eprintln!("jantar-settings: no single-instance lock ({msg}), continuing");
+            None
         }
     };
 
@@ -99,11 +104,17 @@ fn main() -> ExitCode {
     }
 }
 
-/// Hold an exclusive lock for this display; Err when another instance has it.
-fn single_instance() -> Result<std::fs::File, String> {
+enum Lock {
+    /// Another instance holds it.
+    Taken,
+    Unavailable(String),
+}
+
+/// Hold an exclusive lock for this display (kept open for the life of the process).
+fn single_instance() -> Result<Option<std::fs::File>, Lock> {
     use rustix::fs::{FlockOperation, flock};
     let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) else {
-        return Err("XDG_RUNTIME_DIR is not set".into());
+        return Err(Lock::Unavailable("XDG_RUNTIME_DIR is not set".into()));
     };
     let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
     let display = display.rsplit('/').next().unwrap_or("wayland-0").to_string();
@@ -113,10 +124,10 @@ fn single_instance() -> Result<std::fs::File, String> {
         .write(true)
         .truncate(false)
         .open(&path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|e| Lock::Unavailable(format!("{}: {e}", path.display())))?;
     match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(file),
-        Err(rustix::io::Errno::WOULDBLOCK) => Err("already running".into()),
-        Err(e) => Err(format!("{}: {e}", path.display())),
+        Ok(()) => Ok(Some(file)),
+        Err(rustix::io::Errno::WOULDBLOCK) => Err(Lock::Taken),
+        Err(e) => Err(Lock::Unavailable(format!("{}: {e}", path.display()))),
     }
 }

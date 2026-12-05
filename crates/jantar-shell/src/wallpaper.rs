@@ -148,6 +148,8 @@ pub struct Wallpaper {
     fractional: Option<WpFractionalScaleV1>,
     viewport: Option<WpViewport>,
     pixel: Option<WlBuffer>,
+    /// The color on screen when the surface shows a plain color (None while an image is).
+    drawn_color: Option<Color>,
     pool: Option<SlotPool>,
     /// The image on screen (or that failed to load), if any.
     shown: Option<Key>,
@@ -199,6 +201,7 @@ impl Wallpaper {
             fractional,
             viewport,
             pixel: None,
+            drawn_color: None,
             pool: None,
             shown: None,
             failed: false,
@@ -273,30 +276,32 @@ impl Wallpaper {
         Some((px(w), px(h)))
     }
 
-    /// The image this wallpaper should show, or None for the plain color. Returns None
-    /// as well when that image is already shown, failed or being loaded.
-    pub fn wanted(&self, image: Option<&Path>, fit: Fit, color: Color) -> Option<Key> {
+    /// The image this wallpaper should load, or None for the plain color. Returns None
+    /// as well when that image is already shown, failed or being loaded. Going back to the
+    /// image on screen drops work for another one (a pending job, a ready image or a
+    /// running crossfade), so that late result does not replace it.
+    pub fn want(&mut self, image: Option<&Path>, fit: Fit, color: Color) -> Option<Key> {
         let key = Key {
             path: image?.to_path_buf(),
             size: self.device_size()?,
             fit,
             color,
         };
-        let known = self.shown.as_ref() == Some(&key)
-            || self.pending.as_ref().is_some_and(|(_, k)| *k == key)
+        if self.shown.as_ref() == Some(&key) {
+            self.pending = None;
+            self.cancel_transition();
+            return None;
+        }
+        let known = self.pending.as_ref().is_some_and(|(_, k)| *k == key)
             || self.ready.as_ref().is_some_and(|(_, k)| *k == key)
             || self.transition.as_ref().is_some_and(|t| t.key == key);
         (!known).then_some(key)
     }
 
     /// Remember the configured color (fallback while an image loads or when it fails).
+    /// What is on screen changes only when the color is drawn.
     pub fn note_color(&mut self, color: Color) {
-        if color != self.color {
-            self.color = color;
-            if let Some(b) = self.pixel.take() {
-                b.destroy();
-            }
-        }
+        self.color = color;
     }
 
     pub fn pending_job(&self) -> Option<&(u64, Key)> {
@@ -314,16 +319,9 @@ impl Wallpaper {
         let had_image = self.shows_image();
         self.shown = None;
         self.failed = false;
-        let changed = color != self.color;
         self.color = color;
-        // A new color needs a new single-pixel buffer; the old one goes after the attach.
-        let old_pixel = if changed { self.pixel.take() } else { None };
-        let drawn = self.pixel.is_some() || self.pool.is_some();
-        if self.configured && (had_image || changed || !drawn) {
+        if self.configured && (had_image || self.drawn_color != Some(color)) {
             self.draw_color(globals, qh);
-        }
-        if let Some(b) = old_pixel {
-            b.destroy();
         }
         self.drop_image();
     }
@@ -354,6 +352,7 @@ impl Wallpaper {
             Err(e) => {
                 log::warn!("wallpaper: {e}");
                 self.finish_transition();
+                self.drop_ready();
                 self.drop_image();
                 self.shown = Some(key);
                 self.failed = true;
@@ -371,9 +370,24 @@ impl Wallpaper {
             }
         } else {
             self.finish_transition();
+            self.drop_ready();
             self.show_on_parent(attached, key);
         }
         true
+    }
+
+    /// Show a ready image at once (the crossfade was turned off while it waited).
+    pub fn show_ready_now(&mut self) {
+        if let Some((next, key)) = self.ready.take() {
+            self.finish_transition();
+            self.show_on_parent(next, key);
+        }
+    }
+
+    fn drop_ready(&mut self) {
+        if let Some((a, _)) = self.ready.take() {
+            a.destroy();
+        }
     }
 
     /// Start the crossfade to the ready image, if any. Returns true when one started.
@@ -474,9 +488,7 @@ impl Wallpaper {
     }
 
     fn cancel_transition(&mut self) {
-        if let Some((a, _)) = self.ready.take() {
-            a.destroy();
-        }
+        self.drop_ready();
         if let Some(t) = self.transition.take() {
             if let Some(fade) = &self.fade {
                 fade.surface.attach(None, 0, 0);
@@ -531,6 +543,7 @@ impl Wallpaper {
             b.destroy();
         }
         self.pool = None;
+        self.drawn_color = None;
         self.shown = Some(key);
         self.failed = false;
     }
@@ -543,6 +556,12 @@ impl Wallpaper {
         }
         let surface = self.layer.wl_surface().clone();
         if let (Some(spb), Some(viewport)) = (&globals.single_pixel, &self.viewport) {
+            // A new color needs a new 1x1 buffer; the old one goes after the attach.
+            let old = if self.drawn_color.is_some_and(|c| c != color) {
+                self.pixel.take()
+            } else {
+                None
+            };
             let buffer = self.pixel.get_or_insert_with(|| {
                 // Premultiplied alpha, each channel scaled to the full u32 range.
                 let ch = |c: u8| (u32::from(c) * u32::from(color.a) / 255) * 0x0101_0101;
@@ -561,6 +580,10 @@ impl Wallpaper {
             surface.attach(Some(buffer), 0, 0);
             surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
             surface.commit();
+            if let Some(b) = old {
+                b.destroy();
+            }
+            self.drawn_color = Some(color);
             log::debug!("wallpaper {w}x{h}: single-pixel buffer");
             return;
         }
@@ -599,6 +622,7 @@ impl Wallpaper {
         surface.damage_buffer(0, 0, w, h);
         if buffer.attach_to(surface).is_ok() {
             surface.commit();
+            self.drawn_color = Some(color);
         }
         log::debug!("wallpaper {w}x{h}: shm buffer");
     }

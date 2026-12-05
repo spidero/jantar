@@ -40,7 +40,9 @@ if [[ $BUILD -eq 1 ]]; then
     cargo build --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings
 fi
 BIN="$ROOT/target/release/jantar-shell"
-[[ -x $BIN ]] || { echo "missing $BIN (run without --no-build)" >&2; exit 1; }
+for b in "$BIN" "$ROOT/target/release/jantar-settings"; do
+    [[ -x $b ]] || { echo "missing $b (run without --no-build)" >&2; exit 1; }
+done
 
 sudo install -Dm755 "$BIN" "$PREFIX/bin/jantar-shell"
 sudo install -Dm755 "$ROOT/target/release/jantar-settings" "$PREFIX/bin/jantar-settings"

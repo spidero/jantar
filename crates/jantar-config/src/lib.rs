@@ -114,7 +114,12 @@ pub fn wallpaper_files(dir: &Path) -> Vec<PathBuf> {
     };
     let mut files: Vec<PathBuf> = entries
         .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file() || t.is_symlink()))
+        .filter(|e| match e.file_type() {
+            Ok(t) if t.is_file() => true,
+            // A link counts only when it leads to a file (not a directory or nowhere).
+            Ok(t) if t.is_symlink() => std::fs::metadata(e.path()).is_ok_and(|m| m.is_file()),
+            _ => false,
+        })
         .map(|e| e.path())
         .filter(|p| {
             p.extension()
