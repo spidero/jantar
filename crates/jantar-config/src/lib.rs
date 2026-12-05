@@ -160,14 +160,23 @@ pub fn wallpaper_files(dir: &Path) -> Vec<PathBuf> {
 
 /// `XDG_PICTURES_DIR` from the environment or `user-dirs.dirs`, else `~/Pictures`.
 pub fn pictures_dir() -> Option<PathBuf> {
+    xdg_user_dir("XDG_PICTURES_DIR", "Pictures")
+}
+
+/// `XDG_DESKTOP_DIR` from the environment or `user-dirs.dirs`, else `~/Desktop`.
+pub fn desktop_dir() -> Option<PathBuf> {
+    xdg_user_dir("XDG_DESKTOP_DIR", "Desktop")
+}
+
+fn xdg_user_dir(key: &str, fallback: &str) -> Option<PathBuf> {
     let home = home_dir()?;
-    if let Some(dir) = std::env::var_os("XDG_PICTURES_DIR").filter(|v| !v.is_empty()) {
+    if let Some(dir) = std::env::var_os(key).filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(dir));
     }
     std::fs::read_to_string(xdg_config_home()?.join("user-dirs.dirs"))
         .ok()
-        .and_then(|text| user_dir(&text, "XDG_PICTURES_DIR", &home))
-        .or_else(|| Some(home.join("Pictures")))
+        .and_then(|text| user_dir(&text, key, &home))
+        .or_else(|| Some(home.join(fallback)))
 }
 
 /// Read one entry of `user-dirs.dirs` (lines like `XDG_PICTURES_DIR="$HOME/Pictures"`).

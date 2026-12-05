@@ -8,5 +8,5 @@ mod widget;
 
 pub use layout::{Size, layout};
 pub use menu::{Item, Menu};
-pub use text::{Style, Text};
+pub use text::{Style, Text, line_height};
 pub use widget::{Ctx, Rect, Widget};

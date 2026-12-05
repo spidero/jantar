@@ -57,8 +57,9 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler},
 };
 
-use jantar_config::{Outputs, Seen, Transition, WallpaperMode};
+use jantar_config::{Edge, Outputs, Seen, Transition, WallpaperMode};
 
+use crate::desktop;
 use crate::ipc;
 use crate::loader::{self, Loader};
 use crate::menu::{Action, ContextMenu, Placement};
@@ -172,6 +173,10 @@ pub struct Shell {
     /// Present in `wallpaper.mode = "slideshow"`, with the timer that advances it.
     slideshow: Option<Slideshow>,
     slideshow_timer: Option<RegistrationToken>,
+    /// Icons on the primary output's wallpaper.
+    desktop: desktop::Desktop,
+    /// Serial of the last button press (a menu opened from a menu needs it for its grab).
+    last_press: u32,
 }
 
 /// Linux input button codes (linux/input-event-codes.h).
@@ -242,6 +247,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         yes_no(bound.subcompositor.is_some() && bound.alpha_modifier.is_some()),
     );
 
+    let desktop = desktop::Desktop::new(&bound);
     let mut shell = Shell {
         registry_state: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),
@@ -265,6 +271,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         loader: Loader::new(done_tx),
         slideshow: None,
         slideshow_timer: None,
+        desktop,
+        last_press: 0,
     };
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
@@ -283,6 +291,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         Err(e) => log::warn!("cannot watch the display layout: {e}"),
     }
     crate::displays::restore(&shell.config);
+    shell.watch_desktop();
     shell.watch_config();
     shell.watch_time_changes();
     let socket = shell.listen()?;
@@ -366,6 +375,7 @@ impl Shell {
         }
         if wallpaper_changed {
             self.update_wallpapers();
+            self.sync_desktop();
         }
     }
 
@@ -789,6 +799,15 @@ impl Shell {
             // The primary monitor (where the panel stands) may have changed.
             self.sync_panels(&qh);
         }
+        if old.desktop != self.config.desktop
+            || old.theme != self.config.theme
+            || old.panel != self.config.panel
+        {
+            self.desktop
+                .rescan(&self.globals, &self.qh, &mut self.text, &self.config, self.lang);
+            self.desktop
+                .rebuild(&self.globals, &self.qh, &mut self.text, &self.config);
+        }
         if old.wallpaper != self.config.wallpaper {
             // The transition's kind and length do not restart the countdown.
             let (o, n) = (&old.wallpaper.slideshow, &self.config.wallpaper.slideshow);
@@ -883,37 +902,181 @@ impl Shell {
                 .filter(|i| i.name.as_ref().is_some_and(|n| names.contains(n)))
                 .map(|i| i.id)
                 .collect(),
-            // Wayland has no "primary" output: the one saved as primary (`[[display]]`),
-            // else the one at (0, 0), else the oldest. During a layout change two outputs
-            // may briefly share (0, 0); the lowest id keeps the choice deterministic, and
-            // `update_output` re-checks it.
-            Outputs::Primary => {
-                // The layout the display thread chose (it sees monitors that are off too);
-                // before it has run, the profile for the monitors that are on.
-                let layout = crate::displays::active().unwrap_or_else(|| {
-                    let seen: Vec<Seen> = infos.iter().map(output_seen).collect();
-                    self.config.layout_for(&seen).1.to_vec()
-                });
-                let saved = |i: &&OutputInfo| layout.iter().any(|d| d.primary && d.sees(&output_seen(i)));
+            Outputs::Primary => self.primary_output().into_iter().collect(),
+        }
+    }
+
+    /// Wayland has no "primary" output: the one saved as primary (`[[display]]`), else the
+    /// one at (0, 0), else the oldest. During a layout change two outputs may briefly share
+    /// (0, 0); the lowest id keeps the choice deterministic, and `update_output` re-checks
+    /// it. The panel (`"primary"`) and the desktop icons stand there.
+    fn primary_output(&self) -> Option<u32> {
+        let infos: Vec<OutputInfo> = self
+            .outputs
+            .values()
+            .filter_map(|e| self.output_state.info(&e.output))
+            .collect();
+        // The layout the display thread chose (it sees monitors that are off too);
+        // before it has run, the profile for the monitors that are on.
+        let layout = crate::displays::active().unwrap_or_else(|| {
+            let seen: Vec<Seen> = infos.iter().map(output_seen).collect();
+            self.config.layout_for(&seen).1.to_vec()
+        });
+        let saved = |i: &&OutputInfo| layout.iter().any(|d| d.primary && d.sees(&output_seen(i)));
+        infos
+            .iter()
+            .filter(saved)
+            .min_by_key(|i| i.id)
+            .or_else(|| {
                 infos
                     .iter()
-                    .filter(saved)
+                    .filter(|i| i.logical_position == Some((0, 0)))
                     .min_by_key(|i| i.id)
-                    .or_else(|| {
-                        infos
-                            .iter()
-                            .filter(|i| i.logical_position == Some((0, 0)))
-                            .min_by_key(|i| i.id)
-                    })
-                    .or_else(|| infos.iter().min_by_key(|i| i.id))
-                    .map(|i| vec![i.id])
-                    .unwrap_or_default()
+            })
+            .or_else(|| infos.iter().min_by_key(|i| i.id))
+            .map(|i| i.id)
+    }
+
+    /// Put the desktop icons on the primary output, beside its panel.
+    fn sync_desktop(&mut self) {
+        let host = self.primary_output().and_then(|id| {
+            let entry = self.outputs.get(&id)?;
+            let info = self.output_state.info(&entry.output)?;
+            let (w, h) = output_size(&info);
+            let (w, h) = (w as i32, h as i32);
+            let mut area = (0, 0, w, h);
+            if entry.panel.is_some() {
+                let t = self.config.panel.size.get() as i32;
+                area = match self.config.panel.edge {
+                    Edge::Bottom => (0, 0, w, h - t),
+                    Edge::Top => (0, t, w, h - t),
+                    Edge::Left => (t, 0, w - t, h),
+                    Edge::Right => (0, 0, w - t, h),
+                };
             }
+            Some(desktop::Host {
+                output: id,
+                parent: entry.wallpaper.layer.wl_surface().clone(),
+                area,
+                scale120: entry.wallpaper.scale120(),
+            })
+        });
+        self.desktop
+            .set_host(&self.globals, &self.qh, &mut self.text, &self.config, host);
+    }
+
+    /// Watch the desktop directory and the trash; read the icons.
+    fn watch_desktop(&mut self) {
+        self.desktop
+            .rescan(&self.globals, &self.qh, &mut self.text, &self.config, self.lang);
+        let result = desktop::DirWatch::new(desktop::Desktop::watched_dirs()).and_then(|w| {
+            let source = Generic::new(w.fd()?, Interest::READ, Mode::Level);
+            let mut w = w;
+            self.handle
+                .insert_source(source, move |_, _, shell: &mut Shell| {
+                    if w.read() {
+                        // The trash may have appeared: watch it too.
+                        w.rearm();
+                        shell.desktop.rescan(
+                            &shell.globals,
+                            &shell.qh,
+                            &mut shell.text,
+                            &shell.config,
+                            shell.lang,
+                        );
+                    }
+                    Ok(PostAction::Continue)
+                })
+                .map_err(|e| io::Error::other(e.to_string()))
+        });
+        if let Err(e) = result {
+            log::warn!("cannot watch the desktop directory: {e}");
         }
+    }
+
+    /// Open a desktop item with the system's handler (`xdg-open`) or its own program.
+    fn open_item(&mut self, open: &desktop::Open) {
+        log::info!("desktop: open {open:?}");
+        let xdg_open = |target: &str| ("xdg-open".to_string(), vec![target.to_string()]);
+        let (program, args) = match open {
+            desktop::Open::Computer => xdg_open("file:///"),
+            desktop::Open::Trash => xdg_open("trash:///"),
+            desktop::Open::Path(p) => xdg_open(&p.to_string_lossy()),
+            desktop::Open::Url(u) => xdg_open(u),
+            desktop::Open::Command(args) => match args.split_first() {
+                Some((p, rest)) => (p.clone(), rest.to_vec()),
+                None => return,
+            },
+        };
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        if let Err(e) = spawn::spawn(&self.handle, Path::new(&program), &args) {
+            log::warn!("cannot start {program}: {e}");
+        }
+    }
+
+    /// The menu of desktop icon `index`.
+    fn open_icon_menu(&mut self, index: usize, at: (f64, f64), serial: u32) {
+        let Some(seat) = self.seat.clone() else { return };
+        let Some((_, open, is_trash)) = self.desktop.item(index) else {
+            return;
+        };
+        let open = open.clone();
+        let Some(id) = self.desktop.host_output() else {
+            return;
+        };
+        let mut entries = vec![(
+            jantar_ui::Item::action(tr::tr(self.lang, Msg::Open)),
+            Some(Action::Open(open)),
+        )];
+        if is_trash {
+            let label = tr::tr(self.lang, Msg::EmptyTrash);
+            entries.push(if jantar_xdg::trash::is_empty() {
+                (jantar_ui::Item::disabled(label), None)
+            } else {
+                (jantar_ui::Item::action(label), Some(Action::EmptyTrashAsk(at)))
+            });
+        }
+        self.open_menu_on(id, at, &seat, serial, entries);
+    }
+
+    /// A menu on output `id`'s wallpaper.
+    fn open_menu_on(
+        &mut self,
+        id: u32,
+        at: (f64, f64),
+        seat: &WlSeat,
+        serial: u32,
+        entries: Vec<(jantar_ui::Item, Option<Action>)>,
+    ) {
+        let Some(entry) = self.outputs.get(&id) else {
+            return;
+        };
+        let place = Placement {
+            parent: &entry.wallpaper.layer,
+            output: id,
+            at,
+            seat,
+            serial,
+            scale120: entry.wallpaper.scale120(),
+        };
+        self.menu = ContextMenu::open(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            entries,
+        );
     }
 
     /// Create, keep or remove panels so they match `panel.outputs`.
     fn sync_panels(&mut self, qh: &QueueHandle<Self>) {
+        self.sync_panels_only(qh);
+        // The icons follow the primary output and keep clear of its panel.
+        self.sync_desktop();
+    }
+
+    fn sync_panels_only(&mut self, qh: &QueueHandle<Self>) {
         let targets = self.panel_targets();
         let mut created = false;
         for (id, entry) in &mut self.outputs {
@@ -1021,6 +1184,22 @@ impl Shell {
                     log::warn!("cannot start {}: {e}", path.display());
                 }
             }
+            Action::Open(open) => self.open_item(&open),
+            Action::EmptyTrashAsk(at) => {
+                // Deleting for good: one more, explicit item.
+                let (Some(seat), Some(id)) = (self.seat.clone(), self.desktop.host_output()) else {
+                    return;
+                };
+                let entries = vec![(
+                    jantar_ui::Item::action(tr::tr(self.lang, Msg::EmptyTrashConfirm)),
+                    Some(Action::EmptyTrash),
+                )];
+                self.open_menu_on(id, at, &seat, self.last_press, entries);
+            }
+            Action::EmptyTrash => match jantar_xdg::trash::empty() {
+                Ok(()) => log::info!("trash emptied"),
+                Err(e) => log::warn!("cannot empty the trash: {e}"),
+            },
         }
     }
 }
@@ -1065,6 +1244,7 @@ impl CompositorHandler for Shell {
         }
         if wallpaper_changed {
             self.update_wallpapers();
+            self.sync_desktop();
         }
     }
     fn transform_changed(
@@ -1242,7 +1422,31 @@ impl PointerHandler for Shell {
                 self.menu_pointer(ev);
                 continue;
             }
+            if let PointerEventKind::Press { serial, .. } = ev.kind {
+                self.last_press = serial;
+            }
+            if self.desktop.owns(&ev.surface) {
+                if matches!(ev.kind, PointerEventKind::Press { .. }) && self.menu.take().is_some() {
+                    log::debug!("menu closed (click outside)");
+                }
+                match self
+                    .desktop
+                    .pointer(&self.globals, &mut self.text, &self.config, ev)
+                {
+                    Some(desktop::Event::Open(open)) => self.open_item(&open),
+                    Some(desktop::Event::Menu { index, at, serial }) => {
+                        self.open_icon_menu(index, at, serial)
+                    }
+                    None => {}
+                }
+                continue;
+            }
             if let PointerEventKind::Press { button, serial, .. } = ev.kind {
+                // A click on the wallpaper deselects the icons.
+                if button == BTN_LEFT {
+                    self.desktop
+                        .select(&self.globals, &mut self.text, &self.config, None);
+                }
                 // A click anywhere else on our surfaces closes the menu (clicks into other
                 // clients are handled by the compositor through the grab).
                 if self.menu.take().is_some() {

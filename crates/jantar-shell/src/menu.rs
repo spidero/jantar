@@ -29,10 +29,15 @@ use crate::scale::SurfaceScale;
 use crate::shell::{Globals, Shell};
 
 /// What a menu item does.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     /// Start the settings program found when the menu opened.
     WallpaperSettings(std::path::PathBuf),
+    /// Open a desktop item.
+    Open(crate::desktop::Open),
+    /// Ask before emptying the trash (a second menu at this place).
+    EmptyTrashAsk((f64, f64)),
+    EmptyTrash,
 }
 
 pub struct ContextMenu {
