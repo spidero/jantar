@@ -1144,6 +1144,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "jantar-displays"
+version = "0.1.0"
+dependencies = [
+ "jantar-config",
+ "log",
+ "wayland-client",
+ "wayland-protocols-wlr",
+]
+
+[[package]]
 name = "jantar-settings"
 version = "0.1.0"
 dependencies = [
@@ -1151,6 +1161,7 @@ dependencies = [
  "iced",
  "image",
  "jantar-config",
+ "jantar-displays",
  "rustix 1.1.6",
  "toml_edit",
  "zbus",
@@ -1165,6 +1176,7 @@ dependencies = [
  "image",
  "inotify",
  "jantar-config",
+ "jantar-displays",
  "jantar-ui",
  "log",
  "rustix 1.1.6",

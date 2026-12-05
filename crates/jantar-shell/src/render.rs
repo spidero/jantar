@@ -28,6 +28,17 @@ pub enum Target<'a> {
     Viewport(&'a WpViewport, (u32, u32)),
 }
 
+/// Set how the next attached buffer maps onto `surface`.
+pub fn set_target(surface: &WlSurface, target: Target) {
+    match target {
+        Target::BufferScale(scale) => surface.set_buffer_scale(scale),
+        Target::Viewport(viewport, (lw, lh)) => {
+            surface.set_buffer_scale(1);
+            viewport.set_destination(lw as i32, lh as i32);
+        }
+    }
+}
+
 /// Copy `pixmap` into a new shm buffer from `pool`, attach it to `surface` and commit.
 /// `damage` lists the changed areas in buffer pixels; empty means the whole buffer.
 /// Returns false when nothing was committed.
@@ -66,13 +77,7 @@ pub fn present(
             *d = [s[2], s[1], s[0], s[3]];
         }
     }
-    match target {
-        Target::BufferScale(scale) => surface.set_buffer_scale(scale),
-        Target::Viewport(viewport, (lw, lh)) => {
-            surface.set_buffer_scale(1);
-            viewport.set_destination(lw as i32, lh as i32);
-        }
-    }
+    set_target(surface, target);
     if damage.is_empty() {
         surface.damage_buffer(0, 0, w, h);
     }

@@ -1,14 +1,16 @@
 //! jantar-settings: the settings window of the Jantar desktop.
 //!
-//!   jantar-settings [--page wallpaper]
+//!   jantar-settings [--page wallpaper|displays]
 //!
 //! Changes are written to `jantar.toml` immediately; the shell reloads it on its own.
 //! Only one instance runs per Wayland display.
 
 mod app;
+mod displays_page;
 mod doc;
 mod heap;
 mod portal;
+mod thumbcache;
 mod thumbs;
 mod tr;
 
@@ -16,17 +18,18 @@ use std::process::ExitCode;
 
 use jantar_config::Lang;
 
-use crate::app::App;
+use crate::app::{App, Page};
 use crate::doc::ConfigDoc;
 
 fn main() -> ExitCode {
     heap::fix_mmap_threshold();
     let mut args = std::env::args().skip(1);
+    let mut page = Page::Wallpaper;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            // Only the wallpaper page exists so far; other pages come with later stages.
             "--page" => match args.next().as_deref() {
-                Some("wallpaper") => {}
+                Some("wallpaper") => page = Page::Wallpaper,
+                Some("displays") => page = Page::Displays,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
             "--version" => {
@@ -34,7 +37,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             _ => {
-                eprintln!("usage: jantar-settings [--page wallpaper] [--version]");
+                eprintln!("usage: jantar-settings [--page wallpaper|displays] [--version]");
                 return ExitCode::from(2);
             }
         }
@@ -87,7 +90,7 @@ fn main() -> ExitCode {
         ..Default::default()
     };
     let result = iced::application(
-        move || App::boot(doc.clone(), config.clone(), lang),
+        move || App::boot(doc.clone(), config.clone(), lang, page),
         App::update,
         App::view,
     )

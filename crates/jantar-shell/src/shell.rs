@@ -266,6 +266,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         slideshow_timer: None,
     };
     shell.sync_slideshow();
+    crate::displays::restore(&shell.config.displays);
     shell.watch_config();
     shell.watch_time_changes();
     let socket = shell.listen()?;
@@ -496,7 +497,12 @@ impl Shell {
                 log::debug!("wallpaper image ready on {}", entry.name);
             }
         }
-        // Crossfades start together, once every output has its image.
+        self.maybe_start_crossfade(crossfade);
+    }
+
+    /// Crossfades start together, once every output has its image; checked when an image
+    /// is ready and when an output that was still waiting for one goes away.
+    fn maybe_start_crossfade(&mut self, crossfade: Option<Duration>) {
         let Some(duration) = crossfade else {
             // Turned off while images waited for the others: show them now.
             for entry in self.outputs.values_mut() {
@@ -762,9 +768,18 @@ impl Shell {
         }
         let old = std::mem::replace(&mut self.config, new);
         let qh = self.qh.clone();
+        if old.displays != self.config.displays {
+            crate::displays::restore(&self.config.displays);
+            // The primary monitor (where the panel stands) may have changed.
+            self.sync_panels(&qh);
+        }
         if old.wallpaper != self.config.wallpaper {
+            // The transition's kind and length do not restart the countdown.
+            let (o, n) = (&old.wallpaper.slideshow, &self.config.wallpaper.slideshow);
             if old.wallpaper.mode != self.config.wallpaper.mode
-                || old.wallpaper.slideshow != self.config.wallpaper.slideshow
+                || o.dir != n.dir
+                || o.interval != n.interval
+                || o.shuffle != n.shuffle
             {
                 self.sync_slideshow();
             }
@@ -852,16 +867,36 @@ impl Shell {
                 .filter(|i| i.name.as_ref().is_some_and(|n| names.contains(n)))
                 .map(|i| i.id)
                 .collect(),
-            // Wayland has no "primary" output: take the one at (0, 0), else the oldest.
-            // During a layout change two outputs may briefly share (0, 0); the lowest id
-            // keeps the choice deterministic, and `update_output` re-checks it.
-            Outputs::Primary => infos
-                .iter()
-                .filter(|i| i.logical_position == Some((0, 0)))
-                .min_by_key(|i| i.id)
-                .or_else(|| infos.iter().min_by_key(|i| i.id))
-                .map(|i| vec![i.id])
-                .unwrap_or_default(),
+            // Wayland has no "primary" output: the one saved as primary (`[[display]]`),
+            // else the one at (0, 0), else the oldest. During a layout change two outputs
+            // may briefly share (0, 0); the lowest id keeps the choice deterministic, and
+            // `update_output` re-checks it.
+            Outputs::Primary => {
+                let saved = |i: &&OutputInfo| {
+                    self.config.displays.iter().any(|d| {
+                        d.primary
+                            && d.matches_output(
+                                i.name.as_deref().unwrap_or_default(),
+                                &i.make,
+                                &i.model,
+                                i.description.as_deref().unwrap_or_default(),
+                            )
+                    })
+                };
+                infos
+                    .iter()
+                    .filter(saved)
+                    .min_by_key(|i| i.id)
+                    .or_else(|| {
+                        infos
+                            .iter()
+                            .filter(|i| i.logical_position == Some((0, 0)))
+                            .min_by_key(|i| i.id)
+                    })
+                    .or_else(|| infos.iter().min_by_key(|i| i.id))
+                    .map(|i| vec![i.id])
+                    .unwrap_or_default()
+            }
         }
     }
 
@@ -1046,6 +1081,8 @@ impl OutputHandler for Shell {
 
     fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
         self.add_output(qh, output);
+        // A monitor plugged in (or back on): put it where it was saved.
+        crate::displays::restore(&self.config.displays);
     }
 
     fn update_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
@@ -1074,6 +1111,10 @@ impl OutputHandler for Shell {
         }
         // The panel may have to move to another (new primary) output.
         self.sync_panels(qh);
+        // The others may have been waiting for its image to start a crossfade.
+        self.maybe_start_crossfade(self.crossfade());
+        // The remaining monitors may have been shifted by the compositor.
+        crate::displays::restore(&self.config.displays);
     }
 }
 

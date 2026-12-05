@@ -15,8 +15,119 @@ pub struct Config {
     pub wallpaper: Wallpaper,
     pub desktop: Desktop,
     pub panel: Panel,
+    /// `[[display]]`: saved monitor layout, restored by the shell.
+    #[serde(rename = "display")]
+    pub displays: Vec<DisplayLayout>,
     /// `[plugins.<name>]` sections, validated by each plugin.
     pub plugins: toml::Table,
+}
+
+/// One monitor of the saved layout. It is recognised by make, model and serial number
+/// (so it keeps its place on another connector); `name` (connector) is used when the
+/// monitor reports none of them.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DisplayLayout {
+    pub make: String,
+    pub model: String,
+    pub serial: String,
+    pub name: String,
+    pub enabled: bool,
+    /// Top-left corner in the global (logical) space.
+    pub position: [i32; 2],
+    /// `"1920x1080"` or `"1920x1080@60"` / `"@59.94"`; empty keeps the current mode.
+    pub mode: String,
+    /// 0 keeps the current scale.
+    pub scale: f64,
+    /// Clockwise degrees: 0, 90, 180 or 270.
+    pub rotation: u16,
+    /// The main monitor: the panel stands there (`panel.outputs = "primary"`).
+    pub primary: bool,
+}
+
+impl Default for DisplayLayout {
+    fn default() -> Self {
+        Self {
+            make: String::new(),
+            model: String::new(),
+            serial: String::new(),
+            name: String::new(),
+            enabled: true,
+            position: [0, 0],
+            mode: String::new(),
+            scale: 0.0,
+            rotation: 0,
+            primary: false,
+        }
+    }
+}
+
+/// `"1920x1080@59.94"` -> (1920, 1080, 59940 mHz); without `@Hz` the refresh is 0 (any).
+pub fn parse_mode(s: &str) -> Option<(i32, i32, i32)> {
+    let (size, hz) = match s.split_once('@') {
+        Some((size, hz)) => (size, Some(hz)),
+        None => (s, None),
+    };
+    let (w, h) = size.split_once('x')?;
+    let (w, h): (i32, i32) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
+    let refresh = match hz {
+        Some(hz) => (hz.trim().parse::<f64>().ok()? * 1000.0).round() as i32,
+        None => 0,
+    };
+    (w > 0 && h > 0 && refresh >= 0).then_some((w, h, refresh))
+}
+
+impl DisplayLayout {
+    /// Whether this entry describes a `wl_output` with these properties. `wl_output` has
+    /// no serial number, but compositors put it in the description ("BNQ BenQ G2420HD
+    /// LCA04627SL0 (DP-1)"), which tells apart two monitors of the same model.
+    pub fn matches_output(&self, name: &str, make: &str, model: &str, description: &str) -> bool {
+        if self.make.is_empty() && self.model.is_empty() && self.serial.is_empty() {
+            !self.name.is_empty() && self.name == name
+        } else {
+            self.make == make
+                && self.model == model
+                && (self.serial.is_empty() || description.contains(&self.serial))
+                && self.same_connector(name)
+        }
+    }
+
+    /// A problem with this entry's values, if any (reported as a warning; such values are
+    /// not applied).
+    pub fn problem(&self) -> Option<String> {
+        if !self.mode.is_empty() && parse_mode(&self.mode).is_none() {
+            return Some(format!(
+                "display.mode \"{}\" is not like \"1920x1080@60\"",
+                self.mode
+            ));
+        }
+        if self.scale != 0.0 && !(0.25..=8.0).contains(&self.scale) {
+            return Some(format!("display.scale {} is outside 0.25..8", self.scale));
+        }
+        if ![0, 90, 180, 270].contains(&self.rotation) {
+            return Some(format!(
+                "display.rotation {} is not 0, 90, 180 or 270",
+                self.rotation
+            ));
+        }
+        None
+    }
+
+    /// Whether this entry describes the monitor with these properties.
+    ///
+    /// Without a serial number two monitors of one model look the same: then the entry
+    /// keeps the connector name too and it must match.
+    pub fn matches(&self, name: &str, make: &str, model: &str, serial: &str) -> bool {
+        if self.make.is_empty() && self.model.is_empty() && self.serial.is_empty() {
+            !self.name.is_empty() && self.name == name
+        } else {
+            self.make == make && self.model == model && self.serial == serial && self.same_connector(name)
+        }
+    }
+
+    fn same_connector(&self, name: &str) -> bool {
+        !self.serial.is_empty() || self.name.is_empty() || self.name == name
+    }
 }
 
 impl Default for Config {
@@ -27,6 +138,7 @@ impl Default for Config {
             wallpaper: Wallpaper::default(),
             desktop: Desktop::default(),
             panel: Panel::default(),
+            displays: Vec::new(),
             plugins: toml::Table::new(),
         }
     }
@@ -35,7 +147,7 @@ impl Default for Config {
 impl Config {
     /// Non-fatal problems worth logging.
     pub(crate) fn warnings(&self) -> Vec<String> {
-        let mut out = Vec::new();
+        let mut out: Vec<String> = self.displays.iter().filter_map(DisplayLayout::problem).collect();
         for name in &self.panel.widgets {
             if !BUILTIN_WIDGETS.contains(&name.as_str()) {
                 out.push(format!(

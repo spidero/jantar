@@ -45,7 +45,9 @@ use smithay_client_toolkit::{
 };
 
 use crate::loader::{Frame, Key};
-use crate::shell::{FractionalScale, Globals, Ignore, Shell};
+use crate::render::{self, Target};
+use crate::scale::SurfaceScale;
+use crate::shell::{Globals, Ignore, Shell};
 
 /// User data of image buffers: tells the shell when the compositor lets go of one.
 pub struct ImageBuffer;
@@ -137,23 +139,55 @@ struct Transition {
     frames: u32,
 }
 
+/// What the wallpaper surface shows.
+#[derive(Debug, Clone, PartialEq)]
+enum OnScreen {
+    /// Nothing yet (before the first configure).
+    Nothing,
+    Color(Color),
+    /// An image; its buffer may already be released by the compositor.
+    Image(Key),
+    /// Loading this image failed; the color is shown instead (once drawn).
+    Failed(Key, Option<Color>),
+}
+
+impl OnScreen {
+    /// The image shown or that failed: it is not loaded again.
+    fn key(&self) -> Option<&Key> {
+        match self {
+            Self::Image(k) | Self::Failed(k, _) => Some(k),
+            Self::Nothing | Self::Color(_) => None,
+        }
+    }
+
+    /// The plain color on screen, if that is what shows.
+    fn color(&self) -> Option<Color> {
+        match self {
+            Self::Color(c) | Self::Failed(_, Some(c)) => Some(*c),
+            _ => None,
+        }
+    }
+
+    /// `color` was drawn on the surface.
+    fn color_drawn(&mut self, color: Color) {
+        match self {
+            Self::Failed(_, drawn) => *drawn = Some(color),
+            other => *other = Self::Color(color),
+        }
+    }
+}
+
 pub struct Wallpaper {
     pub layer: LayerSurface,
     /// Logical size from the last configure.
     size: (u32, u32),
     configured: bool,
     color: Color,
-    /// Scale in 1/120 units (as wp_fractional_scale_v1), e.g. 180 = 1.5.
-    scale120: u32,
-    fractional: Option<WpFractionalScaleV1>,
-    viewport: Option<WpViewport>,
-    pixel: Option<WlBuffer>,
-    /// The color on screen when the surface shows a plain color (None while an image is).
-    drawn_color: Option<Color>,
+    scale: SurfaceScale,
+    /// The 1x1 color buffer (wp_single_pixel_buffer_v1) and its color.
+    pixel: Option<(WlBuffer, Color)>,
     pool: Option<SlotPool>,
-    /// The image on screen (or that failed to load), if any.
-    shown: Option<Key>,
-    failed: bool,
+    screen: OnScreen,
     /// The job whose result should be shown next.
     pending: Option<(u64, Key)>,
     attached: Option<Attached>,
@@ -172,14 +206,7 @@ impl Wallpaper {
         scale: i32,
     ) -> Self {
         let surface = globals.compositor.create_surface(qh);
-        let (fractional, viewport) = match (&globals.fractional_scale, &globals.viewporter) {
-            (Some(manager), Some(viewporter)) => (
-                Some(manager.get_fractional_scale(&surface, qh, FractionalScale)),
-                Some(viewporter.get_viewport(&surface, qh, Ignore)),
-            ),
-            (_, Some(viewporter)) => (None, Some(viewporter.get_viewport(&surface, qh, Ignore))),
-            _ => (None, None),
-        };
+        let scale = SurfaceScale::new(globals, qh, &surface, scale.max(1) as u32 * 120);
         let layer = globals.layer_shell.create_layer_surface(
             qh,
             surface,
@@ -197,14 +224,10 @@ impl Wallpaper {
             size: (0, 0),
             configured: false,
             color,
-            scale120: scale.max(1) as u32 * 120,
-            fractional,
-            viewport,
+            scale,
             pixel: None,
-            drawn_color: None,
             pool: None,
-            shown: None,
-            failed: false,
+            screen: OnScreen::Nothing,
             pending: None,
             attached: None,
             ready: None,
@@ -223,7 +246,7 @@ impl Wallpaper {
         }
         if self.shows_image() {
             // Keep the old image (stretched by the viewport) until the new size is ready.
-            if let Some(viewport) = &self.viewport {
+            if let Some(viewport) = self.scale.viewport() {
                 viewport.set_destination(size.0 as i32, size.1 as i32);
                 self.layer.wl_surface().commit();
             }
@@ -241,25 +264,22 @@ impl Wallpaper {
 
     /// Current scale in 1/120 units.
     pub fn scale120(&self) -> u32 {
-        self.scale120
+        self.scale.get()
     }
 
     pub fn is_fractional(&self, obj: &WpFractionalScaleV1) -> bool {
-        self.fractional.as_ref().is_some_and(|f| f == obj)
+        self.scale.is(obj)
     }
 
     /// Integer scale from wl_surface; ignored when fractional scaling is in use.
     /// Returns true when the device size changed.
     pub fn set_scale(&mut self, scale: i32) -> bool {
-        self.fractional.is_none() && self.set_scale120(scale.max(1) as u32 * 120)
+        self.scale.set_integer(scale)
     }
 
     /// Returns true when the device size changed.
     pub fn set_scale120(&mut self, scale120: u32) -> bool {
-        let scale120 = scale120.max(1);
-        let changed = scale120 != self.scale120;
-        self.scale120 = scale120;
-        changed
+        self.scale.set(scale120)
     }
 
     /// Size of an image buffer in device pixels; None before the first configure.
@@ -268,14 +288,7 @@ impl Wallpaper {
         if !self.configured || w == 0 || h == 0 {
             return None;
         }
-        let px = |v: u32| {
-            if self.viewport.is_some() {
-                ((f64::from(v) * f64::from(self.scale120) / 120.0).round() as u32).max(1)
-            } else {
-                v * (self.scale120 / 120).max(1)
-            }
-        };
-        Some((px(w), px(h)))
+        Some((self.scale.device(w), self.scale.device(h)))
     }
 
     /// The image this wallpaper should load, or None for the plain color. Returns None
@@ -289,7 +302,7 @@ impl Wallpaper {
             fit,
             color,
         };
-        if self.shown.as_ref() == Some(&key) {
+        if self.screen.key() == Some(&key) {
             self.pending = None;
             self.cancel_transition();
             return None;
@@ -318,10 +331,12 @@ impl Wallpaper {
     pub fn show_color(&mut self, globals: &Globals, qh: &QueueHandle<Shell>) {
         self.pending = None;
         self.cancel_transition();
-        let had_image = self.shows_image();
-        self.shown = None;
-        self.failed = false;
-        if self.configured && (had_image || self.drawn_color != Some(self.color)) {
+        // Only the color stays of what is on screen (an image is about to be replaced).
+        self.screen = match self.screen.color() {
+            Some(c) => OnScreen::Color(c),
+            None => OnScreen::Nothing,
+        };
+        if self.configured && self.screen != OnScreen::Color(self.color) {
             self.draw_color(globals, qh);
         }
         self.drop_image();
@@ -352,17 +367,17 @@ impl Wallpaper {
                 self.finish_transition();
                 self.drop_ready();
                 self.drop_image();
-                self.shown = Some(key);
-                self.failed = true;
+                self.screen = OnScreen::Failed(key, None);
                 if self.configured {
                     self.draw_color(globals, qh);
                 }
                 return true;
             }
         };
-        let new_picture = self.shown.as_ref().is_some_and(|k| k.path != key.path);
+        // Only a different picture over a shown one fades (not a resize, nor the first one).
+        let new_picture = matches!(&self.screen, OnScreen::Image(k) if k.path != key.path);
         let can_fade = globals.subcompositor.is_some() && globals.alpha_modifier.is_some();
-        if crossfade && can_fade && self.shows_image() && new_picture {
+        if crossfade && can_fade && new_picture {
             if let Some((old, _)) = self.ready.replace((attached, key)) {
                 old.destroy();
             }
@@ -409,13 +424,11 @@ impl Wallpaper {
             self.show_on_parent(next, key);
             return false;
         };
-        match &fade.viewport {
-            Some(viewport) => {
-                fade.surface.set_buffer_scale(1);
-                viewport.set_destination(self.size.0 as i32, self.size.1 as i32);
-            }
-            None => fade.surface.set_buffer_scale((self.scale120 / 120).max(1) as i32),
-        }
+        let target = match &fade.viewport {
+            Some(viewport) => Target::Viewport(viewport, self.size),
+            None => Target::BufferScale(self.scale.buffer_scale()),
+        };
+        render::set_target(&fade.surface, target);
         fade.set_alpha(0.0);
         fade.surface.attach(Some(&next.buffer), 0, 0);
         fade.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
@@ -507,7 +520,7 @@ impl Wallpaper {
     }
 
     fn shows_image(&self) -> bool {
-        self.shown.is_some() && !self.failed
+        matches!(self.screen, OnScreen::Image(_))
     }
 
     fn drop_image(&mut self) {
@@ -519,13 +532,7 @@ impl Wallpaper {
     /// Put `attached` on the wallpaper surface and forget the previous image.
     fn show_on_parent(&mut self, attached: Attached, key: Key) {
         let surface = self.layer.wl_surface();
-        match &self.viewport {
-            Some(viewport) => {
-                surface.set_buffer_scale(1);
-                viewport.set_destination(self.size.0 as i32, self.size.1 as i32);
-            }
-            None => surface.set_buffer_scale((self.scale120 / 120).max(1) as i32),
-        }
+        self.scale.apply(surface, self.size);
         surface.attach(Some(&attached.buffer), 0, 0);
         surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
         surface.commit();
@@ -535,13 +542,11 @@ impl Wallpaper {
             old.destroy();
         }
         // Neither is the color fallback.
-        if let Some(b) = self.pixel.take() {
+        if let Some((b, _)) = self.pixel.take() {
             b.destroy();
         }
         self.pool = None;
-        self.drawn_color = None;
-        self.shown = Some(key);
-        self.failed = false;
+        self.screen = OnScreen::Image(key);
     }
 
     fn draw_color(&mut self, globals: &Globals, qh: &QueueHandle<Shell>) {
@@ -551,24 +556,21 @@ impl Wallpaper {
             return;
         }
         let surface = self.layer.wl_surface().clone();
-        if let (Some(spb), Some(viewport)) = (&globals.single_pixel, &self.viewport) {
+        if let (Some(spb), Some(viewport)) = (&globals.single_pixel, self.scale.viewport()) {
             // A new color needs a new 1x1 buffer; the old one goes after the attach.
-            let old = if self.drawn_color.is_some_and(|c| c != color) {
-                self.pixel.take()
-            } else {
-                None
-            };
-            let buffer = self.pixel.get_or_insert_with(|| {
+            let old = self.pixel.take_if(|(_, c)| *c != color);
+            let (buffer, _) = self.pixel.get_or_insert_with(|| {
                 // Premultiplied alpha, each channel scaled to the full u32 range.
                 let ch = |c: u8| (u32::from(c) * u32::from(color.a) / 255) * 0x0101_0101;
-                spb.create_u32_rgba_buffer(
+                let buffer = spb.create_u32_rgba_buffer(
                     ch(color.r),
                     ch(color.g),
                     ch(color.b),
                     u32::from(color.a) * 0x0101_0101,
                     qh,
                     Ignore,
-                )
+                );
+                (buffer, color)
             });
             // A 1x1 buffer only works with buffer scale 1.
             surface.set_buffer_scale(1);
@@ -576,10 +578,10 @@ impl Wallpaper {
             surface.attach(Some(buffer), 0, 0);
             surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
             surface.commit();
-            if let Some(b) = old {
+            if let Some((b, _)) = old {
                 b.destroy();
             }
-            self.drawn_color = Some(color);
+            self.screen.color_drawn(color);
             log::debug!("wallpaper {w}x{h}: single-pixel buffer");
             return;
         }
@@ -612,13 +614,13 @@ impl Wallpaper {
         }
         let surface = self.layer.wl_surface();
         surface.set_buffer_scale(1);
-        if let Some(viewport) = &self.viewport {
+        if let Some(viewport) = self.scale.viewport() {
             viewport.set_destination(w, h);
         }
         surface.damage_buffer(0, 0, w, h);
         if buffer.attach_to(surface).is_ok() {
             surface.commit();
-            self.drawn_color = Some(color);
+            self.screen.color_drawn(color);
         }
         log::debug!("wallpaper {w}x{h}: shm buffer");
     }
@@ -626,13 +628,7 @@ impl Wallpaper {
 
 impl Drop for Wallpaper {
     fn drop(&mut self) {
-        if let Some(f) = self.fractional.take() {
-            f.destroy();
-        }
-        if let Some(v) = self.viewport.take() {
-            v.destroy();
-        }
-        if let Some(b) = self.pixel.take() {
+        if let Some((b, _)) = self.pixel.take() {
             b.destroy();
         }
         self.drop_image();
@@ -662,4 +658,40 @@ fn make_buffer(globals: &Globals, qh: &QueueHandle<Shell>, frame: &Frame) -> Res
         ImageBuffer,
     );
     Ok(Attached { pool, buffer })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(path: &str) -> Key {
+        Key {
+            path: path.into(),
+            size: (10, 10),
+            fit: Fit::Fill,
+            color: Color::rgb(0, 0, 0),
+        }
+    }
+
+    #[test]
+    fn on_screen_tracks_the_drawn_color() {
+        let (red, blue) = (Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
+        let mut s = OnScreen::Nothing;
+        assert_eq!((s.key(), s.color()), (None, None));
+        s.color_drawn(red);
+        assert_eq!(s, OnScreen::Color(red));
+
+        // A failed image keeps its key (not loaded again) and gets the color once drawn.
+        let mut s = OnScreen::Failed(key("/a.jpg"), None);
+        assert_eq!(s.color(), None);
+        s.color_drawn(blue);
+        assert_eq!(s.key(), Some(&key("/a.jpg")));
+        assert_eq!(s.color(), Some(blue));
+
+        // Drawing the color over an image replaces it.
+        let mut s = OnScreen::Image(key("/b.jpg"));
+        assert_eq!(s.color(), None);
+        s.color_drawn(red);
+        assert_eq!(s, OnScreen::Color(red));
+    }
 }

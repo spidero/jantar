@@ -282,3 +282,49 @@ fn portable_paths() {
     );
     assert_eq!(super::portable_path_in(Path::new("/srv/x"), None), "/srv/x");
 }
+
+#[test]
+fn display_layout() {
+    let text = "version = 1\n\n[[display]]\nmake = \"BNQ\"\nmodel = \"BenQ G2420HD\"\nserial = \"X1\"\nposition = [1920, 0]\n\n[[display]]\nname = \"HEADLESS-1\"\nposition = [0, 0]\n";
+    let c = parse(text).expect("valid").config;
+    assert_eq!(c.displays.len(), 2);
+    assert_eq!(c.displays[0].position, [1920, 0]);
+    assert!(c.displays[0].matches("DP-1", "BNQ", "BenQ G2420HD", "X1"));
+    assert!(!c.displays[0].matches("DP-1", "BNQ", "BenQ G2420HD", "X2"));
+    assert!(c.displays[1].matches("HEADLESS-1", "", "", ""));
+    assert!(!c.displays[1].matches("HEADLESS-2", "", "", ""));
+}
+
+#[test]
+fn display_modes_and_problems() {
+    assert_eq!(parse_mode("1920x1080@60"), Some((1920, 1080, 60_000)));
+    assert_eq!(parse_mode("1920x1080@59.94"), Some((1920, 1080, 59_940)));
+    assert_eq!(parse_mode("1280x1024"), Some((1280, 1024, 0)));
+    assert_eq!(parse_mode("1280"), None);
+    assert_eq!(parse_mode("0x10"), None);
+    let text = "version = 1\n[[display]]\nname = \"DP-1\"\nmode = \"big\"\nrotation = 45\n";
+    let l = parse(text).expect("valid");
+    assert_eq!(l.warnings.len(), 1, "{:?}", l.warnings);
+    assert!(l.config.displays[0].enabled, "enabled by default");
+
+    let main = DisplayLayout {
+        make: "BNQ".into(),
+        model: "BenQ G2420HD".into(),
+        serial: "LCA04627SL0".into(),
+        primary: true,
+        ..DisplayLayout::default()
+    };
+    let desc = "BNQ BenQ G2420HD LCA04627SL0 (DP-1 via HDMI)";
+    assert!(main.matches_output("DP-1", "BNQ", "BenQ G2420HD", desc));
+    assert!(!main.matches_output("DP-2", "BNQ", "BenQ G2420HD", "BNQ BenQ G2420HD OTHER (DP-2)"));
+    // No serial: two of one model are told apart by the connector.
+    let a = DisplayLayout {
+        make: "DEL".into(),
+        model: "U2414".into(),
+        name: "DP-1".into(),
+        ..DisplayLayout::default()
+    };
+    assert!(a.matches("DP-1", "DEL", "U2414", ""));
+    assert!(!a.matches("DP-2", "DEL", "U2414", ""));
+    assert!(!a.matches_output("DP-2", "DEL", "U2414", "DEL U2414 (DP-2)"));
+}

@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 jantar-config = { path = "../jantar-config" }
+jantar-displays = { path = "../jantar-displays" }
 iced.workspace = true
 toml_edit.workspace = true
 image.workspace = true
