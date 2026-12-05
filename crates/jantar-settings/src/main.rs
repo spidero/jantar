@@ -7,6 +7,8 @@
 
 mod app;
 mod doc;
+mod heap;
+mod thumbs;
 mod tr;
 
 use std::process::ExitCode;
@@ -17,6 +19,7 @@ use crate::app::App;
 use crate::doc::ConfigDoc;
 
 fn main() -> ExitCode {
+    heap::fix_mmap_threshold();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -78,7 +81,7 @@ fn main() -> ExitCode {
         ..Default::default()
     };
     let result = iced::application(
-        move || App::new(doc.clone(), config.clone(), lang),
+        move || App::boot(doc.clone(), config.clone(), lang),
         App::update,
         App::view,
     )

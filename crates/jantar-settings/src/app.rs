@@ -6,16 +6,17 @@
 //! not flash the desktop through intermediate states.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use iced::widget::{
-    button, checkbox, column, container, pick_list, radio, row, rule, scrollable, slider, space, text,
+    button, checkbox, column, container, image, pick_list, radio, row, rule, scrollable, slider, space, text,
     text_input,
 };
-use iced::{Background, Border, Color as IColor, Element, Length, Theme, theme::Palette};
+use iced::{Background, Border, Color as IColor, Element, Length, Task, Theme, theme::Palette};
 use jantar_config::{Color, Config, Fit, Lang, Transition, WallpaperMode};
 
 use crate::doc::ConfigDoc;
+use crate::thumbs::{self, Rgba};
 use crate::tr::{Msg, tr};
 
 pub struct App {
@@ -30,7 +31,26 @@ pub struct App {
     /// Placeholder of the directory field: the slideshow directory used when it is empty.
     dir_hint: String,
     status: Status,
+    gallery: Gallery,
 }
+
+/// Thumbnails of the slideshow directory: pick a wallpaper by clicking it.
+#[derive(Default)]
+struct Gallery {
+    dir: Option<PathBuf>,
+    /// Bumped on every reload, so late results for an old directory are ignored.
+    generation: u64,
+    items: Vec<(PathBuf, Thumb)>,
+}
+
+enum Thumb {
+    Loading,
+    Ready(image::Handle),
+    Failed,
+}
+
+/// At most this many thumbnails are decoded (a huge directory should not stall the window).
+const GALLERY_MAX: usize = 120;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
@@ -62,6 +82,9 @@ pub enum Message {
     Transition(Choice<Transition>),
     TransitionMs(u32),
     Shuffle(bool),
+    /// A thumbnail was clicked: use that image as the single wallpaper.
+    Pick(PathBuf),
+    Thumb(u64, usize, Result<Rgba, String>),
 }
 
 /// A value with its translated label, for pick lists.
@@ -117,6 +140,13 @@ fn icolor(c: Color) -> IColor {
 }
 
 impl App {
+    /// The initial state and the task that loads the thumbnails.
+    pub fn boot(doc: ConfigDoc, config: Config, lang: Lang) -> (Self, Task<Message>) {
+        let mut app = Self::new(doc, config, lang);
+        let task = app.load_gallery();
+        (app, task)
+    }
+
     pub fn new(doc: ConfigDoc, config: Config, lang: Lang) -> Self {
         let w = &config.wallpaper;
         Self {
@@ -129,6 +159,47 @@ impl App {
             config,
             lang,
             status: Status::Idle,
+            gallery: Gallery::default(),
+        }
+    }
+
+    /// The directory whose images the gallery shows: the slideshow directory.
+    fn gallery_dir(&self) -> Option<PathBuf> {
+        let config_dir = self.doc.path().parent()?;
+        jantar_config::slideshow_dir(&self.config.wallpaper.slideshow.dir, config_dir)
+    }
+
+    /// (Re)load the thumbnails when the directory changed; one task per image.
+    fn load_gallery(&mut self) -> Task<Message> {
+        let dir = self.gallery_dir();
+        if dir == self.gallery.dir && !self.gallery.items.is_empty() {
+            return Task::none();
+        }
+        let files: Vec<PathBuf> = dir
+            .as_deref()
+            .map(jantar_config::wallpaper_files)
+            .unwrap_or_default()
+            .into_iter()
+            .take(GALLERY_MAX)
+            .collect();
+        self.gallery.generation += 1;
+        self.gallery.dir = dir;
+        self.gallery.items = files.iter().map(|p| (p.clone(), Thumb::Loading)).collect();
+        let generation = self.gallery.generation;
+        Task::batch(files.into_iter().enumerate().map(|(i, path)| {
+            Task::perform(async move { thumbs::make(&path) }, move |r| {
+                Message::Thumb(generation, i, r)
+            })
+        }))
+    }
+
+    /// How a path is written to jantar.toml: `~/...` under the home directory (the file
+    /// stays portable between machines), otherwise as is.
+    fn config_path_text(path: &Path) -> String {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        match home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
+            Some(rest) => format!("~/{}", rest.display()),
+            None => path.display().to_string(),
         }
     }
 
@@ -168,9 +239,33 @@ impl App {
         jantar_config::resolve_path(value, &dir)
     }
 
-    pub fn update(&mut self, message: Message) {
+    pub fn update(&mut self, message: Message) -> Task<Message> {
         let lang = self.lang;
         match message {
+            Message::Thumb(generation, i, result) => {
+                if generation == self.gallery.generation
+                    && let Some((path, thumb)) = self.gallery.items.get_mut(i)
+                {
+                    *thumb = match result {
+                        Ok(rgba) => {
+                            Thumb::Ready(image::Handle::from_rgba(rgba.width, rgba.height, rgba.pixels))
+                        }
+                        Err(e) => {
+                            eprintln!("jantar-settings: thumbnail {}: {e}", path.display());
+                            Thumb::Failed
+                        }
+                    };
+                }
+                return Task::none();
+            }
+            Message::Pick(path) => {
+                let value = Self::config_path_text(&path);
+                self.image = value.clone();
+                self.write(|d| {
+                    d.set(&["wallpaper", "image"], value);
+                    d.set(&["wallpaper", "mode"], "single");
+                });
+            }
             Message::Mode(m) => self.write(|d| d.set(&["wallpaper", "mode"], mode_str(m))),
             Message::Fit(c) => self.write(|d| d.set(&["wallpaper", "fit"], fit_str(c.value))),
             Message::Swatch(c) => {
@@ -203,6 +298,7 @@ impl App {
                     Some(p) if p.is_dir() => self.write(|d| d.set(&["wallpaper", "slideshow", "dir"], value)),
                     _ => self.status = Status::Field(Field::Dir, tr(lang, Msg::NoDir).into()),
                 }
+                return self.load_gallery();
             }
             Message::Interval(s) => {
                 self.interval = s.clone();
@@ -228,6 +324,57 @@ impl App {
             }
             Message::Shuffle(b) => self.write(|d| d.set(&["wallpaper", "slideshow", "shuffle"], b)),
         }
+        Task::none()
+    }
+
+    /// Thumbnails; in single mode they are buttons and the current image is outlined.
+    fn gallery(&self) -> Element<'_, Message> {
+        let w = &self.config.wallpaper;
+        let pickable = w.mode == WallpaperMode::Single;
+        let current = self.resolve(&w.image);
+        if self.gallery.items.is_empty() {
+            let dir = self
+                .gallery
+                .dir
+                .as_deref()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default();
+            return text(format!("{} {dir}", tr(self.lang, Msg::NoImages)))
+                .style(text::secondary)
+                .into();
+        }
+        let tiles = self.gallery.items.iter().map(|(path, thumb)| {
+            let content: Element<'_, Message> = match thumb {
+                Thumb::Ready(handle) => image(handle.clone())
+                    .width(thumbs::WIDTH)
+                    .height(thumbs::HEIGHT)
+                    .into(),
+                Thumb::Loading | Thumb::Failed => space().width(thumbs::WIDTH).height(thumbs::HEIGHT).into(),
+            };
+            let selected = pickable && current.as_deref() == Some(path.as_path());
+            button(content)
+                .padding(3)
+                .on_press_maybe(pickable.then(|| Message::Pick(path.clone())))
+                .style(move |theme: &Theme, status| {
+                    let accent = theme.palette().primary;
+                    let border = match status {
+                        _ if selected => accent,
+                        button::Status::Hovered => accent.scale_alpha(0.6),
+                        _ => IColor::from_rgba8(255, 255, 255, 0.12),
+                    };
+                    button::Style {
+                        background: Some(Background::Color(IColor::from_rgba8(0, 0, 0, 0.25))),
+                        border: Border {
+                            color: border,
+                            width: if selected { 2.0 } else { 1.0 },
+                            radius: 4.0.into(),
+                        },
+                        ..button::Style::default()
+                    }
+                })
+                .into()
+        });
+        row(tiles).spacing(8).wrap().into()
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -368,6 +515,7 @@ impl App {
             rule::horizontal(1),
             labeled(t(Msg::Mode), mode.into()),
             source,
+            self.gallery(),
             labeled(t(Msg::Fit), pick_list(fits, fit, Message::Fit).into()),
             labeled(t(Msg::Color), color.into()),
             space().height(Length::Fill),
@@ -466,11 +614,11 @@ mod tests {
         let config = doc.config().expect("valid");
         let mut app = App::new(doc, config, Lang::En);
         // Writing fails (no such directory), so the change is rolled back.
-        app.update(Message::Mode(WallpaperMode::Slideshow));
+        let _ = app.update(Message::Mode(WallpaperMode::Slideshow));
         assert!(matches!(app.status, Status::Error(_)));
         assert_eq!(app.config.wallpaper.mode, WallpaperMode::Single);
         // Invalid text is kept in the field and not written.
-        app.update(Message::Interval("10 minutes".into()));
+        let _ = app.update(Message::Interval("10 minutes".into()));
         assert_eq!(app.interval, "10 minutes");
         assert!(matches!(app.status, Status::Field(Field::Interval, _)));
     }

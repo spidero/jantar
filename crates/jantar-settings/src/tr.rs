@@ -30,6 +30,7 @@ pub enum Msg {
     NoFile,
     NoDir,
     BadInterval,
+    NoImages,
 }
 
 pub fn tr(lang: Lang, msg: Msg) -> &'static str {
@@ -67,6 +68,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
         NoFile => ("Nie ma takiego pliku", "No such file"),
         NoDir => ("Nie ma takiego katalogu", "No such directory"),
         BadInterval => ("Np. 30s, 10m albo 1h", "E.g. 30s, 10m or 1h"),
+        NoImages => ("Brak obrazów (jpg, png, webp) w", "No images (jpg, png, webp) in"),
     };
     match lang {
         Lang::Pl => pl,

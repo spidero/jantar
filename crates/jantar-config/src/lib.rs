@@ -103,6 +103,29 @@ pub fn slideshow_dir(value: &str, config_dir: &Path) -> Option<PathBuf> {
     resolve_path(value, config_dir)
 }
 
+/// File extensions of wallpaper images (decoded by the shell: JPEG, PNG, WebP).
+pub const IMAGE_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+
+/// Image files directly in `dir` (no subdirectories), sorted: the slideshow's images and
+/// the thumbnails shown by jantar-settings.
+pub fn wallpaper_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file() || t.is_symlink()))
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| IMAGE_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
 /// `XDG_PICTURES_DIR` from the environment or `user-dirs.dirs`, else `~/Pictures`.
 pub fn pictures_dir() -> Option<PathBuf> {
     let home = home_dir()?;

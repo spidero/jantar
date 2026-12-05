@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+use jantar_config::wallpaper_files as scan;
 
 pub struct Slideshow {
     dir: PathBuf,
@@ -131,25 +131,6 @@ fn step_sorted(files: &[PathBuf], current: Option<&Path>, forward: bool) -> Path
         (files.partition_point(|f| f.as_path() < cur) + n - 1) % n
     };
     files[i].clone()
-}
-
-/// Image files directly in `dir` (no subdirectories), sorted.
-pub fn scan(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut files: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file() || t.is_symlink()))
-        .map(|e| e.path())
-        .filter(|p| {
-            p.extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
-        })
-        .collect();
-    files.sort();
-    files
 }
 
 #[cfg(test)]
