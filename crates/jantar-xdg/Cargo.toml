@@ -1,0 +1,18 @@
+[package]
+name = "jantar-xdg"
+description = "freedesktop.org bits for Jantar: icon themes, MIME types, desktop entries, the trash"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+resvg.workspace = true
+image.workspace = true
+tiny-skia.workspace = true
+log.workspace = true
+
+[lints]
+workspace = true

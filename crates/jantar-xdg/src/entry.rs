@@ -1,0 +1,156 @@
+//! Desktop entries (`.desktop` files): what to show and what to run.
+
+use std::path::Path;
+
+use crate::ini::{KeyFile, unescape};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    Application,
+    Link,
+    Directory,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesktopEntry {
+    pub kind: Kind,
+    pub name: String,
+    pub icon: String,
+    pub exec: String,
+    pub url: String,
+    pub terminal: bool,
+    /// Hidden or NoDisplay: not shown in menus.
+    pub hidden: bool,
+}
+
+impl DesktopEntry {
+    /// Read `path` with names in language `lang` (`pl_PL.UTF-8`); None when it is not a
+    /// usable desktop entry.
+    pub fn load(path: &Path, lang: &str) -> Option<Self> {
+        Self::parse(&std::fs::read_to_string(path).ok()?, lang)
+    }
+
+    pub fn parse(text: &str, lang: &str) -> Option<Self> {
+        let file = KeyFile::parse(text);
+        let g = file.group("Desktop Entry")?;
+        let kind = match g.get("Type")? {
+            "Application" => Kind::Application,
+            "Link" => Kind::Link,
+            "Directory" => Kind::Directory,
+            _ => return None,
+        };
+        let s = |k: &str| g.get(k).map(unescape).unwrap_or_default();
+        Some(Self {
+            kind,
+            name: unescape(g.localized("Name", lang)?),
+            icon: g.localized("Icon", lang).map(unescape).unwrap_or_default(),
+            exec: s("Exec"),
+            url: s("URL"),
+            terminal: g.bool("Terminal"),
+            hidden: g.bool("Hidden") || g.bool("NoDisplay"),
+        })
+    }
+
+    /// The program and its arguments from `Exec`, field codes expanded (`%f`/`%u` and
+    /// friends dropped: nothing is opened with it; `%c` the name, `%k` the file).
+    pub fn command(&self, file: &Path) -> Option<Vec<String>> {
+        let mut out = Vec::new();
+        for arg in split_exec(&self.exec)? {
+            match arg.as_str() {
+                "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => {}
+                "%i" => {
+                    if !self.icon.is_empty() {
+                        out.push("--icon".into());
+                        out.push(self.icon.clone());
+                    }
+                }
+                _ => {
+                    let mut s = String::new();
+                    let mut chars = arg.chars();
+                    while let Some(c) = chars.next() {
+                        if c != '%' {
+                            s.push(c);
+                            continue;
+                        }
+                        match chars.next() {
+                            Some('%') => s.push('%'),
+                            Some('c') => s.push_str(&self.name),
+                            Some('k') => s.push_str(&file.to_string_lossy()),
+                            _ => {}
+                        }
+                    }
+                    out.push(s);
+                }
+            }
+        }
+        (!out.is_empty()).then_some(out)
+    }
+}
+
+/// Split an `Exec` value into arguments: spaces separate, double quotes group, and inside
+/// quotes `\"`, `` \` ``, `\$` and `\\` stand for the character.
+fn split_exec(exec: &str) -> Option<Vec<String>> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    let mut has = false;
+    let mut chars = exec.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                has = true;
+            }
+            '\\' if quoted => cur.push(chars.next()?),
+            ' ' | '\t' if !quoted => {
+                if has || !cur.is_empty() {
+                    args.push(std::mem::take(&mut cur));
+                    has = false;
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    if quoted {
+        return None;
+    }
+    if has || !cur.is_empty() {
+        args.push(cur);
+    }
+    Some(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steam_shortcut() {
+        let e = DesktopEntry::parse(
+            "[Desktop Entry]\nName=Hacknet\nComment=Play this game on Steam\nExec=steam steam://rungameid/365450\nIcon=steam_icon_365450\nTerminal=false\nType=Application\nCategories=Game;\n",
+            "pl_PL.UTF-8",
+        )
+        .expect("entry");
+        assert_eq!(e.name, "Hacknet");
+        assert_eq!(e.icon, "steam_icon_365450");
+        assert_eq!(
+            e.command(Path::new("/d/x.desktop")).expect("cmd"),
+            vec!["steam", "steam://rungameid/365450"]
+        );
+    }
+
+    #[test]
+    fn exec_quoting_and_field_codes() {
+        let e = DesktopEntry::parse(
+            "[Desktop Entry]\nType=Application\nName=Ed\nName[pl]=Edytor\nIcon=ed\nExec=\"/opt/my app/ed\" --title=%c %i %U 100%%\n",
+            "pl",
+        )
+        .expect("entry");
+        assert_eq!(
+            e.command(Path::new("/x.desktop")).expect("cmd"),
+            vec!["/opt/my app/ed", "--title=Edytor", "--icon", "ed", "100%"]
+        );
+        assert_eq!(split_exec("a \"b"), None);
+        assert!(DesktopEntry::parse("[Desktop Entry]\nType=Service\nName=x\n", "").is_none());
+    }
+}
