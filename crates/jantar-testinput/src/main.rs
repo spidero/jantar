@@ -5,8 +5,8 @@
 //!
 //! Commands, run in order:
 //!   move X Y           absolute pointer position in the output layout (logical px)
-//!   click left|right   press and release a button
-//!   press / release left|right
+//!   click left|right|middle   press and release a button
+//!   press / release left|right|middle
 //!   sleep MS           wait (events are flushed first)
 //!   type TEXT          type TEXT (one argument; US layout characters)
 //!   key NAME           press and release a key by its keysym name (Return, Escape, Down...)
@@ -38,6 +38,7 @@ use smithay_client_toolkit::reexports::{
 
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
+const BTN_MIDDLE: u32 = 0x112;
 
 struct State;
 
@@ -79,7 +80,8 @@ fn parse(args: &[String]) -> Result<((u32, u32), Vec<Cmd>), String> {
     let button = |s: Option<&str>| match s {
         Some("left") => Ok(BTN_LEFT),
         Some("right") => Ok(BTN_RIGHT),
-        other => Err(format!("unknown button {other:?} (left|right)")),
+        Some("middle") => Ok(BTN_MIDDLE),
+        other => Err(format!("unknown button {other:?} (left|right|middle)")),
     };
     while let Some(word) = it.next() {
         match word {
