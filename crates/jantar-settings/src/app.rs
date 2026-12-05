@@ -15,12 +15,22 @@ use iced::widget::{
 use iced::{Background, Border, Color as IColor, Element, Length, Task, Theme, theme::Palette};
 use jantar_config::{Color, Config, Fit, Lang, Transition, WallpaperMode};
 
+use crate::displays_page::{self, DisplaysPage};
 use crate::doc::ConfigDoc;
 use crate::portal::{self, Kind};
 use crate::thumbs::{self, Rgba};
 use crate::tr::{Msg, tr};
 
+/// Pages of the window, listed in the sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Wallpaper,
+    Displays,
+}
+
 pub struct App {
+    page: Page,
+    displays: DisplaysPage,
     doc: ConfigDoc,
     config: Config,
     lang: Lang,
@@ -80,6 +90,8 @@ enum Field {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Page(Page),
+    Displays(displays_page::Message),
     Mode(WallpaperMode),
     Fit(Choice<Fit>),
     Swatch(Color),
@@ -136,15 +148,18 @@ fn icolor(c: Color) -> IColor {
 
 impl App {
     /// The initial state and the task that loads the thumbnails.
-    pub fn boot(doc: ConfigDoc, config: Config, lang: Lang) -> (Self, Task<Message>) {
+    pub fn boot(doc: ConfigDoc, config: Config, lang: Lang, page: Page) -> (Self, Task<Message>) {
         let mut app = Self::new(doc, config, lang);
-        let task = app.load_gallery();
-        (app, task)
+        let gallery = app.load_gallery();
+        let page = app.update(Message::Page(page));
+        (app, Task::batch([gallery, page]))
     }
 
     pub fn new(doc: ConfigDoc, config: Config, lang: Lang) -> Self {
         let w = &config.wallpaper;
         Self {
+            page: Page::Wallpaper,
+            displays: DisplaysPage::default(),
             image: w.image.clone(),
             dir: w.slideshow.dir.clone(),
             interval: w.slideshow.interval.to_string(),
@@ -237,6 +252,14 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let lang = self.lang;
         match message {
+            Message::Page(page) => {
+                self.page = page;
+                if page == Page::Displays {
+                    return self.displays.ensure_loaded().map(Message::Displays);
+                }
+                return Task::none();
+            }
+            Message::Displays(m) => return self.displays.update(m).map(Message::Displays),
             Message::Thumb(generation, i, result) => {
                 if generation != self.gallery.generation {
                     return Task::none();
@@ -397,6 +420,47 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        let t = |m| tr(self.lang, m);
+        let entry = |page: Page, label: Msg| {
+            let current = self.page == page;
+            button(text(t(label)))
+                .width(Length::Fill)
+                .on_press_maybe((!current).then_some(Message::Page(page)))
+                .style(move |theme: &Theme, status| {
+                    let p = theme.palette();
+                    button::Style {
+                        background: match status {
+                            _ if current => Some(Background::Color(p.primary.scale_alpha(0.25))),
+                            button::Status::Hovered => Some(Background::Color(p.primary.scale_alpha(0.12))),
+                            _ => None,
+                        },
+                        text_color: p.text,
+                        border: Border {
+                            radius: 4.0.into(),
+                            ..Border::default()
+                        },
+                        ..button::Style::default()
+                    }
+                })
+        };
+        let sidebar = column![
+            entry(Page::Wallpaper, Msg::Wallpaper),
+            entry(Page::Displays, Msg::Displays)
+        ]
+        .spacing(4)
+        .padding(12)
+        .width(170);
+        let content = match self.page {
+            Page::Wallpaper => self.wallpaper_page(),
+            Page::Displays => container(self.displays.view(self.lang).map(Message::Displays))
+                .padding(24)
+                .max_width(640)
+                .into(),
+        };
+        row![sidebar, rule::vertical(1), content].into()
+    }
+
+    fn wallpaper_page(&self) -> Element<'_, Message> {
         let lang = self.lang;
         let t = |m| tr(lang, m);
         let w = &self.config.wallpaper;

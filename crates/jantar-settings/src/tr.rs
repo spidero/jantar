@@ -36,6 +36,19 @@ pub enum Msg {
     ChooseDir,
     Images,
     NoPortal,
+    Displays,
+    Reading,
+    NoDisplays,
+    Reload,
+    ReadOnly,
+    DisplayOn,
+    Resolution,
+    Scale,
+    Rotation,
+    Position,
+    PhysicalSize,
+    Serial,
+    Modes,
 }
 
 pub fn tr(lang: Lang, msg: Msg) -> &'static str {
@@ -82,6 +95,22 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Okno wyboru plików niedostępne (xdg-desktop-portal), wpisz ścieżkę",
             "File dialog unavailable (xdg-desktop-portal), type the path",
         ),
+        Displays => ("Ekrany", "Displays"),
+        Reading => ("Odczytuję ekrany…", "Reading the displays…"),
+        NoDisplays => ("Nie udało się odczytać ekranów", "Cannot read the displays"),
+        Reload => ("Odśwież", "Refresh"),
+        ReadOnly => (
+            "Podgląd: zmiana układu, rozdzielczości i skali przyjdzie w kolejnym kroku.",
+            "Preview: changing the layout, resolution and scale comes in the next step.",
+        ),
+        DisplayOn => ("Włączony", "Enabled"),
+        Resolution => ("Rozdzielczość", "Resolution"),
+        Scale => ("Skala", "Scale"),
+        Rotation => ("Obrót", "Rotation"),
+        Position => ("Pozycja", "Position"),
+        PhysicalSize => ("Wymiary", "Physical size"),
+        Serial => ("Numer seryjny", "Serial number"),
+        Modes => ("Tryby", "Modes"),
     };
     match lang {
         Lang::Pl => pl,
