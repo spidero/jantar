@@ -118,6 +118,9 @@ impl ConfigDoc {
             if l.rotation != 0 {
                 t.insert("rotation", value(i64::from(l.rotation)));
             }
+            if l.primary {
+                t.insert("primary", value(true));
+            }
             tables.push(t);
         }
         if tables.is_empty() {

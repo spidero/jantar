@@ -765,6 +765,8 @@ impl Shell {
         let qh = self.qh.clone();
         if old.displays != self.config.displays {
             crate::displays::restore(&self.config.displays);
+            // The primary monitor (where the panel stands) may have changed.
+            self.sync_panels(&qh);
         }
         if old.wallpaper != self.config.wallpaper {
             if old.wallpaper.mode != self.config.wallpaper.mode
@@ -856,16 +858,36 @@ impl Shell {
                 .filter(|i| i.name.as_ref().is_some_and(|n| names.contains(n)))
                 .map(|i| i.id)
                 .collect(),
-            // Wayland has no "primary" output: take the one at (0, 0), else the oldest.
-            // During a layout change two outputs may briefly share (0, 0); the lowest id
-            // keeps the choice deterministic, and `update_output` re-checks it.
-            Outputs::Primary => infos
-                .iter()
-                .filter(|i| i.logical_position == Some((0, 0)))
-                .min_by_key(|i| i.id)
-                .or_else(|| infos.iter().min_by_key(|i| i.id))
-                .map(|i| vec![i.id])
-                .unwrap_or_default(),
+            // Wayland has no "primary" output: the one saved as primary (`[[display]]`),
+            // else the one at (0, 0), else the oldest. During a layout change two outputs
+            // may briefly share (0, 0); the lowest id keeps the choice deterministic, and
+            // `update_output` re-checks it.
+            Outputs::Primary => {
+                let saved = |i: &&OutputInfo| {
+                    self.config.displays.iter().any(|d| {
+                        d.primary
+                            && d.matches_output(
+                                i.name.as_deref().unwrap_or_default(),
+                                &i.make,
+                                &i.model,
+                                i.description.as_deref().unwrap_or_default(),
+                            )
+                    })
+                };
+                infos
+                    .iter()
+                    .filter(saved)
+                    .min_by_key(|i| i.id)
+                    .or_else(|| {
+                        infos
+                            .iter()
+                            .filter(|i| i.logical_position == Some((0, 0)))
+                            .min_by_key(|i| i.id)
+                    })
+                    .or_else(|| infos.iter().min_by_key(|i| i.id))
+                    .map(|i| vec![i.id])
+                    .unwrap_or_default()
+            }
         }
     }
 

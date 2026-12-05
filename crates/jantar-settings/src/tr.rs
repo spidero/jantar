@@ -58,6 +58,7 @@ pub enum Msg {
     KeepAsk,
     Reverted,
     LastOn,
+    Primary,
 }
 
 pub fn tr(lang: Lang, msg: Msg) -> &'static str {
@@ -139,6 +140,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Zachować nowe ustawienia? Powrót do poprzednich za {} s.",
             "Keep the new settings? Going back to the previous ones in {} s.",
         ),
+        Primary => ("Główny (pasek)", "Main (panel)"),
         Reverted => (
             "Przywrócono poprzednie ustawienia.",
             "The previous settings are back.",

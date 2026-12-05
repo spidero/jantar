@@ -306,4 +306,15 @@ fn display_modes_and_problems() {
     let l = parse(text).expect("valid");
     assert_eq!(l.warnings.len(), 1, "{:?}", l.warnings);
     assert!(l.config.displays[0].enabled, "enabled by default");
+
+    let main = DisplayLayout {
+        make: "BNQ".into(),
+        model: "BenQ G2420HD".into(),
+        serial: "LCA04627SL0".into(),
+        primary: true,
+        ..DisplayLayout::default()
+    };
+    let desc = "BNQ BenQ G2420HD LCA04627SL0 (DP-1 via HDMI)";
+    assert!(main.matches_output("DP-1", "BNQ", "BenQ G2420HD", desc));
+    assert!(!main.matches_output("DP-2", "BNQ", "BenQ G2420HD", "BNQ BenQ G2420HD OTHER (DP-2)"));
 }

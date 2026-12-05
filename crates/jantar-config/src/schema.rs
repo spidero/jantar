@@ -41,6 +41,8 @@ pub struct DisplayLayout {
     pub scale: f64,
     /// Clockwise degrees: 0, 90, 180 or 270.
     pub rotation: u16,
+    /// The main monitor: the panel stands there (`panel.outputs = "primary"`).
+    pub primary: bool,
 }
 
 impl Default for DisplayLayout {
@@ -55,6 +57,7 @@ impl Default for DisplayLayout {
             mode: String::new(),
             scale: 0.0,
             rotation: 0,
+            primary: false,
         }
     }
 }
@@ -75,6 +78,19 @@ pub fn parse_mode(s: &str) -> Option<(i32, i32, i32)> {
 }
 
 impl DisplayLayout {
+    /// Whether this entry describes a `wl_output` with these properties. `wl_output` has
+    /// no serial number, but compositors put it in the description ("BNQ BenQ G2420HD
+    /// LCA04627SL0 (DP-1)"), which tells apart two monitors of the same model.
+    pub fn matches_output(&self, name: &str, make: &str, model: &str, description: &str) -> bool {
+        if self.make.is_empty() && self.model.is_empty() && self.serial.is_empty() {
+            !self.name.is_empty() && self.name == name
+        } else {
+            self.make == make
+                && self.model == model
+                && (self.serial.is_empty() || description.contains(&self.serial))
+        }
+    }
+
     /// A problem with this entry's values, if any (reported as a warning; such values are
     /// not applied).
     pub fn problem(&self) -> Option<String> {

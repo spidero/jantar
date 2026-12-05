@@ -134,6 +134,13 @@ if [[ -n ${ax:-} ]]; then
     s3=$(scale_of "$SELNAME"); echo "scale after Keep: $s3" >>"$RESULT"
     [[ $s3 == 1.5* ]] && grep -q '^scale = 1.5' "$CONF" && pass "kept scale stays and is saved" \
         || fail "kept scale lost ($s3)"
+    # "Main (panel)" on the same monitor: the panel moves there (saved at once).
+    shot "$D/primary-before.png"
+    "$REL/jantar-testinput" extent 2133 720 move $((ax - 271)) $((ay + 234)) click left sleep 1500
+    shot "$D/primary-after.png"
+    grep -q '^primary = true' "$CONF" && pass "main monitor saved" || fail "main monitor not saved"
+    tail -n 5 "$LOG" | grep -q "panel on $SELNAME" && pass "panel moved to $SELNAME" \
+        || fail "panel not on $SELNAME"
 fi
 kill "$SP" 2>/dev/null
 

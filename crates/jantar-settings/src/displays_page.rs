@@ -48,6 +48,8 @@ pub struct DisplaysPage {
     confirm_id: u32,
     /// A layout applied successfully, waiting for the app to save it.
     to_save: Option<Vec<DisplayLayout>>,
+    /// Connector name of the monitor saved as the main one (where the panel stands).
+    primary: Option<String>,
 }
 
 #[derive(Default)]
@@ -118,6 +120,7 @@ pub enum Message {
     SetMode(String),
     SetScale(Scale),
     SetRotation(Rotation),
+    SetPrimary(bool),
     Apply,
     Applied(Result<Outcome, String>),
     Tick(u32),
@@ -233,6 +236,14 @@ impl DisplaysPage {
     }
 
     pub fn update(&mut self, message: Message, saved: &[DisplayLayout]) -> Task<Message> {
+        let task = self.handle(message, saved);
+        if self.to_save.is_none() {
+            self.primary = primary_of(self.list(), saved);
+        }
+        task
+    }
+
+    fn handle(&mut self, message: Message, saved: &[DisplayLayout]) -> Task<Message> {
         match message {
             Message::Loaded(Ok(mut list)) => {
                 // Left to right, then top to bottom, as they stand.
@@ -326,6 +337,15 @@ impl DisplaysPage {
                     self.replace(i);
                 }
             }
+            Message::SetPrimary(on) => {
+                // Only where the panel stands: saved at once, nothing to apply.
+                let main = self
+                    .selected_index()
+                    .filter(|_| on)
+                    .map(|i| self.list()[i].name.clone());
+                self.to_save = Some(with_primary(saved, self.list(), main.as_deref()));
+                self.primary = main;
+            }
             Message::Revert => {
                 self.edits = self.list().iter().map(Setting::current).collect();
                 self.note = None;
@@ -380,7 +400,7 @@ impl DisplaysPage {
                 };
                 c.seconds = c.seconds.saturating_sub(1);
                 if c.seconds == 0 {
-                    return self.update(Message::Undo, saved);
+                    return self.handle(Message::Undo, saved);
                 }
                 return tick(id);
             }
@@ -454,6 +474,7 @@ impl DisplaysPage {
                     col = col.push(rule::horizontal(1)).push(details(
                         &self.list()[i],
                         &self.edits[i],
+                        self.primary.as_deref() == Some(self.list()[i].name.as_str()),
                         locked,
                         lang,
                     ));
@@ -540,7 +561,49 @@ fn merged_layout(saved: &[DisplayLayout], list: &[Display], edits: &[Setting]) -
         })
         .cloned()
         .collect();
-    out.extend(list.iter().zip(edits).map(|(d, s)| saved::to_saved(d, s)));
+    out.extend(list.iter().zip(edits).map(|(d, s)| DisplayLayout {
+        primary: find(saved, d).is_some_and(|e| e.primary),
+        ..saved::to_saved(d, s)
+    }));
+    out
+}
+
+fn find<'a>(saved: &'a [DisplayLayout], d: &Display) -> Option<&'a DisplayLayout> {
+    saved
+        .iter()
+        .find(|s| s.matches(&d.name, &d.make, &d.model, &d.serial))
+}
+
+/// Connector name of the connected monitor saved as the main one.
+fn primary_of(list: &[Display], saved: &[DisplayLayout]) -> Option<String> {
+    list.iter()
+        .find(|d| find(saved, d).is_some_and(|e| e.primary))
+        .map(|d| d.name.clone())
+}
+
+/// The saved layout with `main` (a connector name) as the only main monitor, or none.
+/// Connected monitors without an entry get one with their current settings.
+fn with_primary(saved: &[DisplayLayout], list: &[Display], main: Option<&str>) -> Vec<DisplayLayout> {
+    let mut out: Vec<DisplayLayout> = saved
+        .iter()
+        .map(|s| DisplayLayout {
+            primary: false,
+            ..s.clone()
+        })
+        .collect();
+    for d in list {
+        let is_main = main == Some(d.name.as_str());
+        match out
+            .iter_mut()
+            .find(|s| s.matches(&d.name, &d.make, &d.model, &d.serial))
+        {
+            Some(e) => e.primary = is_main,
+            None => out.push(DisplayLayout {
+                primary: is_main,
+                ..saved::to_saved(d, &Setting::current(d))
+            }),
+        }
+    }
     out
 }
 
@@ -619,7 +682,7 @@ fn monitor_style(theme: &Theme, selected: bool) -> container::Style {
     }
 }
 
-fn details<'a>(d: &'a Display, s: &Setting, locked: bool, lang: Lang) -> Element<'a, Message> {
+fn details<'a>(d: &'a Display, s: &Setting, primary: bool, locked: bool, lang: Lang) -> Element<'a, Message> {
     let t = |m| tr(lang, m);
     let line = |label: Msg, value: Element<'a, Message>| {
         row![text(t(label)).width(170), value]
@@ -678,6 +741,8 @@ fn details<'a>(d: &'a Display, s: &Setting, locked: bool, lang: Lang) -> Element
                     pick_list(rotations, Some(rotation), Message::SetRotation).into()
                 },
             ));
+        let main = toggler(primary).on_toggle_maybe((!locked).then_some(Message::SetPrimary));
+        col = col.push(line(Msg::Primary, main.into()));
         if let Some((x, y)) = s.position {
             col = col.push(line(Msg::Position, text(format!("{x}, {y}")).into()));
         }
@@ -727,6 +792,43 @@ mod tests {
         assert!((y - ((AREA.1 - 157.5) / 2.0 + GAP / 2.0)).abs() < 0.01, "{y}");
         assert!((h - (157.5 - GAP)).abs() < 0.01, "{h}");
         assert!(Fit::new(&[]).is_none());
+    }
+
+    #[test]
+    fn one_main_monitor() {
+        let d = |name: &str, serial: &str| Display {
+            name: name.into(),
+            description: String::new(),
+            make: "BNQ".into(),
+            model: "BenQ".into(),
+            serial: serial.into(),
+            physical_mm: (0, 0),
+            enabled: true,
+            modes: Vec::new(),
+            current_mode: None,
+            position: (0, 0),
+            transform: jantar_displays::Transform::Normal,
+            scale: 1.0,
+            adaptive_sync: None,
+        };
+        let list = [d("DP-1", "A"), d("DVI-D-1", "B")];
+        let other_desk = DisplayLayout {
+            make: "X".into(),
+            primary: true,
+            ..DisplayLayout::default()
+        };
+        let out = with_primary(&[other_desk], &list, Some("DVI-D-1"));
+        assert_eq!(out.len(), 3);
+        assert_eq!(out.iter().filter(|e| e.primary).count(), 1);
+        assert_eq!(primary_of(&list, &out).as_deref(), Some("DVI-D-1"));
+        let none = with_primary(&out, &list, None);
+        assert_eq!(primary_of(&list, &none), None);
+        // Applying a layout keeps the main monitor.
+        let edits: Vec<Setting> = list.iter().map(Setting::current).collect();
+        assert_eq!(
+            primary_of(&list, &merged_layout(&out, &list, &edits)).as_deref(),
+            Some("DVI-D-1")
+        );
     }
 
     #[test]

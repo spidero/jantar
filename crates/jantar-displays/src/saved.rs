@@ -57,6 +57,7 @@ pub fn to_saved(d: &Display, s: &Setting) -> DisplayLayout {
         mode: s.mode.map(mode_text).unwrap_or_default(),
         scale: s.scale.unwrap_or(0.0),
         rotation: degrees(s.transform.unwrap_or(Transform::Normal)),
+        primary: false,
     }
 }
 
