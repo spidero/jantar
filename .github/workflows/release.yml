@@ -1,0 +1,48 @@
+# A stable release: push a tag vX.Y.Z (on main, equal to the version in Cargo.toml).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Tag matches Cargo.toml and is on main
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [[ "v$version" == "$GITHUB_REF_NAME" ]] || { echo "::error::tag $GITHUB_REF_NAME, Cargo.toml $version"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+
+  packages:
+    needs: check
+    uses: ./.github/workflows/packages.yml
+    with:
+      channel: stable
+      ref: ${{ github.ref }}
+    secrets:
+      REPO_SIGNING_KEY: ${{ secrets.REPO_SIGNING_KEY }}
+
+  publish:
+    needs: packages
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: out
+      - name: GitHub release
+        run: gh release create "$GITHUB_REF_NAME" out/* --verify-tag --title "Jantar ${GITHUB_REF_NAME#v}" --generate-notes
+      - name: Update the package repositories
+        run: gh workflow run repo.yml --ref main

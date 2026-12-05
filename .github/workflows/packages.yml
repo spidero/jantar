@@ -1,0 +1,51 @@
+# Builds the .deb and .rpm (called by release.yml and nightly.yml). On ubuntu-24.04 on
+# purpose: its glibc (2.39) is the oldest the packages need, so they run on Ubuntu 24.04+,
+# Debian 13 and current Fedora. The rpm is signed with REPO_SIGNING_KEY.
+name: Packages
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: true
+      ref:
+        type: string
+        required: true
+    secrets:
+      REPO_SIGNING_KEY:
+        required: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          # Tags decide the nightly version (after a release: the next patch version).
+          fetch-depth: 0
+      - name: System libraries and packaging tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev pkg-config rpm
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build packages
+        run: tools/package.sh --channel "${{ inputs.channel }}" --out dist-out
+      - name: Sign the rpm
+        env:
+          REPO_SIGNING_KEY: ${{ secrets.REPO_SIGNING_KEY }}
+        run: |
+          export GNUPGHOME=$(mktemp -d)
+          printf '%s\n' "$REPO_SIGNING_KEY" | gpg --batch --quiet --import
+          key=$(gpg --with-colons --list-secret-keys | awk -F: '/^fpr/{print $10; exit}')
+          rpmsign --addsign --define "_gpg_name $key" dist-out/*.rpm
+          rm -rf "$GNUPGHOME"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: dist-out/
+          if-no-files-found: error

@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Build Jantar packages (.deb and .rpm) from the files in dist/layout.txt, installed under /usr.
+#
+#   tools/package.sh [--channel stable|nightly] [--no-build] [--out DIR] [--deb-only|--rpm-only]
+#
+# stable:  version from Cargo.toml (a release tag must match it).
+# nightly: <next version>~nightly.<commit date>.<commit>, so the next stable release replaces
+#          it (the "~" sorts first in dpkg and rpm); the next version is the Cargo.toml version,
+#          or its next patch release once that version is tagged.
+# Needs dpkg-deb for .deb and rpmbuild for .rpm (apt install rpm). Binaries are built on the
+# machine running this: their glibc decides the oldest system the packages run on.
+# Prints the paths of the built packages.
+set -euo pipefail
+
+command -v cargo >/dev/null || PATH="$HOME/.cargo/bin:$PATH"
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+CHANNEL=stable
+BUILD=1
+OUT=$ROOT/target/packages
+DEB=1
+RPM=1
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --channel) CHANNEL=$2; shift ;;
+        --no-build) BUILD=0 ;;
+        --out) OUT=$2; shift ;;
+        --deb-only) RPM=0 ;;
+        --rpm-only) DEB=0 ;;
+        -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+[[ $CHANNEL == stable || $CHANNEL == nightly ]] || { echo "channel: stable or nightly" >&2; exit 2; }
+
+base=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml")
+[[ -n $base ]] || { echo "no version in Cargo.toml" >&2; exit 1; }
+if [[ $CHANNEL == stable ]]; then
+    VERSION=$base
+else
+    if git -C "$ROOT" rev-parse -q --verify "refs/tags/v$base" >/dev/null; then
+        IFS=. read -r major minor patch <<<"$base"
+        base=$major.$minor.$((patch + 1))
+    fi
+    stamp=$(TZ=UTC git -C "$ROOT" log -1 --date=format-local:%Y%m%d%H%M --format=%cd)
+    VERSION=$base~nightly.$stamp.$(git -C "$ROOT" rev-parse --short=7 HEAD)
+fi
+
+if [[ $BUILD -eq 1 ]]; then
+    cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+stage=$work/root
+grep -v '^\s*\(#\|$\)' "$ROOT/dist/layout.txt" | while read -r mode from to; do
+    [[ -e $ROOT/$from ]] || { echo "missing $ROOT/$from" >&2; exit 1; }
+    [[ $to == /* ]] || to=/usr/$to
+    install -Dm"$mode" "$ROOT/$from" "$stage$to"
+done
+install -Dm644 "$ROOT/LICENSE" "$stage/usr/share/licenses/jantar/LICENSE"
+
+# The newest glibc symbol version the binaries use.
+glibc=$(objdump -T "$stage"/usr/bin/jantar-shell "$stage"/usr/bin/jantar-settings |
+    grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)
+mkdir -p "$OUT"
+
+if [[ $DEB -eq 1 ]]; then
+    deb=$work/deb
+    cp -a "$stage" "$deb"
+    install -Dm644 "$ROOT/LICENSE" "$deb/usr/share/doc/jantar/copyright"
+    rm -r "$deb/usr/share/licenses"
+    mkdir -p "$deb/DEBIAN"
+    cat >"$deb/DEBIAN/control" <<CONTROL
+Package: jantar
+Version: $VERSION
+Architecture: amd64
+Maintainer: spidero <spidero@users.noreply.github.com>
+Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
+Depends: labwc, libc6 (>= $glibc)
+Recommends: xdg-utils
+Section: x11
+Priority: optional
+Homepage: https://github.com/spidero/jantar
+Description: lightweight graphical shell for Wayland (on labwc)
+ Jantar is a lightweight graphical shell for Wayland written in Rust: wallpaper,
+ panel, desktop icons and a settings application, running on the labwc compositor.
+ Choose the "Jantar" session on the login screen.
+CONTROL
+    file=$OUT/jantar_${VERSION}_amd64.deb
+    dpkg-deb --root-owner-group -Zxz --build "$deb" "$file" >/dev/null
+    echo "$file"
+fi
+
+if [[ $RPM -eq 1 ]]; then
+    rpmbuild -bb --quiet \
+        --define "_topdir $work/rpm" \
+        --define "_rpmdir $OUT" \
+        --define "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm" \
+        --define "jantar_version $VERSION" \
+        --define "staging $stage" \
+        --target x86_64 \
+        "$ROOT/dist/pkg/jantar.spec" >/dev/null
+    echo "$OUT/jantar-$VERSION-1.x86_64.rpm"
+fi

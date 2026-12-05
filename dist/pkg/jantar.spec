@@ -1,0 +1,32 @@
+# Built by tools/package.sh from an already staged tree (no compilation here).
+# Defines passed in: jantar_version, staging.
+%global debug_package %{nil}
+%global _build_id_links none
+# Binaries are already stripped by cargo.
+%global __strip /bin/true
+
+Name:           jantar
+Version:        %{jantar_version}
+Release:        1
+Summary:        Lightweight graphical shell for Wayland (on labwc)
+License:        GPL-3.0-or-later
+URL:            https://github.com/spidero/jantar
+Requires:       labwc
+Recommends:     xdg-utils
+
+%description
+Jantar is a lightweight graphical shell for Wayland written in Rust: wallpaper, panel,
+desktop icons and a settings application, running on the labwc compositor. Choose the
+"Jantar" session on the login screen.
+
+%install
+cp -a %{staging}/. %{buildroot}/
+
+%files
+%license /usr/share/licenses/jantar/LICENSE
+/usr/bin/jantar-shell
+/usr/bin/jantar-settings
+/usr/bin/jantar-session
+/usr/share/applications/jantar-settings.desktop
+/usr/share/jantar/
+/usr/share/wayland-sessions/jantar.desktop

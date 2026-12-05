@@ -1,0 +1,66 @@
+# Every night: packages from dev, when dev changed since the last nightly build; they replace
+# the "nightly" prerelease and the nightly channel of the package repositories.
+name: Nightly
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.dev.outputs.sha }}
+      changed: ${{ steps.dev.outputs.changed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - id: dev
+        name: Has dev changed?
+        run: |
+          sha=$(gh api "repos/$GH_REPO/commits/dev" -q .sha)
+          last=$(gh api "repos/$GH_REPO/commits/nightly" -q .sha 2>/dev/null || true)
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          if [[ $sha == "$last" && $GITHUB_EVENT_NAME == schedule ]]; then
+            echo "dev unchanged since the last nightly build ($sha)"
+            echo "changed=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          fi
+
+  packages:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    uses: ./.github/workflows/packages.yml
+    with:
+      channel: nightly
+      ref: ${{ needs.check.outputs.sha }}
+    secrets:
+      REPO_SIGNING_KEY: ${{ secrets.REPO_SIGNING_KEY }}
+
+  publish:
+    needs: [check, packages]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ needs.check.outputs.sha }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: out
+      - name: Replace the nightly prerelease
+        run: |
+          gh release delete nightly --cleanup-tag --yes 2>/dev/null || true
+          gh release create nightly out/* --prerelease --latest=false --target "$SHA" \
+            --title "Nightly (dev ${SHA:0:7})" \
+            --notes "Built from \`dev\` at $SHA on $(date -u '+%Y-%m-%d %H:%M') UTC. Not a release: for testing."
+      - name: Update the package repositories
+        run: gh workflow run repo.yml --ref main

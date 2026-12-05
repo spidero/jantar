@@ -22,14 +22,43 @@ Requires Rust (version pinned in `rust-toolchain.toml`) and `libwayland-dev`, `l
 cargo build --release
 ```
 
-## Installing as a login session
+## Installing
 
-Jantar runs on top of the [labwc](https://labwc.github.io/) compositor (`sudo apt install labwc`).
+Packages for Ubuntu 24.04+, Debian 13 and current Fedora (x86_64) come from signed repositories at
+<https://spidero.github.io/jantar/>; they pull in the [labwc](https://labwc.github.io/) compositor.
+Two channels: **stable** (releases) and **nightly** (built every night from `dev`; a stable release of the
+same version replaces it). For nightly builds use `jantar-nightly` instead of `jantar-stable` below.
+
+Ubuntu, Debian:
+
+```
+sudo curl -fsSLo /usr/share/keyrings/jantar.gpg https://spidero.github.io/jantar/jantar.gpg
+sudo curl -fsSLo /etc/apt/sources.list.d/jantar.sources https://spidero.github.io/jantar/apt/jantar-stable.sources
+sudo apt update && sudo apt install jantar
+```
+
+Fedora:
+
+```
+sudo dnf config-manager addrepo --from-repofile=https://spidero.github.io/jantar/rpm/jantar-stable.repo
+sudo dnf install jantar
+```
+
+Signing key fingerprint: `B8EB CD89 ABA7 8756 EE92  1A42 74B3 CA3D 8516 218A` (also in `dist/pkg/jantar.asc`).
+If Jantar was installed with `tools/install.sh` before, run `tools/install.sh --uninstall` first: the copy
+in `/usr/local` would be started instead of the packaged one. The `.deb` and `.rpm` files are attached to the [GitHub releases](https://github.com/spidero/jantar/releases) too.
+
+From source (needs labwc installed):
 
 ```
 tools/install.sh              # builds, then asks for sudo to copy files to /usr/local
 tools/install.sh --uninstall
+tools/package.sh              # or build .deb and .rpm (needs dpkg-deb and rpmbuild) into target/packages
 ```
+
+Releases: a tag `vX.Y.Z` on `main` equal to the version in `Cargo.toml` builds the stable packages
+(`.github/workflows/release.yml`); `nightly.yml` builds `dev` at 02:00 UTC when it has changed; `repo.yml`
+then publishes both channels.
 
 Log out and choose **Jantar** in the session menu of GDM, SDDM or another display manager. Until the Jantar
 launcher exists, Super+Space opens a temporary application menu and Super+Return opens a terminal. The other
@@ -42,7 +71,7 @@ Per-user files, all optional:
 |---|---|
 | `~/.config/jantar/session.env` | `KEY=VALUE` lines for the session, e.g. `XKB_DEFAULT_LAYOUT=pl` |
 | `~/.config/jantar/autostart` | shell script run at login, e.g. `wlr-randr --output eDP-1 --scale 1.25` |
-| `~/.config/jantar/labwc/` | your own labwc configuration (start from a copy of `/usr/local/share/jantar/labwc`) |
+| `~/.config/jantar/labwc/` | your own labwc configuration (start from a copy of `/usr/share/jantar/labwc`, or `/usr/local/...` after `tools/install.sh`) |
 
 ## Configuration and control
 

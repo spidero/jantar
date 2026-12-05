@@ -25,6 +25,16 @@ if [ -z "${XKB_DEFAULT_LAYOUT:-}" ] && [ -r /etc/default/keyboard ]; then
     [ -n "${XKBOPTIONS:-}" ] && export XKB_DEFAULT_OPTIONS="$XKBOPTIONS"
     [ -n "${XKBMODEL:-}" ] && export XKB_DEFAULT_MODEL="$XKBMODEL"
 fi
+# Fedora and others keep it where localectl writes it: Option "XkbLayout" "pl" lines.
+xkb_conf=/etc/X11/xorg.conf.d/00-keyboard.conf
+if [ -z "${XKB_DEFAULT_LAYOUT:-}" ] && [ -r "$xkb_conf" ]; then
+    xkb() { sed -n "s/^[[:space:]]*Option[[:space:]]*\"Xkb$1\"[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$xkb_conf" | head -n 1; }
+    v=$(xkb Layout) && [ -n "$v" ] && export XKB_DEFAULT_LAYOUT="$v"
+    v=$(xkb Variant) && [ -n "$v" ] && export XKB_DEFAULT_VARIANT="$v"
+    v=$(xkb Options) && [ -n "$v" ] && export XKB_DEFAULT_OPTIONS="$v"
+    v=$(xkb Model) && [ -n "$v" ] && export XKB_DEFAULT_MODEL="$v"
+    unset v
+fi
 
 if [ -r "$config_home/jantar/session.env" ]; then
     set -a
