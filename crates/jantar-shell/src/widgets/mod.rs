@@ -13,7 +13,7 @@ pub fn build(config: &Config) -> Vec<Box<dyn Widget>> {
     for name in &config.panel.widgets {
         match name.as_str() {
             "spacer" => out.push(Box::new(basic::Spacer)),
-            "launcher" => out.push(Box::new(basic::Launcher)),
+            "launcher" => out.push(Box::<basic::Launcher>::default()),
             "clock" => out.push(Box::new(clock::Clock::new(&config.panel.widget.clock))),
             "pinned" | "tasklist" | "network" => {
                 log::debug!("widget \"{name}\" not implemented yet");

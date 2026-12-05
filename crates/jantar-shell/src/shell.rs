@@ -994,6 +994,19 @@ impl Shell {
         }
     }
 
+    /// The output whose panel has `surface`.
+    fn panel_of(&self, surface: &WlSurface) -> Option<u32> {
+        self.outputs
+            .iter()
+            .find(|(_, e)| e.panel.as_ref().is_some_and(|p| p.layer.wl_surface() == surface))
+            .map(|(&id, _)| id)
+    }
+
+    /// What a panel widget asked for.
+    fn panel_request(&mut self, output: u32, r: panel::PanelRequest) {
+        log::debug!("panel on output {output}: {:?} from widget at {:?}", r.request, r.widget);
+    }
+
     /// Open a desktop item with the system's handler (`xdg-open`) or its own program.
     fn open_item(&mut self, open: &desktop::Open) {
         log::info!("desktop: open {open:?}");
@@ -1438,6 +1451,25 @@ impl PointerHandler for Shell {
                         self.open_icon_menu(index, at, serial)
                     }
                     None => {}
+                }
+                continue;
+            }
+            if let Some(id) = self.panel_of(&ev.surface) {
+                if matches!(ev.kind, PointerEventKind::Press { .. }) && self.menu.take().is_some() {
+                    log::debug!("menu closed (click outside)");
+                }
+                let mut env = Env {
+                    globals: &self.globals,
+                    text: &mut self.text,
+                    config: &self.config,
+                };
+                let request = self
+                    .outputs
+                    .get_mut(&id)
+                    .and_then(|e| e.panel.as_mut())
+                    .and_then(|p| p.pointer(&mut env, &ev.kind, ev.position));
+                if let Some(r) = request {
+                    self.panel_request(id, r);
                 }
                 continue;
             }

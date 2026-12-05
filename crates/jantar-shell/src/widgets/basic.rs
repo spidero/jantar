@@ -1,5 +1,5 @@
 use jantar_config::Theme;
-use jantar_ui::{Ctx, Rect, Size, Style, Widget};
+use jantar_ui::{Button, Ctx, PointerEvent, Rect, Request, Response, Size, Style, Widget};
 use tiny_skia::{Paint, Pixmap, Transform};
 
 /// Flexible empty space, e.g. to push the clock to the end of the panel.
@@ -17,8 +17,12 @@ impl Widget for Spacer {
     fn draw(&mut self, _: &mut Ctx, _: &mut Pixmap, _: Rect) {}
 }
 
-/// Application menu button. Until the menu exists (stage 4) it is a label.
-pub struct Launcher;
+/// Application menu button.
+#[derive(Default)]
+pub struct Launcher {
+    hovered: bool,
+    pressed: bool,
+}
 
 impl Launcher {
     fn label(ctx: &Ctx) -> &'static str {
@@ -63,7 +67,15 @@ impl Widget for Launcher {
         ) {
             let a = ctx.theme.accent;
             let mut paint = Paint::default();
-            paint.set_color_rgba8(a.r, a.g, a.b, 56);
+            // Stronger under the pointer and while pressed.
+            let alpha = if self.pressed {
+                140
+            } else if self.hovered {
+                96
+            } else {
+                56
+            };
+            paint.set_color_rgba8(a.r, a.g, a.b, alpha);
             pixmap.fill_rect(bg, &paint, Transform::identity(), None);
         }
         let label = Self::label(ctx);
@@ -72,5 +84,25 @@ impl Widget for Launcher {
         let x = rect.x as i32 + (rect.w as i32 - tw as i32) / 2;
         let y = rect.y as i32 + (rect.h as i32 - th as i32) / 2;
         ctx.text.draw(pixmap, label, &st, x, y, rect);
+    }
+
+    fn pointer(&mut self, _: &mut Ctx, _: Rect, ev: PointerEvent) -> Response {
+        let (hovered, pressed) = (self.hovered, self.pressed);
+        let mut request = None;
+        match ev {
+            PointerEvent::Enter | PointerEvent::Motion { .. } => self.hovered = true,
+            PointerEvent::Leave => (self.hovered, self.pressed) = (false, false),
+            PointerEvent::Press { button: Button::Left, .. } => {
+                self.pressed = true;
+                // On press, as menus usually open: no wait for the release.
+                request = Some(Request::AppMenu);
+            }
+            PointerEvent::Release { button: Button::Left, .. } => self.pressed = false,
+            _ => {}
+        }
+        Response {
+            redraw: (hovered, pressed) != (self.hovered, self.pressed),
+            request,
+        }
     }
 }

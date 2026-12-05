@@ -26,6 +26,43 @@ pub struct Ctx<'a> {
     pub thickness: u32,
 }
 
+/// A pointer event on a widget; positions in physical pixels of the panel (the widget's
+/// rect is passed along).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PointerEvent {
+    Enter,
+    Leave,
+    Motion { x: f32, y: f32 },
+    Press { button: Button, x: f32, y: f32 },
+    Release { button: Button, x: f32, y: f32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Right,
+    Middle,
+}
+
+/// What a widget asks of the shell.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Request {
+    /// Open (or close, when open) the application menu next to the widget.
+    AppMenu,
+    /// Start the application with this desktop file ID.
+    Launch(String),
+    /// The menu of an application item (pinned icon) at this position of the panel.
+    AppItemMenu { id: String, x: f32, y: f32 },
+}
+
+/// The outcome of a pointer event.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response {
+    /// The widget looks different now.
+    pub redraw: bool,
+    pub request: Option<Request>,
+}
+
 /// A panel element. Built-in widgets and (later) plugins implement this.
 pub trait Widget {
     /// Name used in `panel.widgets`.
@@ -45,5 +82,11 @@ pub trait Widget {
     /// Called at or after `next_update`; returns true when the widget must be redrawn.
     fn update(&mut self, _now: Instant) -> bool {
         false
+    }
+
+    /// A pointer event inside `rect` (the widget's last drawn place). While a button is
+    /// held, events keep going to the widget it was pressed on.
+    fn pointer(&mut self, _ctx: &mut Ctx, _rect: Rect, _ev: PointerEvent) -> Response {
+        Response::default()
     }
 }
