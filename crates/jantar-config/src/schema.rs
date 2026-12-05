@@ -88,6 +88,7 @@ impl DisplayLayout {
             self.make == make
                 && self.model == model
                 && (self.serial.is_empty() || description.contains(&self.serial))
+                && self.same_connector(name)
         }
     }
 
@@ -113,12 +114,19 @@ impl DisplayLayout {
     }
 
     /// Whether this entry describes the monitor with these properties.
+    ///
+    /// Without a serial number two monitors of one model look the same: then the entry
+    /// keeps the connector name too and it must match.
     pub fn matches(&self, name: &str, make: &str, model: &str, serial: &str) -> bool {
         if self.make.is_empty() && self.model.is_empty() && self.serial.is_empty() {
             !self.name.is_empty() && self.name == name
         } else {
-            self.make == make && self.model == model && self.serial == serial
+            self.make == make && self.model == model && self.serial == serial && self.same_connector(name)
         }
+    }
+
+    fn same_connector(&self, name: &str) -> bool {
+        !self.serial.is_empty() || self.name.is_empty() || self.name == name
     }
 }
 

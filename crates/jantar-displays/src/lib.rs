@@ -9,6 +9,7 @@
 //! not change are sent with their current state.
 
 pub mod layout;
+pub mod pending;
 pub mod saved;
 
 use std::collections::HashMap;

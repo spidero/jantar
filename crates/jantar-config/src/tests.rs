@@ -317,4 +317,14 @@ fn display_modes_and_problems() {
     let desc = "BNQ BenQ G2420HD LCA04627SL0 (DP-1 via HDMI)";
     assert!(main.matches_output("DP-1", "BNQ", "BenQ G2420HD", desc));
     assert!(!main.matches_output("DP-2", "BNQ", "BenQ G2420HD", "BNQ BenQ G2420HD OTHER (DP-2)"));
+    // No serial: two of one model are told apart by the connector.
+    let a = DisplayLayout {
+        make: "DEL".into(),
+        model: "U2414".into(),
+        name: "DP-1".into(),
+        ..DisplayLayout::default()
+    };
+    assert!(a.matches("DP-1", "DEL", "U2414", ""));
+    assert!(!a.matches("DP-2", "DEL", "U2414", ""));
+    assert!(!a.matches_output("DP-2", "DEL", "U2414", "DEL U2414 (DP-2)"));
 }

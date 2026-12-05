@@ -266,6 +266,9 @@ impl App {
                     .map(Message::Displays);
                 if let Some(layout) = self.displays.take_save() {
                     self.write(|d| d.set_displays(&layout));
+                    if let Status::Error(e) = &self.status {
+                        self.displays.save_failed(e.clone());
+                    }
                 }
                 return task;
             }

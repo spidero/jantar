@@ -12,7 +12,7 @@ use iced::widget::{
 };
 use iced::{Background, Border, Color as IColor, Element, Length, Padding, Point, Task, Theme};
 use jantar_config::{DisplayLayout, Lang, parse_mode};
-use jantar_displays::{Display, Displays, Mode, Outcome, Setting, layout, saved};
+use jantar_displays::{Display, Displays, Mode, Outcome, Setting, layout, pending, saved};
 
 use crate::tr::{Msg, tr};
 
@@ -154,6 +154,11 @@ impl DisplaysPage {
             State::NotLoaded => self.load(),
             _ => Task::none(),
         }
+    }
+
+    /// Writing the layout to `jantar.toml` failed: say so instead of "saved".
+    pub fn save_failed(&mut self, error: String) {
+        self.note = Some(Note::Error(error));
     }
 
     /// The layout to write to `jantar.toml` after a successful "Apply", once.
@@ -363,6 +368,7 @@ impl DisplaysPage {
                     previous,
                 });
                 self.to_save = None;
+                pending::begin();
                 return configure(self.edits.clone(), Message::Applied);
             }
             Message::Applied(result) => {
@@ -385,12 +391,19 @@ impl DisplaysPage {
                         self.note = None;
                         return Task::batch([self.load(), tick(self.confirm_id)]);
                     }
-                    (Ok(Outcome::Succeeded), pending) => {
-                        self.to_save = pending.map(|p| p.save);
+                    (Ok(Outcome::Succeeded), waiting) => {
+                        pending::end();
+                        self.to_save = waiting.map(|p| p.save);
                         self.note = Some(Note::Applied);
                     }
-                    (Ok(other), _) => self.note = Some(Note::Error(format!("{other:?}"))),
-                    (Err(e), _) => self.note = Some(Note::Error(e)),
+                    (Ok(other), _) => {
+                        pending::end();
+                        self.note = Some(Note::Error(format!("{other:?}")));
+                    }
+                    (Err(e), _) => {
+                        pending::end();
+                        self.note = Some(Note::Error(e));
+                    }
                 }
                 return self.load();
             }
@@ -406,6 +419,7 @@ impl DisplaysPage {
             }
             Message::Keep => {
                 if let Some(c) = self.confirm.take() {
+                    pending::end();
                     self.to_save = Some(c.save);
                     self.note = Some(Note::Applied);
                 }
@@ -417,6 +431,7 @@ impl DisplaysPage {
                 }
             }
             Message::Undone(result) => {
+                pending::end();
                 self.busy = false;
                 self.note = Some(match result {
                     Ok(Outcome::Succeeded) => Note::Reverted,

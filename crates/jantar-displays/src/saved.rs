@@ -45,13 +45,15 @@ pub fn wanted(d: &Display, saved: &DisplayLayout) -> Setting {
 
 /// The saved form of monitor `d` set as `s`.
 pub fn to_saved(d: &Display, s: &Setting) -> DisplayLayout {
-    let identified = !(d.make.is_empty() && d.model.is_empty() && d.serial.is_empty());
+    // The connector name is kept when the monitor has no serial number (two of one
+    // model would look the same otherwise).
+    let keep_name = d.serial.is_empty();
     let (x, y) = s.position.unwrap_or(d.position);
     DisplayLayout {
         make: d.make.clone(),
         model: d.model.clone(),
         serial: d.serial.clone(),
-        name: if identified { String::new() } else { d.name.clone() },
+        name: if keep_name { d.name.clone() } else { String::new() },
         enabled: s.enabled,
         position: [x, y],
         mode: s.mode.map(mode_text).unwrap_or_default(),

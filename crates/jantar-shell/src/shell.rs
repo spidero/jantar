@@ -497,7 +497,12 @@ impl Shell {
                 log::debug!("wallpaper image ready on {}", entry.name);
             }
         }
-        // Crossfades start together, once every output has its image.
+        self.maybe_start_crossfade(crossfade);
+    }
+
+    /// Crossfades start together, once every output has its image; checked when an image
+    /// is ready and when an output that was still waiting for one goes away.
+    fn maybe_start_crossfade(&mut self, crossfade: Option<Duration>) {
         let Some(duration) = crossfade else {
             // Turned off while images waited for the others: show them now.
             for entry in self.outputs.values_mut() {
@@ -769,8 +774,12 @@ impl Shell {
             self.sync_panels(&qh);
         }
         if old.wallpaper != self.config.wallpaper {
+            // The transition's kind and length do not restart the countdown.
+            let (o, n) = (&old.wallpaper.slideshow, &self.config.wallpaper.slideshow);
             if old.wallpaper.mode != self.config.wallpaper.mode
-                || old.wallpaper.slideshow != self.config.wallpaper.slideshow
+                || o.dir != n.dir
+                || o.interval != n.interval
+                || o.shuffle != n.shuffle
             {
                 self.sync_slideshow();
             }
@@ -1102,6 +1111,8 @@ impl OutputHandler for Shell {
         }
         // The panel may have to move to another (new primary) output.
         self.sync_panels(qh);
+        // The others may have been waiting for its image to start a crossfade.
+        self.maybe_start_crossfade(self.crossfade());
         // The remaining monitors may have been shifted by the compositor.
         crate::displays::restore(&self.config.displays);
     }

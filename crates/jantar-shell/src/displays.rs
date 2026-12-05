@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use jantar_config::DisplayLayout;
-use jantar_displays::{Display, Displays, Outcome, Setting, saved};
+use jantar_displays::{Display, Displays, Outcome, Setting, pending, saved};
 
 /// Let a burst of output events (several monitors at once) settle first.
 const SETTLE: Duration = Duration::from_millis(300);
@@ -63,6 +63,10 @@ pub fn restore(saved: &[DisplayLayout]) {
 }
 
 fn apply(saved: &[DisplayLayout]) {
+    if pending::active() {
+        log::info!("display layout: a change waits for confirmation in the settings, not restored");
+        return;
+    }
     let result = Displays::connect().and_then(|mut displays| {
         let changes = changes(&displays.list(), saved);
         if changes.is_empty() {

@@ -182,6 +182,10 @@ impl ConfigDoc {
         let write = || -> std::io::Result<()> {
             let mut f = std::fs::File::create(&tmp)?;
             f.write_all(text.as_bytes())?;
+            // Keep the file's mode (e.g. 0600) instead of the default for new files.
+            if let Ok(meta) = std::fs::metadata(&target) {
+                f.set_permissions(meta.permissions())?;
+            }
             f.sync_all()?;
             std::fs::rename(&tmp, &target)
         };
