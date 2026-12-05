@@ -53,6 +53,14 @@ pub enum Request {
     Launch(String),
     /// The menu of an application item (pinned icon) at this position of the panel.
     AppItemMenu { id: String, x: f32, y: f32 },
+    /// A pinned program clicked: its window comes up when it has one, else it starts.
+    AppClick(String),
+    /// A window's button clicked: activate it, or minimize it when it is active.
+    WindowClick(u64),
+    /// Close a window.
+    WindowClose(u64),
+    /// The menu of a window's button at this position of the panel (logical px).
+    WindowMenu { key: u64, x: f32, y: f32 },
 }
 
 /// The outcome of a pointer event.

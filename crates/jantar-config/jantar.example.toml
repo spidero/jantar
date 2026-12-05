@@ -46,6 +46,12 @@ tooltip = "%A, %d %B %Y"
 [panel.widget.pinned]
 apps = ["firefox.desktop", "org.gnome.Nautilus.desktop"]
 
+[panel.widget.tasklist]
+titles = true
+outputs = "all"            # "all" windows on every panel, or "current": those on the panel's monitor
+max_width = 200            # widest button, px
+hide_pinned = false        # true: windows of pinned programs only at their pinned icon
+
 # Plugin settings live here too, one table per plugin:
 # [plugins.example]
 # key = "value"

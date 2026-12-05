@@ -67,7 +67,29 @@ impl Text {
         (w.ceil() as u32, h.ceil() as u32)
     }
 
-    /// Draw `text` with its top-left corner at (x, y), clipped to the pixmap.
+    /// `s` as it fits in `max_w` physical px: whole, or cut with "…" at the end (a binary
+    /// search over the character boundaries: few measurements for long titles).
+    pub fn ellipsize(&mut self, s: &str, style: &Style, max_w: u32) -> String {
+        if self.measure(s, style).0 <= max_w {
+            return s.to_string();
+        }
+        let ends: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+        // The longest prefix (by character count `n`) whose "prefix…" fits.
+        let (mut lo, mut hi) = (0usize, ends.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let candidate = format!("{}…", s[..ends[mid.min(ends.len() - 1)]].trim_end());
+            let fits = mid < ends.len() && self.measure(&candidate, style).0 <= max_w;
+            if fits {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let end = ends.get(lo).copied().unwrap_or(0);
+        format!("{}…", s[..end].trim_end())
+    }
+
     /// Draw `text` with its top-left corner at (`x`, `y`); nothing is drawn outside `clip`
     /// (the widget's rectangle), so partial damage of that rectangle is always enough.
     pub fn draw(&mut self, pixmap: &mut Pixmap, text: &str, style: &Style, x: i32, y: i32, clip: Rect) {

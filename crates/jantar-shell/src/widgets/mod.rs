@@ -3,24 +3,54 @@
 mod basic;
 mod clock;
 mod pinned;
+mod tasklist;
 
 pub use pinned::PinnedApp;
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
 
 use jantar_config::Config;
 use jantar_ui::Widget;
 
+/// A window as the panel shows it (the window list and the pinned icons' dots).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Task {
+    pub key: u64,
+    pub title: String,
+    /// Desktop file ID of its program, when found.
+    pub app: Option<String>,
+    pub icon: Option<PathBuf>,
+    /// First letter of the program or title, shown without an icon.
+    pub letter: String,
+    pub activated: bool,
+    pub minimized: bool,
+    pub outputs: Vec<u32>,
+}
+
+/// The windows, shared by the shell (which updates them) and the widgets.
+pub type Tasks = Rc<RefCell<Vec<Task>>>;
+
 /// Create the widgets listed in `panel.widgets`, in order. Unknown names were already
 /// reported as config warnings; names planned for later stages are skipped quietly.
-/// `pinned` are the pinned programs that are installed, in the configured order.
-pub fn build(config: &Config, pinned: &[PinnedApp]) -> Vec<Box<dyn Widget>> {
+/// `pinned` are the pinned programs that are installed, in the configured order; `tasks`
+/// the windows; `output` the panel's output (registry name).
+pub fn build(config: &Config, pinned: &[PinnedApp], tasks: &Tasks, output: u32) -> Vec<Box<dyn Widget>> {
     let mut out: Vec<Box<dyn Widget>> = Vec::new();
     for name in &config.panel.widgets {
         match name.as_str() {
             "spacer" => out.push(Box::new(basic::Spacer)),
             "launcher" => out.push(Box::<basic::Launcher>::default()),
             "clock" => out.push(Box::new(clock::Clock::new(&config.panel.widget.clock))),
-            "pinned" => out.push(Box::new(pinned::Pinned::new(pinned.to_vec()))),
-            "tasklist" | "network" => {
+            "pinned" => out.push(Box::new(pinned::Pinned::new(pinned.to_vec(), tasks.clone()))),
+            "tasklist" => out.push(Box::new(tasklist::Tasklist::new(
+                tasks.clone(),
+                config.panel.widget.tasklist.clone(),
+                output,
+                config.panel.widget.pinned.apps.clone(),
+            ))),
+            "network" => {
                 log::debug!("widget \"{name}\" not implemented yet");
             }
             _ => {}

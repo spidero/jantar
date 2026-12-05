@@ -663,13 +663,12 @@ fn wrap(text: &mut Text, label: &str, style: &jantar_ui::Style, max_w: u32, max_
 }
 
 fn ellipsize(text: &mut Text, s: &str, style: &jantar_ui::Style, max_w: u32) -> String {
-    let mut end = s.len();
-    loop {
-        let candidate = format!("{}…", s[..end].trim_end());
-        if end == 0 || text.measure(&candidate, style).0 <= max_w {
-            return candidate;
-        }
-        end = s[..end].char_indices().last().map_or(0, |(i, _)| i);
+    // Called with text that is left over: always cut, even when it would fit.
+    let cut = text.ellipsize(s, style, max_w);
+    if cut.ends_with('…') {
+        cut
+    } else {
+        text.ellipsize(&format!("{s}…"), style, max_w)
     }
 }
 

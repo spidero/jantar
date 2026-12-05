@@ -63,7 +63,6 @@ pub struct Toplevels {
 pub enum Action {
     Activate,
     Minimize,
-    Restore,
     Maximize,
     Unmaximize,
     Close,
@@ -80,10 +79,6 @@ impl Toplevels {
             manager,
             ..Self::default()
         }
-    }
-
-    pub fn available(&self) -> bool {
-        self.manager.is_some()
     }
 
     /// The windows, oldest first.
@@ -106,7 +101,6 @@ impl Toplevels {
                 }
             }
             Action::Minimize => h.set_minimized(),
-            Action::Restore => h.unset_minimized(),
             Action::Maximize => h.set_maximized(),
             Action::Unmaximize => h.unset_maximized(),
             Action::Close => h.close(),
