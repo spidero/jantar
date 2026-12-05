@@ -69,6 +69,8 @@ pub struct Edit {
     drag: Option<Drag>,
     /// Places of the end buttons (device px), set by the last layout.
     controls: [Rect; 3],
+    /// The panel's bar (device px): the surface without the room for magnified icons.
+    bar: Rect,
 }
 
 impl Edit {
@@ -79,6 +81,7 @@ impl Edit {
             pressed: None,
             drag: None,
             controls: [Rect::default(); 3],
+            bar: Rect::default(),
         }
     }
 
@@ -87,20 +90,23 @@ impl Edit {
         thickness * 3
     }
 
-    /// Place the end buttons after `start` (device px along the panel).
-    pub fn place_controls(&mut self, start: u32, cross: u32, horizontal: bool) {
+    /// The bar's place (device px) and the end buttons after `start` (device px along it).
+    pub fn place(&mut self, bar: Rect, start: u32) {
+        self.bar = bar;
+        let horizontal = self.horizontal();
+        let cross = if horizontal { bar.h } else { bar.w };
         for (i, r) in self.controls.iter_mut().enumerate() {
             let a = start + cross * i as u32;
             *r = if horizontal {
                 Rect {
                     x: a,
-                    y: 0,
+                    y: bar.y,
                     w: cross,
                     h: cross,
                 }
             } else {
                 Rect {
-                    x: 0,
+                    x: bar.x,
                     y: a,
                     w: cross,
                     h: cross,
@@ -114,22 +120,23 @@ impl Edit {
     }
 
     /// What is at (`x`, `y`) (device px); `rects` are the widgets' places.
-    fn hit(&self, rects: &[Rect], size: (u32, u32), f: f32, x: f32, y: f32) -> Option<Hit> {
+    fn hit(&self, rects: &[Rect], f: f32, x: f32, y: f32) -> Option<Hit> {
         let inside = |r: &Rect| {
             r.w > 0 && x >= r.x as f32 && x < (r.x + r.w) as f32 && y >= r.y as f32 && y < (r.y + r.h) as f32
         };
         if let Some(i) = self.controls.iter().position(inside) {
             return Some(Hit::Control(CONTROLS[i]));
         }
-        let (w, h) = (size.0 as f32, size.1 as f32);
+        let b = self.bar;
+        let (x0, y0, x1, y1) = (b.x as f32, b.y as f32, (b.x + b.w) as f32, (b.y + b.h) as f32);
         let grab = HANDLE * f;
         let on_handle = match self.edge {
-            Edge::Bottom => y < grab,
-            Edge::Top => y >= h - grab,
-            Edge::Left => x >= w - grab,
-            Edge::Right => x < grab,
+            Edge::Bottom => y < y0 + grab,
+            Edge::Top => y >= y1 - grab,
+            Edge::Left => x >= x1 - grab,
+            Edge::Right => x < x0 + grab,
         };
-        if on_handle && x >= 0.0 && y >= 0.0 && x < w && y < h {
+        if on_handle && x >= x0 && y >= y0 && x < x1 && y < y1 {
             return Some(Hit::Handle);
         }
         let i = rects.iter().position(inside)?;
@@ -147,7 +154,7 @@ impl Edit {
 
     /// The pointer moved (`pos` device px; outside the surface while a button is held).
     /// True when the panel should be redrawn.
-    pub fn motion(&mut self, rects: &[Rect], size: (u32, u32), f: f32, pos: (f32, f32)) -> bool {
+    pub fn motion(&mut self, rects: &[Rect], f: f32, pos: (f32, f32)) -> bool {
         let before = (self.hovered, self.drag);
         match &mut self.drag {
             Some(Drag::Widget { at, .. }) => *at = pos,
@@ -165,7 +172,7 @@ impl Edit {
                 if let Some(Hit::Widget(i)) = self.pressed {
                     self.drag = Some(Drag::Widget { index: i, at: pos });
                 } else {
-                    self.hovered = self.hit(rects, size, f, pos.0, pos.1);
+                    self.hovered = self.hit(rects, f, pos.0, pos.1);
                 }
             }
         }
@@ -181,15 +188,8 @@ impl Edit {
     }
 
     /// A left press at `pos`; `thickness` is the panel's current one (logical px).
-    pub fn press(
-        &mut self,
-        rects: &[Rect],
-        size: (u32, u32),
-        f: f32,
-        pos: (f32, f32),
-        thickness: u32,
-    ) -> bool {
-        let hit = self.hit(rects, size, f, pos.0, pos.1);
+    pub fn press(&mut self, rects: &[Rect], f: f32, pos: (f32, f32), thickness: u32) -> bool {
+        let hit = self.hit(rects, f, pos.0, pos.1);
         self.pressed = hit;
         if hit == Some(Hit::Handle) {
             self.drag = Some(Drag::Thickness {
@@ -202,29 +202,19 @@ impl Edit {
     }
 
     /// The left button went up: what to do.
-    pub fn release(
-        &mut self,
-        rects: &[Rect],
-        size: (u32, u32),
-        f: f32,
-        pos: (f32, f32),
-    ) -> Option<EditEvent> {
+    pub fn release(&mut self, rects: &[Rect], f: f32, pos: (f32, f32)) -> Option<EditEvent> {
         let pressed = self.pressed.take();
         let drag = self.drag.take();
         let l = |v: u32| f64::from(v) / f64::from(f);
         match drag {
             Some(Drag::Widget { index, at }) => {
-                let cross = if self.horizontal() {
-                    size.1 as f32
+                let b = self.bar;
+                let (cross, off) = if self.horizontal() {
+                    let (y0, y1) = (b.y as f32, (b.y + b.h) as f32);
+                    (b.h as f32, if at.1 < y0 { y0 - at.1 } else { at.1 - y1 })
                 } else {
-                    size.0 as f32
-                };
-                let off = if self.horizontal() {
-                    if at.1 < 0.0 { -at.1 } else { at.1 - cross }
-                } else if at.0 < 0.0 {
-                    -at.0
-                } else {
-                    at.0 - cross
+                    let (x0, x1) = (b.x as f32, (b.x + b.w) as f32);
+                    (b.w as f32, if at.0 < x0 { x0 - at.0 } else { at.0 - x1 })
                 };
                 if off > cross * 1.5 {
                     return Some(EditEvent::Drop((f64::from(at.0 / f), f64::from(at.1 / f))));
@@ -234,7 +224,7 @@ impl Edit {
             }
             Some(Drag::Thickness { size, now, .. }) => (now != size).then_some(EditEvent::Thickness(now)),
             None => {
-                let hit = self.hit(rects, size, f, pos.0, pos.1);
+                let hit = self.hit(rects, f, pos.0, pos.1);
                 if hit != pressed {
                     return None;
                 }
@@ -325,24 +315,25 @@ impl Edit {
             let to = insertion(rects, index, self.along(at), horizontal);
             if let Some(pos) = marker(rects, index, to, horizontal) {
                 let t = 3.0 * f;
-                let (pw, ph) = (pm.width() as f32, pm.height() as f32);
+                let b = self.bar;
                 if horizontal {
-                    fill(pm, pos as f32 - t / 2.0, 0.0, t, ph, accent);
+                    fill(pm, pos as f32 - t / 2.0, b.y as f32, t, b.h as f32, accent);
                 } else {
-                    fill(pm, 0.0, pos as f32 - t / 2.0, pw, t, accent);
+                    fill(pm, b.x as f32, pos as f32 - t / 2.0, b.w as f32, t, accent);
                 }
             }
         }
         // The thickness handle along the inner side.
-        let (pw, ph) = (pm.width() as f32, pm.height() as f32);
         let strong = matches!(self.hovered, Some(Hit::Handle)) || self.dragged_thickness().is_some();
         let g = 3.0 * f;
         let alpha = if strong { 230 } else { 110 };
+        let b = self.bar;
+        let (bx, by, bw, bh) = (b.x as f32, b.y as f32, b.w as f32, b.h as f32);
         match self.edge {
-            Edge::Bottom => fill(pm, 0.0, 0.0, pw, g, with_alpha(accent, alpha)),
-            Edge::Top => fill(pm, 0.0, ph - g, pw, g, with_alpha(accent, alpha)),
-            Edge::Left => fill(pm, pw - g, 0.0, g, ph, with_alpha(accent, alpha)),
-            Edge::Right => fill(pm, 0.0, 0.0, g, ph, with_alpha(accent, alpha)),
+            Edge::Bottom => fill(pm, bx, by, bw, g, with_alpha(accent, alpha)),
+            Edge::Top => fill(pm, bx, by + bh - g, bw, g, with_alpha(accent, alpha)),
+            Edge::Left => fill(pm, bx + bw - g, by, g, bh, with_alpha(accent, alpha)),
+            Edge::Right => fill(pm, bx, by, g, bh, with_alpha(accent, alpha)),
         }
         // The end buttons.
         for (c, r) in CONTROLS.iter().zip(self.controls) {
