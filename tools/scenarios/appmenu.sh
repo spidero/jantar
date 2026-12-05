@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The application menu in headless labwc: the launcher opens it, typing searches, a
 # category filters, Enter starts the selected application (a test entry that only
-# touches a file), Esc closes, a click on the launcher closes an open menu.
+# touches a file), Esc closes, a click on the launcher closes an open menu; the right
+# button on an application pins it to the panel, on the panel's icon unpins it.
 #
 #   tools/scenarios/appmenu.sh [--no-build]
 #
@@ -13,7 +14,7 @@ if [[ -z ${RESULT:-} ]]; then
     SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-appmenu.XXXXXX")
     trap 'rm -rf "$SCRATCH"' EXIT
     mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/data/applications/sub" "$SCRATCH/state" "$SCRATCH/cache" "$SCRATCH/desk"
-    printf 'version = 1\n[wallpaper]\ncolor = "#14243a"\n' >"$SCRATCH/config/jantar/jantar.toml"
+    printf 'version = 1\n[wallpaper]\ncolor = "#14243a"\n[panel.widget.pinned]\napps = []\n' >"$SCRATCH/config/jantar/jantar.toml"
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     # Only our applications: no system directories.
     printf '[Desktop Entry]\nType=Application\nName=Zeta Launch Test\nGenericName=Test program\nExec=touch %s/launched\nCategories=Utility;\n' \
@@ -52,9 +53,10 @@ $TI move 600 400 key Shift_L sleep 400 move 40 700 click left sleep 900 \
     type zet sleep 900 key Return sleep 900 \
     move 40 700 click left sleep 900 move 100 270 click left sleep 900 key Escape sleep 900 \
     move 40 700 click left sleep 700 move 40 700 click left sleep 800 >"$D/ti.log" 2>&1 &
+TI_PID=$!
 sleep 1.4; shot "$D/appmenu-1-open.png"
 sleep 0.9; shot "$D/appmenu-2-search.png"
-wait
+wait "$TI_PID"
 grep -q 'application menu opened' "$LOG" && pass "launcher opens the menu" || fail "menu not opened"
 grep -q 'application menu: 1 shown for "zet"' "$LOG" && pass "search finds by name start" || fail "search: $(grep -o 'shown for .*' "$LOG" | tail -3 | tr '\n' ' ')"
 [[ -e $SCRATCH/launched ]] && pass "Enter starts the selected application" || fail "not started"
@@ -62,5 +64,21 @@ grep -q 'launch sub-zeta.desktop' "$LOG" && pass "desktop file ID from a subdire
 grep -q 'application menu: 3 shown for ""' "$LOG" && pass "category filters" || fail "category: $(grep -o 'shown for ""' "$LOG" | wc -l)"
 n=$(grep -c 'application menu closed' "$LOG")
 [[ $n -ge 3 ]] && pass "closed after launch, by Esc and by the launcher ($n)" || fail "closed $n times (want 3)"
+[[ -s $D/ti.log ]] && cat "$D/ti.log" >>"$RESULT"
+
+# Pin: right button on the first row (Alpha Editor), then the menu's second item.
+CONF=$XDG_CONFIG_HOME/jantar/jantar.toml
+$TI move 40 700 click left sleep 900 move 400 240 click right sleep 600 >"$D/ti.log" 2>&1
+shot "$D/appmenu-3-item-menu.png"
+$TI move 420 290 sleep 200 click left sleep 1500 >>"$D/ti.log" 2>&1
+grep -qi '^apps = \["Alpha.desktop"\]' "$CONF" && pass "pinned to jantar.toml" ||
+    fail "pin: $(grep -A2 'pinned' "$CONF" | tr '\n' ' ')"
+shot "$D/appmenu-4-pinned.png"
+# The icon after the launcher (78 px wide): left click starts nothing visible here
+# (Exec=true), the right button opens its menu above the panel, second item unpins.
+$TI move 102 700 click right sleep 600 move 120 680 sleep 200 click left sleep 1500 >>"$D/ti.log" 2>&1
+grep -q '^apps = \[\]' "$CONF" && pass "unpinned from the panel" ||
+    fail "unpin: $(grep -A2 'pinned' "$CONF" | tr '\n' ' ')"
+grep -c 'panel on output' "$LOG" >/dev/null
 [[ -s $D/ti.log ]] && cat "$D/ti.log" >>"$RESULT"
 grep -iE 'panic' "$LOG" >>"$RESULT" && fail "panic" || pass "no panics"

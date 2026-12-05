@@ -170,6 +170,10 @@ impl AppMenu {
         &self.popup == popup
     }
 
+    pub fn popup(&self) -> &Popup {
+        &self.popup
+    }
+
     pub fn surface(&self) -> &WlSurface {
         self.popup.wl_surface()
     }

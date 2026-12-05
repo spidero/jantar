@@ -6,6 +6,7 @@
 //! - Unknown keys are errors (typos must not be silently ignored); unknown widget
 //!   names are only warnings, because plugins may add widgets later.
 
+pub mod edit;
 mod error;
 mod locale;
 mod schema;

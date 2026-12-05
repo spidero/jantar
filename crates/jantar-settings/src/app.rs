@@ -16,10 +16,10 @@ use iced::{Background, Border, Color as IColor, Element, Length, Task, Theme, th
 use jantar_config::{Color, Config, Fit, Lang, Transition, WallpaperMode};
 
 use crate::displays_page::{self, DisplaysPage};
-use crate::doc::ConfigDoc;
 use crate::portal::{self, Kind};
 use crate::thumbs::{self, Rgba};
 use crate::tr::{Msg, tr};
+use jantar_config::edit::ConfigDoc;
 
 /// Pages of the window, listed in the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

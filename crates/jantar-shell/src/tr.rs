@@ -25,6 +25,9 @@ pub enum Msg {
     CatSystem,
     CatSettings,
     CatOther,
+    PinToPanel,
+    Unpin,
+    Launch,
 }
 
 pub fn tr(lang: Lang, msg: Msg) -> &'static str {
@@ -41,6 +44,12 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
         (Lang::En, Msg::EmptyTrash) => "Empty trash…",
         (Lang::Pl, Msg::EmptyTrashConfirm) => "Usuń trwale zawartość kosza",
         (Lang::En, Msg::EmptyTrashConfirm) => "Delete the trash contents for good",
+        (Lang::Pl, Msg::PinToPanel) => "Przypnij do paska",
+        (Lang::En, Msg::PinToPanel) => "Pin to panel",
+        (Lang::Pl, Msg::Unpin) => "Odepnij od paska",
+        (Lang::En, Msg::Unpin) => "Unpin from panel",
+        (Lang::Pl, Msg::Launch) => "Uruchom",
+        (Lang::En, Msg::Launch) => "Launch",
         (Lang::Pl, Msg::SearchApps) => "Szukaj programów…",
         (Lang::En, Msg::SearchApps) => "Search applications…",
         (Lang::Pl, Msg::NoApps) => "Nic nie znaleziono",

@@ -65,7 +65,7 @@ use crate::appmenu::{self, AppMenu};
 use crate::desktop;
 use crate::ipc;
 use crate::loader::{self, Loader};
-use crate::menu::{Action, ContextMenu, Placement};
+use crate::menu::{Action, ContextMenu, Parent, Placement};
 use crate::panel::{self, Env, Panel};
 use crate::slideshow::Slideshow;
 use crate::spawn;
@@ -841,20 +841,7 @@ impl Shell {
             self.update_wallpapers();
         }
         if old.panel != self.config.panel || old.theme != self.config.theme {
-            let mut env = Env {
-                globals: &self.globals,
-                text: &mut self.text,
-                config: &self.config,
-            };
-            for entry in self.outputs.values_mut() {
-                let (Some(panel), Some(info)) = (entry.panel.as_mut(), self.output_state.info(&entry.output))
-                else {
-                    continue;
-                };
-                let geom = panel::geometry(&env.config.panel, output_size(&info));
-                let widgets = widgets::build(env.config);
-                panel.reconfigure(&mut env, geom, widgets);
-            }
+            self.rebuild_panels();
             // `panel.outputs` may have changed.
             self.sync_panels(&qh);
             self.arm_timer();
@@ -1036,7 +1023,9 @@ impl Shell {
                     self.launch(&app);
                 }
             }
-            jantar_ui::Request::AppItemMenu { .. } => {}
+            jantar_ui::Request::AppItemMenu { id, x, y } => {
+                self.open_app_item_menu(&id, ItemMenuOn::Panel(output, (f64::from(x), f64::from(y))));
+            }
         }
     }
 
@@ -1104,6 +1093,139 @@ impl Shell {
         }
     }
 
+    /// The pinned programs that are installed, with their icons, for the panel.
+    fn pinned_apps(&mut self) -> Vec<widgets::PinnedApp> {
+        let icons = self.desktop.icons_mut();
+        self.config
+            .panel
+            .widget
+            .pinned
+            .apps
+            .iter()
+            .filter_map(|id| {
+                let app = self.apps.iter().find(|a| &a.id == id)?;
+                let names = [app.entry.icon.as_str(), "application-x-executable"];
+                Some(widgets::PinnedApp {
+                    id: id.clone(),
+                    // Big enough for a thick panel at scale 2; SVG icons fit any size.
+                    icon: icons.lookup_any(&names, 48, 2),
+                    letter: app
+                        .entry
+                        .name
+                        .chars()
+                        .next()
+                        .map(String::from)
+                        .unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
+
+    /// Give every panel new widgets (the configuration or the installed programs changed).
+    fn rebuild_panels(&mut self) {
+        let pinned = self.pinned_apps();
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
+        for entry in self.outputs.values_mut() {
+            let (Some(panel), Some(info)) = (entry.panel.as_mut(), self.output_state.info(&entry.output))
+            else {
+                continue;
+            };
+            let geom = panel::geometry(&env.config.panel, output_size(&info));
+            let widgets = widgets::build(env.config, &pinned);
+            panel.reconfigure(&mut env, geom, widgets);
+        }
+    }
+
+    /// The menu of one program: start it, pin it to the panel or unpin it.
+    fn open_app_item_menu(&mut self, id: &str, on: ItemMenuOn) {
+        let Some(seat) = self.seat.clone() else { return };
+        let pinned = self.config.panel.widget.pinned.apps.iter().any(|a| a == id);
+        let t = |m| jantar_ui::Item::action(tr::tr(self.lang, m));
+        let entries = vec![
+            (t(Msg::Launch), Some(Action::Launch(id.to_string()))),
+            if pinned {
+                (t(Msg::Unpin), Some(Action::Unpin(id.to_string())))
+            } else {
+                (t(Msg::PinToPanel), Some(Action::Pin(id.to_string())))
+            },
+        ];
+        let place = match on {
+            ItemMenuOn::Panel(output, at) => {
+                let Some(entry) = self.outputs.get(&output) else {
+                    return;
+                };
+                let Some(panel) = &entry.panel else { return };
+                Placement {
+                    parent: Parent::Layer(&panel.layer),
+                    output,
+                    at,
+                    seat: &seat,
+                    serial: self.last_press,
+                    scale120: entry.wallpaper.scale120(),
+                }
+            }
+            ItemMenuOn::AppMenu(at) => {
+                let Some(menu) = &self.app_menu else { return };
+                let Some(entry) = self.outputs.get(&menu.output) else {
+                    return;
+                };
+                Placement {
+                    parent: Parent::Popup(menu.popup()),
+                    output: menu.output,
+                    at,
+                    seat: &seat,
+                    serial: self.last_press,
+                    scale120: entry.wallpaper.scale120(),
+                }
+            }
+        };
+        self.menu = ContextMenu::open(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            entries,
+        );
+    }
+
+    /// Pin or unpin a program: `[panel.widget.pinned] apps` in `jantar.toml` (the
+    /// configuration watcher then rebuilds the panels). Pinning also puts the `pinned`
+    /// widget on the panel when it is not there.
+    fn set_pinned(&mut self, id: &str, pin: bool) {
+        let Some(path) = self.config_path.clone() else {
+            log::warn!("no configuration file to save pinned programs to");
+            return;
+        };
+        let mut apps = self.config.panel.widget.pinned.apps.clone();
+        apps.retain(|a| a != id);
+        if pin {
+            apps.push(id.to_string());
+        }
+        let mut widgets = self.config.panel.widgets.clone();
+        let add_widget = pin && !widgets.iter().any(|w| w == "pinned");
+        if add_widget {
+            let at = widgets.iter().position(|w| w == "launcher").map_or(0, |i| i + 1);
+            widgets.insert(at, "pinned".into());
+        }
+        let result = jantar_config::edit::ConfigDoc::load(&path).and_then(|mut doc| {
+            doc.change(|d| {
+                d.set_strings(&["panel", "widget", "pinned", "apps"], &apps);
+                if add_widget {
+                    d.set_strings(&["panel", "widgets"], &widgets);
+                }
+            })
+        });
+        match result {
+            Ok(_) => log::info!("{} {id}", if pin { "pinned" } else { "unpinned" }),
+            Err(e) => log::warn!("cannot save pinned programs: {e}"),
+        }
+    }
+
     /// Read the installed applications and re-read them when `applications/` changes.
     fn watch_apps(&mut self) {
         let t = Instant::now();
@@ -1121,6 +1243,8 @@ impl Shell {
                         w.rearm();
                         shell.apps = jantar_xdg::apps::scan(&desktop::locale());
                         log::debug!("applications changed: {}", shell.apps.len());
+                        // A pinned program may have been installed or removed.
+                        shell.rebuild_panels();
                     }
                     Ok(PostAction::Continue)
                 })
@@ -1137,7 +1261,7 @@ impl Shell {
                 self.close_app_menu();
                 self.launch(&app);
             }
-            appmenu::Event::ItemMenu(app, at) => log::debug!("item menu for {} at {at:?} (step 4.4)", app.id),
+            appmenu::Event::ItemMenu(app, at) => self.open_app_item_menu(&app.id, ItemMenuOn::AppMenu(at)),
             appmenu::Event::Close => self.close_app_menu(),
         }
     }
@@ -1146,12 +1270,18 @@ impl Shell {
     fn close_app_menu(&mut self) {
         let Some(menu) = self.app_menu.take() else { return };
         log::debug!("application menu closed");
+        // A program's menu may be its child popup: popups go topmost first.
+        self.menu = None;
         if let Some(panel) = self.outputs.get_mut(&menu.output).and_then(|e| e.panel.as_mut()) {
             panel.set_keyboard(false);
         }
     }
 
     fn app_menu_pointer(&mut self, ev: &PointerEvent) {
+        // A click in the application menu closes a program's menu over it.
+        if matches!(ev.kind, PointerEventKind::Press { .. }) {
+            self.menu = None;
+        }
         let Some(menu) = self.app_menu.as_mut() else {
             return;
         };
@@ -1254,7 +1384,7 @@ impl Shell {
             return;
         };
         let place = Placement {
-            parent: &entry.wallpaper.layer,
+            parent: Parent::Layer(&entry.wallpaper.layer),
             output: id,
             at,
             seat,
@@ -1280,6 +1410,7 @@ impl Shell {
 
     fn sync_panels_only(&mut self, qh: &QueueHandle<Self>) {
         let targets = self.panel_targets();
+        let pinned = self.pinned_apps();
         let mut created = false;
         for (id, entry) in &mut self.outputs {
             let want = targets.contains(id);
@@ -1296,7 +1427,7 @@ impl Shell {
                         &entry.output,
                         geom,
                         info.scale_factor,
-                        widgets::build(&self.config),
+                        widgets::build(&self.config, &pinned),
                     ));
                     created = true;
                 }
@@ -1336,7 +1467,7 @@ impl Shell {
             None => (jantar_ui::Item::disabled(settings), None),
         }];
         let place = Placement {
-            parent: &entry.wallpaper.layer,
+            parent: Parent::Layer(&entry.wallpaper.layer),
             output: id,
             at,
             seat: &seat,
@@ -1402,8 +1533,22 @@ impl Shell {
                 Ok(()) => log::info!("trash emptied"),
                 Err(e) => log::warn!("cannot empty the trash: {e}"),
             },
+            Action::Launch(id) => {
+                self.close_app_menu();
+                if let Some(app) = self.apps.iter().find(|a| a.id == id).cloned() {
+                    self.launch(&app);
+                }
+            }
+            Action::Pin(id) => self.set_pinned(&id, true),
+            Action::Unpin(id) => self.set_pinned(&id, false),
         }
     }
+}
+
+/// Where a program's menu opens: on a panel (output, position) or in the application menu.
+enum ItemMenuOn {
+    Panel(u32, (f64, f64)),
+    AppMenu((f64, f64)),
 }
 
 fn warn_no_images(dir: &Path) {
@@ -1605,10 +1750,13 @@ impl SeatHandler for Shell {
         }
     }
     fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat, cap: Capability) {
-        if cap == Capability::Keyboard
-            && let Some(k) = self.keyboard.take()
-        {
-            k.release();
+        // The keyboard is kept, not released: smithay-client-toolkit 0.21 panics when a
+        // keyboard with key repeat is destroyed (its repeat data removes a calloop source
+        // while the Wayland source is being dispatched: "RefCell already borrowed"). The
+        // object stays valid, gets no events without a keyboard, and is used again when
+        // one comes back (new_capability keeps it).
+        if cap == Capability::Keyboard {
+            log::debug!("keyboard gone");
         }
         if cap == Capability::Pointer
             && let Some(p) = self.pointer.take()

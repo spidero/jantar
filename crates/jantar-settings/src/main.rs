@@ -7,7 +7,6 @@
 
 mod app;
 mod displays_page;
-mod doc;
 mod heap;
 mod portal;
 mod thumbcache;
@@ -19,7 +18,7 @@ use std::process::ExitCode;
 use jantar_config::Lang;
 
 use crate::app::{App, Page};
-use crate::doc::ConfigDoc;
+use jantar_config::edit::ConfigDoc;
 
 fn main() -> ExitCode {
     heap::fix_mmap_threshold();
