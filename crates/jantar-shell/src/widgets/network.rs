@@ -46,19 +46,8 @@ impl Widget for Network {
         if state.link == Link::Unavailable {
             return;
         }
-        let inset = (4.0 * ctx.scale) as u32;
-        if (self.hovered || self.pressed)
-            && let Some(bg) = tiny_skia::Rect::from_xywh(
-                (rect.x + inset) as f32,
-                (rect.y + inset) as f32,
-                rect.w.saturating_sub(2 * inset) as f32,
-                rect.h.saturating_sub(2 * inset) as f32,
-            )
-        {
-            let a = ctx.theme.accent;
-            let mut paint = Paint::default();
-            paint.set_color_rgba8(a.r, a.g, a.b, if self.pressed { 110 } else { 56 });
-            pixmap.fill_rect(bg, &paint, Transform::identity(), None);
+        if self.hovered || self.pressed {
+            super::basic::button_background(ctx, pixmap, rect, if self.pressed { 110 } else { 56 });
         }
         let side = rect.w.min(rect.h) as f32 * 0.55;
         let (cx, cy) = (

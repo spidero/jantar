@@ -1094,7 +1094,7 @@ impl Shell {
             jantar_ui::Request::NetworkMenu { x, y } => {
                 self.open_network_menu(output, (f64::from(x), f64::from(y)));
             }
-            jantar_ui::Request::Calendar => {}
+            jantar_ui::Request::Calendar => self.open_calendar(output, r.widget),
             jantar_ui::Request::WindowMenu { key, x, y } => {
                 self.open_window_menu(output, key, (f64::from(x), f64::from(y)));
             }
@@ -1456,6 +1456,38 @@ impl Shell {
         }
     }
 
+    /// The calendar above (or next to) the clock of the panel on `output`.
+    fn open_calendar(&mut self, output: u32, widget: (f64, f64, f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at: (widget.0, widget.1),
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        let calendar = crate::calendar::Calendar::new(self.lang);
+        let beside = (widget, self.config.panel.edge);
+        self.menu = ContextMenu::open_calendar(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            beside,
+            calendar,
+        );
+        if self.menu.is_some() {
+            log::debug!("calendar opened beside {widget:?}");
+        }
+    }
+
     /// The network menu: what the connection is, and the connection editor.
     fn open_network_menu(&mut self, output: u32, at: (f64, f64)) {
         let Some(seat) = self.seat.clone() else { return };
@@ -1516,6 +1548,9 @@ impl Shell {
             place,
             entries,
         );
+        if self.menu.is_some() {
+            log::debug!("network menu opened");
+        }
     }
 
     /// A window's button: activate it, or minimize it when it is the active one.
@@ -1667,23 +1702,7 @@ impl Shell {
                     button == BTN_RIGHT,
                 ),
             PointerEventKind::Axis { vertical, .. } => {
-                // Whole steps only; what is left counts towards the next event
-                // (high-resolution wheels send parts of a step, touchpads a few px).
-                const PX_PER_STEP: f64 = 30.0;
-                let rest = &mut self.scroll_rest;
-                let steps = if vertical.value120 != 0 {
-                    rest.0 += vertical.value120;
-                    let s = rest.0 / 120;
-                    rest.0 -= s * 120;
-                    s
-                } else if vertical.discrete != 0 {
-                    vertical.discrete
-                } else {
-                    rest.1 += vertical.absolute;
-                    let s = (rest.1 / PX_PER_STEP).trunc();
-                    rest.1 -= s * PX_PER_STEP;
-                    s as i32
-                };
+                let steps = scroll_steps(&mut self.scroll_rest, &vertical);
                 if steps != 0 {
                     menu.scroll(&self.globals, &mut self.text, theme, icons, steps);
                 }
@@ -1879,6 +1898,15 @@ impl Shell {
                 menu.hover(&self.globals, &mut self.text, theme, Some(ev.position));
             }
             PointerEventKind::Leave { .. } => menu.hover(&self.globals, &mut self.text, theme, None),
+            PointerEventKind::Press { button: BTN_LEFT, .. } => {
+                menu.calendar_click(&self.globals, &mut self.text, theme, ev.position);
+            }
+            PointerEventKind::Axis { vertical, .. } if menu.is_calendar() => {
+                let steps = scroll_steps(&mut self.scroll_rest, &vertical);
+                if steps != 0 {
+                    menu.calendar_scroll(&self.globals, &mut self.text, theme, steps);
+                }
+            }
             PointerEventKind::Release {
                 button: BTN_LEFT | BTN_RIGHT,
                 ..
@@ -2320,7 +2348,12 @@ impl PointerHandler for Shell {
                 continue;
             }
             if let Some(id) = self.panel_of(&ev.surface) {
-                if matches!(ev.kind, PointerEventKind::Press { .. }) && self.menu.take().is_some() {
+                // A click on the clock while its calendar is open only closes it.
+                let mut calendar_closed = false;
+                if matches!(ev.kind, PointerEventKind::Press { .. })
+                    && let Some(menu) = self.menu.take()
+                {
+                    calendar_closed = menu.is_calendar();
                     log::debug!("menu closed (click outside)");
                 }
                 let mut env = Env {
@@ -2333,7 +2366,9 @@ impl PointerHandler for Shell {
                     .get_mut(&id)
                     .and_then(|e| e.panel.as_mut())
                     .and_then(|p| p.pointer(&mut env, &ev.kind, ev.position));
-                if let Some(r) = request {
+                if let Some(r) = request
+                    && !(calendar_closed && r.request == jantar_ui::Request::Calendar)
+                {
                     self.panel_request(id, r);
                 }
                 continue;
@@ -2357,6 +2392,25 @@ impl PointerHandler for Shell {
     }
 }
 
+/// Whole wheel steps in `axis`; what is left counts towards the next event
+/// (high-resolution wheels send parts of a step, touchpads a few px).
+fn scroll_steps(rest: &mut (i32, f64), axis: &smithay_client_toolkit::seat::pointer::AxisScroll) -> i32 {
+    const PX_PER_STEP: f64 = 30.0;
+    if axis.value120 != 0 {
+        rest.0 += axis.value120;
+        let s = rest.0 / 120;
+        rest.0 -= s * 120;
+        s
+    } else if axis.discrete != 0 {
+        axis.discrete
+    } else {
+        rest.1 += axis.absolute;
+        let s = (rest.1 / PX_PER_STEP).trunc();
+        rest.1 -= s * PX_PER_STEP;
+        s as i32
+    }
+}
+
 impl PopupHandler for Shell {
     fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup, cfg: PopupConfigure) {
         if let Some(menu) = self.app_menu.as_mut().filter(|m| m.is(popup)) {
@@ -2371,6 +2425,18 @@ impl PopupHandler for Shell {
             return;
         }
         if let Some(menu) = self.menu.as_mut().filter(|m| m.is(popup)) {
+            if let Some(header) = menu.calendar_header(&self.config.theme) {
+                // Where the compositor put it, relative to the panel (for the tests).
+                let panel = self.outputs.get(&menu.output).and_then(|e| e.panel.as_ref());
+                log::debug!(
+                    "calendar placed at {} {} {} {} on a panel {:?}, header at {header}",
+                    cfg.position.0,
+                    cfg.position.1,
+                    cfg.width,
+                    cfg.height,
+                    panel.map(|p| p.logical_size()),
+                );
+            }
             menu.configure(
                 &self.globals,
                 &mut self.text,

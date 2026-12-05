@@ -1,9 +1,10 @@
-//! Context menus: an xdg_popup on one of our layer surfaces that draws a `jantar_ui::Menu`.
+//! Context menus: an xdg_popup on one of our layer surfaces that draws a `jantar_ui::Menu`
+//! (or the clock's calendar, which is placed and closed the same way).
 //!
 //! The popup grabs the pointer, so the compositor closes it (popup_done) on a click into
 //! another client; clicks on our own surfaces are handled by the shell.
 
-use jantar_config::Theme;
+use jantar_config::{Edge, Theme};
 use jantar_ui::{Item, Menu, Text};
 use smithay_client_toolkit::{
     reexports::{
@@ -24,6 +25,7 @@ use smithay_client_toolkit::{
 };
 use tiny_skia::Pixmap;
 
+use crate::calendar::Calendar;
 use crate::render::{self};
 use crate::scale::SurfaceScale;
 use crate::shell::{Globals, Shell};
@@ -58,11 +60,19 @@ pub enum Parent<'a> {
     Popup(&'a Popup),
 }
 
+/// What the popup shows.
+enum Body {
+    Menu {
+        menu: Menu,
+        /// Parallel to the menu items; None for separators and disabled items.
+        actions: Vec<Option<Action>>,
+    },
+    Calendar(Calendar),
+}
+
 pub struct ContextMenu {
     popup: Popup,
-    menu: Menu,
-    /// Parallel to the menu items; None for separators and disabled items.
-    actions: Vec<Option<Action>>,
+    body: Body,
     /// Registry id of the output whose surface is the parent.
     pub output: u32,
     /// Logical size: requested, then as configured.
@@ -96,19 +106,57 @@ impl ContextMenu {
         place: Placement,
         entries: Vec<(Item, Option<Action>)>,
     ) -> Option<Self> {
-        let xdg = globals.xdg_shell.as_ref()?;
         let (items, actions): (Vec<Item>, Vec<Option<Action>>) = entries.into_iter().unzip();
         let menu = Menu::new(items);
         let size = menu.size(text, theme);
+        Self::create(globals, qh, place, None, Body::Menu { menu, actions }, size)
+    }
+
+    /// The calendar, in a popup like a menu's, centred on the panel widget `beside`
+    /// (logical rect on the panel) on the screen side of a panel at `edge`.
+    pub fn open_calendar(
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        text: &mut Text,
+        theme: &Theme,
+        place: Placement,
+        beside: ((f64, f64, f64, f64), Edge),
+        calendar: Calendar,
+    ) -> Option<Self> {
+        let size = calendar.size(text, theme);
+        Self::create(globals, qh, place, Some(beside), Body::Calendar(calendar), size)
+    }
+
+    fn create(
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        place: Placement,
+        beside: Option<((f64, f64, f64, f64), Edge)>,
+        body: Body,
+        size: (u32, u32),
+    ) -> Option<Self> {
+        let xdg = globals.xdg_shell.as_ref()?;
 
         let positioner = XdgPositioner::new(xdg)
             .map_err(|e| log::warn!("cannot create popup positioner: {e}"))
             .ok()?;
         positioner.set_size(size.0 as i32, size.1 as i32);
-        // Top-left corner at the pointer; flipped or slid to stay on the output.
-        positioner.set_anchor_rect(place.at.0 as i32, place.at.1 as i32, 1, 1);
-        positioner.set_anchor(Anchor::TopLeft);
-        positioner.set_gravity(Gravity::BottomRight);
+        if let Some(((x, y, w, h), edge)) = beside {
+            positioner.set_anchor_rect(x as i32, y as i32, (w as i32).max(1), (h as i32).max(1));
+            let side = match edge {
+                Edge::Bottom => (Anchor::Top, Gravity::Top),
+                Edge::Top => (Anchor::Bottom, Gravity::Bottom),
+                Edge::Left => (Anchor::Right, Gravity::Right),
+                Edge::Right => (Anchor::Left, Gravity::Left),
+            };
+            positioner.set_anchor(side.0);
+            positioner.set_gravity(side.1);
+        } else {
+            // Top-left corner at the pointer; flipped or slid to stay on the output.
+            positioner.set_anchor_rect(place.at.0 as i32, place.at.1 as i32, 1, 1);
+            positioner.set_anchor(Anchor::TopLeft);
+            positioner.set_gravity(Gravity::BottomRight);
+        }
         positioner.set_constraint_adjustment(
             ConstraintAdjustment::FlipX
                 | ConstraintAdjustment::FlipY
@@ -132,8 +180,7 @@ impl ContextMenu {
         popup.wl_surface().commit();
         Some(Self {
             popup,
-            menu,
-            actions,
+            body,
             output: place.output,
             size,
             scale,
@@ -169,18 +216,60 @@ impl ContextMenu {
         self.draw(globals, text, theme);
     }
 
+    /// The middle of the calendar's header row (logical y in the popup).
+    pub fn calendar_header(&self, theme: &Theme) -> Option<u32> {
+        matches!(self.body, Body::Calendar(_)).then(|| Calendar::header_middle(theme))
+    }
+
+    pub fn is_calendar(&self) -> bool {
+        matches!(self.body, Body::Calendar(_))
+    }
+
     /// The pointer moved to `pos` on the menu (None = it left); redraws on a change.
     pub fn hover(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, pos: Option<(f64, f64)>) {
-        let index = pos.and_then(|(x, y)| self.menu.item_at(theme, self.size.0, x, y));
-        if self.menu.set_hovered(index) && self.configured {
+        let width = self.size.0;
+        let changed = match &mut self.body {
+            Body::Menu { menu, .. } => {
+                let index = pos.and_then(|(x, y)| menu.item_at(theme, width, x, y));
+                menu.set_hovered(index)
+            }
+            Body::Calendar(c) => {
+                let spot = pos.and_then(|(x, y)| c.spot_at(theme, x, y));
+                c.hover(spot)
+            }
+        };
+        if changed && self.configured {
             self.draw(globals, text, theme);
         }
     }
 
     /// The action of the enabled item at `pos`, if any.
     pub fn action_at(&self, theme: &Theme, pos: (f64, f64)) -> Option<Action> {
-        let i = self.menu.item_at(theme, self.size.0, pos.0, pos.1)?;
-        self.actions.get(i).cloned().flatten()
+        let Body::Menu { menu, actions } = &self.body else {
+            return None;
+        };
+        let i = menu.item_at(theme, self.size.0, pos.0, pos.1)?;
+        actions.get(i).cloned().flatten()
+    }
+
+    /// A press on the calendar at `pos` (arrows, the month's name).
+    pub fn calendar_click(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, pos: (f64, f64)) {
+        let Body::Calendar(c) = &mut self.body else { return };
+        let changed = c.spot_at(theme, pos.0, pos.1).is_some_and(|s| c.click(s));
+        log::debug!("calendar: {}", c.shown());
+        if changed && self.configured {
+            self.draw(globals, text, theme);
+        }
+    }
+
+    /// The wheel over the calendar: months forward (down) or back (up).
+    pub fn calendar_scroll(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, months: i32) {
+        let Body::Calendar(c) = &mut self.body else { return };
+        let changed = c.shift(months);
+        log::debug!("calendar: {}", c.shown());
+        if changed && self.configured {
+            self.draw(globals, text, theme);
+        }
     }
 
     fn draw(&mut self, globals: &Globals, text: &mut Text, theme: &Theme) {
@@ -189,7 +278,10 @@ impl ContextMenu {
             return;
         };
         let scale = pm.width() as f32 / lw.max(1) as f32;
-        self.menu.draw(text, theme, &mut pm, scale);
+        match &self.body {
+            Body::Menu { menu, .. } => menu.draw(text, theme, &mut pm, scale),
+            Body::Calendar(c) => c.draw(text, theme, &mut pm, scale),
+        }
 
         let len = pm.data().len();
         if self.pool.as_ref().is_none_or(|p| p.len() < len) {
