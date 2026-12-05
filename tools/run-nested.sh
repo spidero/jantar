@@ -12,6 +12,7 @@
 #   --measure SECS   measure idle RSS/PSS/CPU of jantar-shell over SECS seconds
 #   --foot           also start a foot terminal (window mode)
 #   --wait SECS      delay before screenshot/measure/script (default 2)
+#   --timeout SECS   time allowed for the script, beyond --wait and --measure (default 30)
 #   --script FILE    after the delay, source FILE inside labwc (bash). It can use
 #                    `shot FILE` (grim screenshot), $P (jantar-shell pid), $LOG and $RESULT;
 #                    e.g. edit jantar.toml under $XDG_CONFIG_HOME and take screenshots.
@@ -30,6 +31,7 @@ SHOT=""
 MEASURE=0
 FOOT=0
 WAIT=2
+EXTRA=30
 SCRIPT=""
 SHELL_ARGS=()
 
@@ -44,9 +46,10 @@ while [[ $# -gt 0 ]]; do
         --measure) MEASURE=$2; shift ;;
         --foot) FOOT=1 ;;
         --wait) WAIT=$2; shift ;;
+        --timeout) EXTRA=$2; shift ;;
         --script) SCRIPT=$(realpath "$2"); shift ;;
         --) shift; SHELL_ARGS=("$@"); break ;;
-        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -127,7 +130,7 @@ if [[ $HEADLESS -eq 1 ]]; then
     ENVV=(WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS="$OUTPUTS" WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman)
 fi
 TIMEOUT=()
-[[ $AUTO_EXIT -eq 1 ]] && TIMEOUT=(timeout $((${WAIT%.*} + 1 + MEASURE + 30)))
+[[ $AUTO_EXIT -eq 1 ]] && TIMEOUT=(timeout $((${WAIT%.*} + 1 + MEASURE + EXTRA)))
 
 set +e
 env "${ENVV[@]+"${ENVV[@]}"}" "${TIMEOUT[@]+"${TIMEOUT[@]}"}" \
