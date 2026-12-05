@@ -58,9 +58,10 @@ read -r X Y W H _ PH HEADER < <(grep -o 'calendar placed at .*' "$LOG" | tail -1
 if [[ -n ${HEADER:-} ]]; then
     Y=$((720 - PH + Y))
     HY=$((Y + HEADER))
-    $TI move $((X + W - 12 - 17)) "$HY" click left sleep 300 >>"$D/ti.log" 2>&1
+    # The grid (7 cells of 34 px) is centred: arrows in its first and last cell.
+    $TI move $((X + W / 2 + 102)) "$HY" click left sleep 300 >>"$D/ti.log" 2>&1
     expect "the right arrow shows the next month" "calendar: $(month +1)" 1
-    $TI move $((X + 12 + 17)) "$HY" click left sleep 200 move $((X + 12 + 17)) "$HY" click left sleep 300 >>"$D/ti.log" 2>&1
+    $TI move $((X + W / 2 - 102)) "$HY" click left sleep 200 move $((X + W / 2 - 102)) "$HY" click left sleep 300 >>"$D/ti.log" 2>&1
     expect "the left arrow goes back" "calendar: $(month -1)" 1
     $TI move $((X + W / 2)) "$HY" click left sleep 300 >>"$D/ti.log" 2>&1
     expect "the month's name comes back to today" "calendar: $(month +0)" 2
@@ -70,13 +71,15 @@ fi
 $TI move 1262 700 click left sleep 600 >>"$D/ti.log" 2>&1
 expect "a second click on the clock closes it" 'calendar opened beside' 1
 grep -q 'menu closed (click outside)' "$LOG" && pass "calendar closed" || fail "calendar not closed"
-# The network icon left of the clock (shown when the host has a route or NetworkManager).
-if grep -q 'network shown: NetState { link: Unavailable' "$LOG" || ! grep -q 'network shown' "$LOG"; then
-    pass "network widget hidden without a network"
+# The network icon left of the clock (hidden only before the first reading).
+if ! grep -q 'network shown' "$LOG"; then
+    fail "the network state was never shown"
 else
     $TI move 1210 700 click left sleep 600 >>"$D/ti.log" 2>&1
     expect "a click on the network icon opens its menu" 'network menu opened' 1
     shot "$D/network.png"
+    $TI move 1210 700 click left sleep 600 >>"$D/ti.log" 2>&1
+    expect "a second click on the network icon only closes its menu" 'network menu opened' 1
 fi
 [[ -s $D/ti.log ]] && cat "$D/ti.log" >>"$RESULT"
 grep -iE 'panic' "$LOG" >>"$RESULT" && fail "panic" || pass "no panics"

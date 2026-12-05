@@ -60,6 +60,14 @@ pub enum Parent<'a> {
     Popup(&'a Popup),
 }
 
+/// The panel widget a popup was opened from (a second click there only closes it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opener {
+    Calendar,
+    Network,
+    Clock,
+}
+
 /// What the popup shows.
 enum Body {
     Menu {
@@ -75,6 +83,7 @@ pub struct ContextMenu {
     body: Body,
     /// Registry id of the output whose surface is the parent.
     pub output: u32,
+    pub opener: Option<Opener>,
     /// Logical size: requested, then as configured.
     size: (u32, u32),
     scale: SurfaceScale,
@@ -123,6 +132,7 @@ impl ContextMenu {
         beside: ((f64, f64, f64, f64), Edge),
         calendar: Calendar,
     ) -> Option<Self> {
+        let mut calendar = calendar;
         let size = calendar.size(text, theme);
         Self::create(globals, qh, place, Some(beside), Body::Calendar(calendar), size)
     }
@@ -182,6 +192,7 @@ impl ContextMenu {
             popup,
             body,
             output: place.output,
+            opener: None,
             size,
             scale,
             pool: None,

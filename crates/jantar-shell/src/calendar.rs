@@ -30,6 +30,8 @@ pub struct Calendar {
     /// The month shown (its first day).
     month: NaiveDate,
     hovered: Option<Spot>,
+    /// Left edge of the grid (logical): centred when the date line is wider.
+    left: u32,
 }
 
 impl Calendar {
@@ -40,6 +42,7 @@ impl Calendar {
             today,
             month: first_of(today),
             hovered: None,
+            left: PAD,
         }
     }
 
@@ -52,7 +55,7 @@ impl Calendar {
     }
 
     /// Logical size: always six week rows, so the popup keeps its size between months.
-    pub fn size(&self, text: &mut Text, theme: &Theme) -> (u32, u32) {
+    pub fn size(&mut self, text: &mut Text, theme: &Theme) -> (u32, u32) {
         let h = PAD + Self::date_line_h(theme) + GAP + HEADER + Self::day_h(theme) * 7 + PAD;
         let st = Style {
             font: &theme.font,
@@ -60,7 +63,9 @@ impl Calendar {
             color: theme.foreground,
         };
         let (date_w, _) = text.measure(&full_date(self.lang, self.today), &st);
-        (PAD * 2 + (CELL_W * 7).max(date_w), h)
+        let inner = (CELL_W * 7).max(date_w);
+        self.left = PAD + (inner - CELL_W * 7) / 2;
+        (PAD * 2 + inner, h)
     }
 
     fn header_y(theme: &Theme) -> u32 {
@@ -77,7 +82,7 @@ impl Calendar {
         if y < top || y >= top + f64::from(HEADER) {
             return None;
         }
-        let x = x - f64::from(PAD);
+        let x = x - f64::from(self.left);
         let w = f64::from(CELL_W * 7);
         match x {
             _ if (0.0..f64::from(CELL_W)).contains(&x) => Some(Spot::Prev),
@@ -157,11 +162,12 @@ impl Calendar {
 
         // Header: arrows and the month.
         let hy = Self::header_y(theme);
+        let left = self.left;
         for (spot, i) in [(Spot::Prev, 0), (Spot::Next, 6)] {
             if self.hovered == Some(spot) {
                 fill(
                     pm,
-                    px(PAD + CELL_W * i),
+                    px(left + CELL_W * i),
                     px(hy),
                     px(CELL_W),
                     px(HEADER),
@@ -172,7 +178,7 @@ impl Calendar {
         if self.hovered == Some(Spot::Month) {
             fill(
                 pm,
-                px(PAD + CELL_W),
+                px(left + CELL_W),
                 px(hy),
                 px(CELL_W * 5),
                 px(HEADER),
@@ -192,7 +198,7 @@ impl Calendar {
             pm,
             "‹",
             &style(font * 1.4, theme.foreground),
-            PAD,
+            left,
             CELL_W,
             hy,
             HEADER,
@@ -202,7 +208,7 @@ impl Calendar {
             pm,
             "›",
             &style(font * 1.4, theme.foreground),
-            PAD + CELL_W * 6,
+            left + CELL_W * 6,
             CELL_W,
             hy,
             HEADER,
@@ -212,7 +218,7 @@ impl Calendar {
             month_name(self.lang, self.month.month0()),
             self.month.year()
         );
-        center(text, pm, &title, &head, PAD + CELL_W, CELL_W * 5, hy, HEADER);
+        center(text, pm, &title, &head, left + CELL_W, CELL_W * 5, hy, HEADER);
 
         // Weekday names.
         let dh = Self::day_h(theme);
@@ -225,7 +231,7 @@ impl Calendar {
                 pm,
                 weekday_short(self.lang, wd),
                 &style(font * 0.9, dim),
-                PAD + CELL_W * col,
+                left + CELL_W * col,
                 CELL_W,
                 wy,
                 dh,
@@ -238,7 +244,7 @@ impl Calendar {
         for i in 0..42u32 {
             let day = start + chrono::Days::new(u64::from(i));
             let (col, row) = (i % 7, i / 7);
-            let (x, y) = (PAD + CELL_W * col, wy + dh * (row + 1));
+            let (x, y) = (left + CELL_W * col, wy + dh * (row + 1));
             let in_month = day.month() == self.month.month();
             let color = if day == self.today {
                 fill(pm, px(x + 2), px(y + 1), px(CELL_W - 4), px(dh - 2), theme.accent);

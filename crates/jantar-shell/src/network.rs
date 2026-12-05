@@ -4,9 +4,14 @@
 //!
 //! A thread of its own runs the D-Bus connection (zbus without a blocking API: its
 //! `block_on`). It reads the state once, then again whenever NetworkManager reports a
-//! property change — no polling — and sends it to the event loop when it differs.
+//! property change — no polling — and sends it to the event loop when it differs. When
+//! NetworkManager goes away (restart, not started yet) the thread waits for its name to
+//! come back.
+//!
+//! The kernel fallback has limits: a VPN whose default route is in a policy-routing table
+//! (wg-quick, Tailscale exit nodes) shows as the physical interface.
 
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 use zbus::{Connection, MatchRule, MessageStream, message::Type};
 use zbus::{OwnedObjectPath, OwnedVariant};
@@ -16,7 +21,8 @@ const NM_PATH: &str = "/org/freedesktop/NetworkManager";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Link {
-    /// No NetworkManager (or not reachable): the widget hides.
+    /// Not known: NetworkManager is missing, off or not reachable (its state then gives
+    /// way to the kernel's); before the first reading the widget hides.
     #[default]
     Unavailable,
     Disconnected,
@@ -51,7 +57,7 @@ pub fn watch(tx: Sender<NetState>) {
         .name("jantar-network".into())
         .spawn(move || {
             if let Err(e) = zbus::block_on(run(&tx)) {
-                log::info!("network: NetworkManager not available ({e})");
+                log::info!("network: no system D-Bus ({e})");
                 let _ = tx.send(NetState::default());
             }
         });
@@ -60,8 +66,11 @@ pub fn watch(tx: Sender<NetState>) {
     }
 }
 
+/// Returns only when the shell is gone (or the bus connection ends); NetworkManager
+/// errors make it wait for NetworkManager to (re)appear.
 async fn run(tx: &Sender<NetState>) -> zbus::Result<()> {
     let conn = Connection::system().await?;
+    // Changes of NetworkManager's objects (manager, connections, devices, access points).
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
         .sender(NM)
@@ -69,9 +78,40 @@ async fn run(tx: &Sender<NetState>) -> zbus::Result<()> {
         .member("PropertiesChanged")
         .build()?;
     let mut changes = MessageStream::for_match_rule(rule, &conn, None).await?;
+    // NetworkManager starting, stopping or restarting.
+    let owner = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender("org.freedesktop.DBus")
+        .interface("org.freedesktop.DBus")
+        .member("NameOwnerChanged")
+        .arg(0, NM)
+        .build()?;
+    let mut owners = MessageStream::for_match_rule(owner, &conn, None).await?;
     let mut last = None;
     loop {
-        let state = read(&conn).await?;
+        // The signals keep being taken while the state is read: zbus stops reading the
+        // socket (replies included) once a stream's queue is full, e.g. during a Wi-Fi
+        // scan with many access points.
+        let mut changed = false;
+        let state = {
+            let reading = read(&conn);
+            futures_util::pin_mut!(reading);
+            loop {
+                match futures_util::future::select(reading.as_mut(), changes.next()).await {
+                    futures_util::future::Either::Left((r, _)) => break r,
+                    futures_util::future::Either::Right((Some(_), _)) => changed = true,
+                    futures_util::future::Either::Right((None, _)) => return Ok(()),
+                }
+            }
+        };
+        let state = match state {
+            Ok(s) => s,
+            Err(e) => {
+                log::info!("network: NetworkManager not available ({e})");
+                NetState::default()
+            }
+        };
+        let ok = state.link != Link::Unavailable;
         if last.as_ref() != Some(&state) {
             log::debug!("network: {state:?}");
             if tx.send(state.clone()).is_err() {
@@ -79,10 +119,25 @@ async fn run(tx: &Sender<NetState>) -> zbus::Result<()> {
             }
             last = Some(state);
         }
-        // Wait for a change (only the state read after it is sent, and only when it
-        // differs: signal strength flickers are rare and cheap).
-        if changes.next().await.is_none() {
-            return Ok(());
+        if changed {
+            continue;
+        }
+        if ok {
+            // Wait for a change, then take the rest of the burst too (one read for all).
+            if changes.next().await.is_none() {
+                return Ok(());
+            }
+            while let Some(Some(_)) = changes.next().now_or_never() {}
+        } else {
+            // NetworkManager is missing or off: wait until its name changes owner, or
+            // (networking switched back on) its properties change.
+            match futures_util::future::select(owners.next(), changes.next()).await {
+                futures_util::future::Either::Left((None, _))
+                | futures_util::future::Either::Right((None, _)) => {
+                    return Ok(());
+                }
+                _ => {}
+            }
         }
     }
 }
@@ -171,10 +226,14 @@ async fn read(conn: &Connection) -> zbus::Result<NetState> {
 
 /// The state to show: NetworkManager's while it has or makes a connection, otherwise the
 /// kernel's (another program manages the network, or NetworkManager is off).
-pub fn merge(nm: &NetState, kernel: &NetState) -> NetState {
-    match nm.link {
-        Link::Connected | Link::Limited | Link::Connecting => nm.clone(),
-        _ => kernel.clone(),
+pub fn merge(nm: &NetState, kernel: impl FnOnce() -> NetState) -> NetState {
+    if nm.in_charge() { nm.clone() } else { kernel() }
+}
+
+impl NetState {
+    /// NetworkManager has or makes a connection (the kernel's view is not needed).
+    pub fn in_charge(&self) -> bool {
+        matches!(self.link, Link::Connected | Link::Limited | Link::Connecting)
     }
 }
 
@@ -300,13 +359,13 @@ mod tests {
             name: "eth0".into(),
             strength: None,
         };
-        assert_eq!(merge(&nm, &kernel), kernel);
+        assert_eq!(merge(&nm, || kernel.clone()), kernel);
         let nm = NetState {
             link: Link::Connected,
             kind: Kind::Wifi,
             name: "Home".into(),
             strength: Some(70),
         };
-        assert_eq!(merge(&nm, &kernel), nm);
+        assert_eq!(merge(&nm, || unreachable!()), nm);
     }
 }

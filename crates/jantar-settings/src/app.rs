@@ -48,6 +48,8 @@ pub struct App {
     image: String,
     /// The clock format as typed.
     clock: String,
+    /// A ClockTick is pending.
+    ticking: bool,
     dir: String,
     interval: String,
     color: String,
@@ -108,6 +110,8 @@ pub enum Message {
     /// One of `CLOCK_PRESETS`.
     ClockPreset(usize),
     ClockText(String),
+    /// A second passed (only while the clock page is shown: its previews follow).
+    ClockTick,
     Mode(WallpaperMode),
     Fit(Choice<Fit>),
     Swatch(Color),
@@ -178,6 +182,7 @@ impl App {
             displays: DisplaysPage::default(),
             image: w.image.clone(),
             clock: config.panel.widget.clock.format.as_str().to_string(),
+            ticking: false,
             dir: w.slideshow.dir.clone(),
             interval: w.slideshow.interval.to_string(),
             color: w.color.to_string(),
@@ -274,6 +279,9 @@ impl App {
                 if page == Page::Displays {
                     return self.displays.ensure_loaded().map(Message::Displays);
                 }
+                if page == Page::Clock {
+                    return self.tick();
+                }
                 return Task::none();
             }
             Message::Displays(m) => {
@@ -340,6 +348,12 @@ impl App {
             Message::Swatch(c) => {
                 self.color = c.to_string();
                 self.write(|d| d.set(&["wallpaper", "color"], c.to_string()));
+            }
+            Message::ClockTick => {
+                self.ticking = false;
+                if self.page == Page::Clock {
+                    return self.tick();
+                }
             }
             Message::ClockPreset(i) => {
                 if let Some((format, _)) = CLOCK_PRESETS.get(i) {
@@ -664,6 +678,20 @@ impl App {
         .max_width(640);
 
         container(scrollable(page)).height(Length::Fill).into()
+    }
+
+    /// A ClockTick at the next full second (one at a time; a pool thread sleeps meanwhile:
+    /// iced's timers need an async runtime we do not build).
+    fn tick(&mut self) -> Task<Message> {
+        if self.ticking {
+            return Task::none();
+        }
+        self.ticking = true;
+        let ms = 1000 - u64::from(chrono::Local::now().timestamp_subsec_millis().min(999));
+        Task::perform(
+            async move { std::thread::sleep(std::time::Duration::from_millis(ms)) },
+            |()| Message::ClockTick,
+        )
     }
 
     /// Saved / the error of the last write.

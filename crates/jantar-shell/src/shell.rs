@@ -65,6 +65,7 @@ use crate::appmenu::{self, AppMenu};
 use crate::desktop;
 use crate::ipc;
 use crate::loader::{self, Loader};
+use crate::menu::Opener;
 use crate::menu::{Action, ContextMenu, Parent, Placement};
 use crate::network;
 use crate::panel::{self, Env, Panel};
@@ -288,7 +289,10 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
                 .handle()
                 .insert_source(source, |_, fd, shell: &mut Shell| {
                     network::drain(&**fd);
-                    shell.update_network();
+                    // While NetworkManager is in charge the kernel's view is not used.
+                    if !shell.nm_state.in_charge() {
+                        shell.update_network();
+                    }
                     Ok(PostAction::Continue)
                 })
                 .map_err(|e| StartError(format!("cannot watch network changes: {e}")))?;
@@ -1441,7 +1445,12 @@ impl Shell {
 
     /// Show NetworkManager's state or the kernel's, whichever is in charge.
     fn update_network(&mut self) {
-        let state = network::merge(&self.nm_state, &network::kernel_state());
+        let mut state = network::merge(&self.nm_state, network::kernel_state);
+        // Disconnected: keep the kind of the last connection (a Wi-Fi laptop shows a
+        // crossed-out Wi-Fi icon, not a wired one).
+        if state.link == network::Link::Disconnected && state.kind == network::Kind::Other {
+            state.kind = self.shared.net.borrow().kind;
+        }
         if *self.shared.net.borrow() == state {
             return;
         }
@@ -1486,6 +1495,9 @@ impl Shell {
             beside,
             calendar,
         );
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Calendar);
+        }
         if self.menu.is_some() {
             log::debug!("calendar opened beside {widget:?}");
         }
@@ -1523,6 +1535,9 @@ impl Shell {
             place,
             entries,
         );
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Clock);
+        }
     }
 
     /// The network menu: what the connection is, and the connection editor.
@@ -1585,6 +1600,9 @@ impl Shell {
             place,
             entries,
         );
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Network);
+        }
         if self.menu.is_some() {
             log::debug!("network menu opened");
         }
@@ -2386,11 +2404,11 @@ impl PointerHandler for Shell {
             }
             if let Some(id) = self.panel_of(&ev.surface) {
                 // A click on the clock while its calendar is open only closes it.
-                let mut calendar_closed = false;
+                let mut closed = None;
                 if matches!(ev.kind, PointerEventKind::Press { .. })
                     && let Some(menu) = self.menu.take()
                 {
-                    calendar_closed = menu.is_calendar();
+                    closed = menu.opener.map(|o| (menu.output, o));
                     log::debug!("menu closed (click outside)");
                 }
                 let mut env = Env {
@@ -2404,7 +2422,7 @@ impl PointerHandler for Shell {
                     .and_then(|e| e.panel.as_mut())
                     .and_then(|p| p.pointer(&mut env, &ev.kind, ev.position));
                 if let Some(r) = request
-                    && !(calendar_closed && r.request == jantar_ui::Request::Calendar)
+                    && !closed.is_some_and(|c| Some(c) == opener_of(id, &r.request))
                 {
                     self.panel_request(id, r);
                 }
@@ -2426,6 +2444,17 @@ impl PointerHandler for Shell {
                 }
             }
         }
+    }
+}
+
+/// The panel popup a request opens (on output `id`): a click on the widget whose popup
+/// is open only closes it.
+fn opener_of(id: u32, request: &jantar_ui::Request) -> Option<(u32, Opener)> {
+    match request {
+        jantar_ui::Request::Calendar => Some((id, Opener::Calendar)),
+        jantar_ui::Request::NetworkMenu { .. } => Some((id, Opener::Network)),
+        jantar_ui::Request::ClockMenu { .. } => Some((id, Opener::Clock)),
+        _ => None,
     }
 }
 
