@@ -75,7 +75,7 @@ pub fn scan(dir: Option<&Path>, system: &[SystemIcon], lang: Lang, mime: &MimeDb
             }
             let path = e.path();
             let is_dir = path.is_dir();
-            let item = (!is_dir && name.ends_with(".desktop"))
+            let item = (!is_dir && name.ends_with(".desktop") && trusted(&path))
                 .then(|| entry_item(&path, &name, &locale))
                 .flatten()
                 .unwrap_or_else(|| Item {
@@ -109,6 +109,15 @@ fn entry_item(path: &Path, name: &str, locale: &str) -> Option<Item> {
         icons: vec![e.icon, fallback.into()],
         open,
     })
+}
+
+/// Whether a desktop entry may run its command: executable and owned by the user (as in
+/// KDE and Xfce). Anything else dropped on the desktop, like a downloaded `.desktop`
+/// file, shows as a plain file under its file name, without its claimed name and icon.
+fn trusted(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path)
+        .is_ok_and(|m| m.uid() == rustix::process::getuid().as_raw() && m.mode() & 0o100 != 0)
 }
 
 /// `user-trash-full` or `user-trash`.

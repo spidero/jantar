@@ -18,6 +18,10 @@ if [[ -z ${RESULT:-} ]]; then
     printf 'XDG_DESKTOP_DIR="%s/home/Desktop"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     printf '[Desktop Entry]\nType=Application\nName=Test\nIcon=utilities-terminal\nExec=touch %s/opened\n' \
         "$SCRATCH" >"$SCRATCH/home/Desktop/test.desktop"
+    chmod +x "$SCRATCH/home/Desktop/test.desktop"
+    # Not executable: shown as a plain file, its command never runs.
+    printf '[Desktop Entry]\nType=Application\nName=Zzz\nExec=touch %s/untrusted\n' \
+        "$SCRATCH" >"$SCRATCH/home/Desktop/obcy.desktop"
     touch "$SCRATCH/home/Desktop/notatki.txt" "$SCRATCH/data/Trash/files/stary.txt" \
         "$SCRATCH/data/Trash/info/stary.txt.trashinfo"
     if [[ ${1:-} != --no-build ]]; then
@@ -47,12 +51,13 @@ CELL_W=96
 $TI move 600 400 sleep 300
 shot "$D/desktop-1.png"
 n=$(icons)
-# computer, trash, Projekty, Test (entry), notatki.txt
-[[ $n == 5 ]] && pass "5 icons on the desktop" || fail "icons: ${n:-none} (want 5)"
+# computer, trash, Projekty, notatki.txt, obcy.desktop (plain file), Test (entry)
+[[ $n == 6 ]] && pass "6 icons on the desktop" || fail "icons: ${n:-none} (want 6)"
 PRIMARY=$(grep -o 'panel on [A-Z0-9-]*' "$LOG" | head -1 | awk '{print $3}')
 echo "primary: $PRIMARY" >>"$RESULT"
 
-# The column holds: computer (0,0), trash (0,1), Projekty (0,2), notatki (0,3), Test (0,4)
+# The column holds: computer (0,0), trash (0,1), Projekty (0,2), notatki (0,3),
+# obcy.desktop (0,4), Test (0,5)
 # (folders first, then by name).
 # Row height: 6 + 48 + 4 + 2 lines + 6; with the default 14 px font a line is 18 px.
 ROW=100
@@ -70,15 +75,20 @@ else
     fail "no saved position"
 fi
 
-# Double click on Test (0,4): its Exec touches $SCRATCH/opened.
-TX=$(ix 0 4); TY=$((8 + 4 * ROW + 30))
+# Double click on Test (0,5): its Exec touches $SCRATCH/opened.
+TX=$(ix 0 5); TY=$((8 + 5 * ROW + 30))
 $TI move "$TX" "$TY" click left sleep 120 click left sleep 800
 [[ -e $SCRATCH/opened ]] && pass "double click starts the entry's program" || fail "entry not started"
+# The untrusted entry (0,4) is handed to xdg-open as a file, never run.
+UX=$(ix 0 4); UY=$((8 + 4 * ROW + 30))
+$TI move "$UX" "$UY" click left sleep 120 click left sleep 800
+grep -q 'open Path(.*obcy.desktop' "$LOG" && [[ ! -e $SCRATCH/untrusted ]] &&
+    pass "non-executable entry opens as a file" || fail "non-executable entry"
 
 # A new file appears.
 touch "$DESK/nowy.txt"
 sleep 0.5
-[[ $(icons) == 6 ]] && pass "new file shows up" || fail "icons after a new file: $(icons)"
+[[ $(icons) == 7 ]] && pass "new file shows up" || fail "icons after a new file: $(icons)"
 
 # Trash (0,1): right click -> "Empty trash…" (2nd item) -> confirm (1st item).
 RX=$(ix 0 1); RY=$((8 + 1 * ROW + 30))
