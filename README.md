@@ -10,6 +10,8 @@ Lightweight graphical shell for Wayland, written in Rust.
 
 ![Jantar settings: choosing a wallpaper](docs/screenshots/settings.png)
 
+![Jantar panel in edit mode: outlines, a remove button, add / settings / done](docs/screenshots/panel-edit.png)
+
 Planned components:
 
 - **jantar-shell** – wallpaper, bottom panel and start menu (layer-shell client, running on labwc),
@@ -22,7 +24,8 @@ Goals: smooth and fast on low-end hardware, highly configurable through a single
 
 Status: early development. Working: wallpaper (single image or slideshow), desktop icons, the panel with the
 application menu (search, categories), pinned programs, the window list, the network state and the clock with
-a calendar, the settings application (wallpaper, displays, clock format).
+a calendar, the panel's edit mode (drag widgets, thickness, screen edge) and icon magnification, the settings
+application (wallpaper, displays, panel, clock format).
 
 ## Building
 
