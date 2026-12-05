@@ -81,9 +81,14 @@ fn apply(saved: &[DisplayLayout]) {
 
 /// Monitors whose saved state (place, mode, scale, rotation, on/off) differs from what
 /// they show now, set as saved. Nothing when that would turn every monitor off.
+///
+/// A monitor that is off is left off: labwc turns on every monitor it finds, so one that
+/// is off was turned off on purpose (the settings, `wlr-randr`), maybe just now, before
+/// the user confirmed it; turning it back on here would fight that.
 fn changes(list: &[Display], saved: &[DisplayLayout]) -> Vec<Setting> {
     let wanted: Vec<(&Display, Setting)> = list
         .iter()
+        .filter(|d| d.enabled)
         .filter_map(|d| {
             let s = saved
                 .iter()
@@ -167,5 +172,10 @@ mod tests {
         };
         assert!(changes(&list, &[off("A", 0), off("B", 1920)]).is_empty());
         assert_eq!(changes(&list, &[off("A", 0), saved("B", 1920)]).len(), 1);
+        // A monitor that is off stays off, even when saved as on.
+        let mut b_off = list.clone();
+        b_off[1].enabled = false;
+        b_off[1].current_mode = None;
+        assert!(changes(&b_off, &[saved("A", 0), saved("B", 1920)]).is_empty());
     }
 }

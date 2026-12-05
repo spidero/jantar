@@ -461,10 +461,13 @@ impl App {
         .width(170);
         let content = match self.page {
             Page::Wallpaper => self.wallpaper_page(),
-            Page::Displays => container(self.displays.view(self.lang).map(Message::Displays))
-                .padding(24)
-                .max_width(640)
-                .into(),
+            Page::Displays => container(scrollable(
+                container(self.displays.view(self.lang).map(Message::Displays))
+                    .padding(24)
+                    .max_width(640),
+            ))
+            .height(Length::Fill)
+            .into(),
         };
         row![sidebar, rule::vertical(1), content].into()
     }
