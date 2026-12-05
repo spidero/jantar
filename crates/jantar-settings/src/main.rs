@@ -8,6 +8,7 @@
 mod app;
 mod doc;
 mod heap;
+mod portal;
 mod thumbs;
 mod tr;
 

@@ -16,6 +16,7 @@ use iced::{Background, Border, Color as IColor, Element, Length, Task, Theme, th
 use jantar_config::{Color, Config, Fit, Lang, Transition, WallpaperMode};
 
 use crate::doc::ConfigDoc;
+use crate::portal::{self, Kind};
 use crate::thumbs::{self, Rgba};
 use crate::tr::{Msg, tr};
 
@@ -85,6 +86,9 @@ pub enum Message {
     /// A thumbnail was clicked: use that image as the single wallpaper.
     Pick(PathBuf),
     Thumb(u64, usize, Result<Rgba, String>),
+    /// "Choose…": open the portal's file dialog.
+    Browse(Kind),
+    Chosen(Kind, Result<Option<PathBuf>, String>),
 }
 
 /// A value with its translated label, for pick lists.
@@ -258,6 +262,30 @@ impl App {
                 }
                 return Task::none();
             }
+            Message::Browse(kind) => {
+                let (title, folder) = match kind {
+                    Kind::Image => (
+                        Msg::ChooseImage,
+                        self.resolve(&self.config.wallpaper.image)
+                            .and_then(|p| p.parent().map(Path::to_path_buf))
+                            .or_else(|| self.gallery.dir.clone()),
+                    ),
+                    Kind::Directory => (Msg::ChooseDir, self.gallery.dir.clone()),
+                };
+                let (title, filter) = (tr(lang, title).to_string(), tr(lang, Msg::Images).to_string());
+                return Task::perform(portal::choose(kind, title, filter, folder), move |r| {
+                    Message::Chosen(kind, r)
+                });
+            }
+            Message::Chosen(_, Ok(None)) => return Task::none(),
+            Message::Chosen(_, Err(e)) => {
+                self.status = Status::Error(format!("{}: {e}", tr(lang, Msg::NoPortal)));
+                return Task::none();
+            }
+            Message::Chosen(Kind::Directory, Ok(Some(dir))) => {
+                return self.update(Message::Dir(Self::config_path_text(&dir)));
+            }
+            Message::Chosen(Kind::Image, Ok(Some(path))) => return self.update(Message::Pick(path)),
             Message::Pick(path) => {
                 let value = Self::config_path_text(&path);
                 self.image = value.clone();
@@ -396,7 +424,11 @@ impl App {
         let source: Element<'_, Message> = match w.mode {
             WallpaperMode::Single => self.field(
                 t(Msg::ImageFile),
-                text_input(t(Msg::ImageHint), &self.image).on_input(Message::Image),
+                row![
+                    text_input(t(Msg::ImageHint), &self.image).on_input(Message::Image),
+                    button(text(t(Msg::Choose))).on_press(Message::Browse(Kind::Image)),
+                ]
+                .spacing(8),
                 Field::Image,
             ),
             WallpaperMode::Slideshow => {
@@ -418,7 +450,11 @@ impl App {
                 column![
                     self.field(
                         t(Msg::Directory),
-                        text_input(&self.dir_hint, &self.dir).on_input(Message::Dir),
+                        row![
+                            text_input(&self.dir_hint, &self.dir).on_input(Message::Dir),
+                            button(text(t(Msg::Choose))).on_press(Message::Browse(Kind::Directory)),
+                        ]
+                        .spacing(8),
                         Field::Dir,
                     ),
                     self.field(

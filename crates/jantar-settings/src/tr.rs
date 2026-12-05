@@ -31,6 +31,11 @@ pub enum Msg {
     NoDir,
     BadInterval,
     NoImages,
+    Choose,
+    ChooseImage,
+    ChooseDir,
+    Images,
+    NoPortal,
 }
 
 pub fn tr(lang: Lang, msg: Msg) -> &'static str {
@@ -69,6 +74,14 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
         NoDir => ("Nie ma takiego katalogu", "No such directory"),
         BadInterval => ("Np. 30s, 10m albo 1h", "E.g. 30s, 10m or 1h"),
         NoImages => ("Brak obrazów (jpg, png, webp) w", "No images (jpg, png, webp) in"),
+        Choose => ("Wybierz…", "Choose…"),
+        ChooseImage => ("Wybierz tapetę", "Choose a wallpaper"),
+        ChooseDir => ("Wybierz katalog z tapetami", "Choose the wallpaper directory"),
+        Images => ("Obrazy", "Images"),
+        NoPortal => (
+            "Okno wyboru plików niedostępne (xdg-desktop-portal), wpisz ścieżkę",
+            "File dialog unavailable (xdg-desktop-portal), type the path",
+        ),
     };
     match lang {
         Lang::Pl => pl,

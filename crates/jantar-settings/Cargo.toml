@@ -13,6 +13,8 @@ jantar-config = { path = "../jantar-config" }
 iced.workspace = true
 toml_edit.workspace = true
 image.workspace = true
+zbus.workspace = true
+futures-util = { version = "0.3.34", default-features = false }
 rustix = { workspace = true, features = ["fs"] }
 
 [lints]
