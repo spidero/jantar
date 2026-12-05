@@ -60,6 +60,7 @@ jantar-shell msg reload      # re-read jantar.toml now
 jantar-shell msg quit
 jantar-shell msg version
 jantar-shell msg edit-panel  # panel edit mode (not implemented yet)
+jantar-shell msg wallpaper-next  # slideshow: next image now (also wallpaper-prev)
 ```
 
 The reply is `ok` or `error: ...`; the exit code is 0 only for `ok`.

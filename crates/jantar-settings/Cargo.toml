@@ -1,0 +1,21 @@
+[package]
+name = "jantar-settings"
+description = "Jantar settings window (iced): wallpaper and, later, panel, desktop and displays"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+jantar-config = { path = "../jantar-config" }
+iced.workspace = true
+toml_edit.workspace = true
+image.workspace = true
+zbus.workspace = true
+futures-util = { version = "0.3.34", default-features = false }
+rustix = { workspace = true, features = ["fs"] }
+
+[lints]
+workspace = true

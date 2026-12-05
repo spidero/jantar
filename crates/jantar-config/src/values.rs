@@ -21,6 +21,17 @@ impl Color {
     }
 }
 
+/// `#rrggbb`, or `#rrggbbaa` when not opaque; parses back to the same color.
+impl fmt::Display for Color {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{:02x}{:02x}{:02x}", self.r, self.g, self.b)?;
+        if self.a != 255 {
+            write!(f, "{:02x}", self.a)?;
+        }
+        Ok(())
+    }
+}
+
 impl TryFrom<String> for Color {
     type Error = String;
 
@@ -179,9 +190,15 @@ impl TryFrom<String> for Interval {
     }
 }
 
+/// Written back in the largest whole unit, as a person would type it: `5m`, `2h`, `90s`.
 impl fmt::Display for Interval {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}s", self.0.as_secs())
+        let secs = self.0.as_secs();
+        match secs {
+            s if s != 0 && s % 3600 == 0 => write!(f, "{}h", s / 3600),
+            s if s != 0 && s % 60 == 0 => write!(f, "{}m", s / 60),
+            s => write!(f, "{s}s"),
+        }
     }
 }
 

@@ -196,3 +196,89 @@ fn resolve_paths() {
         assert_eq!(resolve_path("~/Obrazy", dir), Some(home.join("Obrazy")));
     }
 }
+
+#[test]
+fn user_dirs_pictures() {
+    let home = Path::new("/home/u");
+    let text = "# comment\nXDG_DESKTOP_DIR=\"$HOME/Desktop\"\nXDG_PICTURES_DIR=\"$HOME/Obrazy\"\n";
+    assert_eq!(
+        user_dir(text, "XDG_PICTURES_DIR", home),
+        Some(PathBuf::from("/home/u/Obrazy"))
+    );
+    let abs = "XDG_PICTURES_DIR=\"/data/pics\"";
+    assert_eq!(
+        user_dir(abs, "XDG_PICTURES_DIR", home),
+        Some(PathBuf::from("/data/pics"))
+    );
+    assert_eq!(
+        user_dir("XDG_PICTURES_DIR=\"$HOME/\"", "XDG_PICTURES_DIR", home),
+        None
+    );
+    assert_eq!(
+        user_dir("XDG_PICTURES_DIRX=\"$HOME/a\"", "XDG_PICTURES_DIR", home),
+        None
+    );
+}
+
+#[test]
+fn wallpaper_files_follow_links_to_files_only() {
+    let dir = std::env::temp_dir().join(format!("jantar-config-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sub.jpg")).expect("mkdir");
+    std::fs::write(dir.join("a.jpg"), b"x").expect("write");
+    std::fs::write(dir.join("notes.txt"), b"x").expect("write");
+    std::os::unix::fs::symlink(dir.join("a.jpg"), dir.join("link.png")).expect("symlink");
+    std::os::unix::fs::symlink(dir.join("sub.jpg"), dir.join("dirlink.jpg")).expect("symlink");
+    std::os::unix::fs::symlink(dir.join("gone.jpg"), dir.join("broken.webp")).expect("symlink");
+    let names: Vec<String> = crate::wallpaper_files(&dir)
+        .iter()
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    assert_eq!(names, ["a.jpg", "link.png"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn values_write_back_as_they_parse() {
+    for text in ["#3a2c1e", "#01020304"] {
+        let c = Color::try_from(text.to_string()).expect("color");
+        assert_eq!(c.to_string(), text);
+    }
+    for (text, shown) in [("600s", "10m"), ("2h", "2h"), ("90s", "90s"), ("120m", "2h")] {
+        let i = Interval::try_from(text.to_string()).expect("interval");
+        assert_eq!(i.to_string(), shown);
+    }
+    for f in [Fit::Fill, Fit::Fit, Fit::Center, Fit::Tile] {
+        let text = format!("version = 1\n[wallpaper]\nfit = \"{}\"\n", f.as_str());
+        assert_eq!(parse(&text).expect("valid").config.wallpaper.fit, f);
+    }
+    for m in [WallpaperMode::Single, WallpaperMode::Slideshow] {
+        let text = format!("version = 1\n[wallpaper]\nmode = \"{}\"\n", m.as_str());
+        assert_eq!(parse(&text).expect("valid").config.wallpaper.mode, m);
+    }
+    for t in [Transition::Crossfade, Transition::None] {
+        let text = format!(
+            "version = 1\n[wallpaper.slideshow]\ntransition = \"{}\"\n",
+            t.as_str()
+        );
+        assert_eq!(
+            parse(&text).expect("valid").config.wallpaper.slideshow.transition,
+            t
+        );
+    }
+}
+
+#[test]
+fn portable_paths() {
+    let home = Some(Path::new("/home/u"));
+    assert_eq!(
+        super::portable_path_in(Path::new("/home/u/Obrazy/Tapety"), home),
+        "~/Obrazy/Tapety"
+    );
+    assert_eq!(super::portable_path_in(Path::new("/home/u"), home), "~");
+    assert_eq!(
+        super::portable_path_in(Path::new("/home/uu/x"), home),
+        "/home/uu/x"
+    );
+    assert_eq!(super::portable_path_in(Path::new("/srv/x"), None), "/srv/x");
+}

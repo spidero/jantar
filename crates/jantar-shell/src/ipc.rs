@@ -23,10 +23,20 @@ pub enum Command {
     EditPanel,
     /// Reply with the version.
     Version,
+    /// Slideshow: show the next / previous image now.
+    WallpaperNext,
+    WallpaperPrev,
 }
 
 impl Command {
-    pub const ALL: [&str; 4] = ["reload", "quit", "edit-panel", "version"];
+    pub const ALL: [&str; 6] = [
+        "reload",
+        "quit",
+        "edit-panel",
+        "version",
+        "wallpaper-next",
+        "wallpaper-prev",
+    ];
 
     pub fn parse(line: &str) -> Result<Self, String> {
         match line.trim() {
@@ -34,6 +44,8 @@ impl Command {
             "quit" => Ok(Self::Quit),
             "edit-panel" => Ok(Self::EditPanel),
             "version" => Ok(Self::Version),
+            "wallpaper-next" => Ok(Self::WallpaperNext),
+            "wallpaper-prev" => Ok(Self::WallpaperPrev),
             "" => Err("empty command".into()),
             other => Err(format!(
                 "unknown command \"{other}\" (known: {})",
@@ -45,11 +57,7 @@ impl Command {
 
 /// Path of the control socket for the current Wayland display.
 pub fn socket_path() -> Option<PathBuf> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty())?;
-    let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
-    // A display may be given as an absolute path; keep only its file name.
-    let display = display.rsplit('/').next().unwrap_or("wayland-0").to_owned();
-    Some(PathBuf::from(runtime).join(format!("jantar.{display}.sock")))
+    jantar_config::runtime_file("jantar", "sock")
 }
 
 /// Bind the control socket. Fails if another jantar-shell answers on it; a stale socket

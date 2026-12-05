@@ -1,11 +1,18 @@
 //! jantar-shell: wallpaper, panel and menus for Wayland (layer-shell client).
 
+mod fit;
+mod heap;
 mod ipc;
+mod loader;
 mod logger;
+mod menu;
 mod panel;
 mod render;
 mod shell;
+mod slideshow;
+mod spawn;
 mod timechange;
+mod tr;
 mod wallpaper;
 mod watch;
 mod widgets;
@@ -33,6 +40,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> ExitCode {
+    heap::fix_mmap_threshold();
     logger::init();
     log::info!("jantar-shell {}", env!("CARGO_PKG_VERSION"));
     let path = jantar_config::default_path();

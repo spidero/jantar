@@ -48,6 +48,11 @@ pub fn present(
         }
     };
     let src = pixmap.data();
+    // Slots are 64-byte aligned, so the canvas may be longer than the image.
+    let Some(canvas) = canvas.get_mut(..src.len()) else {
+        log::error!("shm buffer {w}x{h} is smaller than the image");
+        return false;
+    };
     if format == Format::Abgr8888 {
         canvas.copy_from_slice(src);
     } else {

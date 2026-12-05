@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Jantar Settings
+Name[pl]=Ustawienia Jantar
+Comment=Wallpaper and desktop settings of the Jantar shell
+Comment[pl]=Ustawienia tapety i pulpitu powłoki Jantar
+Exec=jantar-settings
+Icon=preferences-desktop-wallpaper
+Categories=Settings;DesktopSettings;
+StartupNotify=false

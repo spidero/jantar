@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use jantar_config::Config;
@@ -11,10 +11,13 @@ use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
     delegate_registry,
     dispatch2::Dispatch2,
+    error::GlobalError,
+    globals::{GlobalData, ProvidesBoundGlobal},
     output::{OutputHandler, OutputInfo, OutputState},
     reexports::{
         calloop::{
             EventLoop, Interest, LoopHandle, Mode, PostAction, Readiness, RegistrationToken,
+            channel::{self, Channel},
             generic::{Generic, NoIoDrop},
             timer::{TimeoutAction, Timer},
         },
@@ -22,9 +25,14 @@ use smithay_client_toolkit::{
         client::{
             Connection, Proxy, QueueHandle,
             globals::{GlobalList, registry_queue_init},
-            protocol::{wl_output::WlOutput, wl_pointer::WlPointer, wl_seat::WlSeat, wl_surface::WlSurface},
+            protocol::{
+                wl_buffer::WlBuffer, wl_output::WlOutput, wl_pointer::WlPointer, wl_seat::WlSeat,
+                wl_subcompositor::WlSubcompositor, wl_surface::WlSurface,
+            },
         },
         protocols::wp::{
+            alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
+            cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
             fractional_scale::v1::client::{
                 wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
                 wp_fractional_scale_v1::{self, WpFractionalScaleV1},
@@ -32,25 +40,32 @@ use smithay_client_toolkit::{
             single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
             viewporter::client::wp_viewporter::WpViewporter,
         },
+        protocols::xdg::shell::client::xdg_wm_base::XdgWmBase,
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
         Capability, SeatHandler, SeatState,
-        pointer::{PointerEvent, PointerHandler},
+        pointer::{PointerEvent, PointerEventKind, PointerHandler, cursor_shape::CursorShapeManager},
     },
     shell::{
         WaylandSurface,
         wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure},
+        xdg::popup::{Popup, PopupConfigure, PopupHandler},
     },
     shm::{Shm, ShmHandler},
 };
 
-use jantar_config::Outputs;
+use jantar_config::{Outputs, Transition, WallpaperMode};
 
 use crate::ipc;
+use crate::loader::{self, Loader};
+use crate::menu::{Action, ContextMenu, Placement};
 use crate::panel::{self, Env, Panel};
+use crate::slideshow::Slideshow;
+use crate::spawn;
 use crate::timechange::TimeChange;
+use crate::tr::{self, Lang, Msg};
 use crate::wallpaper::Wallpaper;
 use crate::watch::ConfigWatcher;
 use crate::widgets;
@@ -73,6 +88,22 @@ pub struct Globals {
     pub viewporter: Option<WpViewporter>,
     pub single_pixel: Option<WpSinglePixelBufferManagerV1>,
     pub fractional_scale: Option<WpFractionalScaleManagerV1>,
+    /// Both needed for the slideshow crossfade.
+    pub subcompositor: Option<WlSubcompositor>,
+    pub alpha_modifier: Option<WpAlphaModifierV1>,
+    /// Popups (context menus); without it there are no menus.
+    pub xdg_shell: Option<WmBase>,
+    pub cursor_shape: Option<CursorShapeManager>,
+}
+
+/// xdg_wm_base alone. sctk's `XdgShell` also binds the window decoration manager, which
+/// would require window handling the shell does not have; popups only need the base.
+pub struct WmBase(XdgWmBase);
+
+impl<const V: u32> ProvidesBoundGlobal<XdgWmBase, V> for WmBase {
+    fn bound_global(&self) -> Result<XdgWmBase, GlobalError> {
+        Ok(self.0.clone())
+    }
 }
 
 /// User data for objects whose events we do not care about.
@@ -116,6 +147,13 @@ pub struct Shell {
     config: Config,
     outputs: HashMap<u32, OutputEntry>,
     pointer: Option<WlPointer>,
+    seat: Option<WlSeat>,
+    /// Sets our cursor (default arrow) when the pointer enters one of our surfaces.
+    cursor: Option<WpCursorShapeDeviceV1>,
+    /// The open context menu, if any (one at a time).
+    menu: Option<ContextMenu>,
+    /// Language of menu texts.
+    lang: Lang,
     /// Font database and glyph cache shared by all panels.
     text: jantar_ui::Text,
     qh: QueueHandle<Shell>,
@@ -128,7 +166,19 @@ pub struct Shell {
     reload_pending: bool,
     /// Cleared by the `quit` command; the event loop then ends.
     running: bool,
+    /// Decodes wallpaper images off the event loop.
+    loader: Loader,
+    /// Present in `wallpaper.mode = "slideshow"`, with the timer that advances it.
+    slideshow: Option<Slideshow>,
+    slideshow_timer: Option<RegistrationToken>,
 }
+
+/// Linux input button codes (linux/input-event-codes.h).
+const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
+
+/// The settings program, started from menus.
+const SETTINGS: &str = "jantar-settings";
 
 /// A control connection must send its command within this time.
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
@@ -153,6 +203,10 @@ fn bind_globals(globals: &GlobalList, qh: &QueueHandle<Shell>) -> Result<Globals
         viewporter: globals.bind(qh, 1..=1, Ignore).ok(),
         single_pixel: globals.bind(qh, 1..=1, Ignore).ok(),
         fractional_scale: globals.bind(qh, 1..=1, Ignore).ok(),
+        subcompositor: globals.bind(qh, 1..=1, Ignore).ok(),
+        alpha_modifier: globals.bind(qh, 1..=1, Ignore).ok(),
+        xdg_shell: globals.bind(qh, 1..=6, GlobalData).ok().map(WmBase),
+        cursor_shape: CursorShapeManager::bind(globals, qh).ok(),
     })
 }
 
@@ -168,12 +222,23 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         .insert(event_loop.handle())
         .map_err(|e| StartError(format!("cannot watch the Wayland socket: {e}")))?;
 
+    let (done_tx, done_rx): (channel::Sender<loader::Done>, Channel<loader::Done>) = channel::channel();
+    event_loop
+        .handle()
+        .insert_source(done_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(done) = event {
+                shell.on_image_done(done);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the image thread: {e}")))?;
+
     let bound = bind_globals(&globals, &qh)?;
     let yes_no = |b: bool| if b { "yes" } else { "no" };
     log::info!(
-        "connected; single-pixel wallpaper: {}, fractional scale: {}",
+        "connected; single-pixel wallpaper: {}, fractional scale: {}, crossfade: {}",
         yes_no(bound.viewporter.is_some() && bound.single_pixel.is_some()),
         yes_no(bound.viewporter.is_some() && bound.fractional_scale.is_some()),
+        yes_no(bound.subcompositor.is_some() && bound.alpha_modifier.is_some()),
     );
 
     let mut shell = Shell {
@@ -184,6 +249,10 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         config,
         outputs: HashMap::new(),
         pointer: None,
+        seat: None,
+        cursor: None,
+        menu: None,
+        lang: Lang::detect(),
         text: jantar_ui::Text::new(),
         qh: qh.clone(),
         handle: event_loop.handle(),
@@ -192,7 +261,11 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         watcher: None,
         reload_pending: false,
         running: true,
+        loader: Loader::new(done_tx),
+        slideshow: None,
+        slideshow_timer: None,
     };
+    shell.sync_slideshow();
     shell.watch_config();
     shell.watch_time_changes();
     let socket = shell.listen()?;
@@ -252,7 +325,16 @@ impl Shell {
             text: &mut self.text,
             config: &self.config,
         };
+        let mut wallpaper_changed = false;
         for entry in self.outputs.values_mut() {
+            if entry.wallpaper.is_fractional(obj) {
+                log::debug!(
+                    "wallpaper on {}: preferred scale {}",
+                    entry.name,
+                    scale120 as f32 / 120.0
+                );
+                wallpaper_changed |= entry.wallpaper.set_scale120(scale120);
+            }
             if let Some(panel) = entry.panel.as_mut().filter(|p| p.is_fractional(obj)) {
                 log::debug!(
                     "panel on {}: preferred scale {}",
@@ -262,6 +344,197 @@ impl Shell {
                 panel.set_scale120(&mut env, scale120);
             }
         }
+        if let Some(menu) = self.menu.as_mut().filter(|m| m.is_fractional(obj)) {
+            menu.set_scale120(&self.globals, &mut self.text, &self.config.theme, scale120);
+        }
+        if wallpaper_changed {
+            self.update_wallpapers();
+        }
+    }
+
+    /// Directory of `jantar.toml`; relative paths in it are resolved against this.
+    fn config_dir(&self) -> Option<PathBuf> {
+        self.config_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .or_else(jantar_config::config_dir)
+    }
+
+    /// The wallpaper image to show now, resolved; None for a plain color.
+    fn wallpaper_image(&self) -> Option<PathBuf> {
+        let cfg = &self.config.wallpaper;
+        match cfg.mode {
+            WallpaperMode::Slideshow => self.slideshow.as_ref()?.current().map(Path::to_path_buf),
+            WallpaperMode::Single => jantar_config::resolve_path(&cfg.image, &self.config_dir()?),
+        }
+    }
+
+    /// Start, restart or stop the slideshow to match the configuration.
+    fn sync_slideshow(&mut self) {
+        let cfg = &self.config.wallpaper;
+        let dir = match cfg.mode {
+            WallpaperMode::Slideshow => self
+                .config_dir()
+                .and_then(|c| jantar_config::slideshow_dir(&cfg.slideshow.dir, &c)),
+            WallpaperMode::Single => None,
+        };
+        let Some(dir) = dir else {
+            self.slideshow = None;
+            self.arm_slideshow_timer(); // removes the timer
+            return;
+        };
+        let shuffle = cfg.slideshow.shuffle;
+        // A new directory or order starts over; other changes (interval) keep the image.
+        if self
+            .slideshow
+            .as_ref()
+            .is_none_or(|s| s.dir() != dir || s.shuffles() != shuffle)
+        {
+            let mut slideshow = Slideshow::new(dir, shuffle);
+            match slideshow.next() {
+                Some(first) => log::info!("slideshow: {}", first.display()),
+                None => warn_no_images(slideshow.dir()),
+            }
+            self.slideshow = Some(slideshow);
+        }
+        self.arm_slideshow_timer();
+    }
+
+    /// (Re)start the slideshow timer: the next image comes one interval from now.
+    fn arm_slideshow_timer(&mut self) {
+        if let Some(token) = self.slideshow_timer.take() {
+            self.handle.remove(token);
+        }
+        if self.slideshow.is_none() {
+            return;
+        }
+        let interval = self.config.wallpaper.slideshow.interval.0;
+        let timer = Timer::from_duration(interval);
+        match self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
+            shell.slideshow_step(true);
+            TimeoutAction::ToDuration(shell.config.wallpaper.slideshow.interval.0)
+        }) {
+            Ok(token) => self.slideshow_timer = Some(token),
+            Err(e) => log::error!("cannot create slideshow timer: {e}"),
+        }
+    }
+
+    /// Show the next (or previous) slideshow image; returns its file name.
+    fn slideshow_step(&mut self, forward: bool) -> Option<String> {
+        let slideshow = self.slideshow.as_mut()?;
+        let before = slideshow.current().map(Path::to_path_buf);
+        let path = if forward {
+            slideshow.next()
+        } else {
+            slideshow.prev()
+        };
+        let name = path
+            .and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned());
+        match path {
+            Some(p) if before.as_deref() != Some(p) => log::info!("slideshow: {}", p.display()),
+            Some(_) => {}
+            None => warn_no_images(slideshow.dir()),
+        }
+        self.update_wallpapers();
+        name
+    }
+
+    /// Bring every wallpaper in line with the configuration, output size and scale:
+    /// request images that are not shown or loading yet, or fall back to the color.
+    fn update_wallpapers(&mut self) {
+        let image = self.wallpaper_image();
+        let cfg = &self.config.wallpaper;
+        // Outputs of the same size share one job.
+        let mut jobs: Vec<(u64, loader::Key)> = self
+            .outputs
+            .values()
+            .filter_map(|e| e.wallpaper.pending_job().cloned())
+            .collect();
+        for entry in self.outputs.values_mut() {
+            let wallpaper = &mut entry.wallpaper;
+            wallpaper.note_color(cfg.color);
+            if image.is_none() {
+                wallpaper.show_color(&self.globals, &self.qh);
+                continue;
+            }
+            let Some(key) = wallpaper.want(image.as_deref(), cfg.fit, cfg.color) else {
+                continue;
+            };
+            let id = match jobs.iter().find(|(_, k)| *k == key) {
+                Some((id, _)) => *id,
+                None => {
+                    let id = self.loader.submit(key.clone());
+                    jobs.push((id, key.clone()));
+                    id
+                }
+            };
+            wallpaper.set_pending(id, key);
+        }
+    }
+
+    /// Crossfade duration for slideshow changes; None for a plain switch.
+    fn crossfade(&self) -> Option<Duration> {
+        let cfg = &self.config.wallpaper;
+        let ms = cfg.slideshow.transition_ms.get();
+        (cfg.mode == WallpaperMode::Slideshow && cfg.slideshow.transition == Transition::Crossfade && ms > 0)
+            .then(|| Duration::from_millis(u64::from(ms)))
+    }
+
+    fn on_image_done(&mut self, done: loader::Done) {
+        let crossfade = self.crossfade();
+        for entry in self.outputs.values_mut() {
+            if entry.wallpaper.job_done(
+                &self.globals,
+                &self.qh,
+                done.id,
+                &done.result,
+                crossfade.is_some(),
+            ) && done.result.is_ok()
+            {
+                log::debug!("wallpaper image ready on {}", entry.name);
+            }
+        }
+        // Crossfades start together, once every output has its image.
+        let Some(duration) = crossfade else {
+            // Turned off while images waited for the others: show them now.
+            for entry in self.outputs.values_mut() {
+                entry.wallpaper.show_ready_now();
+            }
+            return;
+        };
+        if self.outputs.values().any(|e| e.wallpaper.pending_job().is_some())
+            || !self.outputs.values().any(|e| e.wallpaper.has_ready())
+        {
+            return;
+        }
+        for entry in self.outputs.values_mut() {
+            entry
+                .wallpaper
+                .start_transition(&self.globals, &self.qh, duration);
+        }
+        log::debug!("crossfade started ({} ms)", duration.as_millis());
+        // Frame callbacks stop when an output is off: end the crossfades anyway. Only
+        // overdue ones, so a crossfade started later is not cut short.
+        let timer = Timer::from_duration(duration + Duration::from_secs(1));
+        if let Err(e) = self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
+            for entry in shell.outputs.values_mut() {
+                entry.wallpaper.finish_overdue_transition();
+            }
+            TimeoutAction::Drop
+        }) {
+            log::warn!("cannot create crossfade timer: {e}");
+        }
+    }
+
+    pub fn wallpaper_buffer_released(&mut self, buffer: &WlBuffer) {
+        for entry in self.outputs.values_mut() {
+            if entry.wallpaper.buffer_released(buffer) {
+                return;
+            }
+        }
+        // Not ours any more (already replaced and destroyed).
     }
 
     /// (Re)start the single timer that drives all time-based widgets; it sleeps until the
@@ -466,6 +739,18 @@ impl Shell {
                 "ok: edit mode not implemented yet".into()
             }
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
+            ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
+                if self.slideshow.is_none() {
+                    return "error: the slideshow is off (wallpaper.mode is not \"slideshow\")".into();
+                }
+                let name = self.slideshow_step(command == ipc::Command::WallpaperNext);
+                // The next automatic change comes a full interval after this one.
+                self.arm_slideshow_timer();
+                match name {
+                    Some(n) => format!("ok: {n}"),
+                    None => "error: no images in the slideshow directory".into(),
+                }
+            }
         }
     }
 
@@ -478,11 +763,12 @@ impl Shell {
         let old = std::mem::replace(&mut self.config, new);
         let qh = self.qh.clone();
         if old.wallpaper != self.config.wallpaper {
-            for entry in self.outputs.values_mut() {
-                entry
-                    .wallpaper
-                    .set_color(&self.globals, &qh, self.config.wallpaper.color);
+            if old.wallpaper.mode != self.config.wallpaper.mode
+                || old.wallpaper.slideshow != self.config.wallpaper.slideshow
+            {
+                self.sync_slideshow();
             }
+            self.update_wallpapers();
         }
         if old.panel != self.config.panel || old.theme != self.config.theme {
             let mut env = Env {
@@ -533,7 +819,13 @@ impl Shell {
             return;
         };
         log::info!("output added: {}", describe(&info));
-        let wallpaper = Wallpaper::new(&self.globals, qh, &output, self.config.wallpaper.color);
+        let wallpaper = Wallpaper::new(
+            &self.globals,
+            qh,
+            &output,
+            self.config.wallpaper.color,
+            info.scale_factor,
+        );
         self.outputs.insert(
             info.id,
             OutputEntry {
@@ -609,6 +901,88 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// Right click on a wallpaper: open the desktop menu at the pointer.
+    fn open_desktop_menu(&mut self, surface: &WlSurface, at: (f64, f64), serial: u32) {
+        let Some(seat) = self.seat.clone() else { return };
+        let Some((&id, entry)) = self
+            .outputs
+            .iter()
+            .find(|(_, e)| e.wallpaper.layer.wl_surface() == surface)
+        else {
+            return;
+        };
+        // Only the settings entry (owner's decision); the slideshow is controlled there and
+        // through `jantar-shell msg wallpaper-next`. Disabled until jantar-settings is
+        // installed (or built next to this binary).
+        let settings = tr::tr(self.lang, Msg::WallpaperSettings);
+        let entries = vec![match spawn::find_own(SETTINGS) {
+            Some(path) => (
+                jantar_ui::Item::action(settings),
+                Some(Action::WallpaperSettings(path)),
+            ),
+            None => (jantar_ui::Item::disabled(settings), None),
+        }];
+        let place = Placement {
+            parent: &entry.wallpaper.layer,
+            output: id,
+            at,
+            seat: &seat,
+            serial,
+            scale120: entry.wallpaper.scale120(),
+        };
+        self.menu = ContextMenu::open(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            entries,
+        );
+        if self.menu.is_some() {
+            log::debug!("desktop menu opened on {} at {at:?}", entry.name);
+        }
+    }
+
+    /// Pointer events on the open menu: hover highlight, activation on button release.
+    fn menu_pointer(&mut self, ev: &PointerEvent) {
+        let Some(menu) = self.menu.as_mut() else { return };
+        let theme = &self.config.theme;
+        match ev.kind {
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                menu.hover(&self.globals, &mut self.text, theme, Some(ev.position));
+            }
+            PointerEventKind::Leave { .. } => menu.hover(&self.globals, &mut self.text, theme, None),
+            PointerEventKind::Release {
+                button: BTN_LEFT | BTN_RIGHT,
+                ..
+            } => {
+                if let Some(action) = menu.action_at(theme, ev.position) {
+                    self.menu = None;
+                    self.run_action(action);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn run_action(&mut self, action: Action) {
+        log::info!("menu: {action:?}");
+        match action {
+            Action::WallpaperSettings(path) => {
+                if let Err(e) = spawn::spawn(&self.handle, &path, &["--page", "wallpaper"]) {
+                    log::warn!("cannot start {}: {e}", path.display());
+                }
+            }
+        }
+    }
+}
+
+fn warn_no_images(dir: &Path) {
+    let kinds = jantar_config::IMAGE_EXTENSIONS.join(", ");
+    log::warn!("slideshow: no images ({kinds}) in {}", dir.display());
+}
+
 /// Logical size of an output; falls back to the current mode divided by the scale.
 fn output_size(info: &OutputInfo) -> (u32, u32) {
     if let Some((w, h)) = info.logical_size {
@@ -633,10 +1007,17 @@ impl CompositorHandler for Shell {
             text: &mut self.text,
             config: &self.config,
         };
+        let mut wallpaper_changed = false;
         for entry in self.outputs.values_mut() {
+            if entry.wallpaper.layer.wl_surface() == surface {
+                wallpaper_changed |= entry.wallpaper.set_scale(factor);
+            }
             if let Some(panel) = entry.panel.as_mut().filter(|p| p.layer.wl_surface() == surface) {
                 panel.set_scale(&mut env, factor);
             }
+        }
+        if wallpaper_changed {
+            self.update_wallpapers();
         }
     }
     fn transform_changed(
@@ -647,7 +1028,13 @@ impl CompositorHandler for Shell {
         _: smithay_client_toolkit::reexports::client::protocol::wl_output::Transform,
     ) {
     }
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: u32) {}
+    fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, surface: &WlSurface, _: u32) {
+        for entry in self.outputs.values_mut() {
+            if entry.wallpaper.on_frame(qh, surface) {
+                return;
+            }
+        }
+    }
     fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: &WlOutput) {}
     fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: &WlOutput) {}
 }
@@ -675,10 +1062,12 @@ impl OutputHandler for Shell {
 
     fn output_destroyed(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
         let id = output.id().protocol_id();
-        let removed = self
-            .output_state
-            .info(&output)
-            .and_then(|info| self.outputs.remove(&info.id));
+        let info = self.output_state.info(&output);
+        // A menu on that output goes before its parent surface (the wallpaper).
+        if let Some(info) = &info {
+            self.menu.take_if(|m| m.output == info.id);
+        }
+        let removed = info.and_then(|info| self.outputs.remove(&info.id));
         match removed {
             Some(entry) => log::info!("output removed: {}", entry.name),
             None => log::debug!("unknown output removed (wl_output {id})"),
@@ -696,10 +1085,12 @@ impl LayerShellHandler for Shell {
         let color = self.config.wallpaper.color;
         for entry in self.outputs.values_mut() {
             if entry.wallpaper.layer.wl_surface() == surface
-                && self.output_state.info(&entry.output).is_some()
+                && let Some(info) = self.output_state.info(&entry.output)
             {
                 log::info!("wallpaper on {} closed by the compositor, recreating", entry.name);
-                entry.wallpaper = Wallpaper::new(&self.globals, qh, &entry.output, color);
+                // Its popup goes with it.
+                self.menu = None;
+                entry.wallpaper = Wallpaper::new(&self.globals, qh, &entry.output, color, info.scale_factor);
             }
             if entry
                 .panel
@@ -729,7 +1120,9 @@ impl LayerShellHandler for Shell {
         let surface = layer.wl_surface();
         for entry in self.outputs.values_mut() {
             if entry.wallpaper.layer.wl_surface() == surface {
-                entry.wallpaper.configure(env.globals, qh, cfg.new_size);
+                if entry.wallpaper.configure(env.globals, qh, cfg.new_size) {
+                    self.update_wallpapers();
+                }
                 return;
             }
             if let Some(panel) = entry.panel.as_mut().filter(|p| p.layer.wl_surface() == surface) {
@@ -750,7 +1143,13 @@ impl SeatHandler for Shell {
             match self.seat_state.get_pointer(qh, &seat) {
                 Ok(p) => {
                     log::debug!("pointer available");
+                    self.cursor = self
+                        .globals
+                        .cursor_shape
+                        .as_ref()
+                        .map(|m| m.get_shape_device(&p, qh));
                     self.pointer = Some(p);
+                    self.seat = Some(seat);
                 }
                 Err(e) => log::warn!("cannot get pointer: {e}"),
             }
@@ -760,6 +1159,10 @@ impl SeatHandler for Shell {
         if cap == Capability::Pointer
             && let Some(p) = self.pointer.take()
         {
+            if let Some(c) = self.cursor.take() {
+                c.destroy();
+            }
+            self.menu = None;
             p.release();
         }
     }
@@ -776,6 +1179,46 @@ impl PointerHandler for Shell {
     ) {
         for ev in events {
             log::trace!("pointer {:?} at {:?}", ev.kind, ev.position);
+            // Without this the cursor keeps whatever shape it had (e.g. a resize arrow).
+            if let PointerEventKind::Enter { serial } = ev.kind
+                && let Some(cursor) = &self.cursor
+            {
+                cursor.set_shape(serial, Shape::Default);
+            }
+            if self.menu.as_ref().is_some_and(|m| m.surface() == &ev.surface) {
+                self.menu_pointer(ev);
+                continue;
+            }
+            if let PointerEventKind::Press { button, serial, .. } = ev.kind {
+                // A click anywhere else on our surfaces closes the menu (clicks into other
+                // clients are handled by the compositor through the grab).
+                if self.menu.take().is_some() {
+                    log::debug!("menu closed (click outside)");
+                }
+                if button == BTN_RIGHT {
+                    self.open_desktop_menu(&ev.surface, ev.position, serial);
+                }
+            }
+        }
+    }
+}
+
+impl PopupHandler for Shell {
+    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup, cfg: PopupConfigure) {
+        if let Some(menu) = self.menu.as_mut().filter(|m| m.is(popup)) {
+            menu.configure(
+                &self.globals,
+                &mut self.text,
+                &self.config.theme,
+                (cfg.width, cfg.height),
+            );
+        }
+    }
+
+    fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+        if self.menu.as_ref().is_some_and(|m| m.is(popup)) {
+            log::debug!("menu closed by the compositor");
+            self.menu = None;
         }
     }
 }

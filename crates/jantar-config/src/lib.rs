@@ -7,12 +7,14 @@
 //!   names are only warnings, because plugins may add widgets later.
 
 mod error;
+mod locale;
 mod schema;
 mod values;
 
 use std::path::{Path, PathBuf};
 
 pub use error::ConfigError;
+pub use locale::Lang;
 pub use schema::*;
 pub use values::{Bounded, Color, Interval, Length, Opacity, Scale, TimeFormat};
 
@@ -36,17 +38,44 @@ pub fn default_path() -> Option<PathBuf> {
 
 /// Directory holding `jantar.toml`; relative paths in the file are resolved against it.
 pub fn config_dir() -> Option<PathBuf> {
-    let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        Some(dir) => PathBuf::from(dir),
-        None => home_dir()?.join(".config"),
-    };
-    Some(base.join("jantar"))
+    Some(xdg_config_home()?.join("jantar"))
+}
+
+fn xdg_config_home() -> Option<PathBuf> {
+    match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => Some(home_dir()?.join(".config")),
+    }
 }
 
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
+}
+
+/// How a path is written to `jantar.toml`: `~/...` under the home directory (so the file
+/// stays portable between machines), otherwise as is.
+pub fn portable_path(path: &Path) -> String {
+    portable_path_in(path, home_dir().as_deref())
+}
+
+fn portable_path_in(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|h| path.strip_prefix(h).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// A per-display file in `$XDG_RUNTIME_DIR`: `<prefix>.<display>.<ext>`, so shells on
+/// different Wayland displays of one user do not collide.
+pub fn runtime_file(prefix: &str, ext: &str) -> Option<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty())?;
+    let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
+    // A display may be given as an absolute path; keep only its file name.
+    let display = display.rsplit('/').next().unwrap_or("wayland-0");
+    Some(PathBuf::from(runtime).join(format!("{prefix}.{display}.{ext}")))
 }
 
 /// Load the configuration from `path`. A missing file is not an error: defaults are used.
@@ -87,6 +116,77 @@ pub fn resolve_path(value: &str, config_dir: &Path) -> Option<PathBuf> {
         return home_dir().map(|h| h.join(rest));
     }
     Some(config_dir.join(value))
+}
+
+/// Default slideshow directory name inside the XDG pictures directory.
+pub const SLIDESHOW_SUBDIR: &str = "Tapety";
+
+/// The slideshow directory: `wallpaper.slideshow.dir` resolved like other paths, or
+/// `$XDG_PICTURES_DIR/Tapety` when empty.
+pub fn slideshow_dir(value: &str, config_dir: &Path) -> Option<PathBuf> {
+    if value.is_empty() {
+        return pictures_dir().map(|d| d.join(SLIDESHOW_SUBDIR));
+    }
+    resolve_path(value, config_dir)
+}
+
+/// File extensions of wallpaper images (decoded by the shell: JPEG, PNG, WebP).
+pub const IMAGE_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+
+/// Image files directly in `dir` (no subdirectories), sorted: the slideshow's images and
+/// the thumbnails shown by jantar-settings.
+pub fn wallpaper_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|e| match e.file_type() {
+            Ok(t) if t.is_file() => true,
+            // A link counts only when it leads to a file (not a directory or nowhere).
+            Ok(t) if t.is_symlink() => std::fs::metadata(e.path()).is_ok_and(|m| m.is_file()),
+            _ => false,
+        })
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| IMAGE_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// `XDG_PICTURES_DIR` from the environment or `user-dirs.dirs`, else `~/Pictures`.
+pub fn pictures_dir() -> Option<PathBuf> {
+    let home = home_dir()?;
+    if let Some(dir) = std::env::var_os("XDG_PICTURES_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    std::fs::read_to_string(xdg_config_home()?.join("user-dirs.dirs"))
+        .ok()
+        .and_then(|text| user_dir(&text, "XDG_PICTURES_DIR", &home))
+        .or_else(|| Some(home.join("Pictures")))
+}
+
+/// Read one entry of `user-dirs.dirs` (lines like `XDG_PICTURES_DIR="$HOME/Pictures"`).
+fn user_dir(text: &str, key: &str, home: &Path) -> Option<PathBuf> {
+    text.lines().find_map(|line| {
+        let value = line
+            .trim()
+            .strip_prefix(key)?
+            .trim_start()
+            .strip_prefix('=')?
+            .trim();
+        let value = value.strip_prefix('"')?.strip_suffix('"')?;
+        if let Some(rest) = value.strip_prefix("$HOME") {
+            let rest = rest.trim_start_matches('/');
+            // "$HOME/" alone means the directory is disabled (it points at home).
+            return (!rest.is_empty()).then(|| home.join(rest));
+        }
+        value.starts_with('/').then(|| PathBuf::from(value))
+    })
 }
 
 #[cfg(test)]

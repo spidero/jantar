@@ -1,0 +1,282 @@
+//! Editing `jantar.toml` in place: values change, comments and layout stay.
+//!
+//! Every change is validated by parsing the edited text with jantar-config (the same
+//! rules the shell uses) before it is written, so the file never holds a configuration
+//! the shell would reject. Writes are atomic (temporary file + rename in the same
+//! directory); a symlinked `jantar.toml` keeps its link and the target is replaced.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use jantar_config::Config;
+use toml_edit::{DocumentMut, Item, Table, Value};
+
+#[derive(Clone)]
+pub struct ConfigDoc {
+    path: PathBuf,
+    doc: DocumentMut,
+    /// The file text as last read or written, to notice edits made elsewhere.
+    on_disk: Option<String>,
+}
+
+impl ConfigDoc {
+    /// Read `path`; a missing file starts as an empty document with `version = 1`.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Self::from_text(path, &format!("version = {}\n", jantar_config::SCHEMA_VERSION));
+            }
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let mut doc = Self::from_text(path, &text)?;
+        doc.on_disk = Some(text);
+        Ok(doc)
+    }
+
+    pub fn from_text(path: &Path, text: &str) -> Result<Self, String> {
+        let doc = text
+            .parse::<DocumentMut>()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            doc,
+            on_disk: None,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn text(&self) -> String {
+        self.doc.to_string()
+    }
+
+    /// The configuration this document describes (defaults for missing keys).
+    pub fn config(&self) -> Result<Config, String> {
+        jantar_config::parse(&self.text())
+            .map(|l| l.config)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Set `keys` (e.g. `["wallpaper", "slideshow", "interval"]`) to `value`, creating
+    /// missing tables. Keeps the value's existing comment/whitespace decoration.
+    pub fn set(&mut self, keys: &[&str], value: impl Into<Value>) {
+        let Some((last, tables)) = keys.split_last() else {
+            return;
+        };
+        let mut table: &mut Table = self.doc.as_table_mut();
+        for key in tables {
+            let item = table.entry(key).or_insert_with(|| {
+                let mut t = Table::new();
+                // [a.b] alone, without an empty [a] header above it.
+                t.set_implicit(true);
+                Item::Table(t)
+            });
+            if !item.is_table() {
+                // A dotted or inline table: turn it into a normal one, keeping its entries.
+                let converted = std::mem::take(item).into_table().unwrap_or_default();
+                *item = Item::Table(converted);
+            }
+            let Some(t) = item.as_table_mut() else { return };
+            table = t;
+        }
+        let mut value = value.into();
+        if let Some(old) = table.get(last).and_then(Item::as_value) {
+            *value.decor_mut() = old.decor().clone();
+        }
+        table.insert(last, Item::Value(value));
+    }
+
+    /// Apply `edit`, keep it only if the result is a valid configuration, and write the
+    /// file. On error the document is unchanged and nothing is written.
+    ///
+    /// If the file was changed by someone else since it was read (an editor, the shell's
+    /// future panel edit mode), that version is taken first, so their edit is not lost.
+    pub fn change(&mut self, edit: impl FnOnce(&mut Self)) -> Result<Config, String> {
+        self.take_external_edit();
+        let before = self.doc.clone();
+        edit(self);
+        let text = self.text();
+        let result = jantar_config::parse(&text)
+            .map(|l| l.config)
+            .map_err(|e| e.to_string())
+            .and_then(|config| self.save(text).map(|()| config));
+        if result.is_err() {
+            self.doc = before;
+        }
+        result
+    }
+
+    fn take_external_edit(&mut self) {
+        let Ok(text) = std::fs::read_to_string(&self.path) else {
+            return;
+        };
+        if self.on_disk.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        // Text that no longer parses as TOML cannot be merged: our copy is kept and
+        // written over it.
+        if let Ok(doc) = text.parse::<DocumentMut>() {
+            self.doc = doc;
+        }
+        self.on_disk = Some(text);
+    }
+
+    /// Write `text` (the document's text) unless the file already holds exactly that.
+    fn save(&mut self, text: String) -> Result<(), String> {
+        if self.on_disk.as_deref() == Some(text.as_str()) {
+            return Ok(());
+        }
+        // Write next to the real file, so a symlinked jantar.toml stays a symlink.
+        let target = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
+        let dir = target.parent().ok_or("configuration path has no directory")?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "jantar.toml".into());
+        let tmp = dir.join(format!(".{name}.tmp{}", std::process::id()));
+        let write = || -> std::io::Result<()> {
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+            std::fs::rename(&tmp, &target)
+        };
+        write().map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("cannot write {}: {e}", target.display())
+        })?;
+        self.on_disk = Some(text);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jantar_config::WallpaperMode;
+
+    const TEXT: &str = "\
+# My desktop
+version = 1
+
+[wallpaper]
+mode = \"single\"   # or slideshow
+image = \"~/a.jpg\"
+";
+
+    fn doc(text: &str) -> ConfigDoc {
+        ConfigDoc::from_text(Path::new("/nonexistent/jantar.toml"), text).expect("parses")
+    }
+
+    #[test]
+    fn set_keeps_comments_and_decoration() {
+        let mut d = doc(TEXT);
+        d.set(&["wallpaper", "mode"], "slideshow");
+        let t = d.text();
+        assert!(t.starts_with("# My desktop\n"), "{t}");
+        assert!(t.contains("mode = \"slideshow\"   # or slideshow"), "{t}");
+        assert_eq!(
+            d.config().expect("valid").wallpaper.mode,
+            WallpaperMode::Slideshow
+        );
+    }
+
+    #[test]
+    fn set_creates_nested_tables_without_empty_headers() {
+        let mut d = doc("version = 1\n");
+        d.set(&["wallpaper", "slideshow", "interval"], "5m");
+        let t = d.text();
+        assert!(t.contains("[wallpaper.slideshow]\ninterval = \"5m\""), "{t}");
+        assert!(!t.contains("[wallpaper]\n"), "{t}");
+        let cfg = d.config().expect("valid");
+        assert_eq!(cfg.wallpaper.slideshow.interval.0.as_secs(), 300);
+    }
+
+    #[test]
+    fn set_converts_dotted_tables() {
+        let mut d = doc("version = 1\nwallpaper.mode = \"single\"\n");
+        d.set(&["wallpaper", "fit"], "tile");
+        let cfg = d.config().expect("valid");
+        assert_eq!(cfg.wallpaper.fit, jantar_config::Fit::Tile);
+    }
+
+    #[test]
+    fn invalid_change_is_rolled_back_and_not_written() {
+        let mut d = doc(TEXT);
+        let err = d.change(|d| d.set(&["wallpaper", "mode"], "sometimes"));
+        assert!(err.is_err());
+        assert!(d.text().contains("mode = \"single\""));
+    }
+
+    #[test]
+    fn change_writes_atomically_through_a_symlink() {
+        let dir = std::env::temp_dir().join(format!("jantar-settings-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real")).expect("mkdir");
+        let real = dir.join("real/jantar.toml");
+        std::fs::write(&real, TEXT).expect("write");
+        let link = dir.join("jantar.toml");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink");
+
+        let mut d = ConfigDoc::load(&link).expect("load");
+        d.change(|d| d.set(&["wallpaper", "fit"], "center"))
+            .expect("valid");
+        assert!(link.symlink_metadata().expect("meta").file_type().is_symlink());
+        let written = std::fs::read_to_string(&real).expect("read");
+        assert!(written.contains("fit = \"center\"") && written.contains("# My desktop"));
+        let leftovers = std::fs::read_dir(dir.join("real")).expect("ls").count();
+        assert_eq!(leftovers, 1, "temporary file left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn edits_made_elsewhere_are_kept() {
+        let dir = std::env::temp_dir().join(format!("jantar-settings-ext-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("jantar.toml");
+        std::fs::write(&path, TEXT).expect("write");
+        let mut d = ConfigDoc::load(&path).expect("load");
+        // An editor changes another key while the window is open.
+        std::fs::write(&path, TEXT.replace("[wallpaper]", "[wallpaper]\nfit = \"tile\"")).expect("write");
+        d.change(|d| d.set(&["wallpaper", "mode"], "slideshow"))
+            .expect("valid");
+        let written = std::fs::read_to_string(&path).expect("read");
+        assert!(
+            written.contains("fit = \"tile\"") && written.contains("mode = \"slideshow\""),
+            "{written}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unchanged_document_is_not_rewritten() {
+        let dir = std::env::temp_dir().join(format!("jantar-settings-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("jantar.toml");
+        std::fs::write(&path, TEXT).expect("write");
+        let mut d = ConfigDoc::load(&path).expect("load");
+        let before = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .expect("mtime");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        d.change(|d| d.set(&["wallpaper", "mode"], "single"))
+            .expect("valid");
+        let after = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .expect("mtime");
+        assert_eq!(before, after, "same text was written again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_file_starts_with_the_schema_version() {
+        let d = ConfigDoc::load(Path::new("/nonexistent/jantar.toml")).expect("load");
+        assert_eq!(d.text(), "version = 1\n");
+        assert!(d.config().is_ok());
+    }
+}

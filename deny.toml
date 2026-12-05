@@ -1,4 +1,10 @@
 # cargo-deny: dependency licenses must be compatible with GPL-3.0-or-later.
+
+# Jantar runs on Linux only: crates for other platforms (e.g. iced's Windows clipboard,
+# BSL-1.0) are never built and are not checked.
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
 [licenses]
 allow = [
   "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",

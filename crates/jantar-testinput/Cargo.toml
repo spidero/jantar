@@ -1,0 +1,15 @@
+[package]
+name = "jantar-testinput"
+description = "Test helper: synthetic pointer input through wlr-virtual-pointer (for scripted UI checks)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+smithay-client-toolkit.workspace = true
+
+[lints]
+workspace = true
