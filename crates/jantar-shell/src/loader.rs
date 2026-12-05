@@ -104,8 +104,19 @@ impl Loader {
             .name("jantar-images".into())
             .spawn(move || {
                 log::debug!("image thread started");
+                // The last decoded image, reused by queued jobs for the same file (outputs
+                // of different sizes); dropped as soon as the queue is empty.
+                let mut decoded: Option<Decoded> = None;
                 loop {
-                    let job = match rx.recv_timeout(IDLE_EXIT) {
+                    let next = match rx.try_recv() {
+                        Ok(job) => Ok(job),
+                        Err(mpsc::TryRecvError::Empty) => {
+                            decoded = None;
+                            rx.recv_timeout(IDLE_EXIT)
+                        }
+                        Err(mpsc::TryRecvError::Disconnected) => break,
+                    };
+                    let job = match next {
                         Ok(job) => job,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             let mut accepting = lock(&flag);
@@ -121,7 +132,25 @@ impl Loader {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     };
                     let started = Instant::now();
-                    let result = render(&job.key);
+                    let reused = decoded
+                        .take()
+                        .filter(|d| d.path == job.key.path && d.color == job.key.color);
+                    let image = match reused {
+                        Some(d) => {
+                            log::debug!("reusing the decoded {}", d.path.display());
+                            Ok(d)
+                        }
+                        None => decode(&job.key.path).map(|img| Decoded {
+                            path: job.key.path.clone(),
+                            color: job.key.color,
+                            image: flatten(img, job.key.color),
+                        }),
+                    };
+                    let result = image.and_then(|d| {
+                        let frame = render(&d.image, &job.key);
+                        decoded = Some(d);
+                        frame
+                    });
                     match &result {
                         Ok(_) => log::debug!(
                             "wallpaper {} -> {}x{} in {} ms",
@@ -148,9 +177,15 @@ impl Loader {
     }
 }
 
-/// Decode `key.path` and write the wallpaper for `key` into a new memfd.
-fn render(key: &Key) -> Result<Frame, String> {
-    let img = flatten(decode(&key.path)?, key.color);
+/// A decoded file, flattened over the wallpaper color.
+struct Decoded {
+    path: PathBuf,
+    color: Color,
+    image: image::RgbImage,
+}
+
+/// Write the wallpaper for `key` from the decoded `img` into a new memfd.
+fn render(img: &image::RgbImage, key: &Key) -> Result<Frame, String> {
     let (w, h) = key.size;
     if img.width() == 0 || img.height() == 0 || w == 0 || h == 0 {
         return Err("empty image".into());
