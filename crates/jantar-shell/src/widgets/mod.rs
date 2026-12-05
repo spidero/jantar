@@ -62,7 +62,9 @@ pub fn build(config: &Config, pinned: &[PinnedApp], shared: &Shared, output: u32
                 config.panel.widget.pinned.apps.clone(),
             ))),
             "network" => out.push(Box::new(network::Network::new(shared.net.clone()))),
-            _ => {}
+            // Kept as an empty place, so the widgets stay at their indices in the list
+            // (the edit mode moves and removes them by index).
+            _ => out.push(Box::new(basic::Unknown)),
         }
     }
     out

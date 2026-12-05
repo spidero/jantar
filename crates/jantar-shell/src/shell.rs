@@ -846,8 +846,12 @@ impl Shell {
                 "ok".into()
             }
             ipc::Command::EditPanel => {
-                log::info!("panel edit mode: not implemented yet (stage 4)");
-                "ok: edit mode not implemented yet".into()
+                let editing = self
+                    .outputs
+                    .values()
+                    .any(|e| e.panel.as_ref().is_some_and(Panel::is_editing));
+                self.set_editing(!editing);
+                format!("ok: edit mode {}", if editing { "off" } else { "on" })
             }
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
             ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
@@ -1099,6 +1103,9 @@ impl Shell {
                 self.open_network_menu(output, (f64::from(x), f64::from(y)));
             }
             jantar_ui::Request::Calendar => self.open_calendar(output, r.widget),
+            jantar_ui::Request::PanelMenu { x, y } => {
+                self.open_panel_menu(output, (f64::from(x), f64::from(y)))
+            }
             jantar_ui::Request::ClockMenu { x, y } => {
                 self.open_clock_menu(output, (f64::from(x), f64::from(y)))
             }
@@ -1500,6 +1507,184 @@ impl Shell {
         }
         if self.menu.is_some() {
             log::debug!("calendar opened beside {widget:?}");
+        }
+    }
+
+    /// Every panel in or out of the edit mode.
+    fn set_editing(&mut self, on: bool) {
+        if on {
+            self.close_app_menu();
+            self.menu = None;
+        }
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
+        for entry in self.outputs.values_mut() {
+            if let Some(panel) = entry.panel.as_mut() {
+                panel.set_editing(&mut env, on);
+            }
+        }
+        log::info!("panel edit mode {}", if on { "on" } else { "off" });
+    }
+
+    /// The panel's menu: the edit mode and the settings page.
+    fn open_panel_menu(&mut self, output: u32, at: (f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        let lang = self.lang;
+        let editing = self
+            .outputs
+            .get(&output)
+            .and_then(|e| e.panel.as_ref())
+            .is_some_and(Panel::is_editing);
+        let mut entries = vec![if editing {
+            (
+                jantar_ui::Item::action(tr::tr(lang, Msg::EditDone)),
+                Some(Action::EditPanel(false)),
+            )
+        } else {
+            (
+                jantar_ui::Item::action(tr::tr(lang, Msg::EditPanel)),
+                Some(Action::EditPanel(true)),
+            )
+        }];
+        let label = tr::tr(lang, Msg::PanelSettings);
+        entries.push(match spawn::find_own(SETTINGS) {
+            Some(path) => (
+                jantar_ui::Item::action(label),
+                Some(Action::Settings(path, "panel")),
+            ),
+            None => (jantar_ui::Item::disabled(label), None),
+        });
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at,
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        self.menu = ContextMenu::open(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            entries,
+        );
+        if self.menu.is_some() {
+            log::debug!("panel menu opened");
+        }
+    }
+
+    /// Write a new widget list (the panel is rebuilt from the reloaded file).
+    fn save_widgets(&mut self, widgets: &[String]) {
+        self.save_panel(|d| d.set_strings(&["panel", "widgets"], widgets));
+    }
+
+    fn save_panel(&mut self, edit: impl FnOnce(&mut jantar_config::edit::ConfigDoc)) {
+        let Some(path) = self.config_path.clone() else {
+            log::warn!("no configuration file to save the panel to");
+            return;
+        };
+        match jantar_config::edit::ConfigDoc::load(&path).and_then(|mut doc| doc.change(edit)) {
+            Ok(_) => log::info!("panel saved"),
+            Err(e) => log::warn!("cannot save the panel: {e}"),
+        }
+    }
+
+    /// A change made in the panel's edit mode.
+    fn panel_edit(&mut self, output: u32, event: crate::panel_edit::EditEvent) {
+        use crate::panel_edit::EditEvent;
+        log::debug!("panel edit: {event:?}");
+        let mut widgets = self.config.panel.widgets.clone();
+        match event {
+            EditEvent::Move { from, to } if from < widgets.len() => {
+                let w = widgets.remove(from);
+                widgets.insert(to.min(widgets.len()), w);
+                self.save_widgets(&widgets);
+            }
+            EditEvent::Remove(i) if i < widgets.len() => {
+                widgets.remove(i);
+                self.save_widgets(&widgets);
+            }
+            EditEvent::Move { .. } | EditEvent::Remove(_) => {}
+            EditEvent::Add(rect) => self.open_add_menu(output, rect),
+            EditEvent::Settings => {
+                if let Some(path) = spawn::find_own(SETTINGS) {
+                    self.run_action(Action::Settings(path, "panel"));
+                }
+            }
+            EditEvent::Done => self.set_editing(false),
+            EditEvent::Thickness(t) => self.save_panel(|d| d.set(&["panel", "size"], i64::from(t))),
+            EditEvent::Drop(pos) => {
+                let Some(entry) = self.outputs.get(&output) else {
+                    return;
+                };
+                let Some(panel) = &entry.panel else { return };
+                let out = self
+                    .output_state
+                    .info(&entry.output)
+                    .map(|i| output_size(&i))
+                    .unwrap_or((0, 0));
+                let (ox, oy) = panel.origin(out);
+                let edge = nearest_edge((ox + pos.0, oy + pos.1), out);
+                if edge != self.config.panel.edge {
+                    let name = match edge {
+                        Edge::Bottom => "bottom",
+                        Edge::Top => "top",
+                        Edge::Left => "left",
+                        Edge::Right => "right",
+                    };
+                    self.save_panel(|d| d.set(&["panel", "edge"], name));
+                }
+            }
+        }
+    }
+
+    /// The edit mode's "add" button: the widgets that can be added.
+    fn open_add_menu(&mut self, output: u32, rect: (f64, f64, f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        let lang = self.lang;
+        let used = &self.config.panel.widgets;
+        let entries: Vec<_> = jantar_config::BUILTIN_WIDGETS
+            .iter()
+            .filter(|w| **w == "spacer" || !used.iter().any(|u| u == *w))
+            .map(|w| {
+                (
+                    jantar_ui::Item::action(tr::widget_label(lang, w)),
+                    Some(Action::AddWidget(w)),
+                )
+            })
+            .collect();
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at: (rect.0, rect.1),
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        self.menu = ContextMenu::open(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            entries,
+        );
+        if self.menu.is_some() {
+            log::debug!("add widget menu opened");
         }
     }
 
@@ -2005,6 +2190,12 @@ impl Shell {
                     self.launch(&app);
                 }
             }
+            Action::EditPanel(on) => self.set_editing(on),
+            Action::AddWidget(name) => {
+                let mut widgets = self.config.panel.widgets.clone();
+                widgets.push(name.to_string());
+                self.save_widgets(&widgets);
+            }
             Action::Run(program) => {
                 if let Err(e) = spawn::spawn::<&str>(&self.handle, &program, &[]) {
                     log::warn!("cannot start {}: {e}", program.display());
@@ -2026,6 +2217,20 @@ enum ItemMenuOn {
 fn warn_no_images(dir: &Path) {
     let kinds = jantar_config::IMAGE_EXTENSIONS.join(", ");
     log::warn!("slideshow: no images ({kinds}) in {}", dir.display());
+}
+
+/// The screen edge nearest to `p` on an output of size `out`.
+fn nearest_edge(p: (f64, f64), out: (u32, u32)) -> Edge {
+    let (w, h) = (f64::from(out.0), f64::from(out.1));
+    [
+        (h - p.1, Edge::Bottom),
+        (p.1, Edge::Top),
+        (p.0, Edge::Left),
+        (w - p.0, Edge::Right),
+    ]
+    .into_iter()
+    .min_by(|a, b| a.0.total_cmp(&b.0))
+    .map_or(Edge::Bottom, |(_, e)| e)
 }
 
 /// Logical size of an output; falls back to the current mode divided by the scale.
@@ -2278,6 +2483,9 @@ impl Shell {
     /// A key pressed (or repeated) while one of our surfaces has the keyboard.
     fn key(&mut self, ev: KeyEvent) {
         let Some(menu) = self.app_menu.as_mut() else {
+            if ev.keysym == Keysym::Escape {
+                self.set_editing(false);
+            }
             return;
         };
         let icons = self.desktop.icons_mut();
@@ -2421,10 +2629,14 @@ impl PointerHandler for Shell {
                     .get_mut(&id)
                     .and_then(|e| e.panel.as_mut())
                     .and_then(|p| p.pointer(&mut env, &ev.kind, ev.position));
-                if let Some(r) = request
-                    && !closed.is_some_and(|c| Some(c) == opener_of(id, &r.request))
-                {
-                    self.panel_request(id, r);
+                match request {
+                    Some(panel::PanelOut::Widget(r))
+                        if !closed.is_some_and(|c| Some(c) == opener_of(id, &r.request)) =>
+                    {
+                        self.panel_request(id, r)
+                    }
+                    Some(panel::PanelOut::Edit(e)) => self.panel_edit(id, e),
+                    _ => {}
                 }
                 continue;
             }
