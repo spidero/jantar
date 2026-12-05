@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Moving monitors in jantar-settings (Displays page) in headless labwc with two outputs:
 # drag the left monitor to the right of the other, Apply -> the outputs swap places and
-# [[display]] is saved; a monitor turned off and on comes back to its saved place
+# a [[profile]] is saved; a monitor turned off and on comes back to its saved place
 # (restored by the shell).
 #
 #   tools/scenarios/display-layout.sh [--no-build]
@@ -95,9 +95,9 @@ else
         echo "after: $LEFT at $(pos "$LEFT"), $RIGHT at $(pos "$RIGHT")" >>"$RESULT"
         [[ $(pos "$RIGHT") == 0,0 && $(pos "$LEFT") != 0,0 ]] && pass "monitors swapped" \
             || fail "monitors not swapped"
-        grep -q '^\[\[display\]\]' "$CONF" && pass "layout saved in jantar.toml" \
-            || fail "no [[display]] in jantar.toml"
-        sed -n '/\[\[display\]\]/,$p' "$CONF" >>"$RESULT"
+        grep -q '^\[\[profile.display\]\]' "$CONF" && pass "layout saved in jantar.toml" \
+            || fail "no [[profile.display]] in jantar.toml"
+        sed -n '/\[\[profile\]\]/,$p' "$CONF" >>"$RESULT"
     fi
 fi
 

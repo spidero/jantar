@@ -8,7 +8,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use jantar_config::{Config, DisplayLayout};
+use jantar_config::{Config, DisplayLayout, Profile};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value, value};
 
 #[derive(Clone)]
@@ -89,44 +89,24 @@ impl ConfigDoc {
         table.insert(last, Item::Value(value));
     }
 
-    /// Replace all `[[display]]` entries (the saved monitor layout).
-    pub fn set_displays(&mut self, layouts: &[DisplayLayout]) {
+    /// Replace all `[[profile]]` entries (saved monitor layouts per set of monitors). The
+    /// loose `[[display]]` list of older files goes: its monitors are in a profile now.
+    pub fn set_profiles(&mut self, profiles: &[Profile]) {
         let mut tables = ArrayOfTables::new();
-        for l in layouts {
+        for p in profiles {
             let mut t = Table::new();
-            for (key, v) in [
-                ("make", &l.make),
-                ("model", &l.model),
-                ("serial", &l.serial),
-                ("name", &l.name),
-            ] {
-                if !v.is_empty() {
-                    t.insert(key, value(v.as_str()));
-                }
+            if !p.name.is_empty() {
+                t.insert("name", value(p.name.as_str()));
             }
-            let position: Array = l.position.iter().map(|&v| i64::from(v)).collect();
-            t.insert("position", value(position));
-            if !l.enabled {
-                t.insert("enabled", value(false));
-            }
-            if !l.mode.is_empty() {
-                t.insert("mode", value(l.mode.as_str()));
-            }
-            if l.scale > 0.0 {
-                t.insert("scale", value(l.scale));
-            }
-            if l.rotation != 0 {
-                t.insert("rotation", value(i64::from(l.rotation)));
-            }
-            if l.primary {
-                t.insert("primary", value(true));
-            }
+            let displays: ArrayOfTables = p.displays.iter().map(display_table).collect();
+            t.insert("display", Item::ArrayOfTables(displays));
             tables.push(t);
         }
+        self.doc.remove("display");
         if tables.is_empty() {
-            self.doc.remove("display");
+            self.doc.remove("profile");
         } else {
-            self.doc.insert("display", Item::ArrayOfTables(tables));
+            self.doc.insert("profile", Item::ArrayOfTables(tables));
         }
     }
 
@@ -196,6 +176,39 @@ impl ConfigDoc {
         self.on_disk = Some(text);
         Ok(())
     }
+}
+
+/// One `[[…display]]` entry; values that mean "as it is" are left out.
+fn display_table(l: &DisplayLayout) -> Table {
+    let mut t = Table::new();
+    for (key, v) in [
+        ("make", &l.make),
+        ("model", &l.model),
+        ("serial", &l.serial),
+        ("name", &l.name),
+    ] {
+        if !v.is_empty() {
+            t.insert(key, value(v.as_str()));
+        }
+    }
+    let position: Array = l.position.iter().map(|&v| i64::from(v)).collect();
+    t.insert("position", value(position));
+    if !l.enabled {
+        t.insert("enabled", value(false));
+    }
+    if !l.mode.is_empty() {
+        t.insert("mode", value(l.mode.as_str()));
+    }
+    if l.scale > 0.0 {
+        t.insert("scale", value(l.scale));
+    }
+    if l.rotation != 0 {
+        t.insert("rotation", value(i64::from(l.rotation)));
+    }
+    if l.primary {
+        t.insert("primary", value(true));
+    }
+    t
 }
 
 #[cfg(test)]
@@ -319,30 +332,37 @@ image = \"~/a.jpg\"
     }
 
     #[test]
-    fn displays_are_written_as_an_array_of_tables() {
-        let mut d = doc(TEXT);
-        let layout = [
-            DisplayLayout {
-                make: "BNQ".into(),
-                model: "BenQ G2420HD".into(),
-                serial: "X1".into(),
-                position: [1920, 0],
-                ..DisplayLayout::default()
-            },
-            DisplayLayout {
-                name: "HDMI-A-1".into(),
-                position: [0, 0],
-                ..DisplayLayout::default()
-            },
-        ];
-        d.set_displays(&layout);
+    fn profiles_are_written_as_nested_arrays_of_tables() {
+        let mut d = doc(&format!("{TEXT}\n[[display]]\nname = \"OLD\"\n"));
+        let profiles = [Profile {
+            name: "BenQ G2420HD + HDMI-A-1".into(),
+            displays: vec![
+                DisplayLayout {
+                    make: "BNQ".into(),
+                    model: "BenQ G2420HD".into(),
+                    serial: "X1".into(),
+                    position: [1920, 0],
+                    primary: true,
+                    ..DisplayLayout::default()
+                },
+                DisplayLayout {
+                    name: "HDMI-A-1".into(),
+                    position: [0, 0],
+                    ..DisplayLayout::default()
+                },
+            ],
+        }];
+        d.set_profiles(&profiles);
         let t = d.text();
         assert!(t.starts_with("# My desktop\n"), "{t}");
-        assert!(t.contains("[[display]]\nmake = \"BNQ\""), "{t}");
-        assert!(t.contains("position = [1920, 0]"), "{t}");
-        assert_eq!(d.config().expect("valid").displays, layout.to_vec());
-        d.set_displays(&[]);
-        assert!(!d.text().contains("display"));
+        assert!(t.contains("[[profile.display]]\nmake = \"BNQ\""), "{t}");
+        assert!(t.contains("primary = true"), "{t}");
+        assert!(!t.contains("OLD"), "the loose list goes: {t}");
+        let c = d.config().expect("valid");
+        assert_eq!(c.profiles, profiles.to_vec());
+        assert!(c.displays.is_empty());
+        d.set_profiles(&[]);
+        assert!(!d.text().contains("profile"));
     }
 
     #[test]

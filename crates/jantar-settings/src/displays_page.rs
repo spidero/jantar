@@ -11,7 +11,7 @@ use iced::widget::{
     Space, button, column, container, mouse_area, pick_list, row, rule, stack, text, toggler,
 };
 use iced::{Background, Border, Color as IColor, Element, Length, Padding, Point, Task, Theme};
-use jantar_config::{DisplayLayout, Lang, parse_mode};
+use jantar_config::{Config, DisplayLayout, Lang, Profile, parse_mode};
 use jantar_displays::{Display, Displays, Mode, Outcome, Setting, layout, pending, saved};
 
 use crate::tr::{Msg, tr};
@@ -46,8 +46,9 @@ pub struct DisplaysPage {
     confirm: Option<Confirm>,
     /// Tells the countdown ticks of one confirmation from those of an earlier one.
     confirm_id: u32,
-    /// A layout applied successfully, waiting for the app to save it.
-    to_save: Option<Vec<DisplayLayout>>,
+    /// Profiles to save after a successful "Apply" (or a new main monitor), waiting for
+    /// the app to write them.
+    to_save: Option<Vec<Profile>>,
     /// Connector name of the monitor saved as the main one (where the panel stands).
     primary: Option<String>,
 }
@@ -71,14 +72,14 @@ struct Drag {
 }
 
 struct Pending {
-    save: Vec<DisplayLayout>,
+    save: Vec<Profile>,
     /// The monitors as they were, to go back to; None when only places change.
     previous: Option<Vec<Setting>>,
 }
 
 struct Confirm {
     seconds: u32,
-    save: Vec<DisplayLayout>,
+    save: Vec<Profile>,
     previous: Vec<Setting>,
 }
 
@@ -162,7 +163,7 @@ impl DisplaysPage {
     }
 
     /// The layout to write to `jantar.toml` after a successful "Apply", once.
-    pub fn take_save(&mut self) -> Option<Vec<DisplayLayout>> {
+    pub fn take_save(&mut self) -> Option<Vec<Profile>> {
         self.to_save.take()
     }
 
@@ -240,15 +241,15 @@ impl DisplaysPage {
         }
     }
 
-    pub fn update(&mut self, message: Message, saved: &[DisplayLayout]) -> Task<Message> {
-        let task = self.handle(message, saved);
+    pub fn update(&mut self, message: Message, config: &Config) -> Task<Message> {
+        let task = self.handle(message, config);
         if self.to_save.is_none() {
-            self.primary = primary_of(self.list(), saved);
+            self.primary = primary_of(self.list(), active(config, self.list()));
         }
         task
     }
 
-    fn handle(&mut self, message: Message, saved: &[DisplayLayout]) -> Task<Message> {
+    fn handle(&mut self, message: Message, config: &Config) -> Task<Message> {
         match message {
             Message::Loaded(Ok(mut list)) => {
                 // Left to right, then top to bottom, as they stand.
@@ -348,7 +349,8 @@ impl DisplaysPage {
                     .selected_index()
                     .filter(|_| on)
                     .map(|i| self.list()[i].name.clone());
-                self.to_save = Some(with_primary(saved, self.list(), main.as_deref()));
+                let entries = with_primary(active(config, self.list()), self.list(), main.as_deref());
+                self.to_save = Some(profiles_with(config, self.list(), entries));
                 self.primary = main;
             }
             Message::Revert => {
@@ -364,7 +366,11 @@ impl DisplaysPage {
                     .risky()
                     .then(|| self.list().iter().map(Setting::current).collect());
                 self.pending = Some(Pending {
-                    save: merged_layout(saved, self.list(), &self.edits),
+                    save: profiles_with(
+                        config,
+                        self.list(),
+                        merged_layout(active(config, self.list()), self.list(), &self.edits),
+                    ),
                     previous,
                 });
                 self.to_save = None;
@@ -413,7 +419,7 @@ impl DisplaysPage {
                 };
                 c.seconds = c.seconds.saturating_sub(1);
                 if c.seconds == 0 {
-                    return self.handle(Message::Undo, saved);
+                    return self.handle(Message::Undo, config);
                 }
                 return tick(id);
             }
@@ -564,29 +570,25 @@ impl DisplaysPage {
     }
 }
 
-/// The saved layout after applying `edits` to the monitors in `list`: their entries
-/// replaced, entries of monitors not connected now kept (another desk, another day).
-fn merged_layout(saved: &[DisplayLayout], list: &[Display], edits: &[Setting]) -> Vec<DisplayLayout> {
-    let mut out: Vec<DisplayLayout> = saved
-        .iter()
-        .filter(|s| {
-            !list
-                .iter()
-                .any(|d| s.matches(&d.name, &d.make, &d.model, &d.serial))
+/// The saved layout for the monitors in `list`: their profile, else the loose list.
+fn active<'a>(config: &'a Config, list: &[Display]) -> &'a [DisplayLayout] {
+    let seen: Vec<_> = list.iter().map(saved::seen).collect();
+    config.layout_for(&seen, false).1
+}
+
+/// The entries for the monitors in `list` set as `edits` (the main monitor kept).
+fn merged_layout(active: &[DisplayLayout], list: &[Display], edits: &[Setting]) -> Vec<DisplayLayout> {
+    list.iter()
+        .zip(edits)
+        .map(|(d, s)| DisplayLayout {
+            primary: find(active, d).is_some_and(|e| e.primary),
+            ..saved::to_saved(d, s)
         })
-        .cloned()
-        .collect();
-    out.extend(list.iter().zip(edits).map(|(d, s)| DisplayLayout {
-        primary: find(saved, d).is_some_and(|e| e.primary),
-        ..saved::to_saved(d, s)
-    }));
-    out
+        .collect()
 }
 
 fn find<'a>(saved: &'a [DisplayLayout], d: &Display) -> Option<&'a DisplayLayout> {
-    saved
-        .iter()
-        .find(|s| s.matches(&d.name, &d.make, &d.model, &d.serial))
+    saved.iter().find(|s| s.sees(&saved::seen(d)))
 }
 
 /// Connector name of the connected monitor saved as the main one.
@@ -596,30 +598,47 @@ fn primary_of(list: &[Display], saved: &[DisplayLayout]) -> Option<String> {
         .map(|d| d.name.clone())
 }
 
-/// The saved layout with `main` (a connector name) as the only main monitor, or none.
-/// Connected monitors without an entry get one with their current settings.
-fn with_primary(saved: &[DisplayLayout], list: &[Display], main: Option<&str>) -> Vec<DisplayLayout> {
-    let mut out: Vec<DisplayLayout> = saved
-        .iter()
-        .map(|s| DisplayLayout {
-            primary: false,
-            ..s.clone()
+/// The entries for the monitors in `list` with `main` (a connector name) as the only
+/// main monitor, or none; monitors without an entry get their current settings.
+fn with_primary(active: &[DisplayLayout], list: &[Display], main: Option<&str>) -> Vec<DisplayLayout> {
+    list.iter()
+        .map(|d| DisplayLayout {
+            primary: main == Some(d.name.as_str()),
+            ..find(active, d)
+                .cloned()
+                .unwrap_or_else(|| saved::to_saved(d, &Setting::current(d)))
         })
+        .collect()
+}
+
+/// All profiles, the one for the monitors in `list` replaced by (or added as) `entries`.
+fn profiles_with(config: &Config, list: &[Display], entries: Vec<DisplayLayout>) -> Vec<Profile> {
+    let seen: Vec<_> = list.iter().map(saved::seen).collect();
+    let mut out: Vec<Profile> = config
+        .profiles
+        .iter()
+        .filter(|p| !p.fits(&seen, false))
+        .cloned()
         .collect();
-    for d in list {
-        let is_main = main == Some(d.name.as_str());
-        match out
-            .iter_mut()
-            .find(|s| s.matches(&d.name, &d.make, &d.model, &d.serial))
-        {
-            Some(e) => e.primary = is_main,
-            None => out.push(DisplayLayout {
-                primary: is_main,
-                ..saved::to_saved(d, &Setting::current(d))
-            }),
-        }
-    }
+    out.push(Profile {
+        name: profile_name(list),
+        displays: entries,
+    });
     out
+}
+
+/// "BenQ G2420HD + BenQ G2220HD" (connector names for monitors without a model).
+fn profile_name(list: &[Display]) -> String {
+    list.iter()
+        .map(|d| {
+            if d.model.is_empty() {
+                d.name.as_str()
+            } else {
+                d.model.as_str()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" + ")
 }
 
 /// Maps the global layout into the preview area: one scale, centred.
@@ -810,12 +829,12 @@ mod tests {
     }
 
     #[test]
-    fn one_main_monitor() {
+    fn profiles_per_set_and_one_main_monitor() {
         let d = |name: &str, serial: &str| Display {
             name: name.into(),
             description: String::new(),
             make: "BNQ".into(),
-            model: "BenQ".into(),
+            model: format!("BenQ {serial}"),
             serial: serial.into(),
             physical_mm: (0, 0),
             enabled: true,
@@ -826,22 +845,29 @@ mod tests {
             scale: 1.0,
             adaptive_sync: None,
         };
-        let list = [d("DP-1", "A"), d("DVI-D-1", "B")];
-        let other_desk = DisplayLayout {
-            make: "X".into(),
-            primary: true,
-            ..DisplayLayout::default()
-        };
-        let out = with_primary(&[other_desk], &list, Some("DVI-D-1"));
-        assert_eq!(out.len(), 3);
-        assert_eq!(out.iter().filter(|e| e.primary).count(), 1);
-        assert_eq!(primary_of(&list, &out).as_deref(), Some("DVI-D-1"));
-        let none = with_primary(&out, &list, None);
-        assert_eq!(primary_of(&list, &none), None);
-        // Applying a layout keeps the main monitor.
-        let edits: Vec<Setting> = list.iter().map(Setting::current).collect();
+        let both = [d("DP-1", "A"), d("DVI-D-1", "B")];
+        let alone = [d("DP-1", "A")];
+        let mut config = Config::default();
+        // The main monitor for both; then a layout for one alone: two profiles.
+        let entries = with_primary(active(&config, &both), &both, Some("DVI-D-1"));
+        config.profiles = profiles_with(&config, &both, entries);
+        let edits: Vec<Setting> = alone.iter().map(Setting::current).collect();
+        let entries = merged_layout(active(&config, &alone), &alone, &edits);
+        config.profiles = profiles_with(&config, &alone, entries);
+        assert_eq!(config.profiles.len(), 2);
+        assert_eq!(config.profiles[0].name, "BenQ A + BenQ B");
         assert_eq!(
-            primary_of(&list, &merged_layout(&out, &list, &edits)).as_deref(),
+            primary_of(&both, active(&config, &both)).as_deref(),
+            Some("DVI-D-1")
+        );
+        assert_eq!(primary_of(&alone, active(&config, &alone)), None);
+        // Applying again for both replaces their profile and keeps the main monitor.
+        let edits: Vec<Setting> = both.iter().map(Setting::current).collect();
+        let entries = merged_layout(active(&config, &both), &both, &edits);
+        config.profiles = profiles_with(&config, &both, entries);
+        assert_eq!(config.profiles.len(), 2);
+        assert_eq!(
+            primary_of(&both, active(&config, &both)).as_deref(),
             Some("DVI-D-1")
         );
     }

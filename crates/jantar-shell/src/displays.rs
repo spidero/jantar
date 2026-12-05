@@ -9,7 +9,7 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use jantar_config::DisplayLayout;
+use jantar_config::{Config, DisplayLayout};
 use jantar_displays::{Display, Displays, Outcome, Setting, pending, saved};
 
 /// Let a burst of output events (several monitors at once) settle first.
@@ -17,8 +17,8 @@ const SETTLE: Duration = Duration::from_millis(300);
 
 struct Queue {
     running: bool,
-    /// The layout for the next pass, if one was requested.
-    next: Option<Vec<DisplayLayout>>,
+    /// The configuration for the next pass, if one was requested.
+    next: Option<Box<Config>>,
 }
 
 static QUEUE: Mutex<Queue> = Mutex::new(Queue {
@@ -26,13 +26,14 @@ static QUEUE: Mutex<Queue> = Mutex::new(Queue {
     next: None,
 });
 
-/// Put the monitors where `saved` says (no-op when it is empty or already so).
-pub fn restore(saved: &[DisplayLayout]) {
-    if saved.is_empty() {
+/// Put the monitors where the saved layout for the connected set says (its profile, else
+/// the loose list); no-op when nothing is saved or they are so already.
+pub fn restore(config: &Config) {
+    if !config.has_layouts() {
         return;
     }
     let mut q = QUEUE.lock().unwrap_or_else(PoisonError::into_inner);
-    q.next = Some(saved.to_vec());
+    q.next = Some(Box::new(config.clone()));
     if q.running {
         return;
     }
@@ -62,13 +63,19 @@ pub fn restore(saved: &[DisplayLayout]) {
     }
 }
 
-fn apply(saved: &[DisplayLayout]) {
+fn apply(config: &Config) {
     if pending::active() {
         log::info!("display layout: a change waits for confirmation in the settings, not restored");
         return;
     }
     let result = Displays::connect().and_then(|mut displays| {
-        let changes = changes(&displays.list(), saved);
+        let list = displays.list();
+        let seen: Vec<_> = list.iter().map(saved::seen).collect();
+        let (profile, layout) = config.layout_for(&seen, false);
+        if let Some(p) = profile {
+            log::debug!("display profile: {}", p.name);
+        }
+        let changes = changes(&list, layout);
         if changes.is_empty() {
             return Ok(None);
         }

@@ -15,9 +15,14 @@ pub struct Config {
     pub wallpaper: Wallpaper,
     pub desktop: Desktop,
     pub panel: Panel,
-    /// `[[display]]`: saved monitor layout, restored by the shell.
+    /// `[[display]]`: saved monitor layout, restored by the shell when no profile fits
+    /// (older files; the settings now write profiles).
     #[serde(rename = "display")]
     pub displays: Vec<DisplayLayout>,
+    /// `[[profile]]`: a layout for one set of connected monitors (laptop alone, laptop
+    /// with the monitor at work…), chosen when exactly that set is connected.
+    #[serde(rename = "profile")]
+    pub profiles: Vec<Profile>,
     /// `[plugins.<name>]` sections, validated by each plugin.
     pub plugins: toml::Table,
 }
@@ -59,6 +64,72 @@ impl Default for DisplayLayout {
             rotation: 0,
             primary: false,
         }
+    }
+}
+
+/// A saved layout for one set of monitors: `[[profile]]` with `[[profile.display]]`.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Profile {
+    /// A label for people ("BenQ G2420HD + BenQ G2220HD"); not used for matching.
+    pub name: String,
+    #[serde(rename = "display")]
+    pub displays: Vec<DisplayLayout>,
+}
+
+/// A monitor as connected now, to find its saved entry.
+#[derive(Debug, Clone, Copy)]
+pub struct Seen<'a> {
+    pub name: &'a str,
+    pub make: &'a str,
+    pub model: &'a str,
+    /// Known from wlr-output-management; `wl_output` has none (the description has it).
+    pub serial: Option<&'a str>,
+    pub description: &'a str,
+    pub enabled: bool,
+}
+
+impl DisplayLayout {
+    /// Whether this entry describes the monitor `m`.
+    pub fn sees(&self, m: &Seen) -> bool {
+        match m.serial {
+            Some(serial) => self.matches(m.name, m.make, m.model, serial),
+            None => self.matches_output(m.name, m.make, m.model, m.description),
+        }
+    }
+}
+
+impl Profile {
+    /// Whether this profile is made for exactly the monitors `seen`: each has its entry
+    /// and each entry has its monitor. With `only_enabled`, monitors that are off (and
+    /// entries saying so) are left out: `wl_output` lists only monitors that are on.
+    pub fn fits(&self, seen: &[Seen], only_enabled: bool) -> bool {
+        let entries: Vec<&DisplayLayout> = self
+            .displays
+            .iter()
+            .filter(|e| !only_enabled || e.enabled)
+            .collect();
+        let monitors: Vec<&Seen> = seen.iter().filter(|m| !only_enabled || m.enabled).collect();
+        !entries.is_empty()
+            && entries.len() == monitors.len()
+            && monitors.iter().all(|m| entries.iter().any(|e| e.sees(m)))
+            && entries.iter().all(|e| monitors.iter().any(|m| e.sees(m)))
+    }
+}
+
+impl Config {
+    /// The saved layout for the monitors `seen`: the profile made for exactly them, else
+    /// the loose `[[display]]` list (each monitor on its own).
+    pub fn layout_for(&self, seen: &[Seen], only_enabled: bool) -> (Option<&Profile>, &[DisplayLayout]) {
+        match self.profiles.iter().find(|p| p.fits(seen, only_enabled)) {
+            Some(p) => (Some(p), &p.displays),
+            None => (None, &self.displays),
+        }
+    }
+
+    /// Whether anything about monitors is saved.
+    pub fn has_layouts(&self) -> bool {
+        !self.displays.is_empty() || !self.profiles.is_empty()
     }
 }
 
@@ -139,6 +210,7 @@ impl Default for Config {
             desktop: Desktop::default(),
             panel: Panel::default(),
             displays: Vec::new(),
+            profiles: Vec::new(),
             plugins: toml::Table::new(),
         }
     }
@@ -147,7 +219,12 @@ impl Default for Config {
 impl Config {
     /// Non-fatal problems worth logging.
     pub(crate) fn warnings(&self) -> Vec<String> {
-        let mut out: Vec<String> = self.displays.iter().filter_map(DisplayLayout::problem).collect();
+        let mut out: Vec<String> = self
+            .displays
+            .iter()
+            .chain(self.profiles.iter().flat_map(|p| &p.displays))
+            .filter_map(DisplayLayout::problem)
+            .collect();
         for name in &self.panel.widgets {
             if !BUILTIN_WIDGETS.contains(&name.as_str()) {
                 out.push(format!(

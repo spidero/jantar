@@ -296,6 +296,63 @@ fn display_layout() {
 }
 
 #[test]
+fn profiles_fit_exact_sets() {
+    let text = r#"
+version = 1
+[[display]]
+name = "LOOSE"
+[[profile]]
+name = "laptop"
+[[profile.display]]
+name = "eDP-1"
+scale = 1.5
+[[profile]]
+name = "docked"
+[[profile.display]]
+name = "eDP-1"
+position = [1920, 0]
+[[profile.display]]
+make = "DEL"
+model = "U2414"
+serial = "S1"
+primary = true
+"#;
+    let c = parse(text).expect("valid").config;
+    let seen = |name, make, model, serial: Option<&'static str>, description| Seen {
+        name,
+        make,
+        model,
+        serial,
+        description,
+        enabled: true,
+    };
+    let laptop = seen("eDP-1", "", "", Some(""), "");
+    let dell = seen("DP-1", "DEL", "U2414", Some("S1"), "");
+    assert_eq!(
+        c.layout_for(&[laptop], false).0.map(|p| p.name.as_str()),
+        Some("laptop")
+    );
+    assert_eq!(
+        c.layout_for(&[dell, laptop], false).0.map(|p| p.name.as_str()),
+        Some("docked")
+    );
+    // Another set: the loose list.
+    let other = seen("HDMI-A-1", "X", "Y", Some("Z"), "");
+    let (p, loose) = c.layout_for(&[laptop, other], false);
+    assert!(p.is_none());
+    assert_eq!(loose[0].name, "LOOSE");
+    // Through wl_output: no serial, the description has it.
+    let dell_out = seen("DP-1", "DEL", "U2414", None, "DEL U2414 S1 (DP-1)");
+    let laptop_out = seen("eDP-1", "", "", None, "");
+    assert_eq!(
+        c.layout_for(&[laptop_out, dell_out], true)
+            .0
+            .map(|p| p.name.as_str()),
+        Some("docked")
+    );
+}
+
+#[test]
 fn display_modes_and_problems() {
     assert_eq!(parse_mode("1920x1080@60"), Some((1920, 1080, 60_000)));
     assert_eq!(parse_mode("1920x1080@59.94"), Some((1920, 1080, 59_940)));
