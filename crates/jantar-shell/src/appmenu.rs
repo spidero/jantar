@@ -124,8 +124,14 @@ impl AppMenu {
         };
         positioner.set_anchor(anchor);
         positioner.set_gravity(gravity);
+        // On a small screen the compositor makes it smaller (configure gives the size;
+        // the list shows fewer rows).
         positioner.set_constraint_adjustment(
-            ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY | ConstraintAdjustment::FlipY,
+            ConstraintAdjustment::SlideX
+                | ConstraintAdjustment::SlideY
+                | ConstraintAdjustment::FlipY
+                | ConstraintAdjustment::ResizeX
+                | ConstraintAdjustment::ResizeY,
         );
         let surface = globals.compositor.create_surface(qh);
         let scale = SurfaceScale::new(globals, qh, &surface, place.scale120);
@@ -208,6 +214,7 @@ impl AppMenu {
     ) {
         if size.0 > 0 && size.1 > 0 {
             self.size = (size.0 as u32, size.1 as u32);
+            self.reveal();
         }
         self.configured = true;
         self.draw(globals, text, theme, icons);

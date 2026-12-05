@@ -116,7 +116,7 @@ pub fn scan_dirs(dirs: &[PathBuf], lang: &str, desktops: &[&str]) -> Vec<App> {
     let mut apps = Vec::new();
     for dir in dirs {
         let mut files = Vec::new();
-        collect(dir, dir, &mut files);
+        collect(dir, dir, &mut HashSet::new(), &mut files);
         // Sorted, so that which of two clashing IDs wins does not depend on the file system.
         files.sort();
         for (id, file) in files {
@@ -165,15 +165,22 @@ impl App {
     }
 }
 
-/// `(ID, path)` of every `.desktop` file below `dir`.
-fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+/// `(ID, path)` of every `.desktop` file below `dir`. Symlinked directories are followed
+/// once each (`seen`: their real paths), so a link to a parent does not loop.
+fn collect(root: &Path, dir: &Path, seen: &mut HashSet<PathBuf>, out: &mut Vec<(String, PathBuf)>) {
+    let Ok(real) = std::fs::canonicalize(dir) else {
+        return;
+    };
+    if !seen.insert(real) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for e in entries.flatten() {
         let path = e.path();
         if path.is_dir() {
-            collect(root, &path, out);
+            collect(root, &path, seen, out);
         } else if path.extension().is_some_and(|x| x == "desktop")
             && let Ok(rel) = path.strip_prefix(root)
         {
@@ -319,6 +326,16 @@ mod tests {
         assert_eq!(ids, vec!["firefox.desktop", "kde-kate.desktop"]);
         assert_eq!(apps[0].category, Category::Internet);
         assert_eq!(apps[1].category, Category::Utilities);
+        std::fs::remove_dir_all(tmp).ok();
+    }
+
+    #[test]
+    fn symlink_loops_end() {
+        let tmp = std::env::temp_dir().join(format!("jantar-apps-loop-{}", std::process::id()));
+        write(&tmp, "sub/a.desktop", &entry("A", ""));
+        std::os::unix::fs::symlink(&tmp, tmp.join("sub/up")).expect("symlink");
+        let apps = scan_dirs(std::slice::from_ref(&tmp), "", &[]);
+        assert_eq!(apps.len(), 1);
         std::fs::remove_dir_all(tmp).ok();
     }
 

@@ -48,7 +48,7 @@ use smithay_client_toolkit::{
     registry_handlers,
     seat::{
         Capability, SeatHandler, SeatState,
-        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers, RepeatInfo},
         pointer::{PointerEvent, PointerEventKind, PointerHandler, cursor_shape::CursorShapeManager},
     },
     shell::{
@@ -188,6 +188,15 @@ pub struct Shell {
     /// Installed applications (re-read when `applications/` directories change).
     apps: Vec<App>,
     keyboard: Option<WlKeyboard>,
+    /// Key repeat: the compositor's delay and interval, and the timer of the held key
+    /// (its raw code). Done here, not by smithay-client-toolkit: 0.21 panics when a
+    /// keyboard with its repeat is released (the repeat data removes a calloop source
+    /// while the Wayland source is dispatched).
+    repeat_info: Option<(Duration, Duration)>,
+    repeat: Option<(u32, RegistrationToken)>,
+    /// Scrolling in the application menu: what is left of wheel/touchpad deltas below
+    /// one step (value120 units, logical px).
+    scroll_rest: (i32, f64),
 }
 
 /// Linux input button codes (linux/input-event-codes.h).
@@ -288,6 +297,9 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         app_menu_closed: None,
         apps: Vec::new(),
         keyboard: None,
+        repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
+        repeat: None,
+        scroll_rest: (0, 0.0),
     };
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
@@ -1019,6 +1031,7 @@ impl Shell {
         match r.request {
             jantar_ui::Request::AppMenu => self.toggle_app_menu(output, r.widget),
             jantar_ui::Request::Launch(id) => {
+                self.close_app_menu();
                 if let Some(app) = self.apps.iter().find(|a| a.id == id).cloned() {
                     self.launch(&app);
                 }
@@ -1076,18 +1089,25 @@ impl Shell {
     /// Start an application: its command (in a terminal when it asks for one), in its
     /// working directory.
     fn launch(&mut self, app: &App) {
-        let Some(mut cmd) = app.command() else {
+        let Some(cmd) = app.command() else {
             log::warn!("{}: no command to run", app.id);
             return;
         };
-        if app.entry.terminal {
-            cmd = jantar_xdg::terminal::wrap(&cmd).unwrap_or(cmd);
-        }
+        let dir = (!app.entry.path.is_empty()).then(|| Path::new(&app.entry.path));
+        log::info!("launch {}", app.id);
+        self.run_command(cmd, app.entry.terminal, dir);
+    }
+
+    /// Start a desktop entry's command: in a terminal when it asks for one, in `dir` when
+    /// given (and it exists).
+    fn run_command(&mut self, cmd: Vec<String>, terminal: bool, dir: Option<&Path>) {
+        let Some(cmd) = jantar_xdg::terminal::command_for(cmd, terminal) else {
+            return;
+        };
         let Some((program, args)) = cmd.split_first() else {
             return;
         };
-        let dir = (!app.entry.path.is_empty()).then(|| Path::new(&app.entry.path));
-        log::info!("launch {} ({})", app.id, cmd.join(" "));
+        log::debug!("run {}", cmd.join(" "));
         if let Err(e) = spawn::spawn_in(&self.handle, Path::new(program), args, dir) {
             log::warn!("cannot start {program}: {e}");
         }
@@ -1142,6 +1162,11 @@ impl Shell {
 
     /// The menu of one program: start it, pin it to the panel or unpin it.
     fn open_app_item_menu(&mut self, id: &str, on: ItemMenuOn) {
+        // The application menu holds the grab: a menu on another surface can only open
+        // once it is gone.
+        if matches!(on, ItemMenuOn::Panel(..)) {
+            self.close_app_menu();
+        }
         let Some(seat) = self.seat.clone() else { return };
         let pinned = self.config.panel.widget.pinned.apps.iter().any(|a| a == id);
         let t = |m| jantar_ui::Item::action(tr::tr(self.lang, m));
@@ -1266,6 +1291,14 @@ impl Shell {
         }
     }
 
+    /// Close the menus whose parent is a surface of output `id` (before it goes away).
+    fn close_menus_on(&mut self, id: u32) {
+        if self.app_menu.as_ref().is_some_and(|m| m.output == id) {
+            self.close_app_menu();
+        }
+        self.menu.take_if(|m| m.output == id);
+    }
+
     /// Close the application menu and give the keyboard back.
     fn close_app_menu(&mut self) {
         let Some(menu) = self.app_menu.take() else { return };
@@ -1305,13 +1338,22 @@ impl Shell {
                     button == BTN_RIGHT,
                 ),
             PointerEventKind::Axis { vertical, .. } => {
+                // Whole steps only; what is left counts towards the next event
+                // (high-resolution wheels send parts of a step, touchpads a few px).
+                const PX_PER_STEP: f64 = 30.0;
+                let rest = &mut self.scroll_rest;
                 let steps = if vertical.value120 != 0 {
-                    vertical.value120 / 120
+                    rest.0 += vertical.value120;
+                    let s = rest.0 / 120;
+                    rest.0 -= s * 120;
+                    s
                 } else if vertical.discrete != 0 {
                     vertical.discrete
                 } else {
-                    // Touchpads: about one step per 30 px.
-                    (vertical.absolute / 30.0) as i32
+                    rest.1 += vertical.absolute;
+                    let s = (rest.1 / PX_PER_STEP).trunc();
+                    rest.1 -= s * PX_PER_STEP;
+                    s as i32
                 };
                 if steps != 0 {
                     menu.scroll(&self.globals, &mut self.text, theme, icons, steps);
@@ -1336,10 +1378,10 @@ impl Shell {
             desktop::Open::Trash => xdg_open("trash:///".into()),
             desktop::Open::Path(p) => xdg_open(p.clone().into_os_string()),
             desktop::Open::Url(u) => xdg_open(u.into()),
-            desktop::Open::Command(args) => match args.split_first() {
-                Some((p, rest)) => (p.into(), rest.iter().map(OsString::from).collect()),
-                None => return,
-            },
+            desktop::Open::Command { args, terminal, dir } => {
+                self.run_command(args.clone(), *terminal, dir.as_deref());
+                return;
+            }
         };
         if let Err(e) = spawn::spawn(&self.handle, Path::new(&program), &args) {
             log::warn!("cannot start {}: {e}", program.to_string_lossy());
@@ -1380,6 +1422,8 @@ impl Shell {
         serial: u32,
         entries: Vec<(jantar_ui::Item, Option<Action>)>,
     ) {
+        // The application menu's grab must end before another surface's menu grabs.
+        self.close_app_menu();
         let Some(entry) = self.outputs.get(&id) else {
             return;
         };
@@ -1410,6 +1454,15 @@ impl Shell {
 
     fn sync_panels_only(&mut self, qh: &QueueHandle<Self>) {
         let targets = self.panel_targets();
+        let going: Vec<u32> = self
+            .outputs
+            .iter()
+            .filter(|(id, e)| e.panel.is_some() && !targets.contains(id))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in going {
+            self.close_menus_on(id);
+        }
         let pinned = self.pinned_apps();
         let mut created = false;
         for (id, entry) in &mut self.outputs {
@@ -1448,6 +1501,7 @@ impl Shell {
     /// Right click on a wallpaper: open the desktop menu at the pointer.
     fn open_desktop_menu(&mut self, surface: &WlSurface, at: (f64, f64), serial: u32) {
         let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
         let Some((&id, entry)) = self
             .outputs
             .iter()
@@ -1641,7 +1695,7 @@ impl OutputHandler for Shell {
         let info = self.output_state.info(&output);
         // A menu on that output goes before its parent surface (the wallpaper).
         if let Some(info) = &info {
-            self.menu.take_if(|m| m.output == info.id);
+            self.close_menus_on(info.id);
         }
         let removed = info.and_then(|info| self.outputs.remove(&info.id));
         match removed {
@@ -1663,6 +1717,18 @@ impl LayerShellHandler for Shell {
         // output is still there, recreate the surface so the desktop does not stay empty.
         let surface = layer.wl_surface();
         let color = self.config.wallpaper.color;
+        // Menus go before their parent surface.
+        let owner = self
+            .outputs
+            .iter()
+            .find(|(_, e)| {
+                e.wallpaper.layer.wl_surface() == surface
+                    || e.panel.as_ref().is_some_and(|p| p.layer.wl_surface() == surface)
+            })
+            .map(|(&id, _)| id);
+        if let Some(id) = owner {
+            self.close_menus_on(id);
+        }
         for entry in self.outputs.values_mut() {
             if entry.wallpaper.layer.wl_surface() == surface
                 && let Some(info) = self.output_state.info(&entry.output)
@@ -1721,11 +1787,7 @@ impl SeatHandler for Shell {
     fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: WlSeat, cap: Capability) {
         if cap == Capability::Keyboard && self.keyboard.is_none() {
             // Only the application menu takes the keyboard (while open, through its grab).
-            let repeat = Box::new(|shell: &mut Shell, _: &WlKeyboard, ev: KeyEvent| shell.key(ev));
-            match self
-                .seat_state
-                .get_keyboard_with_repeat(qh, &seat, None, self.handle.clone(), repeat)
-            {
+            match self.seat_state.get_keyboard(qh, &seat, None) {
                 Ok(k) => {
                     log::debug!("keyboard available");
                     self.keyboard = Some(k);
@@ -1750,13 +1812,12 @@ impl SeatHandler for Shell {
         }
     }
     fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat, cap: Capability) {
-        // The keyboard is kept, not released: smithay-client-toolkit 0.21 panics when a
-        // keyboard with key repeat is destroyed (its repeat data removes a calloop source
-        // while the Wayland source is being dispatched: "RefCell already borrowed"). The
-        // object stays valid, gets no events without a keyboard, and is used again when
-        // one comes back (new_capability keeps it).
-        if cap == Capability::Keyboard {
+        if cap == Capability::Keyboard
+            && let Some(k) = self.keyboard.take()
+        {
             log::debug!("keyboard gone");
+            self.stop_repeat();
+            k.release();
         }
         if cap == Capability::Pointer
             && let Some(p) = self.pointer.take()
@@ -1771,7 +1832,31 @@ impl SeatHandler for Shell {
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
 }
 
+/// Keys worth repeating in the menu: text, deleting and moving (not Enter or Esc).
+fn repeats(ev: &KeyEvent) -> bool {
+    matches!(
+        ev.keysym,
+        Keysym::BackSpace
+            | Keysym::Delete
+            | Keysym::Up
+            | Keysym::Down
+            | Keysym::Left
+            | Keysym::Right
+            | Keysym::Page_Up
+            | Keysym::Page_Down
+    ) || ev
+        .utf8
+        .as_deref()
+        .is_some_and(|t| !t.is_empty() && t.chars().all(|c| !c.is_control()))
+}
+
 impl Shell {
+    fn stop_repeat(&mut self) {
+        if let Some((_, token)) = self.repeat.take() {
+            self.handle.remove(token);
+        }
+    }
+
     /// A key pressed (or repeated) while one of our surfaces has the keyboard.
     fn key(&mut self, ev: KeyEvent) {
         let Some(menu) = self.app_menu.as_mut() else {
@@ -1799,14 +1884,49 @@ impl KeyboardHandler for Shell {
     }
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: &WlSurface, _: u32) {
         log::debug!("keyboard focus out");
+        self.stop_repeat();
     }
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, ev: KeyEvent) {
+        self.stop_repeat();
+        if repeats(&ev)
+            && let Some((delay, gap)) = self.repeat_info
+        {
+            let code = ev.raw_code;
+            let held = ev.clone();
+            let token =
+                self.handle
+                    .insert_source(Timer::from_duration(delay), move |_, _, shell: &mut Shell| {
+                        shell.key(held.clone());
+                        TimeoutAction::ToDuration(gap)
+                    });
+            match token {
+                Ok(t) => self.repeat = Some((code, t)),
+                Err(e) => log::debug!("no key repeat: {e}"),
+            }
+        }
         self.key(ev);
     }
-    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, ev: KeyEvent) {
-        self.key(ev);
+    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, _: KeyEvent) {}
+    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, ev: KeyEvent) {
+        if self.repeat.is_some_and(|(code, _)| code == ev.raw_code) {
+            self.stop_repeat();
+        }
     }
-    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, _: KeyEvent) {}
+    fn update_repeat_info(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        info: RepeatInfo,
+    ) {
+        self.repeat_info = match info {
+            RepeatInfo::Repeat { rate, delay } => Some((
+                Duration::from_millis(delay.into()),
+                Duration::from_micros(1_000_000 / u64::from(rate.get())),
+            )),
+            RepeatInfo::Disable => None,
+        };
+    }
     fn update_modifiers(
         &mut self,
         _: &Connection,

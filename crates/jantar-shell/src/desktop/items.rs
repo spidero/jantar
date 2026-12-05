@@ -18,8 +18,13 @@ pub enum Open {
     Trash,
     /// A file or folder, with the application for its type.
     Path(PathBuf),
-    /// A desktop entry's program (arguments from its Exec).
-    Command(Vec<String>),
+    /// A desktop entry's program: arguments from its Exec, whether it runs in a terminal
+    /// (`Terminal=true`), its working directory (`Path=`).
+    Command {
+        args: Vec<String>,
+        terminal: bool,
+        dir: Option<PathBuf>,
+    },
     /// A desktop entry of type Link.
     Url(String),
 }
@@ -96,15 +101,11 @@ pub fn scan(dir: Option<&Path>, system: &[SystemIcon], lang: Lang, mime: &MimeDb
 fn entry_item(path: &Path, name: &str, locale: &str) -> Option<Item> {
     let e = DesktopEntry::load(path, locale)?;
     let open = match e.kind {
-        Kind::Application => {
-            let cmd = e.command(path)?;
-            // A terminal program (htop, mc) needs a terminal window to show anything.
-            Open::Command(if e.terminal {
-                jantar_xdg::terminal::wrap(&cmd).unwrap_or(cmd)
-            } else {
-                cmd
-            })
-        }
+        Kind::Application => Open::Command {
+            args: e.command(path)?,
+            terminal: e.terminal,
+            dir: (!e.path.is_empty()).then(|| PathBuf::from(&e.path)),
+        },
         Kind::Link => Open::Url(e.url.clone()),
         Kind::Directory => return None,
     };

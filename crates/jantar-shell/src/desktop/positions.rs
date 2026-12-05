@@ -19,10 +19,9 @@ impl Positions {
             .as_ref()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .unwrap_or_default();
-        Self {
-            cells: parse(&text),
-            path,
-        }
+        let mut cells = parse(&text);
+        migrate(&mut cells);
+        Self { cells, path }
     }
 
     pub fn get(&self, id: &str) -> Option<(u32, u32)> {
@@ -54,6 +53,18 @@ impl Positions {
         };
         if let Err(e) = write() {
             log::warn!("cannot save icon positions to {}: {e}", path.display());
+        }
+    }
+}
+
+/// Files written before the system icons got ids that no file name can have kept them
+/// as `computer` and `trash`.
+fn migrate(cells: &mut HashMap<String, (u32, u32)>) {
+    for (old, new) in [("computer", "/computer"), ("trash", "/trash")] {
+        if !cells.contains_key(new)
+            && let Some(cell) = cells.remove(old)
+        {
+            cells.insert(new.to_string(), cell);
         }
     }
 }
@@ -102,6 +113,15 @@ mod tests {
         let cells = parse("0\t1\tcomputer\n2\t0\tMy file.pdf\nbad line\n1\tx\tz\n");
         assert_eq!(cells.len(), 2);
         assert_eq!(cells.get("My file.pdf"), Some(&(2, 0)));
+    }
+
+    #[test]
+    fn old_system_icon_ids_are_moved() {
+        let mut cells = parse("0\t1\tcomputer\n0\t2\ttrash\n3\t0\t/trash\n");
+        migrate(&mut cells);
+        assert_eq!(cells.get("/computer"), Some(&(0, 1)));
+        // The new id wins when both are there.
+        assert_eq!(cells.get("/trash"), Some(&(3, 0)));
     }
 
     #[test]

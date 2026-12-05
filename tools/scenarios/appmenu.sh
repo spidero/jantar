@@ -47,8 +47,8 @@ shown() { grep -o 'application menu: [0-9]* shown' "$LOG" | tail -1 | grep -o '[
 grep -q '4 applications read' "$LOG" && pass "4 applications indexed (NoDisplay skipped)" ||
     fail "index: $(grep -o '[0-9]* applications read' "$LOG")"
 
-# One testinput run holds the virtual keyboard while the menu is open (a new keyboard
-# device mid-test would not have the menu's focus); screenshots are taken in between.
+# One testinput run holds the virtual keyboard while the menu is open; screenshots are
+# taken in between.
 $TI move 600 400 key Shift_L sleep 400 move 40 700 click left sleep 900 \
     type zet sleep 900 key Return sleep 900 \
     move 40 700 click left sleep 900 move 100 270 click left sleep 900 key Escape sleep 900 \
@@ -79,6 +79,9 @@ shot "$D/appmenu-4-pinned.png"
 $TI move 102 700 click right sleep 600 move 120 680 sleep 200 click left sleep 1500 >>"$D/ti.log" 2>&1
 grep -q '^apps = \[\]' "$CONF" && pass "unpinned from the panel" ||
     fail "unpin: $(grep -A2 'pinned' "$CONF" | tr '\n' ' ')"
-grep -c 'panel on output' "$LOG" >/dev/null
+# A new keyboard device (the first one went with its testinput run): typing works again.
+$TI key Shift_L sleep 400 move 40 700 click left sleep 700 type bet sleep 500 key Escape key Escape sleep 500 >>"$D/ti.log" 2>&1
+grep -q 'application menu: 1 shown for "bet"' "$LOG" && pass "keyboard works after it was unplugged" ||
+    fail "keyboard after replug: $(grep -o 'keyboard [a-z ]*' "$LOG" | tail -4 | tr '\n' ' ')"
 [[ -s $D/ti.log ]] && cat "$D/ti.log" >>"$RESULT"
 grep -iE 'panic' "$LOG" >>"$RESULT" && fail "panic" || pass "no panics"
