@@ -29,5 +29,6 @@ cp -a %{staging}/. %{buildroot}/
 /usr/bin/jantar-settings
 /usr/bin/jantar-session
 /usr/share/applications/jantar-settings.desktop
+/usr/share/icons/hicolor/scalable/apps/jantar.svg
 /usr/share/jantar/
 /usr/share/wayland-sessions/jantar.desktop

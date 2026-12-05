@@ -1,6 +1,6 @@
 use jantar_config::Theme;
 use jantar_ui::{Button, Ctx, PointerEvent, Rect, Request, Response, Size, Style, Widget};
-use tiny_skia::{Paint, Pixmap, Transform};
+use tiny_skia::{Paint, Pixmap, PixmapPaint, Transform};
 
 /// Flexible empty space, e.g. to push the clock to the end of the panel.
 pub struct Spacer;
@@ -17,20 +17,27 @@ impl Widget for Spacer {
     fn draw(&mut self, _: &mut Ctx, _: &mut Pixmap, _: Rect) {}
 }
 
-/// Application menu button.
+/// The Jantar logo (a drop of amber, made with Recraft), also installed as the
+/// `jantar` icon.
+const LOGO: &[u8] = include_bytes!("../../../../dist/icons/jantar.svg");
+
+/// Application menu button: the logo, and "Jantar" on a horizontal panel.
 #[derive(Default)]
 pub struct Launcher {
     hovered: bool,
     pressed: bool,
+    /// The logo rendered at this size (physical px).
+    logo: Option<(u32, Option<Pixmap>)>,
 }
 
+const LABEL: &str = "Jantar";
+
 impl Launcher {
-    fn label(ctx: &Ctx) -> &'static str {
-        if ctx.horizontal {
-            "\u{25c6} Jantar"
-        } else {
-            "\u{25c6}"
+    fn logo(&mut self, px: u32) -> Option<&Pixmap> {
+        if self.logo.as_ref().is_none_or(|(size, _)| *size != px) {
+            self.logo = Some((px, jantar_xdg::icons::render_svg_data(LOGO, px)));
         }
+        self.logo.as_ref().and_then(|(_, p)| p.as_ref())
     }
 }
 
@@ -49,11 +56,13 @@ impl Widget for Launcher {
     }
 
     fn size(&mut self, ctx: &mut Ctx) -> Size {
-        // Measured at scale 1: sizes are in logical pixels.
-        let label = Self::label(ctx);
-        let (w, h) = ctx.text.measure(label, &style(ctx.theme, 1.0));
-        let pad = 24;
-        Size::Fixed(if ctx.horizontal { w + pad } else { h + pad / 2 })
+        // Logical pixels: the logo square, plus the label on a horizontal panel.
+        if !ctx.horizontal {
+            return Size::Fixed(ctx.thickness);
+        }
+        let (w, _) = ctx.text.measure(LABEL, &style(ctx.theme, 1.0));
+        let logo = ctx.thickness * 6 / 10;
+        Size::Fixed(12 + logo + 8 + w + 14)
     }
 
     fn draw(&mut self, ctx: &mut Ctx, pixmap: &mut Pixmap, rect: Rect) {
@@ -78,12 +87,36 @@ impl Widget for Launcher {
             paint.set_color_rgba8(a.r, a.g, a.b, alpha);
             pixmap.fill_rect(bg, &paint, Transform::identity(), None);
         }
-        let label = Self::label(ctx);
-        let st = style(ctx.theme, ctx.scale);
-        let (tw, th) = ctx.text.measure(label, &st);
-        let x = rect.x as i32 + (rect.w as i32 - tw as i32) / 2;
-        let y = rect.y as i32 + (rect.h as i32 - th as i32) / 2;
-        ctx.text.draw(pixmap, label, &st, x, y, rect);
+        let cross = if ctx.horizontal { rect.h } else { rect.w };
+        let logo_px = (cross as f32 * 0.6).round() as u32;
+        let (lx, ly) = if ctx.horizontal {
+            (
+                rect.x + (12.0 * ctx.scale) as u32,
+                rect.y + (rect.h - logo_px) / 2,
+            )
+        } else {
+            (
+                rect.x + (rect.w - logo_px) / 2,
+                rect.y + (rect.h.saturating_sub(logo_px)) / 2,
+            )
+        };
+        if let Some(logo) = self.logo(logo_px) {
+            pixmap.draw_pixmap(
+                lx as i32,
+                ly as i32,
+                logo.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        if ctx.horizontal {
+            let st = style(ctx.theme, ctx.scale);
+            let (_, th) = ctx.text.measure(LABEL, &st);
+            let x = (lx + logo_px) as i32 + (8.0 * ctx.scale) as i32;
+            let y = rect.y as i32 + (rect.h as i32 - th as i32) / 2;
+            ctx.text.draw(pixmap, LABEL, &st, x, y, rect);
+        }
     }
 
     fn pointer(&mut self, _: &mut Ctx, _: Rect, ev: PointerEvent) -> Response {

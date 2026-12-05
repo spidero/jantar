@@ -74,9 +74,12 @@ $TI move 420 290 sleep 200 click left sleep 1500 >>"$D/ti.log" 2>&1
 grep -qi '^apps = \["Alpha.desktop"\]' "$CONF" && pass "pinned to jantar.toml" ||
     fail "pin: $(grep -A2 'pinned' "$CONF" | tr '\n' ' ')"
 shot "$D/appmenu-4-pinned.png"
-# The icon after the launcher (78 px wide): left click starts nothing visible here
-# (Exec=true), the right button opens its menu above the panel, second item unpins.
-$TI move 102 700 click right sleep 600 move 120 680 sleep 200 click left sleep 1500 >>"$D/ti.log" 2>&1
+# The icon right after the launcher (its place is in the log: "widget at (x, y, w, h)");
+# the right button opens its menu above the panel, the second item unpins.
+read -r LX LW < <(grep -o 'AppMenu from widget at ([0-9.]*, [0-9.]*, [0-9.]*' "$LOG" | tail -1 |
+    sed 's/.*(\([0-9.]*\), [0-9.]*, \([0-9.]*\)/\1 \2/')
+PX=$(printf '%.0f' "$(echo "$LX + $LW + 4 + 20" | bc)")
+$TI move "$PX" 700 click right sleep 600 move $((PX + 18)) 680 sleep 200 click left sleep 1500 >>"$D/ti.log" 2>&1
 grep -q '^apps = \[\]' "$CONF" && pass "unpinned from the panel" ||
     fail "unpin: $(grep -A2 'pinned' "$CONF" | tr '\n' ' ')"
 # A new keyboard device (the first one went with its testinput run): typing works again.
