@@ -14,6 +14,7 @@ jantar-displays = { path = "../jantar-displays" }
 iced.workspace = true
 image.workspace = true
 zbus.workspace = true
+chrono.workspace = true
 futures-util = { version = "0.3.34", default-features = false }
 rustix = { workspace = true, features = ["fs"] }
 

@@ -32,6 +32,22 @@ pub struct Launcher {
 
 const LABEL: &str = "Jantar";
 
+/// A button's accent-tinted background (`alpha` 0-255) with a small inset.
+pub fn button_background(ctx: &Ctx, pixmap: &mut Pixmap, rect: Rect, alpha: u8) {
+    let inset = (4.0 * ctx.scale) as u32;
+    if let Some(bg) = tiny_skia::Rect::from_xywh(
+        (rect.x + inset) as f32,
+        (rect.y + inset) as f32,
+        rect.w.saturating_sub(2 * inset) as f32,
+        rect.h.saturating_sub(2 * inset) as f32,
+    ) {
+        let a = ctx.theme.accent;
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(a.r, a.g, a.b, alpha);
+        pixmap.fill_rect(bg, &paint, Transform::identity(), None);
+    }
+}
+
 /// The logo's size (logical px) on a panel `thickness` px thick.
 fn logo_size(thickness: u32) -> u32 {
     (thickness as f32 * 0.6).round() as u32
@@ -70,27 +86,15 @@ impl Widget for Launcher {
     }
 
     fn draw(&mut self, ctx: &mut Ctx, pixmap: &mut Pixmap, rect: Rect) {
-        // Accent-tinted button background with a small inset.
-        let inset = (4.0 * ctx.scale) as u32;
-        if let Some(bg) = tiny_skia::Rect::from_xywh(
-            (rect.x + inset) as f32,
-            (rect.y + inset) as f32,
-            rect.w.saturating_sub(2 * inset) as f32,
-            rect.h.saturating_sub(2 * inset) as f32,
-        ) {
-            let a = ctx.theme.accent;
-            let mut paint = Paint::default();
-            // Stronger under the pointer and while pressed.
-            let alpha = if self.pressed {
-                140
-            } else if self.hovered {
-                96
-            } else {
-                56
-            };
-            paint.set_color_rgba8(a.r, a.g, a.b, alpha);
-            pixmap.fill_rect(bg, &paint, Transform::identity(), None);
-        }
+        // Accent-tinted button background, stronger under the pointer and while pressed.
+        let alpha = if self.pressed {
+            140
+        } else if self.hovered {
+            96
+        } else {
+            56
+        };
+        button_background(ctx, pixmap, rect, alpha);
         // The same logo size as `size` reserved, in physical px.
         let logo_px = (logo_size(ctx.thickness) as f32 * ctx.scale).round() as u32;
         let (lx, ly) = if ctx.horizontal {

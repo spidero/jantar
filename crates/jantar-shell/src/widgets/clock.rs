@@ -5,12 +5,13 @@ use std::time::{Duration, Instant};
 
 use chrono::format::{Item, Numeric, StrftimeItems};
 use jantar_config::ClockSettings;
-use jantar_ui::{Ctx, Rect, Size, Widget};
+use jantar_ui::{Button, Ctx, PointerEvent, Rect, Request, Response, Size, Widget};
 use tiny_skia::Pixmap;
 
 use super::basic::style;
 
 pub struct Clock {
+    hovered: bool,
     format: String,
     period: u64,
     text: String,
@@ -49,6 +50,7 @@ impl Clock {
         let format = settings.format.as_str().to_owned();
         let period = period_for(&format);
         let mut clock = Self {
+            hovered: false,
             format,
             period,
             text: String::new(),
@@ -81,11 +83,41 @@ impl Widget for Clock {
     }
 
     fn draw(&mut self, ctx: &mut Ctx, pixmap: &mut Pixmap, rect: Rect) {
+        if self.hovered {
+            super::basic::button_background(ctx, pixmap, rect, 56);
+        }
         let st = style(ctx.theme, ctx.scale);
         let (tw, th) = ctx.text.measure(&self.text, &st);
         let x = rect.x as i32 + (rect.w as i32 - tw as i32) / 2;
         let y = rect.y as i32 + (rect.h as i32 - th as i32) / 2;
         ctx.text.draw(pixmap, &self.text, &st, x, y, rect);
+    }
+
+    fn pointer(&mut self, ctx: &mut Ctx, _: Rect, ev: PointerEvent) -> Response {
+        let was = self.hovered;
+        let mut request = None;
+        match ev {
+            PointerEvent::Enter | PointerEvent::Motion { .. } => self.hovered = true,
+            PointerEvent::Leave => self.hovered = false,
+            PointerEvent::Press {
+                button: Button::Left, ..
+            } => request = Some(Request::Calendar),
+            PointerEvent::Press {
+                button: Button::Right,
+                x,
+                y,
+            } => {
+                request = Some(Request::ClockMenu {
+                    x: x / ctx.scale,
+                    y: y / ctx.scale,
+                })
+            }
+            _ => {}
+        }
+        Response {
+            redraw: was != self.hovered,
+            request,
+        }
     }
 
     fn next_update(&self) -> Option<Instant> {

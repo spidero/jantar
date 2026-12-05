@@ -18,9 +18,11 @@ log.workspace = true
 tiny-skia.workspace = true
 chrono.workspace = true
 inotify.workspace = true
-rustix = { workspace = true, features = ["fs", "process"] }
+rustix = { workspace = true, features = ["fs", "net", "process"] }
 image.workspace = true
 fast_image_resize.workspace = true
+zbus.workspace = true
+futures-util = { version = "0.3.34", default-features = false }
 
 [lints]
 workspace = true

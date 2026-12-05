@@ -2,8 +2,11 @@
 
 mod basic;
 mod clock;
+mod network;
 mod pinned;
 mod tasklist;
+
+pub use network::Net;
 
 pub use pinned::PinnedApp;
 
@@ -32,11 +35,19 @@ pub struct Task {
 /// The windows, shared by the shell (which updates them) and the widgets.
 pub type Tasks = Rc<RefCell<Vec<Task>>>;
 
+/// State the shell keeps up to date for the widgets.
+#[derive(Default, Clone)]
+pub struct Shared {
+    pub tasks: Tasks,
+    pub net: Net,
+}
+
 /// Create the widgets listed in `panel.widgets`, in order. Unknown names were already
 /// reported as config warnings; names planned for later stages are skipped quietly.
 /// `pinned` are the pinned programs that are installed, in the configured order; `tasks`
-/// the windows; `output` the panel's output (registry name).
-pub fn build(config: &Config, pinned: &[PinnedApp], tasks: &Tasks, output: u32) -> Vec<Box<dyn Widget>> {
+/// `shared` the windows and the network; `output` the panel's output (registry name).
+pub fn build(config: &Config, pinned: &[PinnedApp], shared: &Shared, output: u32) -> Vec<Box<dyn Widget>> {
+    let tasks = &shared.tasks;
     let mut out: Vec<Box<dyn Widget>> = Vec::new();
     for name in &config.panel.widgets {
         match name.as_str() {
@@ -50,9 +61,7 @@ pub fn build(config: &Config, pinned: &[PinnedApp], tasks: &Tasks, output: u32) 
                 output,
                 config.panel.widget.pinned.apps.clone(),
             ))),
-            "network" => {
-                log::debug!("widget \"{name}\" not implemented yet");
-            }
+            "network" => out.push(Box::new(network::Network::new(shared.net.clone()))),
             _ => {}
         }
     }

@@ -250,6 +250,11 @@ impl Panel {
         }
     }
 
+    /// Logical size as configured.
+    pub fn logical_size(&self) -> (u32, u32) {
+        self.size
+    }
+
     pub fn configure(&mut self, env: &mut Env, size: (u32, u32)) {
         // labwc re-sends the same configure after our commits; only redraw on a change.
         if self.configured && size == self.size {

@@ -6,6 +6,8 @@ Lightweight graphical shell for Wayland, written in Rust.
 
 ![Jantar application menu: search, categories and installed programs](docs/screenshots/menu.png)
 
+![Jantar calendar: a click on the panel clock shows the month](docs/screenshots/calendar.png)
+
 ![Jantar settings: choosing a wallpaper](docs/screenshots/settings.png)
 
 Planned components:
@@ -19,7 +21,8 @@ Goals: smooth and fast on low-end hardware, highly configurable through a single
 `~/.config/jantar/jantar.toml` file, extensible with plugins.
 
 Status: early development. Working: wallpaper (single image or slideshow), desktop icons, the panel with the
-application menu (search, categories) and pinned programs, the settings application (wallpaper, displays).
+application menu (search, categories), pinned programs, the window list, the network state and the clock with
+a calendar, the settings application (wallpaper, displays, clock format).
 
 ## Building
 

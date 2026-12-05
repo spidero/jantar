@@ -26,7 +26,17 @@ use jantar_config::edit::ConfigDoc;
 pub enum Page {
     Wallpaper,
     Displays,
+    Clock,
 }
+
+/// Ready-made clock formats: (strftime, label).
+const CLOCK_PRESETS: [(&str, Msg); 5] = [
+    ("%H:%M", Msg::Clock24),
+    ("%H:%M:%S", Msg::Clock24Seconds),
+    ("%I:%M %p", Msg::Clock12),
+    ("%d.%m %H:%M", Msg::ClockDate),
+    ("%d.%m.%Y %H:%M", Msg::ClockFullDate),
+];
 
 pub struct App {
     page: Page,
@@ -36,6 +46,10 @@ pub struct App {
     lang: Lang,
     /// Text fields as typed (may be invalid or not written yet).
     image: String,
+    /// The clock format as typed.
+    clock: String,
+    /// A ClockTick is pending.
+    ticking: bool,
     dir: String,
     interval: String,
     color: String,
@@ -86,12 +100,18 @@ enum Field {
     Dir,
     Interval,
     Color,
+    Clock,
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Page(Page),
     Displays(displays_page::Message),
+    /// One of `CLOCK_PRESETS`.
+    ClockPreset(usize),
+    ClockText(String),
+    /// A second passed (only while the clock page is shown: its previews follow).
+    ClockTick,
     Mode(WallpaperMode),
     Fit(Choice<Fit>),
     Swatch(Color),
@@ -161,6 +181,8 @@ impl App {
             page: Page::Wallpaper,
             displays: DisplaysPage::default(),
             image: w.image.clone(),
+            clock: config.panel.widget.clock.format.as_str().to_string(),
+            ticking: false,
             dir: w.slideshow.dir.clone(),
             interval: w.slideshow.interval.to_string(),
             color: w.color.to_string(),
@@ -257,6 +279,9 @@ impl App {
                 if page == Page::Displays {
                     return self.displays.ensure_loaded().map(Message::Displays);
                 }
+                if page == Page::Clock {
+                    return self.tick();
+                }
                 return Task::none();
             }
             Message::Displays(m) => {
@@ -323,6 +348,29 @@ impl App {
             Message::Swatch(c) => {
                 self.color = c.to_string();
                 self.write(|d| d.set(&["wallpaper", "color"], c.to_string()));
+            }
+            Message::ClockTick => {
+                self.ticking = false;
+                if self.page == Page::Clock {
+                    return self.tick();
+                }
+            }
+            Message::ClockPreset(i) => {
+                if let Some((format, _)) = CLOCK_PRESETS.get(i) {
+                    return self.update(Message::ClockText((*format).to_string()));
+                }
+            }
+            Message::ClockText(s) => {
+                self.clock = s.clone();
+                match jantar_config::TimeFormat::try_from(s.trim().to_string()) {
+                    Ok(f) => {
+                        let f = f.as_str().to_string();
+                        self.write(|d| d.set(&["panel", "widget", "clock", "format"], f));
+                    }
+                    Err(_) => {
+                        self.status = Status::Field(Field::Clock, tr(lang, Msg::BadClock).into());
+                    }
+                }
             }
             Message::ColorText(s) => {
                 self.color = s.clone();
@@ -454,13 +502,15 @@ impl App {
         };
         let sidebar = column![
             entry(Page::Wallpaper, Msg::Wallpaper),
-            entry(Page::Displays, Msg::Displays)
+            entry(Page::Displays, Msg::Displays),
+            entry(Page::Clock, Msg::Clock),
         ]
         .spacing(4)
         .padding(12)
         .width(170);
         let content = match self.page {
             Page::Wallpaper => self.wallpaper_page(),
+            Page::Clock => self.clock_page(),
             Page::Displays => container(scrollable(
                 container(self.displays.view(self.lang).map(Message::Displays))
                     .padding(24)
@@ -609,12 +659,6 @@ impl App {
         ]
         .spacing(8);
 
-        let status = match &self.status {
-            Status::Saved => text(t(Msg::Saved)).style(text::success),
-            Status::Error(e) => text(e.clone()).style(text::danger),
-            Status::Idle | Status::Field(..) => text(""),
-        };
-
         let page = column![
             text(t(Msg::Wallpaper)).size(22),
             rule::horizontal(1),
@@ -624,7 +668,7 @@ impl App {
             labeled(t(Msg::Fit), pick_list(fits, fit, Message::Fit).into()),
             labeled(t(Msg::Color), color.into()),
             space().height(Length::Fill),
-            status,
+            self.status_line(),
             text(self.doc.path().display().to_string())
                 .size(12)
                 .style(text::secondary),
@@ -633,6 +677,79 @@ impl App {
         .padding(24)
         .max_width(640);
 
+        container(scrollable(page)).height(Length::Fill).into()
+    }
+
+    /// A ClockTick at the next full second (one at a time; a pool thread sleeps meanwhile:
+    /// iced's timers need an async runtime we do not build).
+    fn tick(&mut self) -> Task<Message> {
+        if self.ticking {
+            return Task::none();
+        }
+        self.ticking = true;
+        let ms = 1000 - u64::from(chrono::Local::now().timestamp_subsec_millis().min(999));
+        Task::perform(
+            async move { std::thread::sleep(std::time::Duration::from_millis(ms)) },
+            |()| Message::ClockTick,
+        )
+    }
+
+    /// Saved / the error of the last write.
+    fn status_line(&self) -> Element<'_, Message> {
+        match &self.status {
+            Status::Saved => text(tr(self.lang, Msg::Saved)).style(text::success),
+            Status::Error(e) => text(e.clone()).style(text::danger),
+            Status::Idle | Status::Field(..) => text(""),
+        }
+        .into()
+    }
+
+    /// The panel clock's format: ready-made ones with what they show now, or a strftime
+    /// format of one's own.
+    fn clock_page(&self) -> Element<'_, Message> {
+        let lang = self.lang;
+        let t = |m| tr(lang, m);
+        let now = chrono::Local::now();
+        let current = self.config.panel.widget.clock.format.as_str();
+        let selected = CLOCK_PRESETS.iter().position(|(f, _)| *f == current);
+        let presets =
+            CLOCK_PRESETS
+                .iter()
+                .enumerate()
+                .fold(column![].spacing(10), |col, (i, (format, label))| {
+                    let shown = format!("{}   {}", t(*label), now.format(format));
+                    col.push(radio(shown, i, selected, Message::ClockPreset))
+                });
+        let preview = match jantar_config::TimeFormat::try_from(self.clock.trim().to_string()) {
+            Ok(f) => now.format(f.as_str()).to_string(),
+            Err(_) => String::new(),
+        };
+        let own = column![
+            self.field(
+                "",
+                text_input("%H:%M", &self.clock)
+                    .on_input(Message::ClockText)
+                    .width(220),
+                Field::Clock,
+            ),
+            text(format!("{}: {preview}", t(Msg::Preview))).size(14),
+            text(t(Msg::ClockHelp)).size(12).style(text::secondary),
+        ]
+        .spacing(8);
+        let page = column![
+            text(t(Msg::Clock)).size(22),
+            rule::horizontal(1),
+            labeled(t(Msg::ClockFormat), presets.into()),
+            labeled(t(Msg::ClockOwn), own.into()),
+            space().height(Length::Fill),
+            self.status_line(),
+            text(self.doc.path().display().to_string())
+                .size(12)
+                .style(text::secondary),
+        ]
+        .spacing(16)
+        .padding(24)
+        .max_width(640);
         container(scrollable(page)).height(Length::Fill).into()
     }
 
@@ -689,5 +806,24 @@ mod tests {
         let _ = app.update(Message::Interval("10 minutes".into()));
         assert_eq!(app.interval, "10 minutes");
         assert!(matches!(app.status, Status::Field(Field::Interval, _)));
+    }
+
+    #[test]
+    fn clock_format_is_written_to_its_table() {
+        let dir = std::env::temp_dir().join(format!("jantar-clock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("jantar.toml");
+        let doc = ConfigDoc::from_text(&path, "version = 1\n").expect("parses");
+        let config = doc.config().expect("valid");
+        let mut app = App::new(doc, config, Lang::En);
+        let _ = app.update(Message::ClockPreset(1));
+        let written = std::fs::read_to_string(&path).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(app.config.panel.widget.clock.format.as_str(), "%H:%M:%S");
+        assert!(written.contains("format = \"%H:%M:%S\""), "{written}");
+        // An empty format is not written.
+        let _ = app.update(Message::ClockText(" ".into()));
+        assert!(matches!(app.status, Status::Field(Field::Clock, _)));
+        assert_eq!(app.config.panel.widget.clock.format.as_str(), "%H:%M:%S");
     }
 }
