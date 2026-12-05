@@ -19,6 +19,7 @@ use smithay_client_toolkit::{
             EventLoop, Interest, LoopHandle, Mode, PostAction, Readiness, RegistrationToken,
             channel::{self, Channel},
             generic::{Generic, NoIoDrop},
+            ping::make_ping,
             timer::{TimeoutAction, Timer},
         },
         calloop_wayland_source::WaylandSource,
@@ -56,7 +57,7 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler},
 };
 
-use jantar_config::{Outputs, Transition, WallpaperMode};
+use jantar_config::{Outputs, Seen, Transition, WallpaperMode};
 
 use crate::ipc;
 use crate::loader::{self, Loader};
@@ -266,7 +267,22 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         slideshow_timer: None,
     };
     shell.sync_slideshow();
-    crate::displays::restore(&shell.config.displays);
+    // The display thread picks the saved layout (profile) for the connected monitors;
+    // the panel follows its main monitor.
+    match make_ping() {
+        Ok((ping, source)) => {
+            crate::displays::set_waker(ping);
+            let qh = shell.qh.clone();
+            if let Err(e) = shell
+                .handle
+                .insert_source(source, move |(), (), shell: &mut Shell| shell.sync_panels(&qh))
+            {
+                log::warn!("cannot watch the display layout: {e}");
+            }
+        }
+        Err(e) => log::warn!("cannot watch the display layout: {e}"),
+    }
+    crate::displays::restore(&shell.config);
     shell.watch_config();
     shell.watch_time_changes();
     let socket = shell.listen()?;
@@ -768,8 +784,8 @@ impl Shell {
         }
         let old = std::mem::replace(&mut self.config, new);
         let qh = self.qh.clone();
-        if old.displays != self.config.displays {
-            crate::displays::restore(&self.config.displays);
+        if old.displays != self.config.displays || old.profiles != self.config.profiles {
+            crate::displays::restore(&self.config);
             // The primary monitor (where the panel stands) may have changed.
             self.sync_panels(&qh);
         }
@@ -872,17 +888,13 @@ impl Shell {
             // may briefly share (0, 0); the lowest id keeps the choice deterministic, and
             // `update_output` re-checks it.
             Outputs::Primary => {
-                let saved = |i: &&OutputInfo| {
-                    self.config.displays.iter().any(|d| {
-                        d.primary
-                            && d.matches_output(
-                                i.name.as_deref().unwrap_or_default(),
-                                &i.make,
-                                &i.model,
-                                i.description.as_deref().unwrap_or_default(),
-                            )
-                    })
-                };
+                // The layout the display thread chose (it sees monitors that are off too);
+                // before it has run, the profile for the monitors that are on.
+                let layout = crate::displays::active().unwrap_or_else(|| {
+                    let seen: Vec<Seen> = infos.iter().map(output_seen).collect();
+                    self.config.layout_for(&seen).1.to_vec()
+                });
+                let saved = |i: &&OutputInfo| layout.iter().any(|d| d.primary && d.sees(&output_seen(i)));
                 infos
                     .iter()
                     .filter(saved)
@@ -1082,7 +1094,7 @@ impl OutputHandler for Shell {
     fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
         self.add_output(qh, output);
         // A monitor plugged in (or back on): put it where it was saved.
-        crate::displays::restore(&self.config.displays);
+        crate::displays::restore(&self.config);
     }
 
     fn update_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
@@ -1114,7 +1126,7 @@ impl OutputHandler for Shell {
         // The others may have been waiting for its image to start a crossfade.
         self.maybe_start_crossfade(self.crossfade());
         // The remaining monitors may have been shifted by the compositor.
-        crate::displays::restore(&self.config.displays);
+        crate::displays::restore(&self.config);
     }
 }
 
@@ -1280,3 +1292,14 @@ impl ProvidesRegistryState for Shell {
 }
 
 smithay_client_toolkit::delegate_dispatch2!(Shell);
+
+/// An output for matching saved monitor entries (no serial number in `wl_output`).
+fn output_seen(i: &OutputInfo) -> Seen<'_> {
+    Seen {
+        name: i.name.as_deref().unwrap_or_default(),
+        make: &i.make,
+        model: &i.model,
+        serial: None,
+        description: i.description.as_deref().unwrap_or_default(),
+    }
+}

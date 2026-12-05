@@ -15,9 +15,14 @@ pub struct Config {
     pub wallpaper: Wallpaper,
     pub desktop: Desktop,
     pub panel: Panel,
-    /// `[[display]]`: saved monitor layout, restored by the shell.
+    /// `[[display]]`: saved monitor layout, restored by the shell when no profile fits
+    /// (older files; the settings now write profiles).
     #[serde(rename = "display")]
     pub displays: Vec<DisplayLayout>,
+    /// `[[profile]]`: a layout for one set of connected monitors (laptop alone, laptop
+    /// with the monitor at work…), chosen when exactly that set is connected.
+    #[serde(rename = "profile")]
+    pub profiles: Vec<Profile>,
     /// `[plugins.<name>]` sections, validated by each plugin.
     pub plugins: toml::Table,
 }
@@ -59,6 +64,109 @@ impl Default for DisplayLayout {
             rotation: 0,
             primary: false,
         }
+    }
+}
+
+/// A saved layout for one set of monitors: `[[profile]]` with `[[profile.display]]`.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Profile {
+    /// A label for people ("BenQ G2420HD + BenQ G2220HD"); not used for matching.
+    pub name: String,
+    #[serde(rename = "display")]
+    pub displays: Vec<DisplayLayout>,
+}
+
+/// A monitor as connected now, to find its saved entry.
+#[derive(Debug, Clone, Copy)]
+pub struct Seen<'a> {
+    pub name: &'a str,
+    pub make: &'a str,
+    pub model: &'a str,
+    /// Known from wlr-output-management; `wl_output` has none (the description has it).
+    pub serial: Option<&'a str>,
+    pub description: &'a str,
+}
+
+impl DisplayLayout {
+    /// Whether this entry describes the monitor `m`.
+    pub fn sees(&self, m: &Seen) -> bool {
+        match m.serial {
+            Some(serial) => self.matches(m.name, m.make, m.model, serial),
+            None => self.matches_output(m.name, m.make, m.model, m.description),
+        }
+    }
+}
+
+/// For each monitor in `seen`, the index of its entry in `entries`: each entry is used
+/// for at most one monitor (so one loose entry cannot stand for two monitors), and as
+/// many monitors as possible get one (augmenting paths; the sets are small).
+pub fn assign(entries: &[DisplayLayout], seen: &[Seen]) -> Vec<Option<usize>> {
+    fn try_monitor(
+        m: usize,
+        entries: &[DisplayLayout],
+        seen: &[Seen],
+        owner: &mut [Option<usize>],
+        visited: &mut [bool],
+    ) -> bool {
+        for (e, entry) in entries.iter().enumerate() {
+            if visited[e] || !entry.sees(&seen[m]) {
+                continue;
+            }
+            visited[e] = true;
+            if owner[e].is_none_or(|other| try_monitor(other, entries, seen, owner, visited)) {
+                owner[e] = Some(m);
+                return true;
+            }
+        }
+        false
+    }
+    let mut owner: Vec<Option<usize>> = vec![None; entries.len()];
+    for m in 0..seen.len() {
+        let mut visited = vec![false; entries.len()];
+        try_monitor(m, entries, seen, &mut owner, &mut visited);
+    }
+    let mut out = vec![None; seen.len()];
+    for (e, m) in owner.iter().enumerate() {
+        if let Some(m) = m {
+            out[*m] = Some(e);
+        }
+    }
+    out
+}
+
+impl Profile {
+    /// Whether this profile is made for exactly the monitors `seen`: they and its entries
+    /// pair up one to one.
+    pub fn fits(&self, seen: &[Seen]) -> bool {
+        !self.displays.is_empty()
+            && self.displays.len() == seen.len()
+            && assign(&self.displays, seen).iter().all(Option::is_some)
+    }
+}
+
+/// The saved layout for the monitors `seen`: the profile made for exactly them, else the
+/// loose `[[display]]` list (each monitor on its own).
+pub fn layout_for<'a>(
+    profiles: &'a [Profile],
+    loose: &'a [DisplayLayout],
+    seen: &[Seen],
+) -> (Option<&'a Profile>, &'a [DisplayLayout]) {
+    match profiles.iter().find(|p| p.fits(seen)) {
+        Some(p) => (Some(p), &p.displays),
+        None => (None, loose),
+    }
+}
+
+impl Config {
+    /// See [`layout_for`].
+    pub fn layout_for(&self, seen: &[Seen]) -> (Option<&Profile>, &[DisplayLayout]) {
+        layout_for(&self.profiles, &self.displays, seen)
+    }
+
+    /// Whether anything about monitors is saved.
+    pub fn has_layouts(&self) -> bool {
+        !self.displays.is_empty() || !self.profiles.is_empty()
     }
 }
 
@@ -139,6 +247,7 @@ impl Default for Config {
             desktop: Desktop::default(),
             panel: Panel::default(),
             displays: Vec::new(),
+            profiles: Vec::new(),
             plugins: toml::Table::new(),
         }
     }
@@ -148,6 +257,14 @@ impl Config {
     /// Non-fatal problems worth logging.
     pub(crate) fn warnings(&self) -> Vec<String> {
         let mut out: Vec<String> = self.displays.iter().filter_map(DisplayLayout::problem).collect();
+        for p in &self.profiles {
+            out.extend(
+                p.displays
+                    .iter()
+                    .filter_map(DisplayLayout::problem)
+                    .map(|m| format!("profile \"{}\": {m}", p.name)),
+            );
+        }
         for name in &self.panel.widgets {
             if !BUILTIN_WIDGETS.contains(&name.as_str()) {
                 out.push(format!(

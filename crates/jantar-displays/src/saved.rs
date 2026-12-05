@@ -1,6 +1,6 @@
 //! Between the saved layout in `jantar.toml` (`[[display]]`) and [`Setting`]s.
 
-use jantar_config::{DisplayLayout, parse_mode};
+use jantar_config::{DisplayLayout, Seen, parse_mode};
 
 use crate::{Display, Setting, Transform};
 
@@ -20,6 +20,17 @@ pub fn transform(degrees: u16) -> Transform {
         180 => Transform::_180,
         270 => Transform::_270,
         _ => Transform::Normal,
+    }
+}
+
+/// Monitor `d` for matching saved entries and profiles.
+pub fn seen(d: &Display) -> Seen<'_> {
+    Seen {
+        name: &d.name,
+        make: &d.make,
+        model: &d.model,
+        serial: Some(&d.serial),
+        description: &d.description,
     }
 }
 
