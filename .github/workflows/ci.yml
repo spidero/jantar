@@ -10,11 +10,12 @@ env:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # The system the packages are built on (packages.yml), so this also checks them.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - name: System libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev pkg-config rpm
       - name: Toolchain (from rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -28,6 +29,13 @@ jobs:
         run: cargo build --workspace --release
       - name: Binary size
         run: ls -l target/release/jantar-shell
+      - name: Packages (unsigned)
+        run: tools/package.sh --channel nightly --no-build --out dist-out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-unsigned
+          path: dist-out/
+          retention-days: 7
 
   licenses:
     runs-on: ubuntu-latest

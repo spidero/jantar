@@ -1,0 +1,13 @@
+# What Jantar installs, read by tools/install.sh and tools/package.sh.
+# <mode> <source in the repository> <destination>
+# Destinations are under the prefix (/usr/local for install.sh, /usr for packages),
+# except those starting with "/": wayland-sessions is read from /usr/share by every
+# display manager, not all look in /usr/local.
+755 target/release/jantar-shell       bin/jantar-shell
+755 target/release/jantar-settings    bin/jantar-settings
+755 dist/session/jantar-session       bin/jantar-session
+644 dist/jantar-settings.desktop      share/applications/jantar-settings.desktop
+644 dist/labwc/rc.xml                 share/jantar/labwc/rc.xml
+644 dist/labwc/menu.xml               share/jantar/labwc/menu.xml
+644 dist/labwc/autostart              share/jantar/labwc/autostart
+644 dist/session/jantar.desktop       /usr/share/wayland-sessions/jantar.desktop
