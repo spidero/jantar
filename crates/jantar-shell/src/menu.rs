@@ -12,10 +12,7 @@ use smithay_client_toolkit::{
             protocol::{wl_seat::WlSeat, wl_shm::Format, wl_surface::WlSurface},
         },
         protocols::{
-            wp::{
-                fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
-                viewporter::client::wp_viewport::WpViewport,
-            },
+            wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
             xdg::shell::client::xdg_positioner::{Anchor, ConstraintAdjustment, Gravity},
         },
     },
@@ -27,8 +24,9 @@ use smithay_client_toolkit::{
 };
 use tiny_skia::Pixmap;
 
-use crate::render::{self, Target};
-use crate::shell::{FractionalScale, Globals, Ignore, Shell};
+use crate::render::{self};
+use crate::scale::SurfaceScale;
+use crate::shell::{Globals, Shell};
 
 /// What a menu item does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,8 +44,7 @@ pub struct ContextMenu {
     pub output: u32,
     /// Logical size: requested, then as configured.
     size: (u32, u32),
-    scale120: u32,
-    fractional: Option<(WpFractionalScaleV1, WpViewport)>,
+    scale: SurfaceScale,
     pool: Option<SlotPool>,
     format: Format,
     configured: bool,
@@ -97,13 +94,7 @@ impl ContextMenu {
         );
 
         let surface = globals.compositor.create_surface(qh);
-        let fractional = match (&globals.fractional_scale, &globals.viewporter) {
-            (Some(manager), Some(viewporter)) => Some((
-                manager.get_fractional_scale(&surface, qh, FractionalScale),
-                viewporter.get_viewport(&surface, qh, Ignore),
-            )),
-            _ => None,
-        };
+        let scale = SurfaceScale::new(globals, qh, &surface, place.scale120);
         let popup = Popup::from_surface(None, &positioner, qh, surface, xdg)
             .map_err(|e| log::warn!("cannot create popup: {e}"))
             .ok()?;
@@ -116,8 +107,7 @@ impl ContextMenu {
             actions,
             output: place.output,
             size,
-            scale120: place.scale120.max(1),
-            fractional,
+            scale,
             pool: None,
             format: render::pick_format(&globals.shm),
             configured: false,
@@ -133,16 +123,12 @@ impl ContextMenu {
     }
 
     pub fn is_fractional(&self, obj: &WpFractionalScaleV1) -> bool {
-        self.fractional.as_ref().is_some_and(|(f, _)| f == obj)
+        self.scale.is(obj)
     }
 
     pub fn set_scale120(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, scale120: u32) {
-        let scale120 = scale120.max(1);
-        if scale120 != self.scale120 {
-            self.scale120 = scale120;
-            if self.configured {
-                self.draw(globals, text, theme);
-            }
+        if self.scale.set(scale120) && self.configured {
+            self.draw(globals, text, theme);
         }
     }
 
@@ -169,14 +155,8 @@ impl ContextMenu {
     }
 
     fn draw(&mut self, globals: &Globals, text: &mut Text, theme: &Theme) {
-        let f = self.scale120 as f32 / 120.0;
         let (lw, lh) = self.size;
-        // Integer buffer_scale without wp_fractional_scale.
-        let device = |v: u32| match self.fractional {
-            Some(_) => (v as f32 * f).round() as u32,
-            None => v * (self.scale120 / 120).max(1),
-        };
-        let Some(mut pm) = Pixmap::new(device(lw), device(lh)) else {
+        let Some(mut pm) = Pixmap::new(self.scale.device(lw), self.scale.device(lh)) else {
             return;
         };
         let scale = pm.width() as f32 / lw.max(1) as f32;
@@ -193,20 +173,7 @@ impl ContextMenu {
             }
         }
         let Some(pool) = self.pool.as_mut() else { return };
-        let target = match &self.fractional {
-            Some((_, viewport)) => Target::Viewport(viewport, (lw, lh)),
-            None => Target::BufferScale((self.scale120 / 120).max(1) as i32),
-        };
+        let target = self.scale.target((lw, lh));
         render::present(pool, self.format, self.popup.wl_surface(), &pm, target, &[]);
-    }
-}
-
-impl Drop for ContextMenu {
-    fn drop(&mut self) {
-        // sctk's Popup destroys the popup, xdg_surface and wl_surface; these are ours.
-        if let Some((fractional, viewport)) = self.fractional.take() {
-            fractional.destroy();
-            viewport.destroy();
-        }
     }
 }

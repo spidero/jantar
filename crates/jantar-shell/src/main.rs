@@ -8,6 +8,7 @@ mod logger;
 mod menu;
 mod panel;
 mod render;
+mod scale;
 mod shell;
 mod slideshow;
 mod spawn;

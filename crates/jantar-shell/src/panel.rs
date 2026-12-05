@@ -10,10 +10,7 @@ use smithay_client_toolkit::{
             QueueHandle,
             protocol::{wl_output::WlOutput, wl_shm::Format},
         },
-        protocols::wp::{
-            fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
-            viewporter::client::wp_viewport::WpViewport,
-        },
+        protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
     },
     shell::{
         WaylandSurface,
@@ -23,8 +20,9 @@ use smithay_client_toolkit::{
 };
 use tiny_skia::{Color, Paint, Pixmap, Rect, Transform};
 
-use crate::render::{self, Target};
-use crate::shell::{FractionalScale, Globals, Ignore, Shell};
+use crate::render::{self};
+use crate::scale::SurfaceScale;
+use crate::shell::{Globals, Shell};
 
 /// Where and how big the panel surface is, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,11 +94,7 @@ pub struct Panel {
     pub layer: LayerSurface,
     geom: Geometry,
     size: (u32, u32),
-    /// Scale in 1/120 units (wp_fractional_scale_v1), e.g. 180 = 1.5.
-    scale120: u32,
-    /// Present when the compositor supports fractional scaling (with wp_viewporter);
-    /// then the buffer is rendered at the exact device size and mapped by the viewport.
-    fractional: Option<(WpFractionalScaleV1, WpViewport)>,
+    scale: SurfaceScale,
     configured: bool,
     pool: Option<SlotPool>,
     format: Format,
@@ -137,22 +131,12 @@ impl Panel {
             Some("jantar-panel"),
             Some(output),
         );
-        let fractional = match (&globals.fractional_scale, &globals.viewporter) {
-            (Some(manager), Some(viewporter)) => {
-                let surface = layer.wl_surface();
-                Some((
-                    manager.get_fractional_scale(surface, qh, FractionalScale),
-                    viewporter.get_viewport(surface, qh, Ignore),
-                ))
-            }
-            _ => None,
-        };
+        let scale = SurfaceScale::new(globals, qh, layer.wl_surface(), scale.max(1) as u32 * 120);
         let panel = Self {
             layer,
             geom,
             size: (0, 0),
-            scale120: scale.max(1) as u32 * 120,
-            fractional,
+            scale,
             configured: false,
             pool: None,
             format: render::pick_format(&globals.shm),
@@ -194,23 +178,19 @@ impl Panel {
 
     /// Integer scale from wl_surface; ignored when fractional scaling is in use.
     pub fn set_scale(&mut self, env: &mut Env, scale: i32) {
-        if self.fractional.is_none() {
-            self.set_scale120(env, scale.max(1) as u32 * 120);
+        if self.scale.set_integer(scale) && self.configured {
+            self.draw(env);
         }
     }
 
     pub fn is_fractional(&self, obj: &WpFractionalScaleV1) -> bool {
-        self.fractional.as_ref().is_some_and(|(f, _)| f == obj)
+        self.scale.is(obj)
     }
 
-    /// Preferred scale in 1/120 units (from wp_fractional_scale_v1 or integer * 120).
+    /// Preferred scale in 1/120 units (from wp_fractional_scale_v1).
     pub fn set_scale120(&mut self, env: &mut Env, scale120: u32) {
-        let scale120 = scale120.max(1);
-        if scale120 != self.scale120 {
-            self.scale120 = scale120;
-            if self.configured {
-                self.draw(env);
-            }
+        if self.scale.set(scale120) && self.configured {
+            self.draw(env);
         }
     }
 
@@ -266,9 +246,9 @@ impl Panel {
         let cfg = &env.config.panel;
         let theme = &env.config.theme;
         let (w, h) = self.size;
-        let f = self.scale120 as f32 / 120.0;
+        let f = self.scale.factor();
         // Logical -> device pixels.
-        let px = |v: u32| (v as f32 * f).round() as u32;
+        let px = self.scale.to_device();
         let Some(mut pm) = Pixmap::new(px(w), px(h)) else {
             return;
         };
@@ -349,10 +329,7 @@ impl Panel {
                 }
             },
         };
-        let target = match &self.fractional {
-            Some((_, viewport)) => Target::Viewport(viewport, (w, h)),
-            None => Target::BufferScale((self.scale120 / 120) as i32),
-        };
+        let target = self.scale.target((w, h));
         if !render::present(pool, self.format, self.layer.wl_surface(), &pm, target, &damage) {
             return;
         }
@@ -370,21 +347,12 @@ impl Panel {
                     .collect::<Vec<_>>()
                     .join(" ")
             },
-            if self.fractional.is_some() {
+            if self.scale.is_fractional() {
                 " (fractional)"
             } else {
                 ""
             }
         );
-    }
-}
-
-impl Drop for Panel {
-    fn drop(&mut self) {
-        if let Some((fractional, viewport)) = self.fractional.take() {
-            fractional.destroy();
-            viewport.destroy();
-        }
     }
 }
 

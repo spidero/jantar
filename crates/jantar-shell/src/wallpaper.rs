@@ -45,7 +45,9 @@ use smithay_client_toolkit::{
 };
 
 use crate::loader::{Frame, Key};
-use crate::shell::{FractionalScale, Globals, Ignore, Shell};
+use crate::render::{self, Target};
+use crate::scale::SurfaceScale;
+use crate::shell::{Globals, Ignore, Shell};
 
 /// User data of image buffers: tells the shell when the compositor lets go of one.
 pub struct ImageBuffer;
@@ -143,10 +145,7 @@ pub struct Wallpaper {
     size: (u32, u32),
     configured: bool,
     color: Color,
-    /// Scale in 1/120 units (as wp_fractional_scale_v1), e.g. 180 = 1.5.
-    scale120: u32,
-    fractional: Option<WpFractionalScaleV1>,
-    viewport: Option<WpViewport>,
+    scale: SurfaceScale,
     pixel: Option<WlBuffer>,
     /// The color on screen when the surface shows a plain color (None while an image is).
     drawn_color: Option<Color>,
@@ -172,14 +171,7 @@ impl Wallpaper {
         scale: i32,
     ) -> Self {
         let surface = globals.compositor.create_surface(qh);
-        let (fractional, viewport) = match (&globals.fractional_scale, &globals.viewporter) {
-            (Some(manager), Some(viewporter)) => (
-                Some(manager.get_fractional_scale(&surface, qh, FractionalScale)),
-                Some(viewporter.get_viewport(&surface, qh, Ignore)),
-            ),
-            (_, Some(viewporter)) => (None, Some(viewporter.get_viewport(&surface, qh, Ignore))),
-            _ => (None, None),
-        };
+        let scale = SurfaceScale::new(globals, qh, &surface, scale.max(1) as u32 * 120);
         let layer = globals.layer_shell.create_layer_surface(
             qh,
             surface,
@@ -197,9 +189,7 @@ impl Wallpaper {
             size: (0, 0),
             configured: false,
             color,
-            scale120: scale.max(1) as u32 * 120,
-            fractional,
-            viewport,
+            scale,
             pixel: None,
             drawn_color: None,
             pool: None,
@@ -223,7 +213,7 @@ impl Wallpaper {
         }
         if self.shows_image() {
             // Keep the old image (stretched by the viewport) until the new size is ready.
-            if let Some(viewport) = &self.viewport {
+            if let Some(viewport) = self.scale.viewport() {
                 viewport.set_destination(size.0 as i32, size.1 as i32);
                 self.layer.wl_surface().commit();
             }
@@ -241,25 +231,22 @@ impl Wallpaper {
 
     /// Current scale in 1/120 units.
     pub fn scale120(&self) -> u32 {
-        self.scale120
+        self.scale.get()
     }
 
     pub fn is_fractional(&self, obj: &WpFractionalScaleV1) -> bool {
-        self.fractional.as_ref().is_some_and(|f| f == obj)
+        self.scale.is(obj)
     }
 
     /// Integer scale from wl_surface; ignored when fractional scaling is in use.
     /// Returns true when the device size changed.
     pub fn set_scale(&mut self, scale: i32) -> bool {
-        self.fractional.is_none() && self.set_scale120(scale.max(1) as u32 * 120)
+        self.scale.set_integer(scale)
     }
 
     /// Returns true when the device size changed.
     pub fn set_scale120(&mut self, scale120: u32) -> bool {
-        let scale120 = scale120.max(1);
-        let changed = scale120 != self.scale120;
-        self.scale120 = scale120;
-        changed
+        self.scale.set(scale120)
     }
 
     /// Size of an image buffer in device pixels; None before the first configure.
@@ -268,14 +255,7 @@ impl Wallpaper {
         if !self.configured || w == 0 || h == 0 {
             return None;
         }
-        let px = |v: u32| {
-            if self.viewport.is_some() {
-                ((f64::from(v) * f64::from(self.scale120) / 120.0).round() as u32).max(1)
-            } else {
-                v * (self.scale120 / 120).max(1)
-            }
-        };
-        Some((px(w), px(h)))
+        Some((self.scale.device(w), self.scale.device(h)))
     }
 
     /// The image this wallpaper should load, or None for the plain color. Returns None
@@ -409,13 +389,11 @@ impl Wallpaper {
             self.show_on_parent(next, key);
             return false;
         };
-        match &fade.viewport {
-            Some(viewport) => {
-                fade.surface.set_buffer_scale(1);
-                viewport.set_destination(self.size.0 as i32, self.size.1 as i32);
-            }
-            None => fade.surface.set_buffer_scale((self.scale120 / 120).max(1) as i32),
-        }
+        let target = match &fade.viewport {
+            Some(viewport) => Target::Viewport(viewport, self.size),
+            None => Target::BufferScale(self.scale.buffer_scale()),
+        };
+        render::set_target(&fade.surface, target);
         fade.set_alpha(0.0);
         fade.surface.attach(Some(&next.buffer), 0, 0);
         fade.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
@@ -519,13 +497,7 @@ impl Wallpaper {
     /// Put `attached` on the wallpaper surface and forget the previous image.
     fn show_on_parent(&mut self, attached: Attached, key: Key) {
         let surface = self.layer.wl_surface();
-        match &self.viewport {
-            Some(viewport) => {
-                surface.set_buffer_scale(1);
-                viewport.set_destination(self.size.0 as i32, self.size.1 as i32);
-            }
-            None => surface.set_buffer_scale((self.scale120 / 120).max(1) as i32),
-        }
+        self.scale.apply(surface, self.size);
         surface.attach(Some(&attached.buffer), 0, 0);
         surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
         surface.commit();
@@ -551,7 +523,7 @@ impl Wallpaper {
             return;
         }
         let surface = self.layer.wl_surface().clone();
-        if let (Some(spb), Some(viewport)) = (&globals.single_pixel, &self.viewport) {
+        if let (Some(spb), Some(viewport)) = (&globals.single_pixel, self.scale.viewport()) {
             // A new color needs a new 1x1 buffer; the old one goes after the attach.
             let old = if self.drawn_color.is_some_and(|c| c != color) {
                 self.pixel.take()
@@ -612,7 +584,7 @@ impl Wallpaper {
         }
         let surface = self.layer.wl_surface();
         surface.set_buffer_scale(1);
-        if let Some(viewport) = &self.viewport {
+        if let Some(viewport) = self.scale.viewport() {
             viewport.set_destination(w, h);
         }
         surface.damage_buffer(0, 0, w, h);
@@ -626,12 +598,6 @@ impl Wallpaper {
 
 impl Drop for Wallpaper {
     fn drop(&mut self) {
-        if let Some(f) = self.fractional.take() {
-            f.destroy();
-        }
-        if let Some(v) = self.viewport.take() {
-            v.destroy();
-        }
         if let Some(b) = self.pixel.take() {
             b.destroy();
         }
