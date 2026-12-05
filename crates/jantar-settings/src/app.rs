@@ -262,7 +262,7 @@ impl App {
             Message::Displays(m) => {
                 let task = self.displays.update(m, &self.config).map(Message::Displays);
                 if let Some(layout) = self.displays.take_save() {
-                    self.write(|d| d.set_profiles(&layout));
+                    self.write(|d| d.set_layouts(&layout.profiles, &layout.loose));
                     if let Status::Error(e) = &self.status {
                         self.displays.save_failed(e.clone());
                     }

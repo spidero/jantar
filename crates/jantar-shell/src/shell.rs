@@ -19,6 +19,7 @@ use smithay_client_toolkit::{
             EventLoop, Interest, LoopHandle, Mode, PostAction, Readiness, RegistrationToken,
             channel::{self, Channel},
             generic::{Generic, NoIoDrop},
+            ping::make_ping,
             timer::{TimeoutAction, Timer},
         },
         calloop_wayland_source::WaylandSource,
@@ -266,6 +267,21 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         slideshow_timer: None,
     };
     shell.sync_slideshow();
+    // The display thread picks the saved layout (profile) for the connected monitors;
+    // the panel follows its main monitor.
+    match make_ping() {
+        Ok((ping, source)) => {
+            crate::displays::set_waker(ping);
+            let qh = shell.qh.clone();
+            if let Err(e) = shell
+                .handle
+                .insert_source(source, move |(), (), shell: &mut Shell| shell.sync_panels(&qh))
+            {
+                log::warn!("cannot watch the display layout: {e}");
+            }
+        }
+        Err(e) => log::warn!("cannot watch the display layout: {e}"),
+    }
     crate::displays::restore(&shell.config);
     shell.watch_config();
     shell.watch_time_changes();
@@ -872,9 +888,12 @@ impl Shell {
             // may briefly share (0, 0); the lowest id keeps the choice deterministic, and
             // `update_output` re-checks it.
             Outputs::Primary => {
-                let seen: Vec<Seen> = infos.iter().map(output_seen).collect();
-                // wl_output lists only monitors that are on: match profiles by those.
-                let (_, layout) = self.config.layout_for(&seen, true);
+                // The layout the display thread chose (it sees monitors that are off too);
+                // before it has run, the profile for the monitors that are on.
+                let layout = crate::displays::active().unwrap_or_else(|| {
+                    let seen: Vec<Seen> = infos.iter().map(output_seen).collect();
+                    self.config.layout_for(&seen).1.to_vec()
+                });
                 let saved = |i: &&OutputInfo| layout.iter().any(|d| d.primary && d.sees(&output_seen(i)));
                 infos
                     .iter()
@@ -1282,6 +1301,5 @@ fn output_seen(i: &OutputInfo) -> Seen<'_> {
         model: &i.model,
         serial: None,
         description: i.description.as_deref().unwrap_or_default(),
-        enabled: true,
     }
 }

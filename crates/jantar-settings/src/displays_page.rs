@@ -11,7 +11,7 @@ use iced::widget::{
     Space, button, column, container, mouse_area, pick_list, row, rule, stack, text, toggler,
 };
 use iced::{Background, Border, Color as IColor, Element, Length, Padding, Point, Task, Theme};
-use jantar_config::{Config, DisplayLayout, Lang, Profile, parse_mode};
+use jantar_config::{Config, DisplayLayout, Lang, Profile, assign, parse_mode};
 use jantar_displays::{Display, Displays, Mode, Outcome, Setting, layout, pending, saved};
 
 use crate::tr::{Msg, tr};
@@ -48,7 +48,7 @@ pub struct DisplaysPage {
     confirm_id: u32,
     /// Profiles to save after a successful "Apply" (or a new main monitor), waiting for
     /// the app to write them.
-    to_save: Option<Vec<Profile>>,
+    to_save: Option<SavedLayouts>,
     /// Connector name of the monitor saved as the main one (where the panel stands).
     primary: Option<String>,
 }
@@ -72,14 +72,14 @@ struct Drag {
 }
 
 struct Pending {
-    save: Vec<Profile>,
+    save: SavedLayouts,
     /// The monitors as they were, to go back to; None when only places change.
     previous: Option<Vec<Setting>>,
 }
 
 struct Confirm {
     seconds: u32,
-    save: Vec<Profile>,
+    save: SavedLayouts,
     previous: Vec<Setting>,
 }
 
@@ -163,7 +163,7 @@ impl DisplaysPage {
     }
 
     /// The layout to write to `jantar.toml` after a successful "Apply", once.
-    pub fn take_save(&mut self) -> Option<Vec<Profile>> {
+    pub fn take_save(&mut self) -> Option<SavedLayouts> {
         self.to_save.take()
     }
 
@@ -573,58 +573,83 @@ impl DisplaysPage {
 /// The saved layout for the monitors in `list`: their profile, else the loose list.
 fn active<'a>(config: &'a Config, list: &[Display]) -> &'a [DisplayLayout] {
     let seen: Vec<_> = list.iter().map(saved::seen).collect();
-    config.layout_for(&seen, false).1
+    config.layout_for(&seen).1
+}
+
+/// The saved entry of each monitor in `list` (one entry per monitor at most).
+fn entries<'a>(saved: &'a [DisplayLayout], list: &[Display]) -> Vec<Option<&'a DisplayLayout>> {
+    let seen: Vec<_> = list.iter().map(saved::seen).collect();
+    assign(saved, &seen)
+        .into_iter()
+        .map(|e| e.map(|e| &saved[e]))
+        .collect()
 }
 
 /// The entries for the monitors in `list` set as `edits` (the main monitor kept).
 fn merged_layout(active: &[DisplayLayout], list: &[Display], edits: &[Setting]) -> Vec<DisplayLayout> {
     list.iter()
         .zip(edits)
-        .map(|(d, s)| DisplayLayout {
-            primary: find(active, d).is_some_and(|e| e.primary),
+        .zip(entries(active, list))
+        .map(|((d, s), old)| DisplayLayout {
+            primary: old.is_some_and(|e| e.primary),
             ..saved::to_saved(d, s)
         })
         .collect()
 }
 
-fn find<'a>(saved: &'a [DisplayLayout], d: &Display) -> Option<&'a DisplayLayout> {
-    saved.iter().find(|s| s.sees(&saved::seen(d)))
-}
-
 /// Connector name of the connected monitor saved as the main one.
 fn primary_of(list: &[Display], saved: &[DisplayLayout]) -> Option<String> {
     list.iter()
-        .find(|d| find(saved, d).is_some_and(|e| e.primary))
-        .map(|d| d.name.clone())
+        .zip(entries(saved, list))
+        .find(|(_, e)| e.is_some_and(|e| e.primary))
+        .map(|(d, _)| d.name.clone())
 }
 
 /// The entries for the monitors in `list` with `main` (a connector name) as the only
 /// main monitor, or none; monitors without an entry get their current settings.
 fn with_primary(active: &[DisplayLayout], list: &[Display], main: Option<&str>) -> Vec<DisplayLayout> {
     list.iter()
-        .map(|d| DisplayLayout {
+        .zip(entries(active, list))
+        .map(|(d, old)| DisplayLayout {
             primary: main == Some(d.name.as_str()),
-            ..find(active, d)
+            ..old
                 .cloned()
                 .unwrap_or_else(|| saved::to_saved(d, &Setting::current(d)))
         })
         .collect()
 }
 
-/// All profiles, the one for the monitors in `list` replaced by (or added as) `entries`.
-fn profiles_with(config: &Config, list: &[Display], entries: Vec<DisplayLayout>) -> Vec<Profile> {
+/// What to save: all profiles, the one for the monitors in `list` replaced by (or added
+/// as) `entries`; the loose list of older files keeps only monitors not connected now
+/// (another desk, another day), the others are in the profile.
+fn profiles_with(config: &Config, list: &[Display], entries: Vec<DisplayLayout>) -> SavedLayouts {
     let seen: Vec<_> = list.iter().map(saved::seen).collect();
-    let mut out: Vec<Profile> = config
+    let mut profiles: Vec<Profile> = config
         .profiles
         .iter()
-        .filter(|p| !p.fits(&seen, false))
+        .filter(|p| !p.fits(&seen))
         .cloned()
         .collect();
-    out.push(Profile {
+    profiles.push(Profile {
         name: profile_name(list),
         displays: entries,
     });
-    out
+    let connected: Vec<usize> = assign(&config.displays, &seen).into_iter().flatten().collect();
+    let loose = config
+        .displays
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !connected.contains(i))
+        .map(|(_, e)| e.clone())
+        .collect();
+    SavedLayouts { profiles, loose }
+}
+
+/// The monitor part of `jantar.toml`: `[[profile]]` and the loose `[[display]]` list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedLayouts {
+    pub profiles: Vec<Profile>,
+    pub loose: Vec<DisplayLayout>,
 }
 
 /// "BenQ G2420HD + BenQ G2220HD" (connector names for monitors without a model).
@@ -850,10 +875,10 @@ mod tests {
         let mut config = Config::default();
         // The main monitor for both; then a layout for one alone: two profiles.
         let entries = with_primary(active(&config, &both), &both, Some("DVI-D-1"));
-        config.profiles = profiles_with(&config, &both, entries);
+        config.profiles = profiles_with(&config, &both, entries).profiles;
         let edits: Vec<Setting> = alone.iter().map(Setting::current).collect();
         let entries = merged_layout(active(&config, &alone), &alone, &edits);
-        config.profiles = profiles_with(&config, &alone, entries);
+        config.profiles = profiles_with(&config, &alone, entries).profiles;
         assert_eq!(config.profiles.len(), 2);
         assert_eq!(config.profiles[0].name, "BenQ A + BenQ B");
         assert_eq!(
@@ -864,7 +889,7 @@ mod tests {
         // Applying again for both replaces their profile and keeps the main monitor.
         let edits: Vec<Setting> = both.iter().map(Setting::current).collect();
         let entries = merged_layout(active(&config, &both), &both, &edits);
-        config.profiles = profiles_with(&config, &both, entries);
+        config.profiles = profiles_with(&config, &both, entries).profiles;
         assert_eq!(config.profiles.len(), 2);
         assert_eq!(
             primary_of(&both, active(&config, &both)).as_deref(),

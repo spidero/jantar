@@ -86,7 +86,6 @@ pub struct Seen<'a> {
     /// Known from wlr-output-management; `wl_output` has none (the description has it).
     pub serial: Option<&'a str>,
     pub description: &'a str,
-    pub enabled: bool,
 }
 
 impl DisplayLayout {
@@ -99,32 +98,70 @@ impl DisplayLayout {
     }
 }
 
+/// For each monitor in `seen`, the index of its entry in `entries`: each entry is used
+/// for at most one monitor (so one loose entry cannot stand for two monitors), and as
+/// many monitors as possible get one (augmenting paths; the sets are small).
+pub fn assign(entries: &[DisplayLayout], seen: &[Seen]) -> Vec<Option<usize>> {
+    fn try_monitor(
+        m: usize,
+        entries: &[DisplayLayout],
+        seen: &[Seen],
+        owner: &mut [Option<usize>],
+        visited: &mut [bool],
+    ) -> bool {
+        for (e, entry) in entries.iter().enumerate() {
+            if visited[e] || !entry.sees(&seen[m]) {
+                continue;
+            }
+            visited[e] = true;
+            if owner[e].is_none_or(|other| try_monitor(other, entries, seen, owner, visited)) {
+                owner[e] = Some(m);
+                return true;
+            }
+        }
+        false
+    }
+    let mut owner: Vec<Option<usize>> = vec![None; entries.len()];
+    for m in 0..seen.len() {
+        let mut visited = vec![false; entries.len()];
+        try_monitor(m, entries, seen, &mut owner, &mut visited);
+    }
+    let mut out = vec![None; seen.len()];
+    for (e, m) in owner.iter().enumerate() {
+        if let Some(m) = m {
+            out[*m] = Some(e);
+        }
+    }
+    out
+}
+
 impl Profile {
-    /// Whether this profile is made for exactly the monitors `seen`: each has its entry
-    /// and each entry has its monitor. With `only_enabled`, monitors that are off (and
-    /// entries saying so) are left out: `wl_output` lists only monitors that are on.
-    pub fn fits(&self, seen: &[Seen], only_enabled: bool) -> bool {
-        let entries: Vec<&DisplayLayout> = self
-            .displays
-            .iter()
-            .filter(|e| !only_enabled || e.enabled)
-            .collect();
-        let monitors: Vec<&Seen> = seen.iter().filter(|m| !only_enabled || m.enabled).collect();
-        !entries.is_empty()
-            && entries.len() == monitors.len()
-            && monitors.iter().all(|m| entries.iter().any(|e| e.sees(m)))
-            && entries.iter().all(|e| monitors.iter().any(|m| e.sees(m)))
+    /// Whether this profile is made for exactly the monitors `seen`: they and its entries
+    /// pair up one to one.
+    pub fn fits(&self, seen: &[Seen]) -> bool {
+        !self.displays.is_empty()
+            && self.displays.len() == seen.len()
+            && assign(&self.displays, seen).iter().all(Option::is_some)
+    }
+}
+
+/// The saved layout for the monitors `seen`: the profile made for exactly them, else the
+/// loose `[[display]]` list (each monitor on its own).
+pub fn layout_for<'a>(
+    profiles: &'a [Profile],
+    loose: &'a [DisplayLayout],
+    seen: &[Seen],
+) -> (Option<&'a Profile>, &'a [DisplayLayout]) {
+    match profiles.iter().find(|p| p.fits(seen)) {
+        Some(p) => (Some(p), &p.displays),
+        None => (None, loose),
     }
 }
 
 impl Config {
-    /// The saved layout for the monitors `seen`: the profile made for exactly them, else
-    /// the loose `[[display]]` list (each monitor on its own).
-    pub fn layout_for(&self, seen: &[Seen], only_enabled: bool) -> (Option<&Profile>, &[DisplayLayout]) {
-        match self.profiles.iter().find(|p| p.fits(seen, only_enabled)) {
-            Some(p) => (Some(p), &p.displays),
-            None => (None, &self.displays),
-        }
+    /// See [`layout_for`].
+    pub fn layout_for(&self, seen: &[Seen]) -> (Option<&Profile>, &[DisplayLayout]) {
+        layout_for(&self.profiles, &self.displays, seen)
     }
 
     /// Whether anything about monitors is saved.
@@ -219,12 +256,15 @@ impl Default for Config {
 impl Config {
     /// Non-fatal problems worth logging.
     pub(crate) fn warnings(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .displays
-            .iter()
-            .chain(self.profiles.iter().flat_map(|p| &p.displays))
-            .filter_map(DisplayLayout::problem)
-            .collect();
+        let mut out: Vec<String> = self.displays.iter().filter_map(DisplayLayout::problem).collect();
+        for p in &self.profiles {
+            out.extend(
+                p.displays
+                    .iter()
+                    .filter_map(DisplayLayout::problem)
+                    .map(|m| format!("profile \"{}\": {m}", p.name)),
+            );
+        }
         for name in &self.panel.widgets {
             if !BUILTIN_WIDGETS.contains(&name.as_str()) {
                 out.push(format!(

@@ -31,7 +31,6 @@ pub fn seen(d: &Display) -> Seen<'_> {
         model: &d.model,
         serial: Some(&d.serial),
         description: &d.description,
-        enabled: d.enabled,
     }
 }
 

@@ -6,19 +6,26 @@
 //! roundtrips), so the shell's event loop never waits. Requests made while it runs are
 //! merged into one more pass with the latest layout.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use jantar_config::{Config, DisplayLayout};
+use jantar_config::{Config, DisplayLayout, Profile, assign, layout_for};
 use jantar_displays::{Display, Displays, Outcome, Setting, pending, saved};
+use smithay_client_toolkit::reexports::calloop::ping::Ping;
 
 /// Let a burst of output events (several monitors at once) settle first.
 const SETTLE: Duration = Duration::from_millis(300);
 
+/// What is saved about monitors (the rest of the configuration is not needed here).
+struct Layouts {
+    profiles: Vec<Profile>,
+    loose: Vec<DisplayLayout>,
+}
+
 struct Queue {
     running: bool,
-    /// The configuration for the next pass, if one was requested.
-    next: Option<Box<Config>>,
+    /// The layouts for the next pass, if one was requested.
+    next: Option<Layouts>,
 }
 
 static QUEUE: Mutex<Queue> = Mutex::new(Queue {
@@ -26,14 +33,35 @@ static QUEUE: Mutex<Queue> = Mutex::new(Queue {
     next: None,
 });
 
+/// The saved layout chosen for the connected monitors by the last pass (it knows the
+/// monitors that are off too, which `wl_output` does not show).
+static ACTIVE: Mutex<Option<Vec<DisplayLayout>>> = Mutex::new(None);
+/// Wakes the shell's event loop when [`ACTIVE`] changes (the panel may move).
+static WAKER: OnceLock<Ping> = OnceLock::new();
+
+/// Called once at start: `ping` wakes the shell when the chosen layout changes.
+pub fn set_waker(ping: Ping) {
+    let _ = WAKER.set(ping);
+}
+
+/// The saved layout for the connected monitors, once a pass has chosen it.
+pub fn active() -> Option<Vec<DisplayLayout>> {
+    ACTIVE.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
 /// Put the monitors where the saved layout for the connected set says (its profile, else
 /// the loose list); no-op when nothing is saved or they are so already.
 pub fn restore(config: &Config) {
     if !config.has_layouts() {
+        // Nothing saved (any more): no main monitor from a stale layout.
+        choose_none();
         return;
     }
     let mut q = QUEUE.lock().unwrap_or_else(PoisonError::into_inner);
-    q.next = Some(Box::new(config.clone()));
+    q.next = Some(Layouts {
+        profiles: config.profiles.clone(),
+        loose: config.displays.clone(),
+    });
     if q.running {
         return;
     }
@@ -63,17 +91,18 @@ pub fn restore(config: &Config) {
     }
 }
 
-fn apply(config: &Config) {
-    if pending::active() {
-        log::info!("display layout: a change waits for confirmation in the settings, not restored");
-        return;
-    }
+fn apply(saved: &Layouts) {
     let result = Displays::connect().and_then(|mut displays| {
         let list = displays.list();
         let seen: Vec<_> = list.iter().map(saved::seen).collect();
-        let (profile, layout) = config.layout_for(&seen, false);
+        let (profile, layout) = layout_for(&saved.profiles, &saved.loose, &seen);
         if let Some(p) = profile {
             log::debug!("display profile: {}", p.name);
+        }
+        choose(layout);
+        if pending::active() {
+            log::info!("display layout: a change waits for confirmation in the settings, not restored");
+            return Ok(None);
         }
         let changes = changes(&list, layout);
         if changes.is_empty() {
@@ -90,6 +119,27 @@ fn apply(config: &Config) {
     }
 }
 
+/// Remember the chosen layout; wake the shell when it differs from the last one.
+fn choose(layout: &[DisplayLayout]) {
+    let mut active = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    if active.as_deref() != Some(layout) {
+        *active = Some(layout.to_vec());
+        drop(active);
+        if let Some(ping) = WAKER.get() {
+            ping.ping();
+        }
+    }
+}
+
+fn choose_none() {
+    let old = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if old.is_some()
+        && let Some(ping) = WAKER.get()
+    {
+        ping.ping();
+    }
+}
+
 /// Monitors whose saved state (place, mode, scale, rotation, on/off) differs from what
 /// they show now, set as saved. Nothing when that would turn every monitor off.
 ///
@@ -97,15 +147,12 @@ fn apply(config: &Config) {
 /// is off was turned off on purpose (the settings, `wlr-randr`), maybe just now, before
 /// the user confirmed it; turning it back on here would fight that.
 fn changes(list: &[Display], saved: &[DisplayLayout]) -> Vec<Setting> {
+    let seen: Vec<_> = list.iter().map(saved::seen).collect();
     let wanted: Vec<(&Display, Setting)> = list
         .iter()
-        .filter(|d| d.enabled)
-        .filter_map(|d| {
-            let s = saved
-                .iter()
-                .find(|s| s.matches(&d.name, &d.make, &d.model, &d.serial))?;
-            Some((d, saved::wanted(d, s)))
-        })
+        .zip(assign(saved, &seen))
+        .filter(|(d, _)| d.enabled)
+        .filter_map(|(d, entry)| Some((d, saved::wanted(d, &saved[entry?]))))
         .collect();
     let stays_on = |d: &Display| {
         wanted

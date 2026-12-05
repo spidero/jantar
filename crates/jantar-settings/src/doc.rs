@@ -89,9 +89,9 @@ impl ConfigDoc {
         table.insert(last, Item::Value(value));
     }
 
-    /// Replace all `[[profile]]` entries (saved monitor layouts per set of monitors). The
-    /// loose `[[display]]` list of older files goes: its monitors are in a profile now.
-    pub fn set_profiles(&mut self, profiles: &[Profile]) {
+    /// Replace the `[[profile]]` entries (saved monitor layouts per set of monitors) and
+    /// the loose `[[display]]` list of older files (removed when empty).
+    pub fn set_layouts(&mut self, profiles: &[Profile], loose: &[DisplayLayout]) {
         let mut tables = ArrayOfTables::new();
         for p in profiles {
             let mut t = Table::new();
@@ -102,7 +102,12 @@ impl ConfigDoc {
             t.insert("display", Item::ArrayOfTables(displays));
             tables.push(t);
         }
-        self.doc.remove("display");
+        if loose.is_empty() {
+            self.doc.remove("display");
+        } else {
+            let loose: ArrayOfTables = loose.iter().map(display_table).collect();
+            self.doc.insert("display", Item::ArrayOfTables(loose));
+        }
         if tables.is_empty() {
             self.doc.remove("profile");
         } else {
@@ -352,16 +357,16 @@ image = \"~/a.jpg\"
                 },
             ],
         }];
-        d.set_profiles(&profiles);
+        d.set_layouts(&profiles, &[]);
         let t = d.text();
         assert!(t.starts_with("# My desktop\n"), "{t}");
         assert!(t.contains("[[profile.display]]\nmake = \"BNQ\""), "{t}");
         assert!(t.contains("primary = true"), "{t}");
-        assert!(!t.contains("OLD"), "the loose list goes: {t}");
+        assert!(!t.contains("OLD"), "an empty loose list goes: {t}");
         let c = d.config().expect("valid");
         assert_eq!(c.profiles, profiles.to_vec());
         assert!(c.displays.is_empty());
-        d.set_profiles(&[]);
+        d.set_layouts(&[], &[]);
         assert!(!d.text().contains("profile"));
     }
 
