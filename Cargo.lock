@@ -1174,6 +1174,7 @@ dependencies = [
  "image",
  "inotify",
  "jantar-config",
+ "jantar-displays",
  "jantar-ui",
  "log",
  "rustix 1.1.6",

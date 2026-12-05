@@ -96,7 +96,13 @@ impl Entry {
             .mode(0o700)
             .create(dir)?;
         // Readers never see a half-written file: write aside, then rename.
-        let tmp = dir.join(format!(".jantar-{}.tmp", std::process::id()));
+        // Unique per write: the gallery makes several thumbnails at once.
+        let name = self
+            .file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let tmp = dir.join(format!(".{name}.jantar-{}.tmp", std::process::id()));
         let result = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
@@ -124,7 +130,7 @@ fn cache_dir() -> Option<PathBuf> {
 /// decides the file name other programs use).
 fn file_uri(path: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
-    const SAFE: &[u8] = b"/!$&'()*+,;=:@~-._";
+    const SAFE: &[u8] = b"/!$&'()*+,=:@~-._";
     let mut uri = String::from("file://");
     for &b in path.as_os_str().as_bytes() {
         if b.is_ascii_alphanumeric() || SAFE.contains(&b) {
@@ -273,6 +279,7 @@ mod tests {
             file_uri(Path::new("/home/u/Narzędzia/a(1)+b.png")),
             "file:///home/u/Narz%C4%99dzia/a(1)+b.png"
         );
+        assert_eq!(file_uri(Path::new("/a;b.png")), "file:///a%3Bb.png");
     }
 
     #[test]

@@ -15,8 +15,36 @@ pub struct Config {
     pub wallpaper: Wallpaper,
     pub desktop: Desktop,
     pub panel: Panel,
+    /// `[[display]]`: saved monitor layout, restored by the shell.
+    #[serde(rename = "display")]
+    pub displays: Vec<DisplayLayout>,
     /// `[plugins.<name>]` sections, validated by each plugin.
     pub plugins: toml::Table,
+}
+
+/// One monitor of the saved layout. It is recognised by make, model and serial number
+/// (so it keeps its place on another connector); `name` (connector) is used when the
+/// monitor reports none of them.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DisplayLayout {
+    pub make: String,
+    pub model: String,
+    pub serial: String,
+    pub name: String,
+    /// Top-left corner in the global (logical) space.
+    pub position: [i32; 2],
+}
+
+impl DisplayLayout {
+    /// Whether this entry describes the monitor with these properties.
+    pub fn matches(&self, name: &str, make: &str, model: &str, serial: &str) -> bool {
+        if self.make.is_empty() && self.model.is_empty() && self.serial.is_empty() {
+            !self.name.is_empty() && self.name == name
+        } else {
+            self.make == make && self.model == model && self.serial == serial
+        }
+    }
 }
 
 impl Default for Config {
@@ -27,6 +55,7 @@ impl Default for Config {
             wallpaper: Wallpaper::default(),
             desktop: Desktop::default(),
             panel: Panel::default(),
+            displays: Vec::new(),
             plugins: toml::Table::new(),
         }
     }

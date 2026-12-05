@@ -107,7 +107,7 @@ fi
 shot "$D/settings-2-picked.png"
 
 # A second instance only reports the running one.
-"$REL/jantar-settings" 2>&1 | grep -q 'already running' && pass "single instance" || fail "second instance started"
+timeout 5 "$REL/jantar-settings" 2>&1 | grep -q 'already running' && pass "single instance" || fail "second instance started"
 
 # Displays page: switch with the sidebar is not scripted (no coordinates); start it directly.
 kill "$SP" 2>/dev/null

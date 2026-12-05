@@ -1,10 +1,12 @@
-//! The "Displays" page (stage 11 prototype): the monitor layout drawn to scale and the
-//! details of the selected monitor. Read only for now; changing the layout comes in 11.2.
+//! The "Displays" page (stage 11): the monitor layout drawn to scale, monitors moved by
+//! dragging, "Apply" changes the layout at once and saves it in `jantar.toml`
+//! (`[[display]]`), from where the shell restores it at login and when a monitor is
+//! plugged in. Resolution, scale and rotation are shown, changed in a later step.
 
-use iced::widget::{Space, button, column, container, row, rule, stack, text};
-use iced::{Background, Border, Color as IColor, Element, Length, Padding, Task, Theme};
-use jantar_config::Lang;
-use jantar_displays::{Display, Displays, Mode, Transform};
+use iced::widget::{Space, button, column, container, mouse_area, row, rule, stack, text};
+use iced::{Background, Border, Color as IColor, Element, Length, Padding, Point, Task, Theme};
+use jantar_config::{DisplayLayout, Lang};
+use jantar_displays::{Display, Displays, Mode, Outcome, Setting, Transform, layout};
 
 use crate::tr::{Msg, tr};
 
@@ -16,7 +18,19 @@ const GAP: f32 = 4.0;
 #[derive(Default)]
 pub struct DisplaysPage {
     state: State,
-    selected: usize,
+    /// Connector name of the selected monitor.
+    selected: String,
+    /// Edited top-left corners, parallel to the list (equal to it when nothing changed).
+    positions: Vec<(i32, i32)>,
+    /// Cursor in the preview (from the preview's mouse area).
+    cursor: Point,
+    drag: Option<Drag>,
+    busy: bool,
+    note: Option<Note>,
+    /// The layout being applied, saved when the compositor accepts it.
+    pending_save: Option<Vec<DisplayLayout>>,
+    /// A layout applied successfully, waiting for the app to save it.
+    to_save: Option<Vec<DisplayLayout>>,
 }
 
 #[derive(Default)]
@@ -28,11 +42,30 @@ enum State {
     Failed(String),
 }
 
+/// A monitor being dragged in the preview.
+struct Drag {
+    index: usize,
+    /// Cursor offset from the monitor's top-left corner in the preview.
+    grab: (f32, f32),
+    /// The preview mapping frozen at the start, so the picture does not jump around.
+    fit: Fit,
+}
+
+enum Note {
+    Applied,
+    Error(String),
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Loaded(Result<Vec<Display>, String>),
-    Select(usize),
     Reload,
+    Moved(Point),
+    Grab(usize),
+    Drop,
+    Apply,
+    Applied(Result<Outcome, String>),
+    Revert,
 }
 
 impl DisplaysPage {
@@ -44,29 +77,143 @@ impl DisplaysPage {
         }
     }
 
+    /// The layout to write to `jantar.toml` after a successful "Apply", once.
+    pub fn take_save(&mut self) -> Option<Vec<DisplayLayout>> {
+        self.to_save.take()
+    }
+
     fn load(&mut self) -> Task<Message> {
         if matches!(self.state, State::Loading) {
             return Task::none();
         }
         self.state = State::Loading;
-        // A short-lived connection of our own; the read takes a few roundtrips.
+        // A short-lived connection of our own; the read takes a few roundtrips (blocking,
+        // on one of the executor's threads).
         Task::perform(
             async { Displays::connect().map(|d| d.list()).map_err(|e| e.to_string()) },
             Message::Loaded,
         )
     }
 
-    pub fn update(&mut self, message: Message) -> Task<Message> {
+    fn list(&self) -> &[Display] {
+        match &self.state {
+            State::Ready(list) => list,
+            _ => &[],
+        }
+    }
+
+    /// Enabled monitors with their edited corners: (index, global rectangle).
+    fn rects(&self) -> Vec<(usize, layout::Rect)> {
+        self.list()
+            .iter()
+            .zip(&self.positions)
+            .enumerate()
+            .filter_map(|(i, (d, &(x, y)))| {
+                let (w, h) = d.logical_size()?;
+                Some((i, (x, y, w, h)))
+            })
+            .collect()
+    }
+
+    fn changed(&self) -> bool {
+        self.list()
+            .iter()
+            .zip(&self.positions)
+            .any(|(d, p)| d.enabled && d.position != *p)
+    }
+
+    pub fn update(&mut self, message: Message, saved: &[DisplayLayout]) -> Task<Message> {
         match message {
             Message::Loaded(Ok(mut list)) => {
                 // Left to right, then top to bottom, as they stand.
                 list.sort_by_key(|d| (!d.enabled, d.position.0, d.position.1));
-                self.selected = self.selected.min(list.len().saturating_sub(1));
+                if !list.iter().any(|d| d.name == self.selected) {
+                    self.selected = list.first().map(|d| d.name.clone()).unwrap_or_default();
+                }
+                self.positions = list.iter().map(|d| d.position).collect();
+                self.drag = None;
                 self.state = State::Ready(list);
             }
             Message::Loaded(Err(e)) => self.state = State::Failed(e),
-            Message::Select(i) => self.selected = i,
-            Message::Reload => return self.load(),
+            Message::Reload => {
+                self.note = None;
+                return self.load();
+            }
+            Message::Moved(p) => self.cursor = p,
+            Message::Grab(index) => {
+                let rects = self.rects();
+                if let (Some(fit), Some((_, r))) = (Fit::new(&rects), rects.iter().find(|(i, _)| *i == index))
+                {
+                    let (x, y, ..) = fit.apply(*r);
+                    self.drag = Some(Drag {
+                        index,
+                        grab: (self.cursor.x - x, self.cursor.y - y),
+                        fit,
+                    });
+                }
+                if let Some(d) = self.list().get(index) {
+                    self.selected = d.name.clone();
+                }
+            }
+            Message::Drop => {
+                let Some(drag) = self.drag.take() else {
+                    return Task::none();
+                };
+                let rects = self.rects();
+                let Some(moved) = rects.iter().position(|(i, _)| *i == drag.index) else {
+                    return Task::none();
+                };
+                let to = drag
+                    .fit
+                    .to_global((self.cursor.x - drag.grab.0, self.cursor.y - drag.grab.1));
+                let only: Vec<layout::Rect> = rects.iter().map(|(_, r)| *r).collect();
+                for ((i, _), p) in rects.iter().zip(layout::snap(&only, moved, to)) {
+                    self.positions[*i] = p;
+                }
+                self.note = None;
+            }
+            Message::Revert => {
+                self.positions = self.list().iter().map(|d| d.position).collect();
+                self.note = None;
+            }
+            Message::Apply => {
+                if self.busy || !self.changed() {
+                    return Task::none();
+                }
+                self.busy = true;
+                let settings: Vec<Setting> = self
+                    .list()
+                    .iter()
+                    .zip(&self.positions)
+                    .map(|(d, &p)| Setting {
+                        position: Some(p),
+                        ..Setting::current(d)
+                    })
+                    .collect();
+                let saved = merged_layout(saved, self.list(), &self.positions);
+                self.to_save = None;
+                self.pending_save = Some(saved);
+                return Task::perform(
+                    async move {
+                        let mut displays = Displays::connect().map_err(|e| e.to_string())?;
+                        displays.configure(&settings, true).map_err(|e| e.to_string())
+                    },
+                    Message::Applied,
+                );
+            }
+            Message::Applied(result) => {
+                self.busy = false;
+                let pending = self.pending_save.take();
+                match result {
+                    Ok(Outcome::Succeeded) => {
+                        self.to_save = pending;
+                        self.note = Some(Note::Applied);
+                    }
+                    Ok(other) => self.note = Some(Note::Error(format!("{other:?}"))),
+                    Err(e) => self.note = Some(Note::Error(e)),
+                }
+                return self.load();
+            }
         }
         Task::none()
     }
@@ -74,18 +221,38 @@ impl DisplaysPage {
     pub fn view(&self, lang: Lang) -> Element<'_, Message> {
         let t = |m| tr(lang, m);
         let body: Element<'_, Message> = match &self.state {
-            State::NotLoaded | State::Loading => text(t(Msg::Reading)).into(),
+            State::NotLoaded | State::Loading if self.positions.is_empty() => text(t(Msg::Reading)).into(),
             State::Failed(e) => text(format!("{}: {e}", t(Msg::NoDisplays)))
                 .style(text::danger)
                 .into(),
-            State::Ready(list) if list.is_empty() => text(t(Msg::NoDisplays)).into(),
-            State::Ready(list) => column![
-                self.layout(list),
-                rule::horizontal(1),
-                details(&list[self.selected], lang),
-            ]
-            .spacing(16)
-            .into(),
+            State::Ready(list) if list.is_empty() => text(t(Msg::NoOutputs)).into(),
+            _ => {
+                let list = self.list();
+                let selected = list.iter().find(|d| d.name == self.selected).or(list.first());
+                let changed = self.changed();
+                let note = match &self.note {
+                    Some(Note::Applied) => text(t(Msg::LayoutSaved)).style(text::success),
+                    Some(Note::Error(e)) => {
+                        text(format!("{}: {e}", t(Msg::LayoutFailed))).style(text::danger)
+                    }
+                    None if changed => text(t(Msg::LayoutChanged)),
+                    None => text(t(Msg::DragHint)).style(text::secondary),
+                };
+                let actions = row![
+                    note.size(13).width(Length::Fill),
+                    button(text(t(Msg::Revert)))
+                        .on_press_maybe((changed && !self.busy).then_some(Message::Revert)),
+                    button(text(t(Msg::Apply)))
+                        .on_press_maybe((changed && !self.busy).then_some(Message::Apply)),
+                ]
+                .spacing(8)
+                .align_y(iced::Center);
+                let mut col = column![self.preview(), actions].spacing(16);
+                if let Some(d) = selected {
+                    col = col.push(rule::horizontal(1)).push(details(d, lang));
+                }
+                col.into()
+            }
         };
         column![
             row![
@@ -96,54 +263,90 @@ impl DisplaysPage {
             .align_y(iced::Center),
             rule::horizontal(1),
             body,
-            text(t(Msg::ReadOnly)).size(13).style(text::secondary),
         ]
         .spacing(16)
         .into()
     }
 
-    /// The enabled monitors as rectangles, scaled to fit the preview area.
-    fn layout<'a>(&self, list: &'a [Display]) -> Element<'a, Message> {
-        let boxes: Vec<(usize, (f32, f32, f32, f32))> = list
-            .iter()
-            .enumerate()
-            .filter_map(|(i, d)| {
-                let (w, h) = d.logical_size()?;
-                Some((i, (d.position.0 as f32, d.position.1 as f32, w as f32, h as f32)))
-            })
-            .collect();
-        let Some(fit) = Fit::new(boxes.iter().map(|(_, r)| *r)) else {
+    /// The enabled monitors as rectangles, scaled to fit the preview area; drag to move.
+    fn preview(&self) -> Element<'_, Message> {
+        let rects = self.rects();
+        let fit = match &self.drag {
+            Some(d) => Some(d.fit.clone()),
+            None => Fit::new(&rects),
+        };
+        let Some(fit) = fit else {
             return text("").into();
         };
-        let layers = boxes.into_iter().map(|(i, r)| {
-            let (x, y, w, h) = fit.apply(r);
+        let list = self.list();
+        // The dragged monitor is drawn last, on top, under the cursor.
+        let mut order: Vec<&(usize, layout::Rect)> = rects.iter().collect();
+        order.sort_by_key(|(i, _)| self.drag.as_ref().is_some_and(|d| d.index == *i));
+        let layers = order.into_iter().map(|&(i, r)| {
+            let (mut x, mut y, w, h) = fit.apply(r);
+            if let Some(d) = self.drag.as_ref().filter(|d| d.index == i) {
+                x = self.cursor.x - d.grab.0;
+                y = self.cursor.y - d.grab.1;
+            }
             let d = &list[i];
-            let selected = i == self.selected;
+            let selected = d.name == self.selected;
             let label = column![
                 text(d.name.clone()).size(14),
                 text(d.current_mode.map(|m| m.label()).unwrap_or_default()).size(12),
             ]
             .align_x(iced::Center);
-            let monitor = button(container(label).center(Length::Fill))
+            let monitor = container(label)
+                .center(Length::Fill)
                 .width(w)
                 .height(h)
-                .on_press(Message::Select(i))
-                .style(move |theme: &Theme, status| monitor_style(theme, status, selected));
-            container(monitor)
-                .padding(Padding {
-                    top: y,
-                    left: x,
-                    ..Padding::ZERO
-                })
-                .into()
-        });
-        container(stack(layers).width(AREA.0).height(AREA.1))
-            .center_x(Length::Fill)
+                .style(move |theme: &Theme| monitor_style(theme, selected));
+            container(
+                mouse_area(monitor)
+                    .on_press(Message::Grab(i))
+                    .interaction(iced::mouse::Interaction::Grab),
+            )
+            .padding(Padding {
+                top: y.max(0.0),
+                left: x.max(0.0),
+                ..Padding::ZERO
+            })
             .into()
+        });
+        let area = mouse_area(stack(layers).width(AREA.0).height(AREA.1))
+            .on_move(Message::Moved)
+            .on_release(Message::Drop)
+            .on_exit(Message::Drop);
+        container(area).center_x(Length::Fill).into()
     }
 }
 
+/// The saved layout after applying `positions` to the monitors in `list`: their entries
+/// replaced, entries of monitors not connected now kept (another desk, another day).
+fn merged_layout(saved: &[DisplayLayout], list: &[Display], positions: &[(i32, i32)]) -> Vec<DisplayLayout> {
+    let mut out: Vec<DisplayLayout> = saved
+        .iter()
+        .filter(|s| {
+            !list
+                .iter()
+                .any(|d| s.matches(&d.name, &d.make, &d.model, &d.serial))
+        })
+        .cloned()
+        .collect();
+    for (d, p) in list.iter().zip(positions).filter(|(d, _)| d.enabled) {
+        let identified = !(d.make.is_empty() && d.model.is_empty() && d.serial.is_empty());
+        out.push(DisplayLayout {
+            make: d.make.clone(),
+            model: d.model.clone(),
+            serial: d.serial.clone(),
+            name: if identified { String::new() } else { d.name.clone() },
+            position: [p.0, p.1],
+        });
+    }
+    out
+}
+
 /// Maps the global layout into the preview area: one scale, centred.
+#[derive(Clone)]
 struct Fit {
     origin: (f32, f32),
     scale: f32,
@@ -151,10 +354,11 @@ struct Fit {
 }
 
 impl Fit {
-    fn new(rects: impl Iterator<Item = (f32, f32, f32, f32)>) -> Option<Self> {
+    fn new(rects: &[(usize, layout::Rect)]) -> Option<Self> {
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         let mut any = false;
-        for (x, y, w, h) in rects {
+        for &(_, (x, y, w, h)) in rects {
+            let (x, y, w, h) = (x as f32, y as f32, w as f32, h as f32);
             (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + w), y1.max(y + h));
             any = true;
         }
@@ -173,8 +377,17 @@ impl Fit {
         })
     }
 
+    /// Global position of a preview point (the inverse of [`Self::apply`] for corners).
+    fn to_global(&self, (x, y): (f32, f32)) -> (i32, i32) {
+        (
+            ((x - GAP / 2.0 - self.offset.0) / self.scale + self.origin.0).round() as i32,
+            ((y - GAP / 2.0 - self.offset.1) / self.scale + self.origin.1).round() as i32,
+        )
+    }
+
     /// Preview rectangle of a global one, shrunk by half the gap on each side.
-    fn apply(&self, (x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    fn apply(&self, (x, y, w, h): layout::Rect) -> (f32, f32, f32, f32) {
+        let (x, y, w, h) = (x as f32, y as f32, w as f32, h as f32);
         let px = |v: f32, o: f32, off: f32| (v - o) * self.scale + off;
         (
             px(x, self.origin.0, self.offset.0) + GAP / 2.0,
@@ -185,26 +398,25 @@ impl Fit {
     }
 }
 
-fn monitor_style(theme: &Theme, status: button::Status, selected: bool) -> button::Style {
+fn monitor_style(theme: &Theme, selected: bool) -> container::Style {
     let p = theme.palette();
-    let border = match status {
-        _ if selected => p.primary,
-        button::Status::Hovered => p.primary.scale_alpha(0.6),
-        _ => IColor::from_rgba8(255, 255, 255, 0.25),
-    };
-    button::Style {
+    container::Style {
         background: Some(Background::Color(if selected {
             p.primary.scale_alpha(0.25)
         } else {
             IColor::from_rgba8(255, 255, 255, 0.06)
         })),
-        text_color: p.text,
+        text_color: Some(p.text),
         border: Border {
-            color: border,
+            color: if selected {
+                p.primary
+            } else {
+                IColor::from_rgba8(255, 255, 255, 0.25)
+            },
             width: if selected { 2.0 } else { 1.0 },
             radius: 4.0.into(),
         },
-        ..button::Style::default()
+        ..container::Style::default()
     }
 }
 
@@ -288,15 +500,16 @@ mod tests {
 
     #[test]
     fn two_monitors_side_by_side_fill_the_width() {
-        let rects = [(0.0, 0.0, 1920.0, 1080.0), (1920.0, 0.0, 1920.0, 1080.0)];
-        let fit = Fit::new(rects.into_iter()).expect("fit");
-        let (x, y, w, h) = fit.apply(rects[1]);
+        let rects = [(0, (0, 0, 1920, 1080)), (1, (1920, 0, 1920, 1080))];
+        let fit = Fit::new(&rects).expect("fit");
+        let (x, y, w, h) = fit.apply(rects[1].1);
+        assert_eq!(fit.to_global((x, y)), (1920, 0));
         // 3840 wide -> 560: scale 0.1458; height 157.5, centred vertically.
         assert!((x - (280.0 + GAP / 2.0)).abs() < 0.01, "{x}");
         assert!((w - (280.0 - GAP)).abs() < 0.01, "{w}");
         assert!((y - ((AREA.1 - 157.5) / 2.0 + GAP / 2.0)).abs() < 0.01, "{y}");
         assert!((h - (157.5 - GAP)).abs() < 0.01, "{h}");
-        assert!(Fit::new(std::iter::empty()).is_none());
+        assert!(Fit::new(&[]).is_none());
     }
 
     #[test]

@@ -62,7 +62,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "mode" => {
                 let (size, hz) = value.split_once('@').unwrap_or((value, "0"));
                 let (w, h) = size.split_once('x').ok_or("mode is WxH[@Hz]")?;
-                setting.mode = Some((w.parse()?, h.parse()?, hz.parse::<i32>()? * 1000));
+                setting.mode = Some((
+                    w.parse()?,
+                    h.parse()?,
+                    (hz.parse::<f64>()? * 1000.0).round() as i32,
+                ));
             }
             "rotate" => {
                 setting.transform = Some(match value {

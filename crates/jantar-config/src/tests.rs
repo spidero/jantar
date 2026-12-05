@@ -282,3 +282,15 @@ fn portable_paths() {
     );
     assert_eq!(super::portable_path_in(Path::new("/srv/x"), None), "/srv/x");
 }
+
+#[test]
+fn display_layout() {
+    let text = "version = 1\n\n[[display]]\nmake = \"BNQ\"\nmodel = \"BenQ G2420HD\"\nserial = \"X1\"\nposition = [1920, 0]\n\n[[display]]\nname = \"HEADLESS-1\"\nposition = [0, 0]\n";
+    let c = parse(text).expect("valid").config;
+    assert_eq!(c.displays.len(), 2);
+    assert_eq!(c.displays[0].position, [1920, 0]);
+    assert!(c.displays[0].matches("DP-1", "BNQ", "BenQ G2420HD", "X1"));
+    assert!(!c.displays[0].matches("DP-1", "BNQ", "BenQ G2420HD", "X2"));
+    assert!(c.displays[1].matches("HEADLESS-1", "", "", ""));
+    assert!(!c.displays[1].matches("HEADLESS-2", "", "", ""));
+}

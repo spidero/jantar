@@ -8,8 +8,8 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use jantar_config::Config;
-use toml_edit::{DocumentMut, Item, Table, Value};
+use jantar_config::{Config, DisplayLayout};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value, value};
 
 #[derive(Clone)]
 pub struct ConfigDoc {
@@ -87,6 +87,32 @@ impl ConfigDoc {
             *value.decor_mut() = old.decor().clone();
         }
         table.insert(last, Item::Value(value));
+    }
+
+    /// Replace all `[[display]]` entries (the saved monitor layout).
+    pub fn set_displays(&mut self, layouts: &[DisplayLayout]) {
+        let mut tables = ArrayOfTables::new();
+        for l in layouts {
+            let mut t = Table::new();
+            for (key, v) in [
+                ("make", &l.make),
+                ("model", &l.model),
+                ("serial", &l.serial),
+                ("name", &l.name),
+            ] {
+                if !v.is_empty() {
+                    t.insert(key, value(v.as_str()));
+                }
+            }
+            let position: Array = l.position.iter().map(|&v| i64::from(v)).collect();
+            t.insert("position", value(position));
+            tables.push(t);
+        }
+        if tables.is_empty() {
+            self.doc.remove("display");
+        } else {
+            self.doc.insert("display", Item::ArrayOfTables(tables));
+        }
     }
 
     /// Apply `edit`, keep it only if the result is a valid configuration, and write the
@@ -271,6 +297,33 @@ image = \"~/a.jpg\"
             .expect("mtime");
         assert_eq!(before, after, "same text was written again");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn displays_are_written_as_an_array_of_tables() {
+        let mut d = doc(TEXT);
+        let layout = [
+            DisplayLayout {
+                make: "BNQ".into(),
+                model: "BenQ G2420HD".into(),
+                serial: "X1".into(),
+                position: [1920, 0],
+                ..DisplayLayout::default()
+            },
+            DisplayLayout {
+                name: "HDMI-A-1".into(),
+                position: [0, 0],
+                ..DisplayLayout::default()
+            },
+        ];
+        d.set_displays(&layout);
+        let t = d.text();
+        assert!(t.starts_with("# My desktop\n"), "{t}");
+        assert!(t.contains("[[display]]\nmake = \"BNQ\""), "{t}");
+        assert!(t.contains("position = [1920, 0]"), "{t}");
+        assert_eq!(d.config().expect("valid").displays, layout.to_vec());
+        d.set_displays(&[]);
+        assert!(!d.text().contains("display"));
     }
 
     #[test]

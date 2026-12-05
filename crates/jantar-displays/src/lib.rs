@@ -8,6 +8,8 @@
 //! The protocol requires every configuration to mention every head; heads the caller does
 //! not change are sent with their current state.
 
+pub mod layout;
+
 use std::collections::HashMap;
 
 use wayland_client::{
@@ -262,6 +264,15 @@ impl Displays {
     }
 }
 
+impl Drop for Displays {
+    fn drop(&mut self) {
+        // Stop the events (they would go on arriving for a queue nobody reads, on a
+        // connection that may outlive this object).
+        self.state.manager.stop();
+        let _ = self.queue.flush();
+    }
+}
+
 struct Head {
     head: ZwlrOutputHeadV1,
     info: Display,
@@ -386,7 +397,14 @@ impl Dispatch<ZwlrOutputHeadV1, ()> for State {
             E::Description { description } => info.description = description,
             E::PhysicalSize { width, height } => info.physical_mm = (width, height),
             E::Mode { mode } => head.modes.push(mode.id()),
-            E::Enabled { enabled } => info.enabled = enabled != 0,
+            E::Enabled { enabled } => {
+                info.enabled = enabled != 0;
+                // A disabled head has no current mode (none is sent); turned on again,
+                // it gets its preferred mode unless the caller asks for another.
+                if !info.enabled {
+                    head.current = None;
+                }
+            }
             E::CurrentMode { mode } => head.current = Some(mode.id()),
             E::Position { x, y } => info.position = (x, y),
             E::Transform {

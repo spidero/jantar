@@ -266,6 +266,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         slideshow_timer: None,
     };
     shell.sync_slideshow();
+    crate::displays::restore(&shell.config.displays);
     shell.watch_config();
     shell.watch_time_changes();
     let socket = shell.listen()?;
@@ -762,6 +763,9 @@ impl Shell {
         }
         let old = std::mem::replace(&mut self.config, new);
         let qh = self.qh.clone();
+        if old.displays != self.config.displays {
+            crate::displays::restore(&self.config.displays);
+        }
         if old.wallpaper != self.config.wallpaper {
             if old.wallpaper.mode != self.config.wallpaper.mode
                 || old.wallpaper.slideshow != self.config.wallpaper.slideshow
@@ -1046,6 +1050,8 @@ impl OutputHandler for Shell {
 
     fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
         self.add_output(qh, output);
+        // A monitor plugged in (or back on): put it where it was saved.
+        crate::displays::restore(&self.config.displays);
     }
 
     fn update_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
@@ -1074,6 +1080,8 @@ impl OutputHandler for Shell {
         }
         // The panel may have to move to another (new primary) output.
         self.sync_panels(qh);
+        // The remaining monitors may have been shifted by the compositor.
+        crate::displays::restore(&self.config.displays);
     }
 }
 

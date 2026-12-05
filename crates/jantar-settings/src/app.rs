@@ -259,7 +259,16 @@ impl App {
                 }
                 return Task::none();
             }
-            Message::Displays(m) => return self.displays.update(m).map(Message::Displays),
+            Message::Displays(m) => {
+                let task = self
+                    .displays
+                    .update(m, &self.config.displays)
+                    .map(Message::Displays);
+                if let Some(layout) = self.displays.take_save() {
+                    self.write(|d| d.set_displays(&layout));
+                }
+                return task;
+            }
             Message::Thumb(generation, i, result) => {
                 if generation != self.gallery.generation {
                     return Task::none();
