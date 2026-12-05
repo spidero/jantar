@@ -30,7 +30,7 @@ use smithay_client_toolkit::{
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
 
 use items::Item;
-pub use items::Open;
+pub use items::{Open, locale};
 use positions::Positions;
 pub use watch::DirWatch;
 
@@ -148,6 +148,11 @@ impl Desktop {
             dirs.push(trash);
         }
         dirs
+    }
+
+    /// The icon theme (shared with the application menu).
+    pub fn icons_mut(&mut self) -> &mut Icons {
+        &mut self.icons
     }
 
     pub fn host_output(&self) -> Option<u32> {

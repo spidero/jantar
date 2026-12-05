@@ -108,6 +108,9 @@ pub struct Panel {
     /// events until the release).
     hovered: Option<usize>,
     pressed: Option<usize>,
+    /// The panel takes the keyboard while its application menu is open: labwc gives a
+    /// layer surface's popup the keyboard only when the layer surface accepts it.
+    keyboard: bool,
 }
 
 /// A widget's request, with its place on the panel (logical px) to put a menu next to.
@@ -158,6 +161,7 @@ impl Panel {
             hit: Vec::new(),
             hovered: None,
             pressed: None,
+            keyboard: false,
         };
         panel.apply_geometry(geom);
         panel
@@ -178,8 +182,25 @@ impl Panel {
         self.layer.set_exclusive_zone(geom.exclusive_zone);
         let (top, right, bottom, left) = geom.margin;
         self.layer.set_margin(top, right, bottom, left);
-        self.layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        self.layer.set_keyboard_interactivity(self.interactivity());
         self.layer.commit();
+    }
+
+    fn interactivity(&self) -> KeyboardInteractivity {
+        if self.keyboard {
+            KeyboardInteractivity::Exclusive
+        } else {
+            KeyboardInteractivity::None
+        }
+    }
+
+    /// Take the keyboard (while the application menu is open) or give it back.
+    pub fn set_keyboard(&mut self, on: bool) {
+        if self.keyboard != on {
+            self.keyboard = on;
+            self.layer.set_keyboard_interactivity(self.interactivity());
+            self.layer.commit();
+        }
     }
 
     /// Apply a reloaded config: new widgets and geometry, then redraw. A size change also

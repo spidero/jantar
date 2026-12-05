@@ -18,12 +18,23 @@ pub fn spawn<S: AsRef<std::ffi::OsStr>>(
     program: &Path,
     args: &[S],
 ) -> io::Result<()> {
+    spawn_in(handle, program, args, None)
+}
+
+/// [`spawn`] in working directory `dir` (a desktop entry's `Path=`), else the shell's.
+pub fn spawn_in<S: AsRef<std::ffi::OsStr>>(
+    handle: &LoopHandle<'static, Shell>,
+    program: &Path,
+    args: &[S],
+    dir: Option<&Path>,
+) -> io::Result<()> {
     use std::os::unix::process::CommandExt;
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .process_group(0)
-        .spawn()?;
+    let mut cmd = Command::new(program);
+    cmd.args(args).stdin(Stdio::null()).process_group(0);
+    if let Some(dir) = dir.filter(|d| d.is_dir()) {
+        cmd.current_dir(dir);
+    }
+    let mut child = cmd.spawn()?;
     let pid = child.id();
     log::info!("started {} (pid {pid})", program.display());
     // The pidfd becomes readable when the process exits.

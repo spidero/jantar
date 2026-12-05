@@ -139,7 +139,7 @@ pub fn trash_icon() -> &'static str {
 }
 
 /// The locale for names in desktop entries (`pl_PL.UTF-8`).
-fn locale() -> String {
+pub fn locale() -> String {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
