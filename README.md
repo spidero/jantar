@@ -2,7 +2,9 @@
 
 Lightweight graphical shell for Wayland, written in Rust.
 
-![Jantar desktop: icons, panel and the wallpaper menu](docs/screenshots/desktop.png)
+![Jantar desktop: icons, panel with pinned programs and the wallpaper menu](docs/screenshots/desktop.png)
+
+![Jantar application menu: search, categories and installed programs](docs/screenshots/menu.png)
 
 ![Jantar settings: choosing a wallpaper](docs/screenshots/settings.png)
 
@@ -16,7 +18,8 @@ Planned components:
 Goals: smooth and fast on low-end hardware, highly configurable through a single
 `~/.config/jantar/jantar.toml` file, extensible with plugins.
 
-Status: early development, workspace skeleton only.
+Status: early development. Working: wallpaper (single image or slideshow), desktop icons, the panel with the
+application menu (search, categories) and pinned programs, the settings application (wallpaper, displays).
 
 ## Building
 
@@ -64,8 +67,9 @@ Releases: a tag `vX.Y.Z` on `main` equal to the version in `Cargo.toml` builds t
 (`.github/workflows/release.yml`); `nightly.yml` builds `dev` at 02:00 UTC when it has changed; `repo.yml`
 then publishes both channels.
 
-Log out and choose **Jantar** in the session menu of GDM, SDDM or another display manager. Until the Jantar
-launcher exists, Super+Space opens a temporary application menu and Super+Return opens a terminal. The other
+Log out and choose **Jantar** in the session menu of GDM, SDDM or another display manager. The **Jantar** button
+on the panel opens the application menu (type to search, right button on a program to pin it to the panel);
+Super+Space still opens labwc's menu and Super+Return opens a terminal. The other
 labwc keys stay the same (Alt+Tab, Alt+F4, Super+arrows). The shell log is in
 `~/.local/state/jantar/jantar-shell.log`; after a crash the shell is restarted (up to 5 times in a row).
 
