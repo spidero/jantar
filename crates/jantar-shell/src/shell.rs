@@ -66,6 +66,7 @@ use crate::desktop;
 use crate::ipc;
 use crate::loader::{self, Loader};
 use crate::menu::{Action, ContextMenu, Parent, Placement};
+use crate::network;
 use crate::panel::{self, Env, Panel};
 use crate::slideshow::Slideshow;
 use crate::spawn;
@@ -191,12 +192,14 @@ pub struct Shell {
     keyboard: Option<WlKeyboard>,
     /// Other programs' windows (the window list).
     toplevels: toplevels::Toplevels,
-    /// The same as the panel widgets see them (program, icon).
-    tasks: widgets::Tasks,
+    /// Windows (with program and icon) and the network state, as the widgets see them.
+    shared: widgets::Shared,
     /// Program and icon by app id (cleared when the applications change).
     task_apps: HashMap<String, (Option<String>, Option<PathBuf>)>,
     /// A panel update for the windows is scheduled.
     windows_dirty: bool,
+    /// The last state NetworkManager reported.
+    nm_state: network::NetState,
     /// Key repeat: the compositor's delay and interval, and the timer of the held key
     /// (its raw code). Done here, not by smithay-client-toolkit: 0.21 panics when a
     /// keyboard with its repeat is released (the repeat data removes a calloop source
@@ -267,6 +270,32 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the image thread: {e}")))?;
 
+    let (net_tx, net_rx) = channel::channel::<network::NetState>();
+    event_loop
+        .handle()
+        .insert_source(net_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(state) = event {
+                shell.network_changed(state);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the network thread: {e}")))?;
+    network::watch(net_tx);
+    // The kernel's view too (NetworkManager may be off or not in charge).
+    match network::route_socket() {
+        Ok(fd) => {
+            let source = Generic::new(fd, Interest::READ, Mode::Level);
+            event_loop
+                .handle()
+                .insert_source(source, |_, fd, shell: &mut Shell| {
+                    network::drain(&**fd);
+                    shell.update_network();
+                    Ok(PostAction::Continue)
+                })
+                .map_err(|e| StartError(format!("cannot watch network changes: {e}")))?;
+        }
+        Err(e) => log::warn!("network: no route change events ({e})"),
+    }
+
     let bound = bind_globals(&globals, &qh)?;
     let yes_no = |b: bool| if b { "yes" } else { "no" };
     log::info!(
@@ -307,9 +336,10 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         apps: Vec::new(),
         keyboard: None,
         toplevels: toplevels::Toplevels::bind(&globals, &qh),
-        tasks: widgets::Tasks::default(),
+        shared: widgets::Shared::default(),
         task_apps: HashMap::new(),
         windows_dirty: false,
+        nm_state: network::NetState::default(),
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
@@ -1061,6 +1091,10 @@ impl Shell {
                 self.toplevels
                     .act(key, toplevels::Action::Close, self.seat.as_ref());
             }
+            jantar_ui::Request::NetworkMenu { x, y } => {
+                self.open_network_menu(output, (f64::from(x), f64::from(y)));
+            }
+            jantar_ui::Request::Calendar => {}
             jantar_ui::Request::WindowMenu { key, x, y } => {
                 self.open_window_menu(output, key, (f64::from(x), f64::from(y)));
             }
@@ -1183,7 +1217,7 @@ impl Shell {
                 continue;
             };
             let geom = panel::geometry(&env.config.panel, output_size(&info));
-            let widgets = widgets::build(env.config, &pinned, &self.tasks, id);
+            let widgets = widgets::build(env.config, &pinned, &self.shared, id);
             panel.reconfigure(&mut env, geom, widgets);
         }
     }
@@ -1380,10 +1414,10 @@ impl Shell {
                 outputs: w.outputs.clone(),
             });
         }
-        if *self.tasks.borrow() == tasks {
+        if *self.shared.tasks.borrow() == tasks {
             return;
         }
-        *self.tasks.borrow_mut() = tasks;
+        *self.shared.tasks.borrow_mut() = tasks;
         let mut env = Env {
             globals: &self.globals,
             text: &mut self.text,
@@ -1396,9 +1430,98 @@ impl Shell {
         }
     }
 
+    /// NetworkManager's state changed.
+    fn network_changed(&mut self, state: network::NetState) {
+        self.nm_state = state;
+        self.update_network();
+    }
+
+    /// Show NetworkManager's state or the kernel's, whichever is in charge.
+    fn update_network(&mut self) {
+        let state = network::merge(&self.nm_state, &network::kernel_state());
+        if *self.shared.net.borrow() == state {
+            return;
+        }
+        log::debug!("network shown: {state:?}");
+        *self.shared.net.borrow_mut() = state;
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
+        for entry in self.outputs.values_mut() {
+            if let Some(panel) = entry.panel.as_mut() {
+                panel.refresh(&mut env);
+            }
+        }
+    }
+
+    /// The network menu: what the connection is, and the connection editor.
+    fn open_network_menu(&mut self, output: u32, at: (f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        let st = self.shared.net.borrow().clone();
+        let lang = self.lang;
+        let info = |s: String| (jantar_ui::Item::disabled(s), None);
+        let kind = match st.kind {
+            network::Kind::Wifi => tr::tr(lang, Msg::NetWifi),
+            network::Kind::Wired => tr::tr(lang, Msg::NetWired),
+            network::Kind::Vpn => tr::tr(lang, Msg::NetVpn),
+            network::Kind::Other => tr::tr(lang, Msg::NetOther),
+        };
+        let mut entries = Vec::new();
+        if !st.name.is_empty() {
+            let mut line = format!("{kind}: {}", st.name);
+            if let Some(s) = st.strength {
+                line.push_str(&format!(" ({s}%)"));
+            }
+            entries.push(info(line));
+        }
+        entries.push(info(
+            tr::tr(
+                lang,
+                match st.link {
+                    network::Link::Connected => Msg::NetConnected,
+                    network::Link::Limited => Msg::NetLimited,
+                    network::Link::Connecting => Msg::NetConnecting,
+                    _ => Msg::NetDisconnected,
+                },
+            )
+            .to_string(),
+        ));
+        if let Some(editor) = spawn::find_own("nm-connection-editor") {
+            entries.push((jantar_ui::Item::Separator, None));
+            entries.push((
+                jantar_ui::Item::action(tr::tr(lang, Msg::NetEdit)),
+                Some(Action::Run(editor)),
+            ));
+        }
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at,
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        self.menu = ContextMenu::open(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            entries,
+        );
+    }
+
     /// A window's button: activate it, or minimize it when it is the active one.
     fn window_click(&mut self, key: u64) {
         let active = self
+            .shared
             .tasks
             .borrow()
             .iter()
@@ -1414,6 +1537,7 @@ impl Shell {
     /// A pinned program: bring up its next window (after the active one), or start it.
     fn app_click(&mut self, id: &str) {
         let keys: Vec<(u64, bool)> = self
+            .shared
             .tasks
             .borrow()
             .iter()
@@ -1439,7 +1563,7 @@ impl Shell {
     /// The menu of a window's button.
     fn open_window_menu(&mut self, output: u32, key: u64, at: (f64, f64)) {
         let Some(seat) = self.seat.clone() else { return };
-        let Some(t) = self.tasks.borrow().iter().find(|t| t.key == key).cloned() else {
+        let Some(t) = self.shared.tasks.borrow().iter().find(|t| t.key == key).cloned() else {
             return;
         };
         let maximized = self.toplevels.windows().any(|w| w.key == key && w.maximized);
@@ -1685,7 +1809,7 @@ impl Shell {
                         &entry.output,
                         geom,
                         info.scale_factor,
-                        widgets::build(&self.config, &pinned, &self.tasks, *id),
+                        widgets::build(&self.config, &pinned, &self.shared, *id),
                     ));
                     created = true;
                 }
@@ -1796,6 +1920,11 @@ impl Shell {
                 self.close_app_menu();
                 if let Some(app) = self.apps.iter().find(|a| a.id == id).cloned() {
                     self.launch(&app);
+                }
+            }
+            Action::Run(program) => {
+                if let Err(e) = spawn::spawn::<&str>(&self.handle, &program, &[]) {
+                    log::warn!("cannot start {}: {e}", program.display());
                 }
             }
             Action::Window(key, action) => self.toplevels.act(key, action, self.seat.as_ref()),

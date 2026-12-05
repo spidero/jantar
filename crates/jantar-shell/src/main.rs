@@ -9,6 +9,7 @@ mod ipc;
 mod loader;
 mod logger;
 mod menu;
+mod network;
 mod panel;
 mod render;
 mod scale;

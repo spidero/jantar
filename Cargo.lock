@@ -1191,6 +1191,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "fast_image_resize",
+ "futures-util",
  "image",
  "inotify",
  "jantar-config",
@@ -1201,6 +1202,7 @@ dependencies = [
  "rustix 1.1.6",
  "smithay-client-toolkit 0.21.1",
  "tiny-skia 0.12.0",
+ "zbus",
 ]
 
 [[package]]
