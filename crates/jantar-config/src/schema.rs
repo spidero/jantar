@@ -570,6 +570,42 @@ impl Default for Panel {
 pub struct WidgetSettings {
     pub clock: ClockSettings,
     pub pinned: PinnedSettings,
+    pub tasklist: TasklistSettings,
+}
+
+/// `[panel.widget.tasklist]`: the window list.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TasklistSettings {
+    /// Window titles next to the icons (only icons when false or when space is short).
+    pub titles: bool,
+    /// Which windows a panel lists.
+    pub outputs: TaskOutputs,
+    /// Widest button, logical px.
+    pub max_width: Bounded<48, 600>,
+    /// Windows of pinned programs only at their pinned icon, not in the list ("dock").
+    pub hide_pinned: bool,
+}
+
+impl Default for TasklistSettings {
+    fn default() -> Self {
+        Self {
+            titles: true,
+            outputs: TaskOutputs::All,
+            max_width: Bounded::new(200),
+            hide_pinned: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskOutputs {
+    /// Every window, on every panel (owner's choice, 2026-12-05).
+    #[default]
+    All,
+    /// The windows on the panel's own monitor.
+    Current,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

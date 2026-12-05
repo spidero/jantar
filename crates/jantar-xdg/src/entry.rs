@@ -33,6 +33,9 @@ pub struct DesktopEntry {
     pub try_exec: String,
     /// Working directory to start the program in.
     pub path: String,
+    /// The window class (X11) or app id (Wayland) of its windows, when it differs from
+    /// the desktop file name.
+    pub startup_wm_class: String,
 }
 
 impl DesktopEntry {
@@ -68,6 +71,7 @@ impl DesktopEntry {
             not_show_in: list(g.get("NotShowIn")),
             try_exec: s("TryExec"),
             path: s("Path"),
+            startup_wm_class: s("StartupWMClass"),
         })
     }
 

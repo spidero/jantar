@@ -14,6 +14,37 @@ pub struct Rect {
     pub h: u32,
 }
 
+/// A side of a rectangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Side {
+    #[default]
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl Rect {
+    /// A strip `thickness` px wide along `side`, inside the rectangle.
+    pub fn strip(self, side: Side, thickness: u32) -> Rect {
+        let t = thickness.min(self.w).min(self.h).max(1);
+        match side {
+            Side::Top => Rect { h: t, ..self },
+            Side::Bottom => Rect {
+                y: self.y + self.h - t,
+                h: t,
+                ..self
+            },
+            Side::Left => Rect { w: t, ..self },
+            Side::Right => Rect {
+                x: self.x + self.w - t,
+                w: t,
+                ..self
+            },
+        }
+    }
+}
+
 /// Shared things a widget needs to measure and draw itself.
 pub struct Ctx<'a> {
     pub text: &'a mut Text,
@@ -24,6 +55,9 @@ pub struct Ctx<'a> {
     pub horizontal: bool,
     /// Panel thickness in logical pixels.
     pub thickness: u32,
+    /// The panel's side facing the middle of the screen (top for a bottom panel): where
+    /// marks like the active window's line go.
+    pub inner: Side,
 }
 
 /// A pointer event on a widget; positions in physical pixels of the panel (the widget's
@@ -53,6 +87,14 @@ pub enum Request {
     Launch(String),
     /// The menu of an application item (pinned icon) at this position of the panel.
     AppItemMenu { id: String, x: f32, y: f32 },
+    /// A pinned program clicked: its window comes up when it has one, else it starts.
+    AppClick(String),
+    /// A window's button clicked: activate it, or minimize it when it is active.
+    WindowClick(u64),
+    /// Close a window.
+    WindowClose(u64),
+    /// The menu of a window's button at this position of the panel (logical px).
+    WindowMenu { key: u64, x: f32, y: f32 },
 }
 
 /// The outcome of a pointer event.

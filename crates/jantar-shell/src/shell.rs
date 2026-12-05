@@ -70,6 +70,7 @@ use crate::panel::{self, Env, Panel};
 use crate::slideshow::Slideshow;
 use crate::spawn;
 use crate::timechange::TimeChange;
+use crate::toplevels;
 use crate::tr::{self, Lang, Msg};
 use crate::wallpaper::Wallpaper;
 use crate::watch::ConfigWatcher;
@@ -188,6 +189,14 @@ pub struct Shell {
     /// Installed applications (re-read when `applications/` directories change).
     apps: Vec<App>,
     keyboard: Option<WlKeyboard>,
+    /// Other programs' windows (the window list).
+    toplevels: toplevels::Toplevels,
+    /// The same as the panel widgets see them (program, icon).
+    tasks: widgets::Tasks,
+    /// Program and icon by app id (cleared when the applications change).
+    task_apps: HashMap<String, (Option<String>, Option<PathBuf>)>,
+    /// A panel update for the windows is scheduled.
+    windows_dirty: bool,
     /// Key repeat: the compositor's delay and interval, and the timer of the held key
     /// (its raw code). Done here, not by smithay-client-toolkit: 0.21 panics when a
     /// keyboard with its repeat is released (the repeat data removes a calloop source
@@ -297,6 +306,10 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         app_menu_closed: None,
         apps: Vec::new(),
         keyboard: None,
+        toplevels: toplevels::Toplevels::bind(&globals, &qh),
+        tasks: widgets::Tasks::default(),
+        task_apps: HashMap::new(),
+        windows_dirty: false,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
@@ -1036,6 +1049,21 @@ impl Shell {
                     self.launch(&app);
                 }
             }
+            jantar_ui::Request::AppClick(id) => {
+                self.close_app_menu();
+                self.app_click(&id);
+            }
+            jantar_ui::Request::WindowClick(key) => {
+                self.close_app_menu();
+                self.window_click(key);
+            }
+            jantar_ui::Request::WindowClose(key) => {
+                self.toplevels
+                    .act(key, toplevels::Action::Close, self.seat.as_ref());
+            }
+            jantar_ui::Request::WindowMenu { key, x, y } => {
+                self.open_window_menu(output, key, (f64::from(x), f64::from(y)));
+            }
             jantar_ui::Request::AppItemMenu { id, x, y } => {
                 self.open_app_item_menu(&id, ItemMenuOn::Panel(output, (f64::from(x), f64::from(y))));
             }
@@ -1149,13 +1177,13 @@ impl Shell {
             text: &mut self.text,
             config: &self.config,
         };
-        for entry in self.outputs.values_mut() {
+        for (&id, entry) in &mut self.outputs {
             let (Some(panel), Some(info)) = (entry.panel.as_mut(), self.output_state.info(&entry.output))
             else {
                 continue;
             };
             let geom = panel::geometry(&env.config.panel, output_size(&info));
-            let widgets = widgets::build(env.config, &pinned);
+            let widgets = widgets::build(env.config, &pinned, &self.tasks, id);
             panel.reconfigure(&mut env, geom, widgets);
         }
     }
@@ -1267,7 +1295,10 @@ impl Shell {
                     if w.read() {
                         w.rearm();
                         shell.apps = jantar_xdg::apps::scan(&desktop::locale());
+                        shell.task_apps.clear();
                         log::debug!("applications changed: {}", shell.apps.len());
+                        // Windows may belong to a program installed just now.
+                        shell.windows_changed();
                         // A pinned program may have been installed or removed.
                         shell.rebuild_panels();
                     }
@@ -1289,6 +1320,180 @@ impl Shell {
             appmenu::Event::ItemMenu(app, at) => self.open_app_item_menu(&app.id, ItemMenuOn::AppMenu(at)),
             appmenu::Event::Close => self.close_app_menu(),
         }
+    }
+
+    pub fn toplevels_mut(&mut self) -> &mut toplevels::Toplevels {
+        &mut self.toplevels
+    }
+
+    /// The set of windows or one of them changed: the panels are updated once the
+    /// current batch of Wayland events is handled (one redraw for many windows' `done`).
+    pub fn windows_changed(&mut self) {
+        if self.windows_dirty {
+            return;
+        }
+        self.windows_dirty = true;
+        self.handle.insert_idle(|shell: &mut Shell| shell.update_tasks());
+    }
+
+    fn update_tasks(&mut self) {
+        self.windows_dirty = false;
+        if log::log_enabled!(log::Level::Debug) {
+            let list: Vec<String> = self
+                .toplevels
+                .windows()
+                .map(|w| {
+                    let mut flags = String::new();
+                    for (on, c) in [(w.activated, 'A'), (w.minimized, 'm'), (w.maximized, 'M')] {
+                        if on {
+                            flags.push(c);
+                        }
+                    }
+                    format!("{}:{}[{}]{flags}", w.key, w.app_id, w.title)
+                })
+                .collect();
+            log::debug!("windows: {}", list.join(" "));
+        }
+        let mut tasks = Vec::new();
+        for w in self.toplevels.windows().filter(|w| !w.has_parent) {
+            if !self.task_apps.contains_key(&w.app_id) {
+                let app = jantar_xdg::apps::find_by_app_id(&self.apps, &w.app_id);
+                let icon_name = app.map_or(w.app_id.as_str(), |a| a.entry.icon.as_str());
+                let names = [icon_name, w.app_id.as_str(), "application-x-executable"];
+                let icon = self.desktop.icons_mut().lookup_any(&names, 48, 2);
+                self.task_apps
+                    .insert(w.app_id.clone(), (app.map(|a| a.id.clone()), icon));
+            }
+            let (app, icon) = self.task_apps[&w.app_id].clone();
+            let letter_from = app
+                .as_ref()
+                .and_then(|id| self.apps.iter().find(|a| &a.id == id))
+                .map_or(w.title.as_str(), |a| a.entry.name.as_str());
+            tasks.push(widgets::Task {
+                key: w.key,
+                title: w.title.clone(),
+                app,
+                icon,
+                letter: letter_from.chars().next().map(String::from).unwrap_or_default(),
+                activated: w.activated,
+                minimized: w.minimized,
+                outputs: w.outputs.clone(),
+            });
+        }
+        if *self.tasks.borrow() == tasks {
+            return;
+        }
+        *self.tasks.borrow_mut() = tasks;
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
+        for entry in self.outputs.values_mut() {
+            if let Some(panel) = entry.panel.as_mut() {
+                panel.refresh(&mut env);
+            }
+        }
+    }
+
+    /// A window's button: activate it, or minimize it when it is the active one.
+    fn window_click(&mut self, key: u64) {
+        let active = self
+            .tasks
+            .borrow()
+            .iter()
+            .any(|t| t.key == key && t.activated && !t.minimized);
+        let action = if active {
+            toplevels::Action::Minimize
+        } else {
+            toplevels::Action::Activate
+        };
+        self.toplevels.act(key, action, self.seat.as_ref());
+    }
+
+    /// A pinned program: bring up its next window (after the active one), or start it.
+    fn app_click(&mut self, id: &str) {
+        let keys: Vec<(u64, bool)> = self
+            .tasks
+            .borrow()
+            .iter()
+            .filter(|t| t.app.as_deref() == Some(id))
+            .map(|t| (t.key, t.activated))
+            .collect();
+        if keys.is_empty() {
+            if let Some(app) = self.apps.iter().find(|a| a.id == id).cloned() {
+                self.launch(&app);
+            }
+            return;
+        }
+        let next = match keys.iter().position(|&(_, active)| active) {
+            // Only one window and it is active: minimize it, like its window button.
+            Some(_) if keys.len() == 1 => return self.window_click(keys[0].0),
+            Some(i) => keys[(i + 1) % keys.len()].0,
+            None => keys[0].0,
+        };
+        self.toplevels
+            .act(next, toplevels::Action::Activate, self.seat.as_ref());
+    }
+
+    /// The menu of a window's button.
+    fn open_window_menu(&mut self, output: u32, key: u64, at: (f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        let Some(t) = self.tasks.borrow().iter().find(|t| t.key == key).cloned() else {
+            return;
+        };
+        let maximized = self.toplevels.windows().any(|w| w.key == key && w.maximized);
+        self.close_app_menu();
+        let item = |m| jantar_ui::Item::action(tr::tr(self.lang, m));
+        let entries = vec![
+            if t.minimized {
+                (
+                    item(Msg::Restore),
+                    Some(Action::Window(key, toplevels::Action::Activate)),
+                )
+            } else {
+                (
+                    item(Msg::Minimize),
+                    Some(Action::Window(key, toplevels::Action::Minimize)),
+                )
+            },
+            if maximized {
+                (
+                    item(Msg::Unmaximize),
+                    Some(Action::Window(key, toplevels::Action::Unmaximize)),
+                )
+            } else {
+                (
+                    item(Msg::Maximize),
+                    Some(Action::Window(key, toplevels::Action::Maximize)),
+                )
+            },
+            (jantar_ui::Item::Separator, None),
+            (
+                item(Msg::Close),
+                Some(Action::Window(key, toplevels::Action::Close)),
+            ),
+        ];
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at,
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        self.menu = ContextMenu::open(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            entries,
+        );
     }
 
     /// Close the menus whose parent is a surface of output `id` (before it goes away).
@@ -1480,7 +1685,7 @@ impl Shell {
                         &entry.output,
                         geom,
                         info.scale_factor,
-                        widgets::build(&self.config, &pinned),
+                        widgets::build(&self.config, &pinned, &self.tasks, *id),
                     ));
                     created = true;
                 }
@@ -1593,6 +1798,7 @@ impl Shell {
                     self.launch(&app);
                 }
             }
+            Action::Window(key, action) => self.toplevels.act(key, action, self.seat.as_ref()),
             Action::Pin(id) => self.set_pinned(&id, true),
             Action::Unpin(id) => self.set_pinned(&id, false),
         }

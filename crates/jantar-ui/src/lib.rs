@@ -9,4 +9,4 @@ mod widget;
 pub use layout::{Size, layout};
 pub use menu::{Item, Menu};
 pub use text::{Style, Text, line_height};
-pub use widget::{Button, Ctx, PointerEvent, Rect, Request, Response, Widget};
+pub use widget::{Button, Ctx, PointerEvent, Rect, Request, Response, Side, Widget};

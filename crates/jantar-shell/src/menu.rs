@@ -43,6 +43,8 @@ pub enum Action {
     /// Add it to / remove it from `[panel.widget.pinned] apps`.
     Pin(String),
     Unpin(String),
+    /// Do something with another program's window (the window list).
+    Window(u64, crate::toplevels::Action),
 }
 
 /// The surface a menu belongs to.

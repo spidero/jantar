@@ -320,8 +320,17 @@ pub fn render(path: &Path, px: u32) -> Option<Pixmap> {
 
 fn render_svg(path: &Path, px: u32) -> Option<Pixmap> {
     let data = std::fs::read(path).ok()?;
-    let tree = resvg::usvg::Tree::from_data(&data, &resvg::usvg::Options::default())
-        .map_err(|e| log::debug!("{}: {e}", path.display()))
+    render_svg_data(&data, px).or_else(|| {
+        log::debug!("{}: not a usable SVG", path.display());
+        None
+    })
+}
+
+/// Render SVG text (e.g. an icon built into the program) to a `px`×`px` square.
+pub fn render_svg_data(data: &[u8], px: u32) -> Option<Pixmap> {
+    let px = px.max(1);
+    let tree = resvg::usvg::Tree::from_data(data, &resvg::usvg::Options::default())
+        .map_err(|e| log::debug!("SVG: {e}"))
         .ok()?;
     let size = tree.size();
     let s = (px as f32 / size.width()).min(px as f32 / size.height());

@@ -1,5 +1,6 @@
 //! Pinned applications (`[panel.widget.pinned] apps`): one square button per program.
-//! A click starts it, the right button opens its menu (unpin).
+//! A click brings up its window (starts it when it has none), the middle button starts
+//! another one, the right button opens its menu (unpin). Dots show its open windows.
 
 use std::path::PathBuf;
 
@@ -19,17 +20,19 @@ pub struct PinnedApp {
 
 pub struct Pinned {
     apps: Vec<PinnedApp>,
+    tasks: super::Tasks,
     /// Rendered icons and the size they were rendered at (physical px).
     images: Vec<Option<Pixmap>>,
     image_px: u32,
     hovered: Option<usize>,
-    pressed: Option<usize>,
+    pressed: Option<(usize, Button)>,
 }
 
 impl Pinned {
-    pub fn new(apps: Vec<PinnedApp>) -> Self {
+    pub fn new(apps: Vec<PinnedApp>, tasks: super::Tasks) -> Self {
         Self {
             apps,
+            tasks,
             images: Vec::new(),
             image_px: 0,
             hovered: None,
@@ -85,7 +88,7 @@ impl Widget for Pinned {
             } else {
                 (rect.x, rect.y + off)
             };
-            let alpha = if self.pressed == Some(i) {
+            let alpha = if self.pressed.is_some_and(|(p, _)| p == i) {
                 110
             } else if self.hovered == Some(i) {
                 64
@@ -104,6 +107,47 @@ impl Widget for Pinned {
                 let mut paint = Paint::default();
                 paint.set_color_rgba8(a.r, a.g, a.b, alpha);
                 pixmap.fill_rect(bg, &paint, Transform::identity(), None);
+            }
+            // Up to three dots for its open windows, on the screen side.
+            let open = self
+                .tasks
+                .borrow()
+                .iter()
+                .filter(|t| t.app.as_deref() == Some(self.apps[i].id.as_str()))
+                .count()
+                .min(3) as u32;
+            if open > 0 {
+                let a = ctx.theme.accent;
+                let mut paint = Paint::default();
+                paint.set_color_rgba8(a.r, a.g, a.b, 255);
+                paint.anti_alias = true;
+                let r = (2.0 * ctx.scale).max(1.5);
+                let gap = r * 3.0;
+                let first = -(open as f32 - 1.0) * gap / 2.0;
+                for d in 0..open {
+                    let off = first + d as f32 * gap;
+                    // Along the panel's side that faces the screen.
+                    let (mid, near, far) = (
+                        cell as f32 / 2.0 + off,
+                        inset as f32 + r,
+                        cell as f32 - inset as f32 - r,
+                    );
+                    let (x, y) = match ctx.inner {
+                        jantar_ui::Side::Top => (cx as f32 + mid, cy as f32 + near),
+                        jantar_ui::Side::Bottom => (cx as f32 + mid, cy as f32 + far),
+                        jantar_ui::Side::Left => (cx as f32 + near, cy as f32 + mid),
+                        jantar_ui::Side::Right => (cx as f32 + far, cy as f32 + mid),
+                    };
+                    if let Some(path) = tiny_skia::PathBuilder::from_circle(x, y, r) {
+                        pixmap.fill_path(
+                            &path,
+                            &paint,
+                            tiny_skia::FillRule::Winding,
+                            Transform::identity(),
+                            None,
+                        );
+                    }
+                }
             }
             if let Some(img) = &self.images[i] {
                 pixmap.draw_pixmap(
@@ -145,7 +189,7 @@ impl Widget for Pinned {
             PointerEvent::Press { button, x, y } => {
                 let i = self.index_at(ctx, rect, x, y);
                 match button {
-                    Button::Left => self.pressed = i,
+                    Button::Left | Button::Middle => self.pressed = i.map(|i| (i, button)),
                     Button::Right => {
                         if let Some(i) = i {
                             request = Some(Request::AppItemMenu {
@@ -155,22 +199,22 @@ impl Widget for Pinned {
                             });
                         }
                     }
-                    Button::Middle => {}
                 }
             }
-            PointerEvent::Release {
-                button: Button::Left,
-                x,
-                y,
-            } => {
-                // Started when released over the button it was pressed on.
-                if let Some(i) = self.pressed.take()
+            PointerEvent::Release { button, x, y } => {
+                // Acts when released over the button it was pressed on.
+                if let Some((i, b)) = self.pressed.take()
+                    && b == button
                     && self.index_at(ctx, rect, x, y) == Some(i)
                 {
-                    request = Some(Request::Launch(self.apps[i].id.clone()));
+                    let id = self.apps[i].id.clone();
+                    request = Some(if button == Button::Middle {
+                        Request::Launch(id)
+                    } else {
+                        Request::AppClick(id)
+                    });
                 }
             }
-            PointerEvent::Release { .. } => {}
         }
         Response {
             redraw: (hovered, pressed) != (self.hovered, self.pressed),

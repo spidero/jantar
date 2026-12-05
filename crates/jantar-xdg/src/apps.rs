@@ -75,6 +75,8 @@ pub struct App {
     pub category: Category,
     /// Name, generic name, keywords and the program, folded for searching.
     words: String,
+    /// File name of the program it runs (`firefox`), for matching windows.
+    program: String,
     name_folded: String,
 }
 
@@ -161,6 +163,7 @@ impl App {
             name_folded: fold(&entry.name),
             entry,
             words,
+            program,
         }
     }
 }
@@ -200,6 +203,30 @@ fn program_exists(program: &str) -> bool {
     }
     std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|d| executable(&d.join(program))))
+}
+
+/// The application whose windows have app id `app_id` (Wayland app id or X11 class).
+/// Tried in order: the desktop file name (`org.kde.dolphin` → `org.kde.dolphin.desktop`),
+/// `StartupWMClass`, the last part of a reverse-DNS name on either side (`dolphin` and
+/// `org.kde.dolphin`), the Snap form `<snap>_<app>`, the program's file name; case is
+/// ignored. None for windows without an entry (games, AppImages).
+pub fn find_by_app_id<'a>(apps: &'a [App], app_id: &str) -> Option<&'a App> {
+    if app_id.is_empty() {
+        return None;
+    }
+    let want = app_id.to_lowercase();
+    let last = |s: &str| s.rsplit('.').next().unwrap_or(s).to_string();
+    let stem = |a: &App| a.id.strip_suffix(".desktop").unwrap_or(&a.id).to_lowercase();
+    let rules: [&dyn Fn(&App) -> bool; 5] = [
+        &|a| stem(a) == want,
+        &|a| a.entry.startup_wm_class.eq_ignore_ascii_case(app_id),
+        // Only when one side is a short name: two reverse-DNS names must match whole
+        // (org.gnome.Settings is not org.kde.settings).
+        &|a| (!stem(a).contains('.') || !want.contains('.')) && last(&stem(a)) == last(&want),
+        &|a| stem(a).rsplit('_').next() == Some(want.as_str()),
+        &|a| !a.program.is_empty() && a.program.to_lowercase() == want,
+    ];
+    rules.iter().find_map(|rule| apps.iter().find(|a| rule(a)))
 }
 
 /// Applications matching `query`, best first: every word of the query must match; a
@@ -327,6 +354,36 @@ mod tests {
         assert_eq!(apps[0].category, Category::Internet);
         assert_eq!(apps[1].category, Category::Utilities);
         std::fs::remove_dir_all(tmp).ok();
+    }
+
+    #[test]
+    fn windows_find_their_applications() {
+        let mk = |id: &str, extra: &str| {
+            let text = format!("[Desktop Entry]\nType=Application\nName={id}\n{extra}");
+            App::new(
+                id.into(),
+                PathBuf::from("/x"),
+                DesktopEntry::parse(&text, "").expect("entry"),
+            )
+        };
+        let apps = vec![
+            mk("org.kde.dolphin.desktop", "Exec=dolphin %u\n"),
+            mk("firefox_firefox.desktop", "Exec=/snap/bin/firefox %u\n"),
+            mk("code.desktop", "Exec=/usr/share/code/code\nStartupWMClass=Code\n"),
+            mk("foot.desktop", "Exec=foot\n"),
+            mk("org.gnome.Nautilus.desktop", "Exec=nautilus --new-window\n"),
+        ];
+        let find = |app_id: &str| find_by_app_id(&apps, app_id).map(|a| a.id.as_str());
+        assert_eq!(find("org.kde.dolphin"), Some("org.kde.dolphin.desktop"));
+        assert_eq!(find("dolphin"), Some("org.kde.dolphin.desktop"));
+        assert_eq!(find("firefox"), Some("firefox_firefox.desktop"));
+        assert_eq!(find("code"), Some("code.desktop"));
+        assert_eq!(find("Code"), Some("code.desktop"));
+        assert_eq!(find("foot"), Some("foot.desktop"));
+        assert_eq!(find("org.gnome.Nautilus"), Some("org.gnome.Nautilus.desktop"));
+        assert_eq!(find("steam_app_440"), None);
+        assert_eq!(find("org.kde.nautilus"), None);
+        assert_eq!(find(""), None);
     }
 
     #[test]
