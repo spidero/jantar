@@ -28,6 +28,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
 toml_edit = { version = "0.25.21", default-features = false, features = ["parse", "display"] }
 log = "0.4"
+wayland-client = "0.31.15"
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 iced = { version = "0.14.0", default-features = false, features = ["tiny-skia", "wayland", "thread-pool", "image-without-codecs"] }
 
 [workspace.lints.rust]

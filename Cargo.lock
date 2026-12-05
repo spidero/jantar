@@ -1144,6 +1144,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "jantar-displays"
+version = "0.1.0"
+dependencies = [
+ "wayland-client",
+ "wayland-protocols-wlr",
+]
+
+[[package]]
 name = "jantar-settings"
 version = "0.1.0"
 dependencies = [
