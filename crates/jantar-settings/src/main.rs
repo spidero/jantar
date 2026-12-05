@@ -9,6 +9,7 @@ mod app;
 mod doc;
 mod heap;
 mod portal;
+mod thumbcache;
 mod thumbs;
 mod tr;
 

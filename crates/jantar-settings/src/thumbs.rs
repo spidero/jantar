@@ -1,9 +1,12 @@
-//! Wallpaper thumbnails, decoded off the UI thread (iced's executor) and kept in memory.
+//! Wallpaper thumbnails, made off the UI thread (iced's executor) and kept in memory;
+//! see [`crate::thumbcache`] for the shared on-disk cache.
 
 use std::fmt;
 use std::path::Path;
 
 use image::{DynamicImage, ImageDecoder, ImageReader};
+
+use crate::thumbcache;
 
 /// Thumbnail box in logical pixels (16:9); images keep their aspect ratio inside it.
 pub const WIDTH: u32 = 176;
@@ -23,9 +26,34 @@ impl fmt::Debug for Rgba {
     }
 }
 
-/// Decode `path` (with its EXIF orientation) and shrink it into the thumbnail box.
-/// Decoding mirrors jantar-shell's `loader::decode`; keep the two in step.
+/// The thumbnail of `path`: from the shared thumbnail cache when it has a current one,
+/// otherwise decoded (with its EXIF orientation) and stored there for next time.
 pub fn make(path: &Path) -> Result<Rgba, String> {
+    let large = match thumbcache::load(path) {
+        Some(img) => img,
+        None => {
+            let img = decode(path)?;
+            let large = if img.width() > thumbcache::LARGE || img.height() > thumbcache::LARGE {
+                img.thumbnail(thumbcache::LARGE, thumbcache::LARGE)
+            } else {
+                img
+            };
+            // The full image is dropped here; only the cache-size thumbnail stays.
+            thumbcache::store(path, &large.to_rgba8());
+            large
+        }
+    };
+    let thumb = large.thumbnail(WIDTH, HEIGHT).into_rgba8();
+    Ok(Rgba {
+        width: thumb.width(),
+        height: thumb.height(),
+        pixels: thumb.into_raw(),
+    })
+}
+
+/// Decode an image file, applying its EXIF orientation.
+/// Mirrors jantar-shell's `loader::decode`; keep the two in step.
+fn decode(path: &Path) -> Result<DynamicImage, String> {
     let reader = ImageReader::open(path)
         .and_then(ImageReader::with_guessed_format)
         .map_err(|e| e.to_string())?;
@@ -35,11 +63,5 @@ pub fn make(path: &Path) -> Result<Rgba, String> {
     if let Some(o) = orientation {
         img.apply_orientation(o);
     }
-    // The full image is dropped here; only the thumbnail stays.
-    let thumb = img.thumbnail(WIDTH, HEIGHT).into_rgba8();
-    Ok(Rgba {
-        width: thumb.width(),
-        height: thumb.height(),
-        pixels: thumb.into_raw(),
-    })
+    Ok(img)
 }
