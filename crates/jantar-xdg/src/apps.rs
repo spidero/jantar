@@ -220,7 +220,9 @@ pub fn find_by_app_id<'a>(apps: &'a [App], app_id: &str) -> Option<&'a App> {
     let rules: [&dyn Fn(&App) -> bool; 5] = [
         &|a| stem(a) == want,
         &|a| a.entry.startup_wm_class.eq_ignore_ascii_case(app_id),
-        &|a| last(&stem(a)) == last(&want),
+        // Only when one side is a short name: two reverse-DNS names must match whole
+        // (org.gnome.Settings is not org.kde.settings).
+        &|a| (!stem(a).contains('.') || !want.contains('.')) && last(&stem(a)) == last(&want),
         &|a| stem(a).rsplit('_').next() == Some(want.as_str()),
         &|a| !a.program.is_empty() && a.program.to_lowercase() == want,
     ];
@@ -380,6 +382,7 @@ mod tests {
         assert_eq!(find("foot"), Some("foot.desktop"));
         assert_eq!(find("org.gnome.Nautilus"), Some("org.gnome.Nautilus.desktop"));
         assert_eq!(find("steam_app_440"), None);
+        assert_eq!(find("org.kde.nautilus"), None);
         assert_eq!(find(""), None);
     }
 

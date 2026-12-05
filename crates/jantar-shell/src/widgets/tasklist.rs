@@ -128,13 +128,16 @@ impl Widget for Tasklist {
                 pixmap.fill_rect(bg, &paint, Transform::identity(), None);
             }
             // The active window also gets a line on the screen side of the button.
+            let inner = Rect {
+                x: bx + inset,
+                y: by + inset,
+                w: bw.saturating_sub(2 * inset),
+                h: bh.saturating_sub(2 * inset),
+            }
+            .strip(ctx.inner, (2.0 * ctx.scale).round() as u32);
             if t.activated
-                && let Some(line) = tiny_skia::Rect::from_xywh(
-                    (bx + inset) as f32,
-                    (by + inset) as f32,
-                    bw.saturating_sub(2 * inset) as f32,
-                    (2.0 * ctx.scale).max(1.0),
-                )
+                && let Some(line) =
+                    tiny_skia::Rect::from_xywh(inner.x as f32, inner.y as f32, inner.w as f32, inner.h as f32)
             {
                 let mut paint = Paint::default();
                 paint.set_color_rgba8(accent.r, accent.g, accent.b, 255);

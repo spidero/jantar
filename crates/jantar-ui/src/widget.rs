@@ -14,6 +14,37 @@ pub struct Rect {
     pub h: u32,
 }
 
+/// A side of a rectangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Side {
+    #[default]
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl Rect {
+    /// A strip `thickness` px wide along `side`, inside the rectangle.
+    pub fn strip(self, side: Side, thickness: u32) -> Rect {
+        let t = thickness.min(self.w).min(self.h).max(1);
+        match side {
+            Side::Top => Rect { h: t, ..self },
+            Side::Bottom => Rect {
+                y: self.y + self.h - t,
+                h: t,
+                ..self
+            },
+            Side::Left => Rect { w: t, ..self },
+            Side::Right => Rect {
+                x: self.x + self.w - t,
+                w: t,
+                ..self
+            },
+        }
+    }
+}
+
 /// Shared things a widget needs to measure and draw itself.
 pub struct Ctx<'a> {
     pub text: &'a mut Text,
@@ -24,6 +55,9 @@ pub struct Ctx<'a> {
     pub horizontal: bool,
     /// Panel thickness in logical pixels.
     pub thickness: u32,
+    /// The panel's side facing the middle of the screen (top for a bottom panel): where
+    /// marks like the active window's line go.
+    pub inner: Side,
 }
 
 /// A pointer event on a widget; positions in physical pixels of the panel (the widget's

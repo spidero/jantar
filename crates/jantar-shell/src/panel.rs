@@ -113,6 +113,16 @@ pub struct Panel {
     keyboard: bool,
 }
 
+/// The side of a panel on `edge` that faces the middle of the screen.
+fn inner_side(edge: Edge) -> jantar_ui::Side {
+    match edge {
+        Edge::Bottom => jantar_ui::Side::Top,
+        Edge::Top => jantar_ui::Side::Bottom,
+        Edge::Left => jantar_ui::Side::Right,
+        Edge::Right => jantar_ui::Side::Left,
+    }
+}
+
 /// A widget's request, with its place on the panel (logical px) to put a menu next to.
 pub struct PanelRequest {
     pub request: jantar_ui::Request,
@@ -205,6 +215,13 @@ impl Panel {
 
     /// Apply a reloaded config: new widgets and geometry, then redraw. A size change also
     /// brings a configure, which redraws again at the new size.
+    /// Draw again (the windows changed), once the compositor has configured the panel.
+    pub fn refresh(&mut self, env: &mut Env) {
+        if self.configured {
+            self.draw(env);
+        }
+    }
+
     pub fn reconfigure(&mut self, env: &mut Env, geom: Geometry, widgets: Vec<Box<dyn Widget>>) {
         self.widgets = widgets;
         (self.hovered, self.pressed) = (None, None);
@@ -346,6 +363,7 @@ impl Panel {
             theme: &env.config.theme,
             scale: f,
             horizontal: cfg.edge.is_horizontal(),
+            inner: inner_side(cfg.edge),
             thickness: if cfg.edge.is_horizontal() {
                 self.size.1
             } else {
@@ -421,6 +439,7 @@ impl Panel {
             scale: f,
             horizontal,
             thickness: cross,
+            inner: inner_side(cfg.edge),
         };
         let sizes: Vec<Size> = self.widgets.iter_mut().map(|wd| wd.size(&mut ctx)).collect();
         let slots = layout(&sizes, main, PADDING, SPACING);

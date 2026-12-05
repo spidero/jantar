@@ -125,7 +125,7 @@ impl Dispatch2<ZwlrForeignToplevelManagerV1, Shell> for ManagerData {
     fn event(
         &self,
         shell: &mut Shell,
-        manager: &ZwlrForeignToplevelManagerV1,
+        _: &ZwlrForeignToplevelManagerV1,
         event: zwlr_foreign_toplevel_manager_v1::Event,
         _: &Connection,
         _: &QueueHandle<Shell>,
@@ -148,9 +148,11 @@ impl Dispatch2<ZwlrForeignToplevelManagerV1, Shell> for ManagerData {
             }
             zwlr_foreign_toplevel_manager_v1::Event::Finished => {
                 log::info!("window list ended by the compositor");
+                // `finished` destroys the manager; its windows' handles are ours to destroy.
                 t.manager = None;
-                t.entries.clear();
-                manager.stop();
+                for e in t.entries.drain(..) {
+                    e.handle.destroy();
+                }
                 shell.windows_changed();
             }
             _ => {}

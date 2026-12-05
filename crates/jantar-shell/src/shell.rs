@@ -195,6 +195,8 @@ pub struct Shell {
     tasks: widgets::Tasks,
     /// Program and icon by app id (cleared when the applications change).
     task_apps: HashMap<String, (Option<String>, Option<PathBuf>)>,
+    /// A panel update for the windows is scheduled.
+    windows_dirty: bool,
     /// Key repeat: the compositor's delay and interval, and the timer of the held key
     /// (its raw code). Done here, not by smithay-client-toolkit: 0.21 panics when a
     /// keyboard with its repeat is released (the repeat data removes a calloop source
@@ -307,6 +309,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         toplevels: toplevels::Toplevels::bind(&globals, &qh),
         tasks: widgets::Tasks::default(),
         task_apps: HashMap::new(),
+        windows_dirty: false,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
@@ -1294,6 +1297,8 @@ impl Shell {
                         shell.apps = jantar_xdg::apps::scan(&desktop::locale());
                         shell.task_apps.clear();
                         log::debug!("applications changed: {}", shell.apps.len());
+                        // Windows may belong to a program installed just now.
+                        shell.windows_changed();
                         // A pinned program may have been installed or removed.
                         shell.rebuild_panels();
                     }
@@ -1321,8 +1326,18 @@ impl Shell {
         &mut self.toplevels
     }
 
-    /// The set of windows or one of them changed.
+    /// The set of windows or one of them changed: the panels are updated once the
+    /// current batch of Wayland events is handled (one redraw for many windows' `done`).
     pub fn windows_changed(&mut self) {
+        if self.windows_dirty {
+            return;
+        }
+        self.windows_dirty = true;
+        self.handle.insert_idle(|shell: &mut Shell| shell.update_tasks());
+    }
+
+    fn update_tasks(&mut self) {
+        self.windows_dirty = false;
         if log::log_enabled!(log::Level::Debug) {
             let list: Vec<String> = self
                 .toplevels
@@ -1376,7 +1391,7 @@ impl Shell {
         };
         for entry in self.outputs.values_mut() {
             if let Some(panel) = entry.panel.as_mut() {
-                panel.draw(&mut env);
+                panel.refresh(&mut env);
             }
         }
     }

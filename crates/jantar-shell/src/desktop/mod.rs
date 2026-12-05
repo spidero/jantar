@@ -668,7 +668,7 @@ fn ellipsize(text: &mut Text, s: &str, style: &jantar_ui::Style, max_w: u32) -> 
     if cut.ends_with('…') {
         cut
     } else {
-        text.ellipsize(&format!("{s}…"), style, max_w)
+        text.ellipsize(&format!("{}…", s.trim_end()), style, max_w)
     }
 }
 

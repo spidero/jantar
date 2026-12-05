@@ -126,10 +126,17 @@ impl Widget for Pinned {
                 let first = -(open as f32 - 1.0) * gap / 2.0;
                 for d in 0..open {
                     let off = first + d as f32 * gap;
-                    let (x, y) = if ctx.horizontal {
-                        (cx as f32 + cell as f32 / 2.0 + off, cy as f32 + inset as f32 + r)
-                    } else {
-                        (cx as f32 + inset as f32 + r, cy as f32 + cell as f32 / 2.0 + off)
+                    // Along the panel's side that faces the screen.
+                    let (mid, near, far) = (
+                        cell as f32 / 2.0 + off,
+                        inset as f32 + r,
+                        cell as f32 - inset as f32 - r,
+                    );
+                    let (x, y) = match ctx.inner {
+                        jantar_ui::Side::Top => (cx as f32 + mid, cy as f32 + near),
+                        jantar_ui::Side::Bottom => (cx as f32 + mid, cy as f32 + far),
+                        jantar_ui::Side::Left => (cx as f32 + near, cy as f32 + mid),
+                        jantar_ui::Side::Right => (cx as f32 + far, cy as f32 + mid),
                     };
                     if let Some(path) = tiny_skia::PathBuilder::from_circle(x, y, r) {
                         pixmap.fill_path(

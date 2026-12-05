@@ -32,6 +32,11 @@ pub struct Launcher {
 
 const LABEL: &str = "Jantar";
 
+/// The logo's size (logical px) on a panel `thickness` px thick.
+fn logo_size(thickness: u32) -> u32 {
+    (thickness as f32 * 0.6).round() as u32
+}
+
 impl Launcher {
     fn logo(&mut self, px: u32) -> Option<&Pixmap> {
         if self.logo.as_ref().is_none_or(|(size, _)| *size != px) {
@@ -61,8 +66,7 @@ impl Widget for Launcher {
             return Size::Fixed(ctx.thickness);
         }
         let (w, _) = ctx.text.measure(LABEL, &style(ctx.theme, 1.0));
-        let logo = ctx.thickness * 6 / 10;
-        Size::Fixed(12 + logo + 8 + w + 14)
+        Size::Fixed(12 + logo_size(ctx.thickness) + 8 + w + 14)
     }
 
     fn draw(&mut self, ctx: &mut Ctx, pixmap: &mut Pixmap, rect: Rect) {
@@ -87,8 +91,8 @@ impl Widget for Launcher {
             paint.set_color_rgba8(a.r, a.g, a.b, alpha);
             pixmap.fill_rect(bg, &paint, Transform::identity(), None);
         }
-        let cross = if ctx.horizontal { rect.h } else { rect.w };
-        let logo_px = (cross as f32 * 0.6).round() as u32;
+        // The same logo size as `size` reserved, in physical px.
+        let logo_px = (logo_size(ctx.thickness) as f32 * ctx.scale).round() as u32;
         let (lx, ly) = if ctx.horizontal {
             (
                 rect.x + (12.0 * ctx.scale) as u32,
@@ -113,7 +117,7 @@ impl Widget for Launcher {
         if ctx.horizontal {
             let st = style(ctx.theme, ctx.scale);
             let (_, th) = ctx.text.measure(LABEL, &st);
-            let x = (lx + logo_px) as i32 + (8.0 * ctx.scale) as i32;
+            let x = (lx + logo_px) as i32 + (8.0 * ctx.scale).round() as i32;
             let y = rect.y as i32 + (rect.h as i32 - th as i32) / 2;
             ctx.text.draw(pixmap, LABEL, &st, x, y, rect);
         }
