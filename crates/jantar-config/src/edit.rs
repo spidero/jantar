@@ -8,7 +8,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use jantar_config::{Config, DisplayLayout, Profile};
+use crate::{Config, DisplayLayout, Profile};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value, value};
 
 #[derive(Clone)]
@@ -25,7 +25,7 @@ impl ConfigDoc {
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Self::from_text(path, &format!("version = {}\n", jantar_config::SCHEMA_VERSION));
+                return Self::from_text(path, &format!("version = {}\n", crate::SCHEMA_VERSION));
             }
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
@@ -55,7 +55,7 @@ impl ConfigDoc {
 
     /// The configuration this document describes (defaults for missing keys).
     pub fn config(&self) -> Result<Config, String> {
-        jantar_config::parse(&self.text())
+        crate::parse(&self.text())
             .map(|l| l.config)
             .map_err(|e| e.to_string())
     }
@@ -87,6 +87,12 @@ impl ConfigDoc {
             *value.decor_mut() = old.decor().clone();
         }
         table.insert(last, Item::Value(value));
+    }
+
+    /// Set `keys` to a list of strings.
+    pub fn set_strings(&mut self, keys: &[&str], items: &[String]) {
+        let array: Array = items.iter().map(String::as_str).collect();
+        self.set(keys, array);
     }
 
     /// Replace the `[[profile]]` entries (saved monitor layouts per set of monitors) and
@@ -125,7 +131,7 @@ impl ConfigDoc {
         let before = self.doc.clone();
         edit(self);
         let text = self.text();
-        let result = jantar_config::parse(&text)
+        let result = crate::parse(&text)
             .map(|l| l.config)
             .map_err(|e| e.to_string())
             .and_then(|config| self.save(text).map(|()| config));
@@ -219,7 +225,7 @@ fn display_table(l: &DisplayLayout) -> Table {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jantar_config::WallpaperMode;
+    use crate::WallpaperMode;
 
     const TEXT: &str = "\
 # My desktop
@@ -263,7 +269,7 @@ image = \"~/a.jpg\"
         let mut d = doc("version = 1\nwallpaper.mode = \"single\"\n");
         d.set(&["wallpaper", "fit"], "tile");
         let cfg = d.config().expect("valid");
-        assert_eq!(cfg.wallpaper.fit, jantar_config::Fit::Tile);
+        assert_eq!(cfg.wallpaper.fit, crate::Fit::Tile);
     }
 
     #[test]

@@ -1,4 +1,5 @@
-//! jantar-testinput: synthetic pointer input for scripted UI checks (tools/run-nested.sh).
+//! jantar-testinput: synthetic pointer and keyboard input for scripted UI checks
+//! (tools/run-nested.sh).
 //!
 //!   jantar-testinput [extent W H] COMMAND...
 //!
@@ -7,18 +8,27 @@
 //!   click left|right   press and release a button
 //!   press / release left|right
 //!   sleep MS           wait (events are flushed first)
+//!   type TEXT          type TEXT (one argument; US layout characters)
+//!   key NAME           press and release a key by its keysym name (Return, Escape, Down...)
 //!
 //! `extent` is the size of the output layout (default 1280 720, one nested labwc output).
-//! Needs zwlr_virtual_pointer_manager_v1 (labwc and other wlroots compositors have it).
+//! Needs zwlr_virtual_pointer_manager_v1, and zwp_virtual_keyboard_manager_v1 for keys
+//! (labwc and other wlroots compositors have both).
 
 use std::process::ExitCode;
+
 use std::time::{Duration, Instant};
+use xkbcommon::xkb;
 
 use smithay_client_toolkit::reexports::{
     client::{
         Connection, Dispatch, QueueHandle, delegate_noop,
         globals::{GlobalListContents, registry_queue_init},
         protocol::{wl_pointer::ButtonState, wl_registry::WlRegistry, wl_seat::WlSeat},
+    },
+    protocols_misc::zwp_virtual_keyboard_v1::client::{
+        zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
+        zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
     },
     protocols_wlr::virtual_pointer::v1::client::{
         zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
@@ -45,12 +55,16 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
 delegate_noop!(State: ignore WlSeat);
 delegate_noop!(State: ZwlrVirtualPointerManagerV1);
 delegate_noop!(State: ZwlrVirtualPointerV1);
+delegate_noop!(State: ZwpVirtualKeyboardManagerV1);
+delegate_noop!(State: ZwpVirtualKeyboardV1);
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Cmd {
     Move(f64, f64),
     Button(u32, Option<ButtonState>),
     Sleep(u64),
+    Type(String),
+    Key(String),
 }
 
 fn parse(args: &[String]) -> Result<((u32, u32), Vec<Cmd>), String> {
@@ -75,6 +89,8 @@ fn parse(args: &[String]) -> Result<((u32, u32), Vec<Cmd>), String> {
             "press" => cmds.push(Cmd::Button(button(it.next())?, Some(ButtonState::Pressed))),
             "release" => cmds.push(Cmd::Button(button(it.next())?, Some(ButtonState::Released))),
             "sleep" => cmds.push(Cmd::Sleep(num(it.next(), "sleep")? as u64)),
+            "type" => cmds.push(Cmd::Type(it.next().ok_or("type: missing text")?.to_string())),
+            "key" => cmds.push(Cmd::Key(it.next().ok_or("key: missing name")?.to_string())),
             other => return Err(format!("unknown command {other:?}")),
         }
     }
@@ -114,6 +130,16 @@ fn run(extent: (u32, u32), cmds: &[Cmd]) -> Result<(), String> {
         .bind(&qh, 1..=2, ())
         .map_err(|e| format!("no zwlr_virtual_pointer_manager_v1: {e}"))?;
     let pointer = manager.create_virtual_pointer(seat.as_ref(), &qh, ());
+    let needs_keys = cmds.iter().any(|c| matches!(c, Cmd::Type(_) | Cmd::Key(_)));
+    let keyboard = if needs_keys {
+        let seat = seat.as_ref().ok_or("no seat for the virtual keyboard")?;
+        let manager: ZwpVirtualKeyboardManagerV1 = globals
+            .bind(&qh, 1..=1, ())
+            .map_err(|e| format!("no zwp_virtual_keyboard_manager_v1: {e}"))?;
+        Some(Keyboard::new(manager.create_virtual_keyboard(seat, &qh, ()))?)
+    } else {
+        None
+    };
     let start = Instant::now();
     let now = || start.elapsed().as_millis() as u32;
     let mut state = State;
@@ -122,6 +148,22 @@ fn run(extent: (u32, u32), cmds: &[Cmd]) -> Result<(), String> {
         queue.roundtrip(state).map(|_| ()).map_err(|e| e.to_string())
     };
     for cmd in cmds {
+        match cmd {
+            Cmd::Type(text) => {
+                let k = keyboard.as_ref().ok_or("no keyboard")?;
+                for c in text.chars() {
+                    let sym = xkb::utf32_to_keysym(c as u32);
+                    k.tap(sym, now()).map_err(|e| format!("type {c:?}: {e}"))?;
+                    sync(&mut queue, &mut state)?;
+                }
+            }
+            Cmd::Key(name) => {
+                let k = keyboard.as_ref().ok_or("no keyboard")?;
+                let sym = xkb::keysym_from_name(name, xkb::KEYSYM_NO_FLAGS);
+                k.tap(sym, now()).map_err(|e| format!("key {name}: {e}"))?;
+            }
+            _ => {}
+        }
         match *cmd {
             Cmd::Move(x, y) => {
                 pointer.motion_absolute(now(), x.max(0.0) as u32, y.max(0.0) as u32, extent.0, extent.1);
@@ -143,9 +185,84 @@ fn run(extent: (u32, u32), cmds: &[Cmd]) -> Result<(), String> {
                 sync(&mut queue, &mut state)?;
                 std::thread::sleep(Duration::from_millis(ms));
             }
+            Cmd::Type(_) | Cmd::Key(_) => {}
         }
         sync(&mut queue, &mut state)?;
     }
     pointer.destroy();
     sync(&mut queue, &mut state)
+}
+
+/// A virtual keyboard with the US layout.
+struct Keyboard {
+    kbd: ZwpVirtualKeyboardV1,
+    keymap: xkb::Keymap,
+}
+
+impl Keyboard {
+    fn new(kbd: ZwpVirtualKeyboardV1) -> Result<Self, String> {
+        use std::io::Write;
+        use std::os::fd::AsFd;
+        let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        let keymap = xkb::Keymap::new_from_names(
+            &ctx,
+            "evdev",
+            "pc105",
+            "us",
+            "",
+            None,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .ok_or("cannot compile the US keymap")?;
+        let text = keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
+        // The compositor maps the keymap from a file descriptor (with a trailing NUL).
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, Into::into);
+        let path = dir.join(format!("jantar-testinput-keymap.{}", std::process::id()));
+        let mut file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| format!("keymap file: {e}"))?;
+        std::fs::remove_file(&path).ok();
+        file.write_all(text.as_bytes())
+            .and_then(|()| file.write_all(&[0]))
+            .map_err(|e| e.to_string())?;
+        kbd.keymap(1, file.as_fd(), text.len() as u32 + 1);
+        Ok(Self { kbd, keymap })
+    }
+
+    /// The evdev key code and whether Shift is needed for `sym`.
+    fn find(&self, sym: xkb::Keysym) -> Option<(u32, bool)> {
+        let (min, max) = (self.keymap.min_keycode().raw(), self.keymap.max_keycode().raw());
+        for level in 0..2 {
+            for code in min..=max {
+                if self
+                    .keymap
+                    .key_get_syms_by_level(code.into(), 0, level)
+                    .contains(&sym)
+                {
+                    return Some((code - 8, level == 1));
+                }
+            }
+        }
+        None
+    }
+
+    /// Press and release the key that gives `sym` (with Shift when needed).
+    fn tap(&self, sym: xkb::Keysym, time: u32) -> Result<(), String> {
+        const SHIFT: u32 = 1;
+        let (code, shift) = self
+            .find(sym)
+            .ok_or("no key gives this symbol in the US layout")?;
+        if shift {
+            self.kbd.modifiers(SHIFT, 0, 0, 0);
+        }
+        self.kbd.key(time, code, 1);
+        self.kbd.key(time + 1, code, 0);
+        if shift {
+            self.kbd.modifiers(0, 0, 0, 0);
+        }
+        Ok(())
+    }
 }

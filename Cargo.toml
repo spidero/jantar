@@ -12,7 +12,7 @@ publish = false
 
 # Versions accepted in step 0.2 (2026-12-04); crates opt in with `dep.workspace = true`.
 [workspace.dependencies]
-smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop"] }
+smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop", "xkbcommon"] }
 calloop = "0.14.5"
 tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
 cosmic-text = "0.19.0"

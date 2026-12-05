@@ -21,6 +21,18 @@ pub struct DesktopEntry {
     pub terminal: bool,
     /// Hidden or NoDisplay: not shown in menus.
     pub hidden: bool,
+    pub generic_name: String,
+    pub comment: String,
+    /// Search words (`Keywords`, localized).
+    pub keywords: Vec<String>,
+    pub categories: Vec<String>,
+    /// Desktops (`XDG_CURRENT_DESKTOP` names) the entry is limited to / hidden in.
+    pub only_show_in: Vec<String>,
+    pub not_show_in: Vec<String>,
+    /// A program that must exist for the entry to be shown.
+    pub try_exec: String,
+    /// Working directory to start the program in.
+    pub path: String,
 }
 
 impl DesktopEntry {
@@ -48,7 +60,24 @@ impl DesktopEntry {
             url: s("URL"),
             terminal: g.bool("Terminal"),
             hidden: g.bool("Hidden") || g.bool("NoDisplay"),
+            generic_name: g.localized("GenericName", lang).map(unescape).unwrap_or_default(),
+            comment: g.localized("Comment", lang).map(unescape).unwrap_or_default(),
+            keywords: list(g.localized("Keywords", lang)),
+            categories: list(g.get("Categories")),
+            only_show_in: list(g.get("OnlyShowIn")),
+            not_show_in: list(g.get("NotShowIn")),
+            try_exec: s("TryExec"),
+            path: s("Path"),
         })
+    }
+
+    /// Whether the entry is meant for a session whose `XDG_CURRENT_DESKTOP` lists `desktops`.
+    pub fn shown_in(&self, desktops: &[&str]) -> bool {
+        let any = |list: &[String]| {
+            list.iter()
+                .any(|d| desktops.iter().any(|c| c.eq_ignore_ascii_case(d)))
+        };
+        (self.only_show_in.is_empty() || any(&self.only_show_in)) && !any(&self.not_show_in)
     }
 
     /// The program and its arguments from `Exec`, field codes expanded (`%f`/`%u` and
@@ -85,6 +114,31 @@ impl DesktopEntry {
         }
         (!out.is_empty()).then_some(out)
     }
+}
+
+/// A `;`-separated list (`\;` is a literal semicolon), empty items dropped.
+fn list(value: Option<&str>) -> Vec<String> {
+    let Some(value) = value else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some(';') => cur.push(';'),
+                Some(n) => {
+                    cur.push('\\');
+                    cur.push(n);
+                }
+                None => cur.push('\\'),
+            },
+            ';' => out.push(unescape(std::mem::take(&mut cur).trim())),
+            _ => cur.push(c),
+        }
+    }
+    out.push(unescape(cur.trim()));
+    out.retain(|s| !s.is_empty());
+    out
 }
 
 /// Split an `Exec` value into arguments: spaces separate, double quotes group, and inside
@@ -151,6 +205,7 @@ mod tests {
             vec!["/opt/my app/ed", "--title=Edytor", "--icon", "ed", "100%"]
         );
         assert_eq!(split_exec("a \"b"), None);
+        assert_eq!(list(Some("Audio;Video;;a\\;b;")), vec!["Audio", "Video", "a;b"]);
         assert!(DesktopEntry::parse("[Desktop Entry]\nType=Service\nName=x\n", "").is_none());
     }
 }

@@ -18,15 +18,21 @@ pub enum Open {
     Trash,
     /// A file or folder, with the application for its type.
     Path(PathBuf),
-    /// A desktop entry's program (arguments from its Exec).
-    Command(Vec<String>),
+    /// A desktop entry's program: arguments from its Exec, whether it runs in a terminal
+    /// (`Terminal=true`), its working directory (`Path=`).
+    Command {
+        args: Vec<String>,
+        terminal: bool,
+        dir: Option<PathBuf>,
+    },
     /// A desktop entry of type Link.
     Url(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
-    /// Stable key for the saved position: "computer", "trash", or the file name.
+    /// Stable key for the saved position: the file name, or "/computer" and "/trash"
+    /// (a file name cannot contain "/", so the two never clash with a file).
     pub id: String,
     pub label: String,
     /// Icon names to try, best first.
@@ -46,13 +52,13 @@ pub fn scan(dir: Option<&Path>, system: &[SystemIcon], lang: Lang, mime: &MimeDb
         .iter()
         .map(|s| match s {
             SystemIcon::Computer => Item {
-                id: "computer".into(),
+                id: "/computer".into(),
                 label: tr(lang, Msg::Computer).into(),
                 icons: vec!["computer".into(), "user-home".into()],
                 open: Open::Computer,
             },
             SystemIcon::Trash => Item {
-                id: "trash".into(),
+                id: "/trash".into(),
                 label: tr(lang, Msg::Trash).into(),
                 icons: vec![trash_icon().into()],
                 open: Open::Trash,
@@ -95,7 +101,11 @@ pub fn scan(dir: Option<&Path>, system: &[SystemIcon], lang: Lang, mime: &MimeDb
 fn entry_item(path: &Path, name: &str, locale: &str) -> Option<Item> {
     let e = DesktopEntry::load(path, locale)?;
     let open = match e.kind {
-        Kind::Application => Open::Command(e.command(path)?),
+        Kind::Application => Open::Command {
+            args: e.command(path)?,
+            terminal: e.terminal,
+            dir: (!e.path.is_empty()).then(|| PathBuf::from(&e.path)),
+        },
         Kind::Link => Open::Url(e.url.clone()),
         Kind::Directory => return None,
     };
@@ -130,7 +140,7 @@ pub fn trash_icon() -> &'static str {
 }
 
 /// The locale for names in desktop entries (`pl_PL.UTF-8`).
-fn locale() -> String {
+pub fn locale() -> String {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))

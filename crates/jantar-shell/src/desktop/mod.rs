@@ -30,7 +30,7 @@ use smithay_client_toolkit::{
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
 
 use items::Item;
-pub use items::Open;
+pub use items::{Open, locale};
 use positions::Positions;
 pub use watch::DirWatch;
 
@@ -147,8 +147,12 @@ impl Desktop {
             dirs.push(trash.join("files"));
             dirs.push(trash);
         }
-        dirs.extend(jantar_xdg::dirs::data_home());
         dirs
+    }
+
+    /// The icon theme (shared with the application menu).
+    pub fn icons_mut(&mut self) -> &mut Icons {
+        &mut self.icons
     }
 
     pub fn host_output(&self) -> Option<u32> {
@@ -159,7 +163,7 @@ impl Desktop {
         self.views.iter().any(|v| v.surface == *surface)
     }
 
-    /// Read the items again; redraw when something changed.
+    /// Read the items again; redraw when something changed (then true).
     pub fn rescan(
         &mut self,
         globals: &Globals,
@@ -167,7 +171,7 @@ impl Desktop {
         text: &mut Text,
         config: &Config,
         lang: Lang,
-    ) {
+    ) -> bool {
         let dir = jantar_config::desktop_dir().filter(|_| config.desktop.icons);
         let system = if config.desktop.icons {
             config.desktop.system_icons.as_slice()
@@ -176,7 +180,7 @@ impl Desktop {
         };
         let items = items::scan(dir.as_deref(), system, lang, &self.mime);
         if items == self.items {
-            return;
+            return false;
         }
         log::debug!("desktop: {} icons", items.len());
         let selected = self
@@ -189,6 +193,7 @@ impl Desktop {
         self.press = None;
         self.last_click = None;
         self.rebuild(globals, qh, text, config);
+        true
     }
 
     /// Show the icons on `host` (None: nowhere).

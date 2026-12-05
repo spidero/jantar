@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use jantar_config::{Align, Config, Edge, Length, Panel as PanelConfig};
-use jantar_ui::{Ctx, Rect as UiRect, Size, Text, Widget, layout};
+use jantar_ui::{Button, Ctx, PointerEvent, Rect as UiRect, Size, Text, Widget, layout};
 use smithay_client_toolkit::{
     reexports::{
         client::{
@@ -12,6 +12,7 @@ use smithay_client_toolkit::{
         },
         protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
     },
+    seat::pointer::PointerEventKind,
     shell::{
         WaylandSurface,
         wlr_layer::{Anchor, KeyboardInteractivity, Layer, LayerSurface},
@@ -101,6 +102,21 @@ pub struct Panel {
     widgets: Vec<Box<dyn Widget>>,
     /// Where each widget was drawn last time (buffer pixels), to damage only what changed.
     rects: Vec<UiRect>,
+    /// The same, kept for pointer events (`rects` is cleared until a frame is shown).
+    hit: Vec<UiRect>,
+    /// The widget under the pointer, and the one a button was pressed on (it gets the
+    /// events until the release).
+    hovered: Option<usize>,
+    pressed: Option<usize>,
+    /// The panel takes the keyboard while its application menu is open: labwc gives a
+    /// layer surface's popup the keyboard only when the layer surface accepts it.
+    keyboard: bool,
+}
+
+/// A widget's request, with its place on the panel (logical px) to put a menu next to.
+pub struct PanelRequest {
+    pub request: jantar_ui::Request,
+    pub widget: (f64, f64, f64, f64),
 }
 
 /// What drawing needs from the shell.
@@ -142,6 +158,10 @@ impl Panel {
             format: render::pick_format(&globals.shm),
             widgets,
             rects: Vec::new(),
+            hit: Vec::new(),
+            hovered: None,
+            pressed: None,
+            keyboard: false,
         };
         panel.apply_geometry(geom);
         panel
@@ -162,14 +182,33 @@ impl Panel {
         self.layer.set_exclusive_zone(geom.exclusive_zone);
         let (top, right, bottom, left) = geom.margin;
         self.layer.set_margin(top, right, bottom, left);
-        self.layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        self.layer.set_keyboard_interactivity(self.interactivity());
         self.layer.commit();
+    }
+
+    fn interactivity(&self) -> KeyboardInteractivity {
+        if self.keyboard {
+            KeyboardInteractivity::Exclusive
+        } else {
+            KeyboardInteractivity::None
+        }
+    }
+
+    /// Take the keyboard (while the application menu is open) or give it back.
+    pub fn set_keyboard(&mut self, on: bool) {
+        if self.keyboard != on {
+            self.keyboard = on;
+            self.layer.set_keyboard_interactivity(self.interactivity());
+            self.layer.commit();
+        }
     }
 
     /// Apply a reloaded config: new widgets and geometry, then redraw. A size change also
     /// brings a configure, which redraws again at the new size.
     pub fn reconfigure(&mut self, env: &mut Env, geom: Geometry, widgets: Vec<Box<dyn Widget>>) {
         self.widgets = widgets;
+        (self.hovered, self.pressed) = (None, None);
+        self.hit.clear();
         self.set_geometry(geom);
         if self.configured {
             self.draw(env);
@@ -236,6 +275,107 @@ impl Panel {
     }
 
     /// Draw everything and damage the whole surface.
+    /// A pointer event on the panel (position in logical px of the panel surface).
+    pub fn pointer(
+        &mut self,
+        env: &mut Env,
+        kind: &PointerEventKind,
+        pos: (f64, f64),
+    ) -> Option<PanelRequest> {
+        let f = self.scale.factor();
+        let (x, y) = ((pos.0 * f64::from(f)) as f32, (pos.1 * f64::from(f)) as f32);
+        let under = self.hit.iter().position(|r| {
+            r.w > 0 && x >= r.x as f32 && x < (r.x + r.w) as f32 && y >= r.y as f32 && y < (r.y + r.h) as f32
+        });
+        let button = |b: u32| match b {
+            0x110 => Some(Button::Left),
+            0x111 => Some(Button::Right),
+            0x112 => Some(Button::Middle),
+            _ => None,
+        };
+        let mut events: Vec<(usize, PointerEvent)> = Vec::new();
+        match kind {
+            PointerEventKind::Leave { .. } => {
+                if let Some(i) = self.hovered.take() {
+                    events.push((i, PointerEvent::Leave));
+                }
+                self.pressed = None;
+            }
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                // While pressed, the pressed widget keeps the pointer.
+                let target = self.pressed.or(under);
+                if target != self.hovered {
+                    if let Some(i) = self.hovered {
+                        events.push((i, PointerEvent::Leave));
+                    }
+                    if let Some(i) = target {
+                        events.push((i, PointerEvent::Enter));
+                    }
+                    self.hovered = target;
+                }
+                if let Some(i) = target {
+                    events.push((i, PointerEvent::Motion { x, y }));
+                }
+            }
+            PointerEventKind::Press { button: b, .. } => {
+                if let (Some(i), Some(button)) = (under, button(*b)) {
+                    self.pressed = Some(i);
+                    events.push((i, PointerEvent::Press { button, x, y }));
+                }
+            }
+            PointerEventKind::Release { button: b, .. } => {
+                if let (Some(i), Some(button)) = (self.pressed.take(), button(*b)) {
+                    events.push((i, PointerEvent::Release { button, x, y }));
+                    if under != Some(i) {
+                        events.push((i, PointerEvent::Leave));
+                        self.hovered = under;
+                        if let Some(u) = under {
+                            events.push((u, PointerEvent::Enter));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        if events.is_empty() {
+            return None;
+        }
+        let cfg = &env.config.panel;
+        let mut ctx = Ctx {
+            text: env.text,
+            theme: &env.config.theme,
+            scale: f,
+            horizontal: cfg.edge.is_horizontal(),
+            thickness: if cfg.edge.is_horizontal() {
+                self.size.1
+            } else {
+                self.size.0
+            },
+        };
+        let mut changed = Vec::new();
+        let mut out = None;
+        for (i, ev) in events {
+            let (Some(w), Some(&rect)) = (self.widgets.get_mut(i), self.hit.get(i)) else {
+                continue;
+            };
+            let r = w.pointer(&mut ctx, rect, ev);
+            if r.redraw && !changed.contains(&i) {
+                changed.push(i);
+            }
+            if let Some(request) = r.request {
+                let l = |v: u32| f64::from(v) / f64::from(f);
+                out = Some(PanelRequest {
+                    request,
+                    widget: (l(rect.x), l(rect.y), l(rect.w), l(rect.h)),
+                });
+            }
+        }
+        if !changed.is_empty() {
+            self.redraw(env, Some(&changed));
+        }
+        out
+    }
+
     pub fn draw(&mut self, env: &mut Env) {
         self.redraw(env, None);
     }
@@ -310,6 +450,7 @@ impl Panel {
             wd.draw(&mut ctx, &mut pm, r);
             rects.push(r);
         }
+        self.hit.clone_from(&rects);
         let damage: Vec<UiRect> = match changed {
             Some(idx) if rects == self.rects => idx.iter().filter_map(|&i| rects.get(i).copied()).collect(),
             _ => Vec::new(),

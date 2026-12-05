@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use jantar_config::Config;
+use jantar_xdg::apps::App;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
     delegate_registry,
@@ -27,8 +28,8 @@ use smithay_client_toolkit::{
             Connection, Proxy, QueueHandle,
             globals::{GlobalList, registry_queue_init},
             protocol::{
-                wl_buffer::WlBuffer, wl_output::WlOutput, wl_pointer::WlPointer, wl_seat::WlSeat,
-                wl_subcompositor::WlSubcompositor, wl_surface::WlSurface,
+                wl_buffer::WlBuffer, wl_keyboard::WlKeyboard, wl_output::WlOutput, wl_pointer::WlPointer,
+                wl_seat::WlSeat, wl_subcompositor::WlSubcompositor, wl_surface::WlSurface,
             },
         },
         protocols::wp::{
@@ -47,6 +48,7 @@ use smithay_client_toolkit::{
     registry_handlers,
     seat::{
         Capability, SeatHandler, SeatState,
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers, RepeatInfo},
         pointer::{PointerEvent, PointerEventKind, PointerHandler, cursor_shape::CursorShapeManager},
     },
     shell::{
@@ -59,10 +61,11 @@ use smithay_client_toolkit::{
 
 use jantar_config::{Edge, Outputs, Seen, Transition, WallpaperMode};
 
+use crate::appmenu::{self, AppMenu};
 use crate::desktop;
 use crate::ipc;
 use crate::loader::{self, Loader};
-use crate::menu::{Action, ContextMenu, Placement};
+use crate::menu::{Action, ContextMenu, Parent, Placement};
 use crate::panel::{self, Env, Panel};
 use crate::slideshow::Slideshow;
 use crate::spawn;
@@ -177,6 +180,23 @@ pub struct Shell {
     desktop: desktop::Desktop,
     /// Serial of the last button press (a menu opened from a menu needs it for its grab).
     last_press: u32,
+    /// The application menu, when open.
+    app_menu: Option<AppMenu>,
+    /// When the compositor last closed it: a click on the launcher that closed it must
+    /// not open it again.
+    app_menu_closed: Option<Instant>,
+    /// Installed applications (re-read when `applications/` directories change).
+    apps: Vec<App>,
+    keyboard: Option<WlKeyboard>,
+    /// Key repeat: the compositor's delay and interval, and the timer of the held key
+    /// (its raw code). Done here, not by smithay-client-toolkit: 0.21 panics when a
+    /// keyboard with its repeat is released (the repeat data removes a calloop source
+    /// while the Wayland source is dispatched).
+    repeat_info: Option<(Duration, Duration)>,
+    repeat: Option<(u32, RegistrationToken)>,
+    /// Scrolling in the application menu: what is left of wheel/touchpad deltas below
+    /// one step (value120 units, logical px).
+    scroll_rest: (i32, f64),
 }
 
 /// Linux input button codes (linux/input-event-codes.h).
@@ -273,6 +293,13 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         slideshow_timer: None,
         desktop,
         last_press: 0,
+        app_menu: None,
+        app_menu_closed: None,
+        apps: Vec::new(),
+        keyboard: None,
+        repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
+        repeat: None,
+        scroll_rest: (0, 0.0),
     };
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
@@ -292,6 +319,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     }
     crate::displays::restore(&shell.config);
     shell.watch_desktop();
+    shell.watch_apps();
     shell.watch_config();
     shell.watch_time_changes();
     let socket = shell.listen()?;
@@ -372,6 +400,10 @@ impl Shell {
         }
         if let Some(menu) = self.menu.as_mut().filter(|m| m.is_fractional(obj)) {
             menu.set_scale120(&self.globals, &mut self.text, &self.config.theme, scale120);
+        }
+        if let Some(menu) = self.app_menu.as_mut().filter(|m| m.is_fractional(obj)) {
+            let icons = self.desktop.icons_mut();
+            menu.set_scale120(&self.globals, &mut self.text, &self.config.theme, icons, scale120);
         }
         if wallpaper_changed {
             self.update_wallpapers();
@@ -799,12 +831,12 @@ impl Shell {
             // The primary monitor (where the panel stands) may have changed.
             self.sync_panels(&qh);
         }
-        if old.desktop != self.config.desktop
-            || old.theme != self.config.theme
-            || old.panel != self.config.panel
+        // A changed panel moves the icons' area: `sync_panels` above (`sync_desktop`) did it.
+        if (old.desktop != self.config.desktop || old.theme != self.config.theme)
+            && !self
+                .desktop
+                .rescan(&self.globals, &self.qh, &mut self.text, &self.config, self.lang)
         {
-            self.desktop
-                .rescan(&self.globals, &self.qh, &mut self.text, &self.config, self.lang);
             self.desktop
                 .rebuild(&self.globals, &self.qh, &mut self.text, &self.config);
         }
@@ -821,20 +853,7 @@ impl Shell {
             self.update_wallpapers();
         }
         if old.panel != self.config.panel || old.theme != self.config.theme {
-            let mut env = Env {
-                globals: &self.globals,
-                text: &mut self.text,
-                config: &self.config,
-            };
-            for entry in self.outputs.values_mut() {
-                let (Some(panel), Some(info)) = (entry.panel.as_mut(), self.output_state.info(&entry.output))
-                else {
-                    continue;
-                };
-                let geom = panel::geometry(&env.config.panel, output_size(&info));
-                let widgets = widgets::build(env.config);
-                panel.reconfigure(&mut env, geom, widgets);
-            }
+            self.rebuild_panels();
             // `panel.outputs` may have changed.
             self.sync_panels(&qh);
             self.arm_timer();
@@ -994,23 +1013,378 @@ impl Shell {
         }
     }
 
+    /// The output whose panel has `surface`.
+    fn panel_of(&self, surface: &WlSurface) -> Option<u32> {
+        self.outputs
+            .iter()
+            .find(|(_, e)| e.panel.as_ref().is_some_and(|p| p.layer.wl_surface() == surface))
+            .map(|(&id, _)| id)
+    }
+
+    /// What a panel widget asked for.
+    fn panel_request(&mut self, output: u32, r: panel::PanelRequest) {
+        log::debug!(
+            "panel on output {output}: {:?} from widget at {:?}",
+            r.request,
+            r.widget
+        );
+        match r.request {
+            jantar_ui::Request::AppMenu => self.toggle_app_menu(output, r.widget),
+            jantar_ui::Request::Launch(id) => {
+                self.close_app_menu();
+                if let Some(app) = self.apps.iter().find(|a| a.id == id).cloned() {
+                    self.launch(&app);
+                }
+            }
+            jantar_ui::Request::AppItemMenu { id, x, y } => {
+                self.open_app_item_menu(&id, ItemMenuOn::Panel(output, (f64::from(x), f64::from(y))));
+            }
+        }
+    }
+
+    /// Open the application menu next to the launcher on `output`'s panel, or close it.
+    fn toggle_app_menu(&mut self, output: u32, anchor: (f64, f64, f64, f64)) {
+        if self.app_menu.is_some() {
+            log::debug!("application menu closed (launcher)");
+            self.close_app_menu();
+            return;
+        }
+        // The press on the launcher may itself have made the compositor close the menu.
+        if self
+            .app_menu_closed
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(300))
+        {
+            return;
+        }
+        self.menu = None;
+        let Some(seat) = self.seat.clone() else { return };
+        // The panel takes the keyboard first: the popup's grab then keeps it there.
+        if let Some(panel) = self.outputs.get_mut(&output).and_then(|e| e.panel.as_mut()) {
+            panel.set_keyboard(true);
+        }
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = appmenu::Placement {
+            parent: &panel.layer,
+            output,
+            anchor,
+            edge: self.config.panel.edge,
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        self.app_menu = AppMenu::open(&self.globals, &self.qh, place, self.apps.clone(), self.lang);
+        let open = self.app_menu.is_some();
+        if let Some(panel) = self.outputs.get_mut(&output).and_then(|e| e.panel.as_mut()) {
+            panel.set_keyboard(open);
+        }
+        log::debug!(
+            "application menu opened on output {output} ({} applications)",
+            self.apps.len()
+        );
+    }
+
+    /// Start an application: its command (in a terminal when it asks for one), in its
+    /// working directory.
+    fn launch(&mut self, app: &App) {
+        let Some(cmd) = app.command() else {
+            log::warn!("{}: no command to run", app.id);
+            return;
+        };
+        let dir = (!app.entry.path.is_empty()).then(|| Path::new(&app.entry.path));
+        log::info!("launch {}", app.id);
+        self.run_command(cmd, app.entry.terminal, dir);
+    }
+
+    /// Start a desktop entry's command: in a terminal when it asks for one, in `dir` when
+    /// given (and it exists).
+    fn run_command(&mut self, cmd: Vec<String>, terminal: bool, dir: Option<&Path>) {
+        let Some(cmd) = jantar_xdg::terminal::command_for(cmd, terminal) else {
+            return;
+        };
+        let Some((program, args)) = cmd.split_first() else {
+            return;
+        };
+        log::debug!("run {}", cmd.join(" "));
+        if let Err(e) = spawn::spawn_in(&self.handle, Path::new(program), args, dir) {
+            log::warn!("cannot start {program}: {e}");
+        }
+    }
+
+    /// The pinned programs that are installed, with their icons, for the panel.
+    fn pinned_apps(&mut self) -> Vec<widgets::PinnedApp> {
+        let icons = self.desktop.icons_mut();
+        self.config
+            .panel
+            .widget
+            .pinned
+            .apps
+            .iter()
+            .filter_map(|id| {
+                let app = self.apps.iter().find(|a| &a.id == id)?;
+                let names = [app.entry.icon.as_str(), "application-x-executable"];
+                Some(widgets::PinnedApp {
+                    id: id.clone(),
+                    // Big enough for a thick panel at scale 2; SVG icons fit any size.
+                    icon: icons.lookup_any(&names, 48, 2),
+                    letter: app
+                        .entry
+                        .name
+                        .chars()
+                        .next()
+                        .map(String::from)
+                        .unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
+
+    /// Give every panel new widgets (the configuration or the installed programs changed).
+    fn rebuild_panels(&mut self) {
+        let pinned = self.pinned_apps();
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
+        for entry in self.outputs.values_mut() {
+            let (Some(panel), Some(info)) = (entry.panel.as_mut(), self.output_state.info(&entry.output))
+            else {
+                continue;
+            };
+            let geom = panel::geometry(&env.config.panel, output_size(&info));
+            let widgets = widgets::build(env.config, &pinned);
+            panel.reconfigure(&mut env, geom, widgets);
+        }
+    }
+
+    /// The menu of one program: start it, pin it to the panel or unpin it.
+    fn open_app_item_menu(&mut self, id: &str, on: ItemMenuOn) {
+        // The application menu holds the grab: a menu on another surface can only open
+        // once it is gone.
+        if matches!(on, ItemMenuOn::Panel(..)) {
+            self.close_app_menu();
+        }
+        let Some(seat) = self.seat.clone() else { return };
+        let pinned = self.config.panel.widget.pinned.apps.iter().any(|a| a == id);
+        let t = |m| jantar_ui::Item::action(tr::tr(self.lang, m));
+        let entries = vec![
+            (t(Msg::Launch), Some(Action::Launch(id.to_string()))),
+            if pinned {
+                (t(Msg::Unpin), Some(Action::Unpin(id.to_string())))
+            } else {
+                (t(Msg::PinToPanel), Some(Action::Pin(id.to_string())))
+            },
+        ];
+        let place = match on {
+            ItemMenuOn::Panel(output, at) => {
+                let Some(entry) = self.outputs.get(&output) else {
+                    return;
+                };
+                let Some(panel) = &entry.panel else { return };
+                Placement {
+                    parent: Parent::Layer(&panel.layer),
+                    output,
+                    at,
+                    seat: &seat,
+                    serial: self.last_press,
+                    scale120: entry.wallpaper.scale120(),
+                }
+            }
+            ItemMenuOn::AppMenu(at) => {
+                let Some(menu) = &self.app_menu else { return };
+                let Some(entry) = self.outputs.get(&menu.output) else {
+                    return;
+                };
+                Placement {
+                    parent: Parent::Popup(menu.popup()),
+                    output: menu.output,
+                    at,
+                    seat: &seat,
+                    serial: self.last_press,
+                    scale120: entry.wallpaper.scale120(),
+                }
+            }
+        };
+        self.menu = ContextMenu::open(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            entries,
+        );
+    }
+
+    /// Pin or unpin a program: `[panel.widget.pinned] apps` in `jantar.toml` (the
+    /// configuration watcher then rebuilds the panels). Pinning also puts the `pinned`
+    /// widget on the panel when it is not there.
+    fn set_pinned(&mut self, id: &str, pin: bool) {
+        let Some(path) = self.config_path.clone() else {
+            log::warn!("no configuration file to save pinned programs to");
+            return;
+        };
+        let mut apps = self.config.panel.widget.pinned.apps.clone();
+        apps.retain(|a| a != id);
+        if pin {
+            apps.push(id.to_string());
+        }
+        let mut widgets = self.config.panel.widgets.clone();
+        let add_widget = pin && !widgets.iter().any(|w| w == "pinned");
+        if add_widget {
+            let at = widgets.iter().position(|w| w == "launcher").map_or(0, |i| i + 1);
+            widgets.insert(at, "pinned".into());
+        }
+        let result = jantar_config::edit::ConfigDoc::load(&path).and_then(|mut doc| {
+            doc.change(|d| {
+                d.set_strings(&["panel", "widget", "pinned", "apps"], &apps);
+                if add_widget {
+                    d.set_strings(&["panel", "widgets"], &widgets);
+                }
+            })
+        });
+        match result {
+            Ok(_) => log::info!("{} {id}", if pin { "pinned" } else { "unpinned" }),
+            Err(e) => log::warn!("cannot save pinned programs: {e}"),
+        }
+    }
+
+    /// Read the installed applications and re-read them when `applications/` changes.
+    fn watch_apps(&mut self) {
+        let t = Instant::now();
+        self.apps = jantar_xdg::apps::scan(&desktop::locale());
+        log::debug!(
+            "{} applications read in {} ms",
+            self.apps.len(),
+            t.elapsed().as_millis()
+        );
+        let result = desktop::DirWatch::new(jantar_xdg::apps::dirs()).and_then(|mut w| {
+            let source = Generic::new(w.fd()?, Interest::READ, Mode::Level);
+            self.handle
+                .insert_source(source, move |_, _, shell: &mut Shell| {
+                    if w.read() {
+                        w.rearm();
+                        shell.apps = jantar_xdg::apps::scan(&desktop::locale());
+                        log::debug!("applications changed: {}", shell.apps.len());
+                        // A pinned program may have been installed or removed.
+                        shell.rebuild_panels();
+                    }
+                    Ok(PostAction::Continue)
+                })
+                .map_err(|e| io::Error::other(e.to_string()))
+        });
+        if let Err(e) = result {
+            log::warn!("cannot watch the application directories: {e}");
+        }
+    }
+
+    fn app_menu_event(&mut self, ev: appmenu::Event) {
+        match ev {
+            appmenu::Event::Launch(app) => {
+                self.close_app_menu();
+                self.launch(&app);
+            }
+            appmenu::Event::ItemMenu(app, at) => self.open_app_item_menu(&app.id, ItemMenuOn::AppMenu(at)),
+            appmenu::Event::Close => self.close_app_menu(),
+        }
+    }
+
+    /// Close the menus whose parent is a surface of output `id` (before it goes away).
+    fn close_menus_on(&mut self, id: u32) {
+        if self.app_menu.as_ref().is_some_and(|m| m.output == id) {
+            self.close_app_menu();
+        }
+        self.menu.take_if(|m| m.output == id);
+    }
+
+    /// Close the application menu and give the keyboard back.
+    fn close_app_menu(&mut self) {
+        let Some(menu) = self.app_menu.take() else { return };
+        log::debug!("application menu closed");
+        // A program's menu may be its child popup: popups go topmost first.
+        self.menu = None;
+        if let Some(panel) = self.outputs.get_mut(&menu.output).and_then(|e| e.panel.as_mut()) {
+            panel.set_keyboard(false);
+        }
+    }
+
+    fn app_menu_pointer(&mut self, ev: &PointerEvent) {
+        // A click in the application menu closes a program's menu over it.
+        if matches!(ev.kind, PointerEventKind::Press { .. }) {
+            self.menu = None;
+        }
+        let Some(menu) = self.app_menu.as_mut() else {
+            return;
+        };
+        let (theme, icons) = (&self.config.theme, self.desktop.icons_mut());
+        let event = match ev.kind {
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                menu.motion(&self.globals, &mut self.text, theme, icons, Some(ev.position));
+                None
+            }
+            PointerEventKind::Leave { .. } => {
+                menu.motion(&self.globals, &mut self.text, theme, icons, None);
+                None
+            }
+            PointerEventKind::Press { button, .. } if button == BTN_LEFT || button == BTN_RIGHT => menu
+                .press(
+                    &self.globals,
+                    &mut self.text,
+                    theme,
+                    icons,
+                    ev.position,
+                    button == BTN_RIGHT,
+                ),
+            PointerEventKind::Axis { vertical, .. } => {
+                // Whole steps only; what is left counts towards the next event
+                // (high-resolution wheels send parts of a step, touchpads a few px).
+                const PX_PER_STEP: f64 = 30.0;
+                let rest = &mut self.scroll_rest;
+                let steps = if vertical.value120 != 0 {
+                    rest.0 += vertical.value120;
+                    let s = rest.0 / 120;
+                    rest.0 -= s * 120;
+                    s
+                } else if vertical.discrete != 0 {
+                    vertical.discrete
+                } else {
+                    rest.1 += vertical.absolute;
+                    let s = (rest.1 / PX_PER_STEP).trunc();
+                    rest.1 -= s * PX_PER_STEP;
+                    s as i32
+                };
+                if steps != 0 {
+                    menu.scroll(&self.globals, &mut self.text, theme, icons, steps);
+                }
+                None
+            }
+            _ => None,
+        };
+        if let Some(e) = event {
+            self.app_menu_event(e);
+        }
+    }
+
     /// Open a desktop item with the system's handler (`xdg-open`) or its own program.
     fn open_item(&mut self, open: &desktop::Open) {
         log::info!("desktop: open {open:?}");
-        let xdg_open = |target: &str| ("xdg-open".to_string(), vec![target.to_string()]);
+        use std::ffi::OsString;
+        // Arguments as OsString: a file name need not be UTF-8.
+        let xdg_open = |target: OsString| (OsString::from("xdg-open"), vec![target]);
         let (program, args) = match open {
-            desktop::Open::Computer => xdg_open("file:///"),
-            desktop::Open::Trash => xdg_open("trash:///"),
-            desktop::Open::Path(p) => xdg_open(&p.to_string_lossy()),
-            desktop::Open::Url(u) => xdg_open(u),
-            desktop::Open::Command(args) => match args.split_first() {
-                Some((p, rest)) => (p.clone(), rest.to_vec()),
-                None => return,
-            },
+            desktop::Open::Computer => xdg_open("file:///".into()),
+            desktop::Open::Trash => xdg_open("trash:///".into()),
+            desktop::Open::Path(p) => xdg_open(p.clone().into_os_string()),
+            desktop::Open::Url(u) => xdg_open(u.into()),
+            desktop::Open::Command { args, terminal, dir } => {
+                self.run_command(args.clone(), *terminal, dir.as_deref());
+                return;
+            }
         };
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         if let Err(e) = spawn::spawn(&self.handle, Path::new(&program), &args) {
-            log::warn!("cannot start {program}: {e}");
+            log::warn!("cannot start {}: {e}", program.to_string_lossy());
         }
     }
 
@@ -1048,11 +1422,13 @@ impl Shell {
         serial: u32,
         entries: Vec<(jantar_ui::Item, Option<Action>)>,
     ) {
+        // The application menu's grab must end before another surface's menu grabs.
+        self.close_app_menu();
         let Some(entry) = self.outputs.get(&id) else {
             return;
         };
         let place = Placement {
-            parent: &entry.wallpaper.layer,
+            parent: Parent::Layer(&entry.wallpaper.layer),
             output: id,
             at,
             seat,
@@ -1078,6 +1454,16 @@ impl Shell {
 
     fn sync_panels_only(&mut self, qh: &QueueHandle<Self>) {
         let targets = self.panel_targets();
+        let going: Vec<u32> = self
+            .outputs
+            .iter()
+            .filter(|(id, e)| e.panel.is_some() && !targets.contains(id))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in going {
+            self.close_menus_on(id);
+        }
+        let pinned = self.pinned_apps();
         let mut created = false;
         for (id, entry) in &mut self.outputs {
             let want = targets.contains(id);
@@ -1094,7 +1480,7 @@ impl Shell {
                         &entry.output,
                         geom,
                         info.scale_factor,
-                        widgets::build(&self.config),
+                        widgets::build(&self.config, &pinned),
                     ));
                     created = true;
                 }
@@ -1115,6 +1501,7 @@ impl Shell {
     /// Right click on a wallpaper: open the desktop menu at the pointer.
     fn open_desktop_menu(&mut self, surface: &WlSurface, at: (f64, f64), serial: u32) {
         let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
         let Some((&id, entry)) = self
             .outputs
             .iter()
@@ -1134,7 +1521,7 @@ impl Shell {
             None => (jantar_ui::Item::disabled(settings), None),
         }];
         let place = Placement {
-            parent: &entry.wallpaper.layer,
+            parent: Parent::Layer(&entry.wallpaper.layer),
             output: id,
             at,
             seat: &seat,
@@ -1200,8 +1587,22 @@ impl Shell {
                 Ok(()) => log::info!("trash emptied"),
                 Err(e) => log::warn!("cannot empty the trash: {e}"),
             },
+            Action::Launch(id) => {
+                self.close_app_menu();
+                if let Some(app) = self.apps.iter().find(|a| a.id == id).cloned() {
+                    self.launch(&app);
+                }
+            }
+            Action::Pin(id) => self.set_pinned(&id, true),
+            Action::Unpin(id) => self.set_pinned(&id, false),
         }
     }
+}
+
+/// Where a program's menu opens: on a panel (output, position) or in the application menu.
+enum ItemMenuOn {
+    Panel(u32, (f64, f64)),
+    AppMenu((f64, f64)),
 }
 
 fn warn_no_images(dir: &Path) {
@@ -1294,7 +1695,7 @@ impl OutputHandler for Shell {
         let info = self.output_state.info(&output);
         // A menu on that output goes before its parent surface (the wallpaper).
         if let Some(info) = &info {
-            self.menu.take_if(|m| m.output == info.id);
+            self.close_menus_on(info.id);
         }
         let removed = info.and_then(|info| self.outputs.remove(&info.id));
         match removed {
@@ -1316,6 +1717,18 @@ impl LayerShellHandler for Shell {
         // output is still there, recreate the surface so the desktop does not stay empty.
         let surface = layer.wl_surface();
         let color = self.config.wallpaper.color;
+        // Menus go before their parent surface.
+        let owner = self
+            .outputs
+            .iter()
+            .find(|(_, e)| {
+                e.wallpaper.layer.wl_surface() == surface
+                    || e.panel.as_ref().is_some_and(|p| p.layer.wl_surface() == surface)
+            })
+            .map(|(&id, _)| id);
+        if let Some(id) = owner {
+            self.close_menus_on(id);
+        }
         for entry in self.outputs.values_mut() {
             if entry.wallpaper.layer.wl_surface() == surface
                 && let Some(info) = self.output_state.info(&entry.output)
@@ -1372,6 +1785,16 @@ impl SeatHandler for Shell {
     }
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
     fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: WlSeat, cap: Capability) {
+        if cap == Capability::Keyboard && self.keyboard.is_none() {
+            // Only the application menu takes the keyboard (while open, through its grab).
+            match self.seat_state.get_keyboard(qh, &seat, None) {
+                Ok(k) => {
+                    log::debug!("keyboard available");
+                    self.keyboard = Some(k);
+                }
+                Err(e) => log::warn!("cannot get keyboard: {e}"),
+            }
+        }
         if cap == Capability::Pointer && self.pointer.is_none() {
             match self.seat_state.get_pointer(qh, &seat) {
                 Ok(p) => {
@@ -1389,6 +1812,13 @@ impl SeatHandler for Shell {
         }
     }
     fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat, cap: Capability) {
+        if cap == Capability::Keyboard
+            && let Some(k) = self.keyboard.take()
+        {
+            log::debug!("keyboard gone");
+            self.stop_repeat();
+            k.release();
+        }
         if cap == Capability::Pointer
             && let Some(p) = self.pointer.take()
         {
@@ -1400,6 +1830,114 @@ impl SeatHandler for Shell {
         }
     }
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
+}
+
+/// Keys worth repeating in the menu: text, deleting and moving (not Enter or Esc).
+fn repeats(ev: &KeyEvent) -> bool {
+    matches!(
+        ev.keysym,
+        Keysym::BackSpace
+            | Keysym::Delete
+            | Keysym::Up
+            | Keysym::Down
+            | Keysym::Left
+            | Keysym::Right
+            | Keysym::Page_Up
+            | Keysym::Page_Down
+    ) || ev
+        .utf8
+        .as_deref()
+        .is_some_and(|t| !t.is_empty() && t.chars().all(|c| !c.is_control()))
+}
+
+impl Shell {
+    fn stop_repeat(&mut self) {
+        if let Some((_, token)) = self.repeat.take() {
+            self.handle.remove(token);
+        }
+    }
+
+    /// A key pressed (or repeated) while one of our surfaces has the keyboard.
+    fn key(&mut self, ev: KeyEvent) {
+        let Some(menu) = self.app_menu.as_mut() else {
+            return;
+        };
+        let icons = self.desktop.icons_mut();
+        if let Some(e) = menu.key(&self.globals, &mut self.text, &self.config.theme, icons, &ev) {
+            self.app_menu_event(e);
+        }
+    }
+}
+
+impl KeyboardHandler for Shell {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        _: &WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+        log::debug!("keyboard focus in");
+    }
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: &WlSurface, _: u32) {
+        log::debug!("keyboard focus out");
+        self.stop_repeat();
+    }
+    fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, ev: KeyEvent) {
+        self.stop_repeat();
+        if repeats(&ev)
+            && let Some((delay, gap)) = self.repeat_info
+        {
+            let code = ev.raw_code;
+            let held = ev.clone();
+            let token =
+                self.handle
+                    .insert_source(Timer::from_duration(delay), move |_, _, shell: &mut Shell| {
+                        shell.key(held.clone());
+                        TimeoutAction::ToDuration(gap)
+                    });
+            match token {
+                Ok(t) => self.repeat = Some((code, t)),
+                Err(e) => log::debug!("no key repeat: {e}"),
+            }
+        }
+        self.key(ev);
+    }
+    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, _: KeyEvent) {}
+    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, ev: KeyEvent) {
+        if self.repeat.is_some_and(|(code, _)| code == ev.raw_code) {
+            self.stop_repeat();
+        }
+    }
+    fn update_repeat_info(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        info: RepeatInfo,
+    ) {
+        self.repeat_info = match info {
+            RepeatInfo::Repeat { rate, delay } => Some((
+                Duration::from_millis(delay.into()),
+                Duration::from_micros(1_000_000 / u64::from(rate.get())),
+            )),
+            RepeatInfo::Disable => None,
+        };
+    }
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        _: u32,
+        _: Modifiers,
+        _: RawModifiers,
+        _: u32,
+    ) {
+    }
 }
 
 impl PointerHandler for Shell {
@@ -1418,12 +1956,17 @@ impl PointerHandler for Shell {
             {
                 cursor.set_shape(serial, Shape::Default);
             }
+            // Every press, menus included: a menu opened from a menu item grabs with it.
+            if let PointerEventKind::Press { serial, .. } = ev.kind {
+                self.last_press = serial;
+            }
             if self.menu.as_ref().is_some_and(|m| m.surface() == &ev.surface) {
                 self.menu_pointer(ev);
                 continue;
             }
-            if let PointerEventKind::Press { serial, .. } = ev.kind {
-                self.last_press = serial;
+            if self.app_menu.as_ref().is_some_and(|m| m.surface() == &ev.surface) {
+                self.app_menu_pointer(ev);
+                continue;
             }
             if self.desktop.owns(&ev.surface) {
                 if matches!(ev.kind, PointerEventKind::Press { .. }) && self.menu.take().is_some() {
@@ -1438,6 +1981,25 @@ impl PointerHandler for Shell {
                         self.open_icon_menu(index, at, serial)
                     }
                     None => {}
+                }
+                continue;
+            }
+            if let Some(id) = self.panel_of(&ev.surface) {
+                if matches!(ev.kind, PointerEventKind::Press { .. }) && self.menu.take().is_some() {
+                    log::debug!("menu closed (click outside)");
+                }
+                let mut env = Env {
+                    globals: &self.globals,
+                    text: &mut self.text,
+                    config: &self.config,
+                };
+                let request = self
+                    .outputs
+                    .get_mut(&id)
+                    .and_then(|e| e.panel.as_mut())
+                    .and_then(|p| p.pointer(&mut env, &ev.kind, ev.position));
+                if let Some(r) = request {
+                    self.panel_request(id, r);
                 }
                 continue;
             }
@@ -1462,6 +2024,17 @@ impl PointerHandler for Shell {
 
 impl PopupHandler for Shell {
     fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup, cfg: PopupConfigure) {
+        if let Some(menu) = self.app_menu.as_mut().filter(|m| m.is(popup)) {
+            let icons = self.desktop.icons_mut();
+            menu.configure(
+                &self.globals,
+                &mut self.text,
+                &self.config.theme,
+                icons,
+                (cfg.width, cfg.height),
+            );
+            return;
+        }
         if let Some(menu) = self.menu.as_mut().filter(|m| m.is(popup)) {
             menu.configure(
                 &self.globals,
@@ -1473,6 +2046,12 @@ impl PopupHandler for Shell {
     }
 
     fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+        if self.app_menu.as_ref().is_some_and(|m| m.is(popup)) {
+            log::debug!("application menu closed by the compositor");
+            self.close_app_menu();
+            self.app_menu_closed = Some(Instant::now());
+            return;
+        }
         if self.menu.as_ref().is_some_and(|m| m.is(popup)) {
             log::debug!("menu closed by the compositor");
             self.menu = None;

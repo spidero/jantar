@@ -38,6 +38,20 @@ pub enum Action {
     /// Ask before emptying the trash (a second menu at this place).
     EmptyTrashAsk((f64, f64)),
     EmptyTrash,
+    /// Start the application with this desktop file ID.
+    Launch(String),
+    /// Add it to / remove it from `[panel.widget.pinned] apps`.
+    Pin(String),
+    Unpin(String),
+}
+
+/// The surface a menu belongs to.
+#[derive(Clone, Copy)]
+pub enum Parent<'a> {
+    /// A wallpaper or a panel.
+    Layer(&'a LayerSurface),
+    /// Another popup (the application menu).
+    Popup(&'a Popup),
 }
 
 pub struct ContextMenu {
@@ -57,7 +71,7 @@ pub struct ContextMenu {
 
 /// Where to open a menu and on whose behalf.
 pub struct Placement<'a> {
-    pub parent: &'a LayerSurface,
+    pub parent: Parent<'a>,
     pub output: u32,
     /// Pointer position on the parent (logical px).
     pub at: (f64, f64),
@@ -100,10 +114,16 @@ impl ContextMenu {
 
         let surface = globals.compositor.create_surface(qh);
         let scale = SurfaceScale::new(globals, qh, &surface, place.scale120);
-        let popup = Popup::from_surface(None, &positioner, qh, surface, xdg)
+        let parent = match place.parent {
+            Parent::Popup(p) => Some(p.xdg_surface()),
+            Parent::Layer(_) => None,
+        };
+        let popup = Popup::from_surface(parent, &positioner, qh, surface, xdg)
             .map_err(|e| log::warn!("cannot create popup: {e}"))
             .ok()?;
-        place.parent.get_popup(popup.xdg_popup());
+        if let Parent::Layer(layer) = place.parent {
+            layer.get_popup(popup.xdg_popup());
+        }
         popup.xdg_popup().grab(place.seat, place.serial);
         popup.wl_surface().commit();
         Some(Self {
