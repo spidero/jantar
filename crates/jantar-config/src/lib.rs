@@ -7,12 +7,14 @@
 //!   names are only warnings, because plugins may add widgets later.
 
 mod error;
+mod locale;
 mod schema;
 mod values;
 
 use std::path::{Path, PathBuf};
 
 pub use error::ConfigError;
+pub use locale::Lang;
 pub use schema::*;
 pub use values::{Bounded, Color, Interval, Length, Opacity, Scale, TimeFormat};
 

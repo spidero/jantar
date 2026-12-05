@@ -6,7 +6,7 @@
 #   tools/install.sh --uninstall  remove everything installed here
 #
 # Installs:
-#   /usr/local/bin/jantar-shell, /usr/local/bin/jantar-session
+#   /usr/local/bin/jantar-shell, jantar-settings, jantar-session
 #   /usr/local/share/jantar/labwc/        (rc.xml, menu.xml, autostart)
 #   /usr/share/wayland-sessions/jantar.desktop
 #     (in /usr/share: every display manager looks there, not all look in /usr/local)
@@ -30,19 +30,21 @@ done
 [[ $EUID -eq 0 ]] && { echo "run as your user; the script calls sudo only for copying" >&2; exit 1; }
 
 if [[ $UNINSTALL -eq 1 ]]; then
-    sudo rm -fv "$PREFIX/bin/jantar-shell" "$PREFIX/bin/jantar-session" "$SESSIONS/jantar.desktop"
+    sudo rm -fv "$PREFIX/bin/jantar-shell" "$PREFIX/bin/jantar-settings" "$PREFIX/bin/jantar-session" "$PREFIX/share/applications/jantar-settings.desktop" "$SESSIONS/jantar.desktop"
     sudo rm -rfv "$PREFIX/share/jantar"
     exit 0
 fi
 
 command -v labwc >/dev/null || { echo "labwc is not installed (sudo apt install labwc)" >&2; exit 1; }
 if [[ $BUILD -eq 1 ]]; then
-    cargo build --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell
+    cargo build --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings
 fi
 BIN="$ROOT/target/release/jantar-shell"
 [[ -x $BIN ]] || { echo "missing $BIN (run without --no-build)" >&2; exit 1; }
 
 sudo install -Dm755 "$BIN" "$PREFIX/bin/jantar-shell"
+sudo install -Dm755 "$ROOT/target/release/jantar-settings" "$PREFIX/bin/jantar-settings"
+sudo install -Dm644 "$ROOT/dist/jantar-settings.desktop" "$PREFIX/share/applications/jantar-settings.desktop"
 sudo install -Dm755 "$ROOT/dist/session/jantar-session" "$PREFIX/bin/jantar-session"
 sudo install -Dm644 -t "$PREFIX/share/jantar/labwc" \
     "$ROOT/dist/labwc/rc.xml" "$ROOT/dist/labwc/menu.xml" "$ROOT/dist/labwc/autostart"

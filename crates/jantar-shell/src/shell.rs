@@ -258,7 +258,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         seat: None,
         cursor: None,
         menu: None,
-        lang: tr::detect(),
+        lang: Lang::detect(),
         text: jantar_ui::Text::new(),
         qh: qh.clone(),
         handle: event_loop.handle(),
