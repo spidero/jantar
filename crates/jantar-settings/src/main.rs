@@ -113,12 +113,9 @@ enum Lock {
 /// Hold an exclusive lock for this display (kept open for the life of the process).
 fn single_instance() -> Result<Option<std::fs::File>, Lock> {
     use rustix::fs::{FlockOperation, flock};
-    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) else {
+    let Some(path) = jantar_config::runtime_file("jantar-settings", "lock") else {
         return Err(Lock::Unavailable("XDG_RUNTIME_DIR is not set".into()));
     };
-    let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
-    let display = display.rsplit('/').next().unwrap_or("wayland-0").to_string();
-    let path = std::path::Path::new(&dir).join(format!("jantar-settings.{display}.lock"));
     let file = std::fs::OpenOptions::new()
         .create(true)
         .write(true)

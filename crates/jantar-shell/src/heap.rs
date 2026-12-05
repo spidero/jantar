@@ -6,6 +6,9 @@
 //! not returned to the system: measured 45 MB of anonymous memory kept after a few wallpaper
 //! changes, against 1.6 MB with a fixed threshold. Setting the threshold explicitly also
 //! turns the dynamic adjustment off.
+//!
+//! A copy lives in jantar-settings (src/heap.rs); `unsafe` is allowed only in these two
+//! files, so keep them in step rather than sharing a crate for one call.
 
 /// Fix glibc's mmap threshold at its default (128 KiB). No-op on other C libraries.
 pub fn fix_mmap_threshold() {

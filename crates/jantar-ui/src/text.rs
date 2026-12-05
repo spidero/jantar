@@ -35,6 +35,11 @@ fn family(name: &str) -> Family<'_> {
     }
 }
 
+/// Height of one text line for a font size of `px` pixels.
+pub fn line_height(px: f32) -> u32 {
+    (px * 1.25).ceil() as u32
+}
+
 impl Text {
     pub fn new() -> Self {
         Self {
@@ -44,7 +49,7 @@ impl Text {
     }
 
     fn buffer(&mut self, text: &str, font: &str, px: f32) -> Buffer {
-        let mut buf = Buffer::new(&mut self.fonts, Metrics::new(px, (px * 1.25).ceil()));
+        let mut buf = Buffer::new(&mut self.fonts, Metrics::new(px, line_height(px) as f32));
         buf.set_size(None, None);
         buf.set_text(text, &Attrs::new().family(family(font)), Shaping::Advanced, None);
         buf.shape_until_scroll(&mut self.fonts, false);

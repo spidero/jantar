@@ -98,7 +98,11 @@ impl ConfigDoc {
         self.take_external_edit();
         let before = self.doc.clone();
         edit(self);
-        let result = self.config().and_then(|config| self.save().map(|()| config));
+        let text = self.text();
+        let result = jantar_config::parse(&text)
+            .map(|l| l.config)
+            .map_err(|e| e.to_string())
+            .and_then(|config| self.save(text).map(|()| config));
         if result.is_err() {
             self.doc = before;
         }
@@ -120,7 +124,11 @@ impl ConfigDoc {
         self.on_disk = Some(text);
     }
 
-    fn save(&mut self) -> Result<(), String> {
+    /// Write `text` (the document's text) unless the file already holds exactly that.
+    fn save(&mut self, text: String) -> Result<(), String> {
+        if self.on_disk.as_deref() == Some(text.as_str()) {
+            return Ok(());
+        }
         // Write next to the real file, so a symlinked jantar.toml stays a symlink.
         let target = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
         let dir = target.parent().ok_or("configuration path has no directory")?;
@@ -132,11 +140,10 @@ impl ConfigDoc {
         let tmp = dir.join(format!(".{name}.tmp{}", std::process::id()));
         let write = || -> std::io::Result<()> {
             let mut f = std::fs::File::create(&tmp)?;
-            f.write_all(self.text().as_bytes())?;
+            f.write_all(text.as_bytes())?;
             f.sync_all()?;
             std::fs::rename(&tmp, &target)
         };
-        let text = self.text();
         write().map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             format!("cannot write {}: {e}", target.display())
@@ -242,6 +249,27 @@ image = \"~/a.jpg\"
             written.contains("fit = \"tile\"") && written.contains("mode = \"slideshow\""),
             "{written}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unchanged_document_is_not_rewritten() {
+        let dir = std::env::temp_dir().join(format!("jantar-settings-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("jantar.toml");
+        std::fs::write(&path, TEXT).expect("write");
+        let mut d = ConfigDoc::load(&path).expect("load");
+        let before = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .expect("mtime");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        d.change(|d| d.set(&["wallpaper", "mode"], "single"))
+            .expect("valid");
+        let after = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .expect("mtime");
+        assert_eq!(before, after, "same text was written again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

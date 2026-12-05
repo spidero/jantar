@@ -213,12 +213,13 @@ impl Wallpaper {
         }
     }
 
-    pub fn configure(&mut self, globals: &Globals, qh: &QueueHandle<Shell>, size: (u32, u32)) {
+    /// Apply a configure; returns true when the size changed (a new image size is due).
+    pub fn configure(&mut self, globals: &Globals, qh: &QueueHandle<Shell>, size: (u32, u32)) -> bool {
         let changed = !self.configured || size != self.size;
         self.size = size;
         self.configured = true;
         if !changed {
-            return;
+            return false;
         }
         if self.shows_image() {
             // Keep the old image (stretched by the viewport) until the new size is ready.
@@ -235,6 +236,7 @@ impl Wallpaper {
         } else {
             self.draw_color(globals, qh);
         }
+        true
     }
 
     /// Current scale in 1/120 units.
@@ -312,15 +314,14 @@ impl Wallpaper {
         self.pending = Some((id, key));
     }
 
-    /// Show the plain color instead of any image.
-    pub fn show_color(&mut self, globals: &Globals, qh: &QueueHandle<Shell>, color: Color) {
+    /// Show the plain color (set by [`Self::note_color`]) instead of any image.
+    pub fn show_color(&mut self, globals: &Globals, qh: &QueueHandle<Shell>) {
         self.pending = None;
         self.cancel_transition();
         let had_image = self.shows_image();
         self.shown = None;
         self.failed = false;
-        self.color = color;
-        if self.configured && (had_image || self.drawn_color != Some(color)) {
+        if self.configured && (had_image || self.drawn_color != Some(self.color)) {
             self.draw_color(globals, qh);
         }
         self.drop_image();
@@ -337,10 +338,7 @@ impl Wallpaper {
         result: &Result<Frame, String>,
         crossfade: bool,
     ) -> bool {
-        if self.pending.as_ref().is_none_or(|(p, _)| *p != id) {
-            return false;
-        }
-        let Some((_, key)) = self.pending.take() else {
+        let Some((_, key)) = self.pending.take_if(|(p, _)| *p == id) else {
             return false;
         };
         let attached = match result {
@@ -500,14 +498,12 @@ impl Wallpaper {
 
     /// The compositor released `buffer`; when it is ours, free its memory.
     pub fn buffer_released(&mut self, buffer: &WlBuffer) -> bool {
-        if self.attached.as_ref().is_some_and(|a| a.buffer == *buffer) {
-            if let Some(a) = self.attached.take() {
-                a.destroy();
-            }
-            log::debug!("wallpaper buffer released by the compositor, memory freed");
-            return true;
-        }
-        false
+        let Some(a) = self.attached.take_if(|a| a.buffer == *buffer) else {
+            return false;
+        };
+        a.destroy();
+        log::debug!("wallpaper buffer released by the compositor, memory freed");
+        true
     }
 
     fn shows_image(&self) -> bool {

@@ -115,6 +115,38 @@ pub enum Transition {
     None,
 }
 
+impl WallpaperMode {
+    /// The name used in `jantar.toml`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Single => "single",
+            Self::Slideshow => "slideshow",
+        }
+    }
+}
+
+impl Fit {
+    /// The name used in `jantar.toml`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fill => "fill",
+            Self::Fit => "fit",
+            Self::Center => "center",
+            Self::Tile => "tile",
+        }
+    }
+}
+
+impl Transition {
+    /// The name used in `jantar.toml`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Crossfade => "crossfade",
+            Self::None => "none",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Wallpaper {

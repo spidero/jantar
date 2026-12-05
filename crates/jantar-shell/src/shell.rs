@@ -100,13 +100,7 @@ pub struct Globals {
 /// would require window handling the shell does not have; popups only need the base.
 pub struct WmBase(XdgWmBase);
 
-impl ProvidesBoundGlobal<XdgWmBase, 5> for WmBase {
-    fn bound_global(&self) -> Result<XdgWmBase, GlobalError> {
-        Ok(self.0.clone())
-    }
-}
-
-impl ProvidesBoundGlobal<XdgWmBase, 6> for WmBase {
+impl<const V: u32> ProvidesBoundGlobal<XdgWmBase, V> for WmBase {
     fn bound_global(&self) -> Result<XdgWmBase, GlobalError> {
         Ok(self.0.clone())
     }
@@ -387,9 +381,7 @@ impl Shell {
         };
         let Some(dir) = dir else {
             self.slideshow = None;
-            if let Some(token) = self.slideshow_timer.take() {
-                self.handle.remove(token);
-            }
+            self.arm_slideshow_timer(); // removes the timer
             return;
         };
         let shuffle = cfg.slideshow.shuffle;
@@ -402,10 +394,7 @@ impl Shell {
             let mut slideshow = Slideshow::new(dir, shuffle);
             match slideshow.next() {
                 Some(first) => log::info!("slideshow: {}", first.display()),
-                None => log::warn!(
-                    "slideshow: no images (jpg, png, webp) in {}",
-                    slideshow.dir().display()
-                ),
+                None => warn_no_images(slideshow.dir()),
             }
             self.slideshow = Some(slideshow);
         }
@@ -446,10 +435,7 @@ impl Shell {
         match path {
             Some(p) if before.as_deref() != Some(p) => log::info!("slideshow: {}", p.display()),
             Some(_) => {}
-            None => log::warn!(
-                "slideshow: no images (jpg, png, webp) in {}",
-                slideshow.dir().display()
-            ),
+            None => warn_no_images(slideshow.dir()),
         }
         self.update_wallpapers();
         name
@@ -470,7 +456,7 @@ impl Shell {
             let wallpaper = &mut entry.wallpaper;
             wallpaper.note_color(cfg.color);
             if image.is_none() {
-                wallpaper.show_color(&self.globals, &self.qh, cfg.color);
+                wallpaper.show_color(&self.globals, &self.qh);
                 continue;
             }
             let Some(key) = wallpaper.want(image.as_deref(), cfg.fit, cfg.color) else {
@@ -931,7 +917,10 @@ impl Shell {
         // installed (or built next to this binary).
         let settings = tr::tr(self.lang, Msg::WallpaperSettings);
         let entries = vec![match spawn::find_own(SETTINGS) {
-            Some(_) => (jantar_ui::Item::action(settings), Some(Action::WallpaperSettings)),
+            Some(path) => (
+                jantar_ui::Item::action(settings),
+                Some(Action::WallpaperSettings(path)),
+            ),
             None => (jantar_ui::Item::disabled(settings), None),
         }];
         let place = Placement {
@@ -980,16 +969,18 @@ impl Shell {
     fn run_action(&mut self, action: Action) {
         log::info!("menu: {action:?}");
         match action {
-            Action::WallpaperSettings => match spawn::find_own(SETTINGS) {
-                Some(path) => {
-                    if let Err(e) = spawn::spawn(&self.handle, &path, &["--page", "wallpaper"]) {
-                        log::warn!("cannot start {}: {e}", path.display());
-                    }
+            Action::WallpaperSettings(path) => {
+                if let Err(e) = spawn::spawn(&self.handle, &path, &["--page", "wallpaper"]) {
+                    log::warn!("cannot start {}: {e}", path.display());
                 }
-                None => log::warn!("{SETTINGS} not found"),
-            },
+            }
         }
     }
+}
+
+fn warn_no_images(dir: &Path) {
+    let kinds = jantar_config::IMAGE_EXTENSIONS.join(", ");
+    log::warn!("slideshow: no images ({kinds}) in {}", dir.display());
 }
 
 /// Logical size of an output; falls back to the current mode divided by the scale.
@@ -1129,8 +1120,9 @@ impl LayerShellHandler for Shell {
         let surface = layer.wl_surface();
         for entry in self.outputs.values_mut() {
             if entry.wallpaper.layer.wl_surface() == surface {
-                entry.wallpaper.configure(env.globals, qh, cfg.new_size);
-                self.update_wallpapers();
+                if entry.wallpaper.configure(env.globals, qh, cfg.new_size) {
+                    self.update_wallpapers();
+                }
                 return;
             }
             if let Some(panel) = entry.panel.as_mut().filter(|p| p.layer.wl_surface() == surface) {

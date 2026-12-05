@@ -24,6 +24,7 @@ impl fmt::Debug for Rgba {
 }
 
 /// Decode `path` (with its EXIF orientation) and shrink it into the thumbnail box.
+/// Decoding mirrors jantar-shell's `loader::decode`; keep the two in step.
 pub fn make(path: &Path) -> Result<Rgba, String> {
     let reader = ImageReader::open(path)
         .and_then(ImageReader::with_guessed_format)

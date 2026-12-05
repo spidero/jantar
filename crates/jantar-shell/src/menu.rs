@@ -31,9 +31,10 @@ use crate::render::{self, Target};
 use crate::shell::{FractionalScale, Globals, Ignore, Shell};
 
 /// What a menu item does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    WallpaperSettings,
+    /// Start the settings program found when the menu opened.
+    WallpaperSettings(std::path::PathBuf),
 }
 
 pub struct ContextMenu {
@@ -164,7 +165,7 @@ impl ContextMenu {
     /// The action of the enabled item at `pos`, if any.
     pub fn action_at(&self, theme: &Theme, pos: (f64, f64)) -> Option<Action> {
         let i = self.menu.item_at(theme, self.size.0, pos.0, pos.1)?;
-        self.actions.get(i).copied().flatten()
+        self.actions.get(i).cloned().flatten()
     }
 
     fn draw(&mut self, globals: &Globals, text: &mut Text, theme: &Theme) {

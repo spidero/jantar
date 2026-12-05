@@ -237,3 +237,48 @@ fn wallpaper_files_follow_links_to_files_only() {
     assert_eq!(names, ["a.jpg", "link.png"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn values_write_back_as_they_parse() {
+    for text in ["#3a2c1e", "#01020304"] {
+        let c = Color::try_from(text.to_string()).expect("color");
+        assert_eq!(c.to_string(), text);
+    }
+    for (text, shown) in [("600s", "10m"), ("2h", "2h"), ("90s", "90s"), ("120m", "2h")] {
+        let i = Interval::try_from(text.to_string()).expect("interval");
+        assert_eq!(i.to_string(), shown);
+    }
+    for f in [Fit::Fill, Fit::Fit, Fit::Center, Fit::Tile] {
+        let text = format!("version = 1\n[wallpaper]\nfit = \"{}\"\n", f.as_str());
+        assert_eq!(parse(&text).expect("valid").config.wallpaper.fit, f);
+    }
+    for m in [WallpaperMode::Single, WallpaperMode::Slideshow] {
+        let text = format!("version = 1\n[wallpaper]\nmode = \"{}\"\n", m.as_str());
+        assert_eq!(parse(&text).expect("valid").config.wallpaper.mode, m);
+    }
+    for t in [Transition::Crossfade, Transition::None] {
+        let text = format!(
+            "version = 1\n[wallpaper.slideshow]\ntransition = \"{}\"\n",
+            t.as_str()
+        );
+        assert_eq!(
+            parse(&text).expect("valid").config.wallpaper.slideshow.transition,
+            t
+        );
+    }
+}
+
+#[test]
+fn portable_paths() {
+    let home = Some(Path::new("/home/u"));
+    assert_eq!(
+        super::portable_path_in(Path::new("/home/u/Obrazy/Tapety"), home),
+        "~/Obrazy/Tapety"
+    );
+    assert_eq!(super::portable_path_in(Path::new("/home/u"), home), "~");
+    assert_eq!(
+        super::portable_path_in(Path::new("/home/uu/x"), home),
+        "/home/uu/x"
+    );
+    assert_eq!(super::portable_path_in(Path::new("/srv/x"), None), "/srv/x");
+}

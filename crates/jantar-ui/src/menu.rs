@@ -7,6 +7,7 @@
 use jantar_config::{Color, Theme};
 use tiny_skia::{Paint, Pixmap, Rect as SkRect, Transform};
 
+use crate::text::line_height;
 use crate::{Rect, Style, Text};
 
 /// One menu entry.
@@ -81,25 +82,18 @@ impl Menu {
         changed
     }
 
-    fn line_height(theme: &Theme) -> u32 {
-        (theme.font_size.get() as f32 * 1.25).ceil() as u32
-    }
-
-    fn rows(&self, theme: &Theme) -> Vec<Row> {
-        let action = Self::line_height(theme) + 2 * ROW_PAD;
-        let mut y = PAD_Y;
-        self.items
-            .iter()
-            .map(|item| {
-                let h = match item {
-                    Item::Action { .. } => action,
-                    Item::Separator => SEPARATOR,
-                };
-                let row = Row { y, h };
-                y += h;
-                row
-            })
-            .collect()
+    /// Rows of the items, top to bottom.
+    fn rows(&self, theme: &Theme) -> impl Iterator<Item = Row> + '_ {
+        let action = line_height(theme.font_size.get() as f32) + 2 * ROW_PAD;
+        self.items.iter().scan(PAD_Y, move |y, item| {
+            let h = match item {
+                Item::Action { .. } => action,
+                Item::Separator => SEPARATOR,
+            };
+            let row = Row { y: *y, h };
+            *y += h;
+            Some(row)
+        })
     }
 
     /// Menu size in logical pixels.
@@ -128,7 +122,6 @@ impl Menu {
             return None;
         }
         self.rows(theme)
-            .iter()
             .position(|r| y >= f64::from(r.y) && y < f64::from(r.y + r.h))
             .filter(|&i| self.items[i].is_enabled())
     }
@@ -141,7 +134,7 @@ impl Menu {
         pixmap.fill(tiny_skia::Color::from_rgba8(bg.r, bg.g, bg.b, 255));
 
         let font_px = theme.font_size.get() as f32 * scale;
-        let line_h = (font_px * 1.25).ceil() as u32;
+        let line_h = line_height(font_px);
         for (i, (item, row)) in self.items.iter().zip(self.rows(theme)).enumerate() {
             let (y0, y1) = (px(row.y), px(row.y + row.h).min(ph));
             match item {
@@ -232,7 +225,8 @@ mod tests {
     #[test]
     fn rows_stack_from_the_top_padding() {
         let theme = Theme::default(); // font 14 -> line 18 -> action row 28
-        let rows = menu().rows(&theme);
+        let m = menu();
+        let rows: Vec<Row> = m.rows(&theme).collect();
         assert_eq!(
             rows,
             vec![

@@ -33,6 +33,8 @@ pub struct App {
     dir_hint: String,
     status: Status,
     gallery: Gallery,
+    /// Transition time while the slider is dragged; written when it is released.
+    dragged_ms: Option<u32>,
 }
 
 /// Thumbnails of the slideshow directory: pick a wallpaper by clicking it.
@@ -42,6 +44,8 @@ struct Gallery {
     /// Bumped on every reload, so late results for an old directory are ignored.
     generation: u64,
     items: Vec<(PathBuf, Thumb)>,
+    /// Index of the next thumbnail to decode.
+    next: usize,
 }
 
 enum Thumb {
@@ -52,6 +56,9 @@ enum Thumb {
 
 /// At most this many thumbnails are decoded (a huge directory should not stall the window).
 const GALLERY_MAX: usize = 120;
+/// Thumbnails decoded at once: enough to fill the gallery quickly, few enough that the
+/// decode buffers of large photos do not pile up in memory.
+const THUMBS_IN_FLIGHT: usize = 2;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
@@ -82,6 +89,7 @@ pub enum Message {
     Interval(String),
     Transition(Choice<Transition>),
     TransitionMs(u32),
+    TransitionMsReleased,
     Shuffle(bool),
     /// A thumbnail was clicked: use that image as the single wallpaper.
     Pick(PathBuf),
@@ -122,23 +130,6 @@ const SWATCHES: [Color; 8] = [
     Color::rgb(0x3b, 0x1c, 0x24),
 ];
 
-pub fn hex(c: Color) -> String {
-    if c.a == 255 {
-        format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
-    } else {
-        format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a)
-    }
-}
-
-/// An interval the way people write it: "10m" rather than "600s".
-pub fn interval_text(secs: u64) -> String {
-    match secs {
-        s if s % 3600 == 0 => format!("{}h", s / 3600),
-        s if s % 60 == 0 => format!("{}m", s / 60),
-        s => format!("{s}s"),
-    }
-}
-
 fn icolor(c: Color) -> IColor {
     IColor::from_rgba8(c.r, c.g, c.b, f32::from(c.a) / 255.0)
 }
@@ -156,14 +147,15 @@ impl App {
         Self {
             image: w.image.clone(),
             dir: w.slideshow.dir.clone(),
-            interval: interval_text(w.slideshow.interval.0.as_secs()),
-            color: hex(w.color),
+            interval: w.slideshow.interval.to_string(),
+            color: w.color.to_string(),
             dir_hint: format!("{}{}", tr(lang, Msg::DirHint), default_slideshow_dir()),
             doc,
             config,
             lang,
             status: Status::Idle,
             gallery: Gallery::default(),
+            dragged_ms: None,
         }
     }
 
@@ -173,10 +165,10 @@ impl App {
         jantar_config::slideshow_dir(&self.config.wallpaper.slideshow.dir, config_dir)
     }
 
-    /// (Re)load the thumbnails when the directory changed; one task per image.
+    /// (Re)load the thumbnails when the directory changed.
     fn load_gallery(&mut self) -> Task<Message> {
         let dir = self.gallery_dir();
-        if dir == self.gallery.dir && !self.gallery.items.is_empty() {
+        if self.gallery.generation != 0 && dir == self.gallery.dir {
             return Task::none();
         }
         let files: Vec<PathBuf> = dir
@@ -188,23 +180,22 @@ impl App {
             .collect();
         self.gallery.generation += 1;
         self.gallery.dir = dir;
-        self.gallery.items = files.iter().map(|p| (p.clone(), Thumb::Loading)).collect();
-        let generation = self.gallery.generation;
-        Task::batch(files.into_iter().enumerate().map(|(i, path)| {
-            Task::perform(async move { thumbs::make(&path) }, move |r| {
-                Message::Thumb(generation, i, r)
-            })
-        }))
+        self.gallery.items = files.into_iter().map(|p| (p, Thumb::Loading)).collect();
+        self.gallery.next = 0;
+        Task::batch((0..THUMBS_IN_FLIGHT).map(|_| self.next_thumb()))
     }
 
-    /// How a path is written to jantar.toml: `~/...` under the home directory (the file
-    /// stays portable between machines), otherwise as is.
-    fn config_path_text(path: &Path) -> String {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        match home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
-            Some(rest) => format!("~/{}", rest.display()),
-            None => path.display().to_string(),
-        }
+    /// Start decoding the next thumbnail, if any is left.
+    fn next_thumb(&mut self) -> Task<Message> {
+        let i = self.gallery.next;
+        let Some((path, _)) = self.gallery.items.get(i) else {
+            return Task::none();
+        };
+        self.gallery.next += 1;
+        let (path, generation) = (path.clone(), self.gallery.generation);
+        Task::perform(async move { thumbs::make(&path) }, move |r| {
+            Message::Thumb(generation, i, r)
+        })
     }
 
     pub fn title(&self) -> String {
@@ -247,9 +238,10 @@ impl App {
         let lang = self.lang;
         match message {
             Message::Thumb(generation, i, result) => {
-                if generation == self.gallery.generation
-                    && let Some((path, thumb)) = self.gallery.items.get_mut(i)
-                {
+                if generation != self.gallery.generation {
+                    return Task::none();
+                }
+                if let Some((path, thumb)) = self.gallery.items.get_mut(i) {
                     *thumb = match result {
                         Ok(rgba) => {
                             Thumb::Ready(image::Handle::from_rgba(rgba.width, rgba.height, rgba.pixels))
@@ -260,7 +252,7 @@ impl App {
                         }
                     };
                 }
-                return Task::none();
+                return self.next_thumb();
             }
             Message::Browse(kind) => {
                 let (title, folder) = match kind {
@@ -283,27 +275,27 @@ impl App {
                 return Task::none();
             }
             Message::Chosen(Kind::Directory, Ok(Some(dir))) => {
-                return self.update(Message::Dir(Self::config_path_text(&dir)));
+                return self.update(Message::Dir(jantar_config::portable_path(&dir)));
             }
             Message::Chosen(Kind::Image, Ok(Some(path))) => return self.update(Message::Pick(path)),
             Message::Pick(path) => {
-                let value = Self::config_path_text(&path);
+                let value = jantar_config::portable_path(&path);
                 self.image = value.clone();
                 self.write(|d| {
                     d.set(&["wallpaper", "image"], value);
                     d.set(&["wallpaper", "mode"], "single");
                 });
             }
-            Message::Mode(m) => self.write(|d| d.set(&["wallpaper", "mode"], mode_str(m))),
-            Message::Fit(c) => self.write(|d| d.set(&["wallpaper", "fit"], fit_str(c.value))),
+            Message::Mode(m) => self.write(|d| d.set(&["wallpaper", "mode"], m.as_str())),
+            Message::Fit(c) => self.write(|d| d.set(&["wallpaper", "fit"], c.value.as_str())),
             Message::Swatch(c) => {
-                self.color = hex(c);
-                self.write(|d| d.set(&["wallpaper", "color"], hex(c)));
+                self.color = c.to_string();
+                self.write(|d| d.set(&["wallpaper", "color"], c.to_string()));
             }
             Message::ColorText(s) => {
                 self.color = s.clone();
                 match Color::try_from(s.trim().to_string()) {
-                    Ok(c) => self.write(|d| d.set(&["wallpaper", "color"], hex(c))),
+                    Ok(c) => self.write(|d| d.set(&["wallpaper", "color"], c.to_string())),
                     Err(_) => {
                         self.status = Status::Field(Field::Color, tr(lang, Msg::BadColor).into());
                     }
@@ -332,7 +324,7 @@ impl App {
                 self.interval = s.clone();
                 match jantar_config::Interval::try_from(s.trim().to_string()) {
                     Ok(i) => {
-                        let v = interval_text(i.0.as_secs());
+                        let v = i.to_string();
                         self.write(|d| d.set(&["wallpaper", "slideshow", "interval"], v));
                     }
                     Err(_) => {
@@ -341,14 +333,13 @@ impl App {
                 }
             }
             Message::Transition(c) => {
-                let v = match c.value {
-                    Transition::Crossfade => "crossfade",
-                    Transition::None => "none",
-                };
-                self.write(|d| d.set(&["wallpaper", "slideshow", "transition"], v));
+                self.write(|d| d.set(&["wallpaper", "slideshow", "transition"], c.value.as_str()));
             }
-            Message::TransitionMs(ms) => {
-                self.write(|d| d.set(&["wallpaper", "slideshow", "transition_ms"], i64::from(ms)));
+            Message::TransitionMs(ms) => self.dragged_ms = Some(ms),
+            Message::TransitionMsReleased => {
+                if let Some(ms) = self.dragged_ms.take() {
+                    self.write(|d| d.set(&["wallpaper", "slideshow", "transition_ms"], i64::from(ms)));
+                }
             }
             Message::Shuffle(b) => self.write(|d| d.set(&["wallpaper", "slideshow", "shuffle"], b)),
         }
@@ -446,7 +437,7 @@ impl App {
                     .iter()
                     .copied()
                     .find(|c| c.value == w.slideshow.transition);
-                let ms = w.slideshow.transition_ms.get();
+                let ms = self.dragged_ms.unwrap_or(w.slideshow.transition_ms.get());
                 column![
                     self.field(
                         t(Msg::Directory),
@@ -471,7 +462,9 @@ impl App {
                     labeled(
                         t(Msg::TransitionTime),
                         row![
-                            slider(0..=3000, ms.min(3000), |v| Message::TransitionMs(v / 50 * 50)).width(220),
+                            slider(0..=3000, ms.min(3000), |v| Message::TransitionMs(v / 50 * 50))
+                                .on_release(Message::TransitionMsReleased)
+                                .width(220),
                             text(format!("{ms} ms")),
                         ]
                         .spacing(12)
@@ -592,11 +585,7 @@ fn default_slideshow_dir() -> String {
     let Some(dir) = jantar_config::pictures_dir().map(|d| d.join(jantar_config::SLIDESHOW_SUBDIR)) else {
         return jantar_config::SLIDESHOW_SUBDIR.into();
     };
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    match home.as_deref().and_then(|h| dir.strip_prefix(h).ok()) {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => dir.display().to_string(),
-    }
+    jantar_config::portable_path(&dir)
 }
 
 fn labeled<'a>(label: &'a str, content: Element<'a, Message>) -> Element<'a, Message> {
@@ -606,42 +595,9 @@ fn labeled<'a>(label: &'a str, content: Element<'a, Message>) -> Element<'a, Mes
         .into()
 }
 
-fn mode_str(m: WallpaperMode) -> &'static str {
-    match m {
-        WallpaperMode::Single => "single",
-        WallpaperMode::Slideshow => "slideshow",
-    }
-}
-
-fn fit_str(f: Fit) -> &'static str {
-    match f {
-        Fit::Fill => "fill",
-        Fit::Fit => "fit",
-        Fit::Center => "center",
-        Fit::Tile => "tile",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hex_and_interval_texts() {
-        assert_eq!(hex(Color::rgb(0x3a, 0x2c, 0x1e)), "#3a2c1e");
-        assert_eq!(
-            hex(Color {
-                r: 1,
-                g: 2,
-                b: 3,
-                a: 4
-            }),
-            "#01020304"
-        );
-        assert_eq!(interval_text(600), "10m");
-        assert_eq!(interval_text(7200), "2h");
-        assert_eq!(interval_text(90), "90s");
-    }
 
     #[test]
     fn edits_reach_the_file_text() {

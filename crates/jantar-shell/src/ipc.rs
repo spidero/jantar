@@ -57,11 +57,7 @@ impl Command {
 
 /// Path of the control socket for the current Wayland display.
 pub fn socket_path() -> Option<PathBuf> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty())?;
-    let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
-    // A display may be given as an absolute path; keep only its file name.
-    let display = display.rsplit('/').next().unwrap_or("wayland-0").to_owned();
-    Some(PathBuf::from(runtime).join(format!("jantar.{display}.sock")))
+    jantar_config::runtime_file("jantar", "sock")
 }
 
 /// Bind the control socket. Fails if another jantar-shell answers on it; a stale socket
