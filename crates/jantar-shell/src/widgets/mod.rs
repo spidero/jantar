@@ -1,6 +1,7 @@
 //! Built-in panel widgets and the registry that creates them from `panel.widgets`.
 
 mod basic;
+mod battery;
 mod clock;
 mod network;
 mod pinned;
@@ -10,6 +11,7 @@ mod tray;
 mod volume;
 
 pub use basic::style;
+pub use battery::Bat;
 pub use network::Net;
 pub use plugin::IconTheme;
 
@@ -45,6 +47,7 @@ pub type Tasks = Rc<RefCell<Vec<Task>>>;
 pub struct Shared {
     pub tasks: Tasks,
     pub net: Net,
+    pub battery: Bat,
     pub volume: volume::Vol,
     pub tray: tray::Items,
     pub plugins: Rc<RefCell<crate::plugins::Host>>,
@@ -80,6 +83,10 @@ pub fn build(
                 config.panel.widget.pinned.apps.clone(),
             ))),
             "network" => out.push(Box::new(network::Network::new(shared.net.clone()))),
+            "battery" => out.push(Box::new(battery::Battery::new(
+                shared.battery.clone(),
+                config.panel.widget.battery.clone(),
+            ))),
             "tray" => out.push(Box::new(tray::Tray::new(
                 shared.tray.clone(),
                 shared.icons.clone(),

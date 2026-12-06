@@ -28,6 +28,8 @@ cp -a %{staging}/. %{buildroot}/
 /usr/bin/jantar-shell
 /usr/bin/jantar-settings
 /usr/bin/jantar-term
+/usr/bin/jantar-lock
+%config(noreplace) /etc/pam.d/jantar-lock
 /usr/bin/jantar-session
 /usr/share/applications/jantar-settings.desktop
 /usr/share/applications/jantar-term.desktop

@@ -36,7 +36,7 @@ fi
 
 command -v labwc >/dev/null || { echo "labwc is not installed (sudo apt install labwc)" >&2; exit 1; }
 if [[ $BUILD -eq 1 ]]; then
-    cargo build --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-term
+    cargo build --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-term -p jantar-lock
 fi
 layout | while read -r mode from _; do
     [[ -e $ROOT/$from ]] || { echo "missing $ROOT/$from (run without --no-build)" >&2; exit 1; }

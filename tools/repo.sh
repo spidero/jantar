@@ -83,27 +83,12 @@ Signed-By: /usr/share/keyrings/jantar.gpg
 SOURCES
 done
 
-# A short page with the instructions (the same as in README.md).
-cat >"$OUT/index.html" <<HTML
-<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Jantar packages</title>
-<style>body{font:16px/1.5 sans-serif;max-width:46em;margin:2em auto;padding:0 1em}
-pre{background:#f3f3f3;padding:.8em;overflow-x:auto}</style></head><body>
-<h1>Jantar packages</h1>
-<p>Lightweight graphical shell for Wayland:
-<a href="https://github.com/spidero/jantar">github.com/spidero/jantar</a>.
-Channels: <b>stable</b> (releases) and <b>nightly</b> (built every night from the
-<code>dev</code> branch). A stable release replaces a nightly build of the same version.</p>
-<h2>Ubuntu 24.04+, Debian 13, Armbian (arm64, Ubuntu 24.04 or Debian 13 based)</h2>
-<pre>sudo curl -fsSLo /usr/share/keyrings/jantar.gpg $BASE_URL/jantar.gpg
-sudo curl -fsSLo /etc/apt/sources.list.d/jantar.sources $BASE_URL/apt/jantar-stable.sources
-sudo apt update &amp;&amp; sudo apt install jantar</pre>
-<h2>Fedora</h2>
-<pre>sudo dnf config-manager addrepo --from-repofile=$BASE_URL/rpm/jantar-stable.repo
-sudo dnf install jantar</pre>
-<p>For nightly builds use <code>jantar-nightly</code> instead of <code>jantar-stable</code>
-in the file names above. Signing key: <a href="jantar.asc">jantar.asc</a>
-(fingerprint <code>$(gpg --with-colons --fingerprint "$KEY" | awk -F: '/^fpr/{print $10; exit}')</code>).</p>
-</body></html>
-HTML
+# The website: site/ with the screenshots and the icon; @BASE_URL@ and @FINGERPRINT@ in
+# its pages are filled in here.
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cp -r "$ROOT/site/." "$OUT/"
+mkdir -p "$OUT/img"
+cp "$ROOT"/docs/screenshots/*.png "$ROOT/dist/icons/jantar.svg" "$OUT/img/"
+fingerprint=$(gpg --with-colons --fingerprint "$KEY" | awk -F: '/^fpr/{print $10; exit}' | sed 's/.\{4\}/& /g; s/ $//')
+sed -i "s|@BASE_URL@|$BASE_URL|g; s|@FINGERPRINT@|$fingerprint|g" "$OUT"/*.html
 echo "site: $OUT"

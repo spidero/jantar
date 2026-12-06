@@ -17,6 +17,7 @@ pub struct Config {
     pub panel: Panel,
     pub notifications: Notifications,
     pub term: Term,
+    pub power: Power,
     /// `[[display]]`: saved monitor layout, restored by the shell when no profile fits
     /// (older files; the settings now write profiles).
     #[serde(rename = "display")]
@@ -250,6 +251,7 @@ impl Default for Config {
             panel: Panel::default(),
             notifications: Notifications::default(),
             term: Term::default(),
+            power: Power::default(),
             displays: Vec::new(),
             profiles: Vec::new(),
             plugins: toml::Table::new(),
@@ -598,6 +600,29 @@ impl Default for Notifications {
     }
 }
 
+/// `[power]`: what happens when nobody uses the computer, and before it sleeps.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Power {
+    /// Turn the screens off after this many idle minutes; 0 = never. A video playing
+    /// (an idle inhibitor) holds it off.
+    pub screen_off_after: Bounded<0, 240>,
+    /// Lock the screen after this many idle minutes; 0 = never.
+    pub lock_after: Bounded<0, 240>,
+    /// Lock the screen before the computer sleeps (the lid closed, the menu).
+    pub lock_before_sleep: bool,
+}
+
+impl Default for Power {
+    fn default() -> Self {
+        Self {
+            screen_off_after: Bounded::new(5),
+            lock_after: Bounded::new(10),
+            lock_before_sleep: true,
+        }
+    }
+}
+
 // ---------------------------------------------------------------- terminal
 
 /// Shape of the text cursor in jantar-term (programs may change it).
@@ -810,7 +835,7 @@ impl Default for Panel {
             outputs: Outputs::Primary,
             magnify: Magnify::default(),
             widgets: [
-                "launcher", "pinned", "tasklist", "spacer", "tray", "volume", "network", "clock",
+                "launcher", "pinned", "tasklist", "spacer", "tray", "volume", "network", "battery", "clock",
             ]
             .map(String::from)
             .to_vec(),
@@ -826,6 +851,29 @@ pub struct WidgetSettings {
     pub clock: ClockSettings,
     pub pinned: PinnedSettings,
     pub tasklist: TasklistSettings,
+    pub battery: BatterySettings,
+}
+
+/// `[panel.widget.battery]`: the battery (hidden on computers without one).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BatterySettings {
+    /// The percentage next to the icon.
+    pub percent: bool,
+    /// Below this charge (percent) the icon turns to the accent colour and a notification
+    /// warns; another, urgent one at `critical`.
+    pub low: Bounded<1, 50>,
+    pub critical: Bounded<1, 50>,
+}
+
+impl Default for BatterySettings {
+    fn default() -> Self {
+        Self {
+            percent: true,
+            low: Bounded::new(10),
+            critical: Bounded::new(5),
+        }
+    }
 }
 
 /// `[panel.widget.tasklist]`: the window list.

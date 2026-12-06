@@ -17,6 +17,8 @@
     <keybind key="W-Return"><action name="Execute" command="jantar-term" /></keybind>
     <!-- Application menu until the Jantar launcher exists. -->
     <keybind key="W-space"><action name="ShowMenu" menu="root-menu" atCursor="no" /></keybind>
+    <!-- Lock the screen (jantar-lock, started by the shell). -->
+    <keybind key="W-l"><action name="Execute" command="jantar-shell msg lock" /></keybind>
     <keybind key="W-e"><action name="Execute" command="xdg-open ." /></keybind>
     <!-- The terminal sliding down from the top of the screen; works over full-screen windows too. -->
     <keybind key="F12" overrideInhibition="yes">

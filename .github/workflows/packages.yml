@@ -37,7 +37,7 @@ jobs:
           # Tags decide the nightly version (after a release: the next patch version).
           fetch-depth: 0
       - name: System libraries and packaging tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev pkg-config rpm
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libpam0g-dev pkg-config rpm
       - name: Toolchain (from rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2

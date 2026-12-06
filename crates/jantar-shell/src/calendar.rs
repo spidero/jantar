@@ -8,6 +8,7 @@ use jantar_ui::{Rect, Style, Text, line_height};
 use tiny_skia::{Paint, Pixmap, Transform};
 
 use crate::tr::Lang;
+use jantar_config::{full_date, month_name};
 
 const PAD: u32 = 12;
 const CELL_W: u32 = 34;
@@ -298,95 +299,6 @@ fn weekday_short(lang: Lang, wd: u32) -> &'static str {
     }
 }
 
-fn month_name(lang: Lang, m0: u32) -> &'static str {
-    const PL: [&str; 12] = [
-        "Styczeń",
-        "Luty",
-        "Marzec",
-        "Kwiecień",
-        "Maj",
-        "Czerwiec",
-        "Lipiec",
-        "Sierpień",
-        "Wrzesień",
-        "Październik",
-        "Listopad",
-        "Grudzień",
-    ];
-    const EN: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    match lang {
-        Lang::Pl => PL[m0 as usize % 12],
-        Lang::En => EN[m0 as usize % 12],
-    }
-}
-
-/// "sobota, 5 grudnia 2026" / "Saturday, 5 December 2026".
-pub fn full_date(lang: Lang, d: NaiveDate) -> String {
-    const PL_DAYS: [&str; 7] = [
-        "poniedziałek",
-        "wtorek",
-        "środa",
-        "czwartek",
-        "piątek",
-        "sobota",
-        "niedziela",
-    ];
-    // Polish months after a day number take the genitive.
-    const PL_MONTHS: [&str; 12] = [
-        "stycznia",
-        "lutego",
-        "marca",
-        "kwietnia",
-        "maja",
-        "czerwca",
-        "lipca",
-        "sierpnia",
-        "września",
-        "października",
-        "listopada",
-        "grudnia",
-    ];
-    const EN_DAYS: [&str; 7] = [
-        "Monday",
-        "Tuesday",
-        "Wednesday",
-        "Thursday",
-        "Friday",
-        "Saturday",
-        "Sunday",
-    ];
-    let wd = d.weekday().num_days_from_monday() as usize;
-    match lang {
-        Lang::Pl => format!(
-            "{}, {} {} {}",
-            PL_DAYS[wd],
-            d.day(),
-            PL_MONTHS[d.month0() as usize],
-            d.year()
-        ),
-        Lang::En => format!(
-            "{}, {} {} {}",
-            EN_DAYS[wd],
-            d.day(),
-            month_name(lang, d.month0()),
-            d.year()
-        ),
-    }
-}
-
 fn with_alpha(c: Color, a: u8) -> Color {
     Color { a, ..c }
 }
@@ -413,12 +325,5 @@ mod tests {
         assert_eq!(c.month, NaiveDate::from_ymd_opt(2026, 11, 1).expect("date"));
         assert!(c.click(Spot::Month));
         assert_eq!(c.month, first_of(c.today));
-    }
-
-    #[test]
-    fn full_dates_read_naturally() {
-        let d = NaiveDate::from_ymd_opt(2026, 12, 5).expect("date");
-        assert_eq!(full_date(Lang::Pl, d), "sobota, 5 grudnia 2026");
-        assert_eq!(full_date(Lang::En, d), "Saturday, 5 December 2026");
     }
 }
