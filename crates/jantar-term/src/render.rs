@@ -13,6 +13,7 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 
+use crate::boxdraw::{self, Canvas};
 use crate::font::Font;
 use crate::palette::Palette;
 
@@ -176,7 +177,19 @@ fn draw_row<T: EventListener>(
         if bg_color != Color::Named(NamedColor::Background) {
             frame.fill(x, y, width, ch, argb(bg, 255));
         }
-        if !cell.flags.contains(Flags::HIDDEN) {
+        let shape = !cell.flags.contains(Flags::HIDDEN)
+            && boxdraw::draw(
+                &mut Paint {
+                    frame: &mut *frame,
+                    color: fg,
+                },
+                cell.c,
+                x,
+                y,
+                width as i32,
+                ch as i32,
+            );
+        if !shape && !cell.flags.contains(Flags::HIDDEN) {
             let bold = cell.flags.contains(Flags::BOLD);
             let italic = cell.flags.contains(Flags::ITALIC);
             draw_glyph(frame, font, cell.c, bold, italic, x, y, fg);
@@ -243,6 +256,31 @@ fn dim(color: Color, rgb: Rgb, pal: &Palette, overrides: &Colors) -> Rgb {
             g: (u16::from(rgb.g) * 2 / 3) as u8,
             b: (u16::from(rgb.b) * 2 / 3) as u8,
         },
+    }
+}
+
+/// Shapes of box-drawing characters in the cell's text color.
+struct Paint<'a> {
+    frame: &'a mut Frame,
+    color: Rgb,
+}
+
+impl Canvas for Paint<'_> {
+    fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, coverage: u8) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        if coverage == 255 {
+            self.frame.fill(x, y, w as u32, h as u32, argb(self.color, 255));
+            return;
+        }
+        let (fw, fh) = (self.frame.width as i32, self.frame.height as i32);
+        for py in y.max(0)..(y + h).min(fh) {
+            for px in x.max(0)..(x + w).min(fw) {
+                let p = &mut self.frame.pixels[(py * fw + px) as usize];
+                *p = blend(*p, self.color, u32::from(coverage));
+            }
+        }
     }
 }
 

@@ -15,6 +15,7 @@ use jantar_config::Config;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData},
     delegate_registry,
+    dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
     reexports::{
         calloop::{
@@ -24,14 +25,21 @@ use smithay_client_toolkit::{
         },
         calloop_wayland_source::WaylandSource,
         client::{
-            Connection, QueueHandle,
+            Connection, Proxy, QueueHandle,
             globals::registry_queue_init,
             protocol::{
                 wl_keyboard::WlKeyboard, wl_output, wl_pointer::WlPointer, wl_seat::WlSeat, wl_shm,
                 wl_surface,
             },
         },
-        protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+        protocols::wp::{
+            cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+            fractional_scale::v1::client::{
+                wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+                wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+            },
+            viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
+        },
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
@@ -87,9 +95,12 @@ pub struct App {
     tab: Tab,
 
     frame: Frame,
-    /// Logical window size and integer scale.
+    /// Logical window size and the scale in 1/120 units (180 = 150 %).
     size: (u32, u32),
-    scale: u32,
+    scale120: u32,
+    /// Fractional scaling: buffers at the exact device size, mapped by the viewport.
+    fractional: Option<WpFractionalScaleV1>,
+    viewport: Option<WpViewport>,
     configured: bool,
     /// The whole frame must be drawn again (resize, focus, colors).
     full: bool,
@@ -151,12 +162,8 @@ pub fn run(config: Config, command: Vec<String>) -> Result<(), String> {
     let xdg = XdgShell::bind(&globals, &qh).map_err(|e| format!("xdg_wm_base: {e}"))?;
     let shm = Shm::bind(&globals, &qh).map_err(|e| format!("wl_shm: {e}"))?;
 
-    let scale = 1;
-    let font = Font::new(
-        &config.term.font,
-        config.term.font_size.get() as f32 * scale as f32,
-    );
-    let pad = config.term.padding.get() * scale;
+    let font = Font::new(&config.term.font, config.term.font_size.get() as f32);
+    let pad = config.term.padding.get();
     let width = START_COLS * font.cell_w + 2 * pad;
     let height = START_ROWS * font.cell_h + 2 * pad;
     let size = window_size(&font, width, height, pad);
@@ -167,6 +174,16 @@ pub fn run(config: Config, command: Vec<String>) -> Result<(), String> {
     window.set_title("jantar-term");
     window.set_app_id("jantar-term");
     window.set_min_size(Some((font.cell_w * 10 + 2 * pad, font.cell_h * 3 + 2 * pad)));
+    // Fractional scale: the compositor tells the preferred scale of the window.
+    let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, Ignore).ok();
+    let fractions: Option<WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, Ignore).ok();
+    let (viewport, fractional) = match (&viewporter, &fractions) {
+        (Some(v), Some(f)) => (
+            Some(v.get_viewport(window.wl_surface(), &qh, Ignore)),
+            Some(f.get_fractional_scale(window.wl_surface(), &qh, FractionalScale)),
+        ),
+        _ => (None, None),
+    };
     window.commit();
 
     let palette = Palette::new(config.term.colors, &config.theme);
@@ -185,7 +202,9 @@ pub fn run(config: Config, command: Vec<String>) -> Result<(), String> {
         tab,
         frame: Frame::new(width, height),
         size: (width, height),
-        scale,
+        scale120: 120,
+        fractional,
+        viewport,
         configured: false,
         full: true,
         dirty: true,
@@ -357,17 +376,17 @@ impl App {
     }
 
     fn pad(&self) -> u32 {
-        let pad = self.config.term.padding.get() * self.scale;
+        let pad = self.device(self.config.term.padding.get());
         if self.palette.border.is_some() {
             // The C64 look: a wide frame around the screen.
-            pad.max(self.size.0.min(self.size.1) * self.scale / 14)
+            pad.max(self.device(self.size.0.min(self.size.1)) / 14)
         } else {
             pad
         }
     }
 
     fn resize(&mut self, width: u32, height: u32) {
-        let (bw, bh) = (width * self.scale, height * self.scale);
+        let (bw, bh) = (self.device(width), self.device(height));
         if (bw, bh) != (self.frame.width, self.frame.height) {
             self.frame = Frame::new(bw, bh);
             self.full = true;
@@ -388,7 +407,7 @@ impl App {
             pad: self.pad(),
             focused: self.focused,
             cursor_on: self.cursor_on,
-            scale: self.scale,
+            scale: self.device(1),
         };
         let rows = self.tab.term.screen_lines();
         let mut damaged: Vec<usize> = Vec::new();
@@ -447,7 +466,10 @@ impl App {
             *dst = src.to_le_bytes();
         }
         let surface = self.window.wl_surface();
-        surface.set_buffer_scale(self.scale as i32);
+        match &self.viewport {
+            Some(viewport) => viewport.set_destination(self.size.0 as i32, self.size.1 as i32),
+            None => surface.set_buffer_scale((self.scale120 / 120).max(1) as i32),
+        }
         if self.full {
             surface.damage_buffer(0, 0, w, h);
         } else {
@@ -535,6 +557,38 @@ impl App {
         }
     }
 
+    /// Scale as a factor; without fractional scaling only whole steps.
+    fn scale_factor(&self) -> f64 {
+        if self.fractional.is_some() {
+            f64::from(self.scale120) / 120.0
+        } else {
+            f64::from((self.scale120 / 120).max(1))
+        }
+    }
+
+    /// Logical pixels to buffer pixels (at least 1 for a non-zero length).
+    fn device(&self, v: u32) -> u32 {
+        if v == 0 {
+            0
+        } else {
+            ((f64::from(v) * self.scale_factor()).round() as u32).max(1)
+        }
+    }
+
+    pub(crate) fn set_scale(&mut self, scale120: u32) {
+        let scale120 = scale120.max(1);
+        if scale120 == self.scale120 {
+            return;
+        }
+        log::debug!("scale {scale120}/120");
+        self.scale120 = scale120;
+        self.font.set_size(self.font_px());
+        let (w, h) = self.size;
+        self.resize(w, h);
+        self.full = true;
+        self.dirty = true;
+    }
+
     fn stop_repeat(&mut self) {
         if let Some((_, token)) = self.repeating.take() {
             self.handle.remove(token);
@@ -544,7 +598,7 @@ impl App {
     /// Font size: the configured one plus one logical pixel per zoom step.
     fn font_px(&self) -> f32 {
         let base = self.config.term.font_size.get() as i32;
-        (base + self.zoom).clamp(6, 72) as f32 * self.scale as f32
+        (base + self.zoom).clamp(6, 72) as f32 * self.scale_factor() as f32
     }
 
     fn set_zoom(&mut self, zoom: i32) {
@@ -623,8 +677,8 @@ impl App {
     fn cell_at(&self, x: f64, y: f64) -> (usize, usize, Side) {
         let pad = f64::from(self.pad());
         let (cw, ch) = (f64::from(self.font.cell_w), f64::from(self.font.cell_h));
-        let px = (x * f64::from(self.scale) - pad).max(0.0);
-        let py = (y * f64::from(self.scale) - pad).max(0.0);
+        let px = (x * self.scale_factor() - pad).max(0.0);
+        let py = (y * self.scale_factor() - pad).max(0.0);
         let cols = self.tab.term.columns();
         let rows = self.tab.term.screen_lines();
         let col = ((px / cw) as usize).min(cols.saturating_sub(1));
@@ -764,13 +818,9 @@ impl CompositorHandler for App {
         _: &wl_surface::WlSurface,
         factor: i32,
     ) {
-        let scale = factor.max(1) as u32;
-        if scale != self.scale {
-            self.scale = scale;
-            self.font.set_size(self.font_px());
-            let (w, h) = self.size;
-            self.resize(w, h);
-            self.full = true;
+        // With fractional scaling the preferred scale comes from wp_fractional_scale.
+        if self.fractional.is_none() {
+            self.set_scale(factor.max(1) as u32 * 120);
         }
     }
 
@@ -1068,6 +1118,31 @@ impl ProvidesRegistryState for App {
 }
 
 smithay_client_toolkit::delegate_dispatch2!(App);
+
+/// User data for objects whose events we do not need.
+pub struct Ignore;
+
+impl<I: Proxy> Dispatch2<I, App> for Ignore {
+    fn event(&self, _: &mut App, _: &I, _: I::Event, _: &Connection, _: &QueueHandle<App>) {}
+}
+
+/// User data for wp_fractional_scale_v1: the window's preferred scale.
+pub struct FractionalScale;
+
+impl Dispatch2<WpFractionalScaleV1, App> for FractionalScale {
+    fn event(
+        &self,
+        app: &mut App,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            app.set_scale(scale);
+        }
+    }
+}
 
 /// Modifier keys alone do not repeat.
 fn is_modifier(sym: Keysym) -> bool {
