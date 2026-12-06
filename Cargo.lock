@@ -1221,6 +1221,8 @@ name = "jantar-config"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "inotify",
+ "log",
  "serde",
  "toml",
  "toml_edit",
@@ -1280,7 +1282,6 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "cosmic-text 0.19.0",
- "inotify",
  "jantar-config",
  "log",
  "rustix 1.1.6",

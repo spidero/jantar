@@ -76,9 +76,9 @@ use crate::timechange::TimeChange;
 use crate::toplevels;
 use crate::tr::{self, Lang, Msg};
 use crate::wallpaper::Wallpaper;
-use crate::watch::ConfigWatcher;
 use crate::widgets;
 use crate::{bubbles, notifications, tray, volume};
+use jantar_config::watch::ConfigWatcher;
 
 /// Error shown when the compositor lacks something we cannot work without.
 #[derive(Debug)]

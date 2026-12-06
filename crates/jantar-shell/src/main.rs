@@ -10,7 +10,6 @@ mod fit;
 mod heap;
 mod ipc;
 mod loader;
-mod logger;
 mod menu;
 mod network;
 mod notifications;
@@ -28,7 +27,6 @@ mod tr;
 mod tray;
 mod volume;
 mod wallpaper;
-mod watch;
 mod widgets;
 
 use std::path::{Path, PathBuf};
@@ -55,7 +53,7 @@ fn main() -> ExitCode {
 
 fn run() -> ExitCode {
     heap::fix_mmap_threshold();
-    logger::init();
+    jantar_config::logger::init();
     log::info!("jantar-shell {}", env!("CARGO_PKG_VERSION"));
     let path = jantar_config::default_path();
     let config = match &path {

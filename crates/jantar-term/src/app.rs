@@ -81,7 +81,7 @@ use crate::render::{self, Frame, Look};
 use crate::server::{self, Kind, Request};
 use crate::tab::{Input, Tab};
 use crate::tabbar::{self, Hit};
-use crate::watch::ConfigWatcher;
+use jantar_config::watch::ConfigWatcher;
 
 /// PTY reads per wake-up before drawing (keeps the window responsive under `cat`).
 const READS_PER_WAKE: usize = 16;

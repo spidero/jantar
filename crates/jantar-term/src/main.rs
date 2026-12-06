@@ -9,14 +9,12 @@ mod boxdraw;
 mod clipboard;
 mod font;
 mod keys;
-mod logger;
 mod mouse;
 mod palette;
 mod render;
 mod server;
 mod tab;
 mod tabbar;
-mod watch;
 
 use std::process::ExitCode;
 
@@ -31,7 +29,7 @@ const USAGE: &str = "usage: jantar-term [--tab | --toggle] [--standalone] [-e CO
   --autostart    start minimized, if not running yet (used by the session)";
 
 fn main() -> ExitCode {
-    logger::init();
+    jantar_config::logger::init();
     let mut args = std::env::args().skip(1);
     let mut command = Vec::new();
     let mut kind = Kind::Window;
