@@ -24,7 +24,7 @@ Goals: smooth and fast on low-end hardware, highly configurable through a single
 
 Status: early development. Working: wallpaper (single image or slideshow), desktop icons, the panel with the
 application menu (search, categories), pinned programs, the window list, the network state and the clock with
-a calendar, the panel's edit mode (drag widgets, thickness, screen edge) and icon magnification, the settings
+a calendar, the panel's edit mode (drag widgets, thickness, screen edge), icon magnification and Lua plugins, the settings
 application (wallpaper, displays, panel, clock format).
 
 ## Building
@@ -109,7 +109,7 @@ jantar-shell msg wallpaper-next  # slideshow: next image now (also wallpaper-pre
 The reply is `ok` or `error: ...`; the exit code is 0 only for `ok`.
 
 Panel widgets can be added as Lua plugins, or made from a command's output with no code.
-See [docs/plugins.md](docs/plugins.md).
+Jantar comes with `cpu` and `battery`. See [docs/plugins.md](docs/plugins.md).
 
 ## License
 

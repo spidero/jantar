@@ -1,5 +1,7 @@
 # Panel plugins
 
+![Plugins on the panel: a command's output ("up 40h") and the bundled cpu plugin](screenshots/plugins.png)
+
 A plugin is a small Lua script that describes a widget on the panel. Jantar draws the
 widget with the theme's font and colours, so a plugin needs no graphics code.
 
