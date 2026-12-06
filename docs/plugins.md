@@ -90,7 +90,7 @@ return p
 |---|---|
 | `jantar.timer(seconds, fn)` | calls `fn` once after `seconds` (at least 0.1); call it again from `fn` to repeat |
 | `jantar.run(command, fn)` | runs `sh -c command` in the background, then calls `fn(output, exit_code)` |
-| `jantar.spawn(command)` | starts a program (`sh -c`), without waiting for it |
+| `jantar.spawn(command)` | starts a program (`sh -c`), without waiting for it; `false` when over the limit |
 | `jantar.read(path)` | the file's text (at most 64 KiB), or `nil, error`; meant for `/proc` and `/sys` |
 | `jantar.log(...)`, `print(...)` | a line in the shell's log, `~/.local/state/jantar/jantar-shell.log` |
 | `jantar.lang()` | `"pl"` or `"en"` |
@@ -110,12 +110,13 @@ plugin that hangs stops only itself. Jantar also enforces these rules:
   milliseconds of work. An endless loop is stopped there, and `pcall` cannot catch that
   error. One call to a string function with a pathological pattern is not counted in
   instructions: it can keep the plugin's own thread busy, but not the panel.
-- **Memory:** each plugin gets 8 MiB.
+- **Memory:** each plugin gets 8 MiB. Like the time limit, `pcall` cannot catch this error.
 - **Turning a plugin off:** a plugin that goes over a limit, or fails 5 times in a row,
   is turned off. Its widget shows `!` and the reason is written to the log. Saving the
   file again reloads it.
-- **Pending work:** at most 32 timers and 4 running commands per plugin, and at most
-  5 programs started with `jantar.spawn` in 10 seconds.
+- **Pending work:** at most 32 timers and 4 running commands per plugin. At most 5
+  programs start through `jantar.spawn` in 10 seconds; it returns `false` for the ones
+  it drops.
 - **Files:** `jantar.read` reads regular files only, not pipes or devices.
 
 These limits protect the panel's responsiveness. They are not a security boundary

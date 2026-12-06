@@ -1501,7 +1501,15 @@ impl Shell {
                     self.refresh_panels();
                 }
             }
-            plugins::Event::Spawn(command) => {
+            plugins::Event::Spawn {
+                plugin,
+                generation,
+                command,
+            } => {
+                // Not for a plugin that was removed or replaced meanwhile.
+                if !self.shared.plugins.borrow().is_current(&plugin, generation) {
+                    return;
+                }
                 if let Err(e) = spawn::spawn(&self.handle, Path::new("/bin/sh"), &["-c", command.as_str()]) {
                     log::warn!("a plugin could not start {command:?}: {e}");
                 }

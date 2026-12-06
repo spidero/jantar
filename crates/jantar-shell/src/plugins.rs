@@ -34,7 +34,8 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use mlua::chunk::ChunkMode;
@@ -64,17 +65,22 @@ const MIN_TIMER: f64 = 0.1;
 /// Programs `jantar.spawn` may start within [`SPAWN_WINDOW`].
 const MAX_SPAWNS: usize = 5;
 const SPAWN_WINDOW: Duration = Duration::from_secs(10);
-/// Stack of a plugin's thread (Lua limits its C recursion to 200 levels).
-const STACK: usize = 1 << 20;
+/// Stack of a plugin's thread: as large as the main thread's (only reserved address
+/// space); Lua stops C recursion at 200 levels, mlua callback frames are large.
+const STACK: usize = 8 << 20;
+/// Messages waiting for a plugin's thread (clicks beyond it are dropped).
+const INBOX: usize = 64;
 
 /// `pcall` and `xpcall` that pass a used-up budget on: a plugin cannot catch the error
 /// that stops it.
 const PCALL_GUARD: &str = r#"
 return function(killed)
   local pcall, xpcall, error = pcall, xpcall, error
-  local function check(...)
+  local function check(ok, ...)
     if killed() then error("plugin took too long", 0) end
-    return ...
+    -- The memory limit turns the plugin off too.
+    if not ok and (...) == "not enough memory" then error("not enough memory", 0) end
+    return ok, ...
   end
   _G.pcall = function(...) return check(pcall(...)) end
   _G.xpcall = function(...) return check(xpcall(...)) end
@@ -93,8 +99,12 @@ pub enum Event {
         generation: u64,
         view: View,
     },
-    /// Start a program (`jantar.spawn`), through `sh -c`.
-    Spawn(String),
+    /// Start a program (`jantar.spawn`), through `sh -c`, for a current load.
+    Spawn {
+        plugin: String,
+        generation: u64,
+        command: String,
+    },
 }
 
 /// What the shell (and the plugin's commands) tell a plugin's thread.
@@ -135,12 +145,15 @@ struct State {
     /// To the shell's event loop.
     shell: Option<Sender<Event>>,
     /// To this plugin's thread (commands' results).
-    inbox: Option<mpsc::Sender<Msg>>,
+    inbox: Option<mpsc::SyncSender<Msg>>,
     generation: u64,
 }
 
 /// Instruction budget left for the current call.
 struct Budget(Cell<u32>);
+
+/// Set by the shell when it drops the plugin: the next instruction stops the call.
+struct Stopped(Arc<AtomicBool>);
 
 /// Where a plugin's code came from and what it was given: a change reloads it.
 #[derive(Clone, PartialEq)]
@@ -177,10 +190,12 @@ impl Runtime {
         name: &str,
         source: Source,
         shell: Option<Sender<Event>>,
-        inbox: Option<mpsc::Sender<Msg>>,
+        inbox: Option<mpsc::SyncSender<Msg>>,
         generation: u64,
+        stopped: Arc<AtomicBool>,
     ) -> Result<Self, String> {
         let lua = sandbox().map_err(|e| format!("cannot create a Lua state: {e}"))?;
+        lua.set_app_data(Stopped(stopped));
         lua.set_app_data(State {
             name: name.to_owned(),
             lang: source.lang,
@@ -417,8 +432,7 @@ fn sandbox() -> mlua::Result<Lua> {
     let libs = StdLib::TABLE | StdLib::STRING | StdLib::UTF8 | StdLib::MATH | StdLib::OS;
     let lua = Lua::new_with(libs, LuaOptions::default())?;
     lua.set_app_data(Budget(Cell::new(BUDGET)));
-    let killed =
-        lua.create_function(|lua, ()| Ok(lua.app_data_ref::<Budget>().is_some_and(|b| b.0.get() == 0)))?;
+    let killed = lua.create_function(|lua, ()| Ok(used_up(lua)))?;
     lua.load(PCALL_GUARD)
         .set_name("=pcall guard")
         .set_mode(ChunkMode::Text)
@@ -459,18 +473,24 @@ fn sandbox() -> mlua::Result<Lua> {
     g.raw_set("jantar", api(&lua)?)?;
     lua.set_memory_limit(MEMORY)?;
     lua.set_hook(HookTriggers::new().every_nth_instruction(HOOK_EVERY), |lua, _| {
-        let left = lua.app_data_ref::<Budget>().map(|b| {
-            let left = b.0.get().saturating_sub(1);
-            b.0.set(left);
-            left
-        });
-        if left == Some(0) {
+        if let Some(b) = lua.app_data_ref::<Budget>() {
+            b.0.set(b.0.get().saturating_sub(1));
+        }
+        if used_up(lua) {
             Err(mlua::Error::runtime(TIME_LIMIT))
         } else {
             Ok(VmState::Continue)
         }
     })?;
     Ok(lua)
+}
+
+/// The call's budget is used up, or the shell stopped the plugin.
+fn used_up(lua: &Lua) -> bool {
+    lua.app_data_ref::<Budget>().is_some_and(|b| b.0.get() == 0)
+        || lua
+            .app_data_ref::<Stopped>()
+            .is_some_and(|s| s.0.load(Ordering::Relaxed))
 }
 
 fn log_args(lua: &Lua, args: mlua::MultiValue) -> mlua::Result<()> {
@@ -540,14 +560,23 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
             {
                 st.spawns.pop_front();
             }
+            // Over the limit (e.g. quick clicks): dropped, not an error of the plugin.
             if st.spawns.len() >= MAX_SPAWNS {
-                return Err(mlua::Error::runtime("too many programs started"));
+                log::warn!(
+                    "plugin {}: not started, too many programs lately: {command:?}",
+                    st.name
+                );
+                return Ok(false);
             }
             st.spawns.push_back(now);
             if let Some(tx) = &st.shell {
-                let _ = tx.send(Event::Spawn(command));
+                let _ = tx.send(Event::Spawn {
+                    plugin: st.name.clone(),
+                    generation: st.generation,
+                    command,
+                });
             }
-            Ok(())
+            Ok(true)
         })?,
     )?;
     t.set(
@@ -555,11 +584,23 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
         lua.create_function(|_, path: String| {
             use std::os::unix::fs::OpenOptionsExt;
             let mut text = String::new();
-            // Regular files only, opened without waiting (a FIFO would block the thread).
-            let read = std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
-                .open(&path)
+            // Regular files only: checked before opening (opening a device can act), then
+            // opened without waiting and without becoming a terminal.
+            let flags = rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOCTTY;
+            let read = std::fs::metadata(&path)
+                .and_then(|m| {
+                    if m.is_file() {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::other("not a regular file"))
+                    }
+                })
+                .and_then(|()| {
+                    std::fs::OpenOptions::new()
+                        .read(true)
+                        .custom_flags(flags.bits() as i32)
+                        .open(&path)
+                })
                 .and_then(|f| {
                     if !f.metadata()?.is_file() {
                         return Err(std::io::Error::other("not a regular file"));
@@ -593,7 +634,7 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
 
 /// `sh -c command` in a thread of its own: stdout (at most [`RUN_OUTPUT`]) and the exit
 /// code go back to the plugin's thread; after [`RUN_TIMEOUT`] the process group is killed.
-fn run_in_background(id: u64, command: String, inbox: mpsc::Sender<Msg>) {
+fn run_in_background(id: u64, command: String, inbox: mpsc::SyncSender<Msg>) {
     let tx = inbox.clone();
     let spawned = std::thread::Builder::new()
         .name("jantar-plugin-run".into())
@@ -738,7 +779,8 @@ pub struct Plugin {
     view: View,
     generation: u64,
     source: Source,
-    inbox: mpsc::Sender<Msg>,
+    inbox: mpsc::SyncSender<Msg>,
+    stopped: Arc<AtomicBool>,
 }
 
 impl Plugin {
@@ -748,13 +790,17 @@ impl Plugin {
 
     /// "left" or "middle".
     pub fn click(&self, button: &'static str) {
-        let _ = self.inbox.send(Msg::Click(button));
+        // A thread that is busy for long gets at most INBOX waiting clicks.
+        let _ = self.inbox.try_send(Msg::Click(button));
     }
 }
 
 impl Drop for Plugin {
     fn drop(&mut self) {
-        let _ = self.inbox.send(Msg::Stop);
+        // Stops a running call too (at its next instruction). A thread stuck inside a C
+        // function (a pathological pattern) cannot be stopped and stays until it returns.
+        self.stopped.store(true, Ordering::Relaxed);
+        let _ = self.inbox.try_send(Msg::Stop);
     }
 }
 
@@ -829,7 +875,9 @@ impl Host {
 
     /// Start plugin `name` in a thread of its own.
     fn start(&self, name: &str, source: Source) -> Plugin {
-        let (inbox, rx) = mpsc::channel();
+        let (inbox, rx) = mpsc::sync_channel(INBOX);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let thread_stopped = stopped.clone();
         let generation = self.generations;
         let (shell, own) = (self.tx.clone(), inbox.clone());
         let (thread_name, thread_source) = (name.to_owned(), source.clone());
@@ -837,7 +885,14 @@ impl Host {
             .name(format!("plugin {name}"))
             .stack_size(STACK)
             .spawn(move || {
-                match Runtime::new(&thread_name, thread_source, shell.clone(), Some(own), generation) {
+                match Runtime::new(
+                    &thread_name,
+                    thread_source,
+                    shell.clone(),
+                    Some(own),
+                    generation,
+                    thread_stopped,
+                ) {
                     Ok(rt) => rt.serve(&rx),
                     Err(e) => {
                         log::error!("plugin {thread_name} turned off: {e}");
@@ -866,6 +921,7 @@ impl Host {
             generation,
             source,
             inbox,
+            stopped,
         }
     }
 
@@ -886,9 +942,16 @@ impl Host {
         true
     }
 
+    /// Whether `generation` is the current load of `plugin`.
+    pub fn is_current(&self, plugin: &str, generation: u64) -> bool {
+        self.plugins
+            .get(plugin)
+            .is_some_and(|p| p.borrow().generation == generation)
+    }
+
     pub fn time_changed(&self) {
         for p in self.plugins.values() {
-            let _ = p.borrow().inbox.send(Msg::TimeChanged);
+            let _ = p.borrow().inbox.try_send(Msg::TimeChanged);
         }
     }
 }
@@ -907,7 +970,8 @@ mod tests {
     }
 
     fn plugin(code: &str) -> Runtime {
-        let mut p = Runtime::new("test", source("", Lang::En, None), None, None, 0).expect("a Lua state");
+        let mut p = Runtime::new("test", source("", Lang::En, None), None, None, 0, Arc::default())
+            .expect("a Lua state");
         if let Err(e) = p.start(code) {
             p.fail(&e);
         }
@@ -1013,6 +1077,60 @@ mod tests {
         drop(plugin);
     }
 
+    /// Lua stops deep C recursion with an error; the plugin's stack holds until then.
+    #[test]
+    fn deep_recursion_fits_the_stack() {
+        let done = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(|| {
+                let mut p = plugin(
+                    r#"local t = setmetatable({}, { __tostring = function(x) print(x) return "" end })
+                    return { view = function() return "x" end, click = function() print(t) end }"#,
+                );
+                p.click("left");
+            })
+            .expect("a thread")
+            .join();
+        // Lua ends the recursion at its C limit; the thread (and the shell) survive.
+        assert!(done.is_ok(), "{done:?}");
+    }
+
+    #[test]
+    fn pcall_cannot_catch_the_memory_limit() {
+        let mut p = plugin(
+            r#"return { view = function() return "x" end,
+                        click = function() pcall(string.rep, "x", 1e8) end }"#,
+        );
+        p.click("left");
+        assert!(p.failed());
+    }
+
+    #[test]
+    fn quick_clicks_on_a_launcher_do_not_turn_it_off() {
+        let mut p = plugin(
+            r#"return { view = function() return "x" end,
+                        click = function() assert(jantar.spawn("true") ~= nil) end }"#,
+        );
+        for _ in 0..3 * MAX_SPAWNS {
+            p.click("left");
+        }
+        assert!(!p.failed());
+    }
+
+    #[test]
+    fn stopping_ends_a_running_call() {
+        let mut p = plugin(
+            r#"return { view = function() return "x" end, click = function() while true do end end }"#,
+        );
+        if let Some(s) = p.lua.app_data_ref::<Stopped>() {
+            s.0.store(true, Ordering::Relaxed);
+        }
+        let t = Instant::now();
+        p.click("left");
+        assert!(p.failed());
+        assert!(t.elapsed() < Duration::from_millis(50));
+    }
+
     #[test]
     fn too_much_memory_turns_the_plugin_off() {
         let mut p = plugin(
@@ -1065,6 +1183,7 @@ mod tests {
             None,
             None,
             0,
+            Arc::default(),
         )
         .expect("a Lua state");
         p.start(
@@ -1090,8 +1209,15 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/plugins");
         let load = |name: &str| {
             let path = Some(dir.join(format!("{name}.lua")));
-            let mut rt = Runtime::new(name, source("interval = 1", Lang::Pl, path), None, None, 0)
-                .expect("a Lua state");
+            let mut rt = Runtime::new(
+                name,
+                source("interval = 1", Lang::Pl, path),
+                None,
+                None,
+                0,
+                Arc::default(),
+            )
+            .expect("a Lua state");
             rt.load();
             rt
         };
