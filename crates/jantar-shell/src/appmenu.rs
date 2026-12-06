@@ -54,6 +54,8 @@ pub enum Event {
     Launch(App),
     /// The menu of application `App` at this place of the popup (pin, unpin).
     ItemMenu(App, (f64, f64)),
+    /// Lock the screen.
+    Lock,
     Close,
 }
 
@@ -62,6 +64,8 @@ enum Hover {
     None,
     Category(usize),
     Row(usize),
+    /// The lock button at the bottom of the category column.
+    Lock,
 }
 
 /// Where the popup opens: the panel surface and the launcher button on it.
@@ -269,11 +273,22 @@ impl AppMenu {
         )
     }
 
+    /// The lock button's top (logical px), below the categories when they fit.
+    fn lock_top(&self) -> Option<u32> {
+        let y = self.size.1.checked_sub(PAD + CAT_H)?;
+        let cats_end = PAD * 2 + SEARCH_H + self.categories.len() as u32 * CAT_H;
+        (y >= cats_end + PAD).then_some(y)
+    }
+
     fn hit(&self, (px, py): (f64, f64)) -> Hover {
         let (px, py) = (px as u32, py as u32);
         let top = PAD * 2 + SEARCH_H;
         if py < top {
             return Hover::None;
+        }
+        if (PAD..PAD + CATS_W).contains(&px) && self.lock_top().is_some_and(|y| (y..y + CAT_H).contains(&py))
+        {
+            return Hover::Lock;
         }
         if (PAD..PAD + CATS_W).contains(&px) {
             let i = ((py - top) / CAT_H) as usize;
@@ -328,6 +343,7 @@ impl AppMenu {
                 self.draw(globals, text, theme, icons);
                 None
             }
+            Hover::Lock if !right => Some(Event::Lock),
             Hover::Row(i) => {
                 let app = self.apps[self.shown[i]].clone();
                 Some(if right {
@@ -537,6 +553,43 @@ impl AppMenu {
             );
         }
 
+        // The lock button.
+        if let Some(top) = self.lock_top() {
+            let y = d(top);
+            if self.hover == Hover::Lock {
+                render::fill_rounded(
+                    &mut pm,
+                    d(PAD),
+                    y,
+                    d(CATS_W),
+                    d(CAT_H - 2),
+                    d(6),
+                    Color { a: 0x30, ..accent },
+                );
+            }
+            let size = d(16);
+            let iy = y + (d(CAT_H - 2) - size) / 2.0;
+            padlock(&mut pm, d(PAD) + d(10), iy, size, fg);
+            let label = tr::tr(self.lang, Msg::LockScreen);
+            let st = style(fg, body);
+            let (_, h) = text.measure(label, &st);
+            let clip = Rect {
+                x: d(PAD) as u32,
+                y: y as u32,
+                w: d(CATS_W) as u32,
+                h: d(CAT_H) as u32,
+            };
+            let tx = d(PAD) + d(10) + size + d(8);
+            text.draw(
+                &mut pm,
+                label,
+                &st,
+                tx as i32,
+                (y + (d(CAT_H - 2) - h as f32) / 2.0) as i32,
+                clip,
+            );
+        }
+
         // Applications.
         let (lx, ly, lw2, lh2) = self.list_rect();
         let icon_px = d(ICON) as u32;
@@ -665,6 +718,36 @@ fn category_label(lang: Lang, cat: Option<Category>) -> &'static str {
         Some(Category::Other) => Msg::CatOther,
     };
     tr::tr(lang, msg)
+}
+
+/// A padlock `size` px high with its top left corner at (`x`, `y`).
+fn padlock(pm: &mut Pixmap, x: f32, y: f32, size: f32, c: Color) {
+    let u = size / 16.0;
+    // The body.
+    render::fill_rounded(pm, x + u, y + 7.0 * u, 14.0 * u, 9.0 * u, 2.0 * u, c);
+    // The shackle: an arch over the body.
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(x + 4.0 * u, y + 7.5 * u);
+    pb.line_to(x + 4.0 * u, y + 5.0 * u);
+    pb.cubic_to(
+        x + 4.0 * u,
+        y + 0.5 * u,
+        x + 12.0 * u,
+        y + 0.5 * u,
+        x + 12.0 * u,
+        y + 5.0 * u,
+    );
+    pb.line_to(x + 12.0 * u, y + 7.5 * u);
+    if let Some(path) = pb.finish() {
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(c.r, c.g, c.b, c.a);
+        paint.anti_alias = true;
+        let stroke = tiny_skia::Stroke {
+            width: 2.0 * u,
+            ..tiny_skia::Stroke::default()
+        };
+        pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    }
 }
 
 fn stroke(pm: &mut Pixmap, w: f32, h: f32, r: f32, width: f32, c: Color) {

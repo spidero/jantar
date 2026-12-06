@@ -1679,6 +1679,10 @@ impl Shell {
                 self.launch(&app);
             }
             appmenu::Event::ItemMenu(app, at) => self.open_app_item_menu(&app.id, ItemMenuOn::AppMenu(at)),
+            appmenu::Event::Lock => {
+                self.close_app_menu();
+                self.lock_screen();
+            }
             appmenu::Event::Close => self.close_app_menu(),
         }
     }

@@ -80,11 +80,14 @@ check "no panics" "! grep -q panicked '$LLOG'"
 # Through the shell: `msg lock` starts the locker once; a killed locker is started again
 # (the session stays locked). The release locker uses the real PAM service; the test ends
 # with it locked.
+# The application menu's lock button.
+$TI move 600 400 key Shift_L sleep 400 move 40 700 click left sleep 900 move 80 651 click left sleep 1200 >>"$D/ti.log" 2>&1
+check "the menu's lock button locks" "pgrep -x jantar-lock >/dev/null"
 "$BIN" msg lock >>"$D/ti.log" 2>&1
 "$BIN" msg lock >>"$D/ti.log" 2>&1
 sleep 1
 first=$(pgrep -x jantar-lock)
-check "msg lock starts one locker" "[[ \$(pgrep -x jantar-lock | wc -l) -eq 1 ]]"
+check "msg lock while locked starts no second locker" "[[ \$(pgrep -x jantar-lock | wc -l) -eq 1 ]]"
 kill -9 "$first"
 sleep 1
 second=$(pgrep -x jantar-lock)
