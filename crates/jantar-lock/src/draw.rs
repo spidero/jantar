@@ -17,7 +17,8 @@ pub struct Picture {
 
 /// The backdrop is drawn this many times smaller, blurred, then scaled up: a soft blur
 /// for little work.
-const SHRINK: u32 = 24;
+const SHRINK: u32 = 16;
+const BLUR_PASSES: usize = 8;
 /// How much of the picture's light is left (the text stays readable on any wallpaper).
 const DARKEN: f32 = 0.5;
 
@@ -58,7 +59,8 @@ fn shrink(p: &Picture, width: u32, height: u32) -> Option<(u32, u32, Vec<u8>)> {
     let options = ResizeOptions::new().crop(cx, cy, cw, ch);
     Resizer::new().resize(&src, &mut dst, &options).ok()?;
     let mut data = dst.into_vec();
-    for _ in 0..2 {
+    // Repeated box blurs approach a Gaussian: smooth, without the boxes showing when scaled up.
+    for _ in 0..BLUR_PASSES {
         blur(&mut data, sw as usize, sh as usize);
     }
     Some((sw, sh, data))
