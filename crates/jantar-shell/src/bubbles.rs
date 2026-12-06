@@ -79,6 +79,8 @@ pub struct Bubbles {
     size: (u32, u32),
     configured: bool,
     hovered: Option<(usize, Part)>,
+    /// Where the pointer is on the surface (None: not on it).
+    pointer: Option<(f64, f64)>,
     icons: Option<jantar_xdg::icons::Icons>,
 }
 
@@ -95,6 +97,7 @@ impl Bubbles {
             size: (0, 0),
             configured: false,
             hovered: None,
+            pointer: None,
             icons: None,
         }
     }
@@ -154,9 +157,37 @@ impl Bubbles {
         if before == self.shown.len() + self.waiting.len() {
             return false;
         }
-        self.hovered = None;
         self.update(globals, qh, text, theme, settings, None);
         true
+    }
+
+    /// The surface went (closed by the compositor, its output gone, or the corner
+    /// changed); [`Self::refresh`] makes a new one.
+    pub fn closed(&mut self) {
+        self.surface = None;
+        self.output = None;
+        self.pool = None;
+        self.configured = false;
+        self.size = (0, 0);
+        self.pointer = None;
+        self.hovered = None;
+    }
+
+    pub fn is_on(&self, output: &WlOutput) -> bool {
+        self.output.as_ref() == Some(output)
+    }
+
+    /// Lay out and show again (on `output`), e.g. after [`Self::closed`].
+    pub fn refresh(
+        &mut self,
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        text: &mut Text,
+        theme: &Theme,
+        settings: &Settings,
+        output: Option<(&WlOutput, u32)>,
+    ) {
+        self.update(globals, qh, text, theme, settings, output);
     }
 
     /// The earliest expiry.
@@ -293,6 +324,9 @@ impl Bubbles {
             s.height = h;
             top += h + GAP;
         }
+        // The cards moved: the one now under a still pointer is the hovered one (it must
+        // not expire while being read).
+        self.hovered = self.pointer.and_then(|p| self.hit(p));
         top.saturating_sub(GAP).max(1)
     }
 
@@ -473,6 +507,7 @@ impl Bubbles {
 
     /// The pointer over the surface (None: it left); redraws a changed hover.
     pub fn motion(&mut self, text: &mut Text, theme: &Theme, pos: Option<(f64, f64)>) {
+        self.pointer = pos;
         let hovered = pos.and_then(|p| self.hit(p));
         if hovered == self.hovered {
             return;

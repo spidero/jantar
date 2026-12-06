@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The system tray in headless labwc on a private session bus: the shell is the
-# StatusNotifierWatcher, shows a test item's picture, passes clicks and the wheel on,
+# StatusNotifierWatcher (after another one left), shows a test item's picture, passes clicks and the wheel on,
 # follows a new icon, shows the item's dbusmenu (submenus flattened, a hidden row left
 # out) and sends a row's click, drops items whose program ended, and opens the menu
 # of an item without Activate (libappindicator) on a left click.
@@ -31,9 +31,14 @@ TOML
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=/usr/share \
         XDG_STATE_HOME=$SCRATCH/state JANTAR_LOG=debug LANG=en_US.UTF-8 \
         TRAY_ITEM="$ROOT/tools/scenarios/tray-item.py" ITEM_LOG=$SCRATCH/item.log
-    # A private bus: the tray of the session running the test stays out of it.
-    dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 40 \
-        --script "$ROOT/tools/scenarios/tray.sh"
+    # A private bus: the tray of the session running the test stays out of it. Another
+    # program is the watcher when the shell starts.
+    export WATCHER_PID=$SCRATCH/watcher.pid
+    dbus-run-session -- bash -c '
+        python3 "$TRAY_ITEM" "$ITEM_LOG" --watcher & echo $! >"$WATCHER_PID"
+        for _ in $(seq 30); do grep -q watcher "$ITEM_LOG" 2>/dev/null && break; sleep 0.1; done
+        "$0/tools/run-nested.sh" --release --no-build --headless --timeout 40 --script "$0/tools/scenarios/tray.sh"
+        kill $(cat "$WATCHER_PID") 2>/dev/null' "$ROOT"
     ! grep -q '^FAIL' "$ROOT/target/run-nested/result.txt"
     exit
 fi
@@ -64,7 +69,10 @@ PY
 wait_for() { for _ in $(seq 30); do grep -q "$1" "$2" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
 
 $TI move 600 300 sleep 500 >>"$D/ti.log" 2>&1
-check "the shell is the StatusNotifierWatcher" "grep -q 'tray: serving org.kde.StatusNotifierWatcher' '$LOG'"
+check "another program is the watcher: the shell is a host" "grep -q 'another program is the watcher' '$LOG'"
+kill "$(cat "$WATCHER_PID")"
+wait_for 'serving org.kde.StatusNotifierWatcher' "$LOG"
+check "it leaves: the shell takes over" "grep -q 'the other watcher left, serving org.kde.StatusNotifierWatcher' '$LOG'"
 read -r x w < <(place)
 check "no items: no room taken (w $w)" "[[ $w -eq 0 ]]"
 

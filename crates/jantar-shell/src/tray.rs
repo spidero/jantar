@@ -194,8 +194,9 @@ struct Host {
     conn: Connection,
     tx: Sender<Event>,
     items: Vec<Item>,
-    /// The list the watcher serves (when this is the watcher).
-    served: Option<Arc<Mutex<Vec<String>>>>,
+    /// The list the watcher object serves, and whether this is the watcher (owns the name).
+    list: Arc<Mutex<Vec<String>>>,
+    is_watcher: bool,
     last: Vec<TrayItem>,
 }
 
@@ -225,7 +226,10 @@ async fn run(tx: Sender<Event>, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
             .await
         {
             Ok(zbus::fdo::RequestNameReply::PrimaryOwner) => is_watcher = true,
-            Ok(_) => log::info!("tray: another program is the watcher, Jantar is a host"),
+            // zbus reports a name owned by another program as an error.
+            Ok(_) | Err(zbus::Error::NameTaken) => {
+                log::info!("tray: another program is the watcher, Jantar is a host")
+            }
             Err(e) => log::warn!("tray: cannot take {WATCHER}: {e}"),
         }
     }
@@ -261,7 +265,8 @@ async fn run(tx: Sender<Event>, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
         conn,
         tx,
         items: Vec::new(),
-        served: is_watcher.then_some(served),
+        list: served,
+        is_watcher,
         last: Vec::new(),
     };
     if is_watcher {
@@ -337,13 +342,13 @@ impl Host {
         }
         log::debug!("tray: item {key} ({:?})", item.view.title);
         self.items.push(item);
-        if let Some(list) = &self.served {
-            if let Ok(mut l) = list.lock() {
-                l.push(key.clone());
-            }
-            if let Ok(e) = SignalEmitter::new(&self.conn, WATCHER_PATH) {
-                let _ = Watcher::status_notifier_item_registered(&e, &key).await;
-            }
+        if let Ok(mut l) = self.list.lock() {
+            l.push(key.clone());
+        }
+        if self.is_watcher
+            && let Ok(e) = SignalEmitter::new(&self.conn, WATCHER_PATH)
+        {
+            let _ = Watcher::status_notifier_item_registered(&e, &key).await;
         }
     }
 
@@ -353,13 +358,13 @@ impl Host {
         self.items = kept;
         for item in gone {
             log::debug!("tray: item {} gone", item.key);
-            if let Some(list) = &self.served {
-                if let Ok(mut l) = list.lock() {
-                    l.retain(|k| *k != item.key);
-                }
-                if let Ok(e) = SignalEmitter::new(&self.conn, WATCHER_PATH) {
-                    let _ = Watcher::status_notifier_item_unregistered(&e, &item.key).await;
-                }
+            if let Ok(mut l) = self.list.lock() {
+                l.retain(|k| *k != item.key);
+            }
+            if self.is_watcher
+                && let Ok(e) = SignalEmitter::new(&self.conn, WATCHER_PATH)
+            {
+                let _ = Watcher::status_notifier_item_unregistered(&e, &item.key).await;
             }
         }
     }
@@ -394,6 +399,23 @@ impl Host {
             .await;
         for key in items {
             self.register(key).await;
+        }
+    }
+
+    async fn take_watcher(&mut self) {
+        match self
+            .conn
+            .request_name_with_flags(WATCHER, RequestNameFlags::DO_NOT_QUEUE)
+            .await
+        {
+            Ok(zbus::fdo::RequestNameReply::PrimaryOwner) => {
+                log::info!("tray: the other watcher left, serving {WATCHER}");
+                self.is_watcher = true;
+                self.emit_host_registered().await;
+            }
+            // Another program was quicker.
+            Ok(_) | Err(zbus::Error::NameTaken) => {}
+            Err(e) => log::warn!("tray: cannot take {WATCHER}: {e}"),
         }
     }
 
@@ -482,9 +504,19 @@ impl Host {
         let sender = hdr.sender().map(|s| s.to_string()).unwrap_or_default();
         match (iface.as_str(), member.as_str()) {
             ("org.freedesktop.DBus", "NameOwnerChanged") => {
-                if let Ok((name, _old, new)) = msg.body().deserialize::<(String, String, String)>()
-                    && new.is_empty()
-                {
+                let Ok((name, _old, new)) = msg.body().deserialize::<(String, String, String)>() else {
+                    return;
+                };
+                if name == WATCHER && !self.is_watcher {
+                    if new.is_empty() {
+                        // The other watcher left: this one takes over (items register
+                        // again with the new owner of the name).
+                        self.take_watcher().await;
+                    } else {
+                        // A new watcher: tell it about this host and take its items.
+                        self.adopt_registered().await;
+                    }
+                } else if new.is_empty() {
                     self.unregister(|i| i.unique == name || i.bus == name).await;
                 }
             }

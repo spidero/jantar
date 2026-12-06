@@ -3,9 +3,11 @@
 SecondaryActivate), a dbusmenu, and every call written to the log file given.
 
     tray-item.py LOG [--path] [--icon NAME] [--title TEXT]
+    tray-item.py LOG --watcher
 
 --path registers with an object path alone and has no Activate (as libappindicator
-programs do); --icon gives a theme icon name instead of the picture."""
+programs do); --icon gives a theme icon name instead of the picture. --watcher only
+holds the org.kde.StatusNotifierWatcher name (another program being the watcher)."""
 import os
 import sys
 
@@ -121,6 +123,11 @@ def on_bus(conn, name):
 
 
 loop = GLib.MainLoop()
+if "--watcher" in sys.argv:
+    Gio.bus_own_name(Gio.BusType.SESSION, "org.kde.StatusNotifierWatcher", 0, None,
+                     lambda *_: log("watcher"), None)
+    loop.run()
+    sys.exit()
 Gio.bus_own_name(Gio.BusType.SESSION, f"org.kde.StatusNotifierItem-{os.getpid()}-1", 0, None, on_bus, None)
 GLib.timeout_add_seconds(60, loop.quit)
 loop.run()

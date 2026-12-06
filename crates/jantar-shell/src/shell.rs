@@ -180,6 +180,9 @@ pub struct Shell {
     tray: Option<tray::Tray>,
     tray_tx: channel::Sender<tray::Event>,
     tray_menu: Option<(String, u32, (f64, f64))>,
+    /// The volume threads (None: no "volume" widget) and their events.
+    volume: Option<volume::Backend>,
+    vol_tx: channel::Sender<volume::VolState>,
     config_path: Option<PathBuf>,
     watcher: Option<ConfigWatcher>,
     /// A reload is scheduled (editors write in several steps; wait for them to finish).
@@ -407,6 +410,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         tray: None,
         tray_tx,
         tray_menu: None,
+        volume: None,
+        vol_tx,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
@@ -414,7 +419,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     shell.shared.plugins.borrow_mut().set_sender(plugin_tx);
     shell.sync_notifier();
     shell.sync_tray();
-    shell.shared.volume.borrow_mut().control = volume::start(vol_tx);
+    shell.sync_volume();
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
     // the panel follows its main monitor.
@@ -961,8 +966,12 @@ impl Shell {
                 .rebuild(&self.globals, &self.qh, &mut self.text, &self.config);
         }
         self.sync_tray();
+        self.sync_volume();
         if old.notifications != self.config.notifications {
             self.sync_notifier();
+            // Corner and number shown apply to the notifications on screen too.
+            self.bubbles.closed();
+            self.reshow_notes();
         }
         if old.wallpaper != self.config.wallpaper {
             // The transition's kind and length do not restart the countdown.
@@ -1209,6 +1218,24 @@ impl Shell {
                     t.send(tray::Cmd::Scroll(key, steps));
                 }
             }
+        }
+    }
+
+    /// Start the volume threads when a panel shows the widget, stop them when none does.
+    fn sync_volume(&mut self) {
+        let wanted = self.config.panel.widgets.iter().any(|w| w == "volume");
+        match (wanted, self.volume.is_some()) {
+            (true, false) => {
+                if let Some((backend, control)) = volume::start(self.vol_tx.clone()) {
+                    self.volume = Some(backend);
+                    self.shared.volume.borrow_mut().control = Some(control);
+                }
+            }
+            (false, true) => {
+                self.volume = None;
+                *self.shared.volume.borrow_mut() = volume::Mixer::default();
+            }
+            _ => {}
         }
     }
 
@@ -1702,6 +1729,23 @@ impl Shell {
             }
             notifications::Event::Close(id) => self.close_note(id, notifications::Reason::Closed),
         }
+        self.arm_bubbles_timer();
+    }
+
+    /// Lay the notifications out again on the main monitor (after their surface went).
+    fn reshow_notes(&mut self) {
+        let output = self
+            .primary_output()
+            .and_then(|id| self.outputs.get(&id))
+            .map(|e| (e.output.clone(), e.wallpaper.scale120()));
+        self.bubbles.refresh(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            &self.config.notifications,
+            output.as_ref().map(|(o, s)| (o, *s)),
+        );
         self.arm_bubbles_timer();
     }
 
@@ -2725,6 +2769,10 @@ impl OutputHandler for Shell {
         if let Some(info) = &info {
             self.close_menus_on(info.id);
         }
+        // Notifications on it move to the (new) main monitor.
+        if self.bubbles.is_on(&output) {
+            self.bubbles.closed();
+        }
         let removed = info.and_then(|info| self.outputs.remove(&info.id));
         match removed {
             Some(entry) => log::info!("output removed: {}", entry.name),
@@ -2732,6 +2780,7 @@ impl OutputHandler for Shell {
         }
         // The panel may have to move to another (new primary) output.
         self.sync_panels(qh);
+        self.reshow_notes();
         // The others may have been waiting for its image to start a crossfade.
         self.maybe_start_crossfade(self.crossfade());
         // The remaining monitors may have been shifted by the compositor.
@@ -2744,6 +2793,12 @@ impl LayerShellHandler for Shell {
         // Usually the output is going away (output_destroyed then drops the entry). If the
         // output is still there, recreate the surface so the desktop does not stay empty.
         let surface = layer.wl_surface();
+        if self.bubbles.owns(surface) {
+            log::debug!("notifications closed by the compositor, shown again");
+            self.bubbles.closed();
+            self.reshow_notes();
+            return;
+        }
         let color = self.config.wallpaper.color;
         // Menus go before their parent surface.
         let owner = self

@@ -11,11 +11,14 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
+use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::object_server::SignalEmitter;
 use zbus::{OwnedVariant, interface};
 
 const NAME: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
+/// Tries for the bus name (200 ms apart) before giving up.
+const NAME_TRIES: u32 = 10;
 
 /// A notification to show.
 #[derive(Debug, Clone, PartialEq)]
@@ -76,7 +79,8 @@ struct Server {
 #[interface(name = "org.freedesktop.Notifications")]
 impl Server {
     fn get_capabilities(&self) -> Vec<&'static str> {
-        vec!["body", "actions", "icon-static", "persistence"]
+        // body-markup: programs may send markup, which is removed (not shown as text).
+        vec!["body", "body-markup", "actions", "icon-static", "persistence"]
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -92,6 +96,9 @@ impl Server {
         expire_timeout: i32,
     ) -> u32 {
         let id = if replaces_id != 0 {
+            // An id never given out (or a stale one past the counter) must not be given
+            // to another notification later.
+            self.next = self.next.max(replaces_id);
             replaces_id
         } else {
             self.next = self.next.checked_add(1).unwrap_or(1);
@@ -125,7 +132,8 @@ impl Server {
         let note = Note {
             id,
             app: app_name,
-            summary: plain(&summary),
+            // The summary is plain text by the specification; only the body has markup.
+            summary: summary.trim().to_owned(),
             body: plain(&body),
             icon,
             image,
@@ -184,21 +192,41 @@ pub fn start(tx: Sender<Event>) -> Option<Daemon> {
 
 async fn serve(tx: Sender<Event>, mut rx: mpsc::UnboundedReceiver<Reply>) {
     let server = Server { tx, next: 0 };
-    // Neither take the name from another daemon nor give it up to one started later.
-    let built = zbus::connection::Builder::session()
-        .replace_existing_names(false)
-        .allow_name_replacements(false)
-        .name(NAME)
+    let conn = zbus::connection::Builder::session()
         .serve_at(PATH, server)
         .build()
         .await;
-    let conn = match built {
+    let conn = match conn {
         Ok(c) => c,
         Err(e) => {
-            log::warn!("notifications: not shown by Jantar ({NAME}: {e})");
+            log::warn!("notifications: no session bus ({e})");
             return;
         }
     };
+    // Neither take the name from another daemon nor give it up to one started later. A
+    // daemon of this shell turned off a moment ago may still hold it: a few tries.
+    let mut tries = 0;
+    loop {
+        match conn
+            .request_name_with_flags(NAME, RequestNameFlags::DO_NOT_QUEUE)
+            .await
+        {
+            Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => break,
+            // zbus reports a name owned by another program as an error.
+            Ok(_) | Err(zbus::Error::NameTaken) if tries < NAME_TRIES => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Ok(_) | Err(zbus::Error::NameTaken) => {
+                log::warn!("notifications: not shown by Jantar ({NAME} belongs to another program)");
+                return;
+            }
+            Err(e) => {
+                log::warn!("notifications: not shown by Jantar ({NAME}: {e})");
+                return;
+            }
+        }
+    }
     log::info!("notifications: serving {NAME}");
     let emitter = match SignalEmitter::new(&conn, PATH) {
         Ok(e) => e,
@@ -218,6 +246,8 @@ async fn serve(tx: Sender<Event>, mut rx: mpsc::UnboundedReceiver<Reply>) {
             log::warn!("notifications: cannot send a signal: {e}");
         }
     }
+    // Free the name now, so a daemon started next can take it at once.
+    let _ = conn.release_name(NAME).await;
     log::info!("notifications: stopped");
 }
 

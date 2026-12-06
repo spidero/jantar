@@ -35,7 +35,7 @@ get-sink-mute) echo "Mute: $muted" ;;
 set-sink-volume)
     case $3 in
     -*%) level=$((level + ${3%\%})); ((level < 0)) && level=0 ;;
-    +*%) level=$((level + ${3#+}); level=${level%\%}) ;;
+    +*%) d=${3#+}; level=$((level + ${d%\%})) ;;
     *%) level=${3%\%} ;;
     esac
     echo "$level $muted" >"$VOL_STATE"; event ;;
@@ -102,4 +102,9 @@ rm -f "$VOL_STATE"; echo "Event 'change' on server" >>"$VOL_EVENTS"
 sleep 0.6
 read -r x y w < <(place)
 check "no sound server: hidden ($(last), w $w)" "last | grep -q 'level: None' && [[ $w -eq 0 ]]"
+# The widget removed: the threads and the pactl follower stop.
+echo "40 no" >"$VOL_STATE"
+sed -i 's/"volume", //' "$XDG_CONFIG_HOME/jantar/jantar.toml"
+sleep 1.5
+check "no volume widget: pactl subscribe stopped" "! pgrep -f 'tail -n0 -F $VOL_EVENTS' >/dev/null"
 check "no panics" "! grep -q panicked '$LOG'"

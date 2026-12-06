@@ -117,4 +117,27 @@ check "CloseNotification closes it (id $id)" "grep -q \"notification $id from\" 
 info=$(gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
     --method org.freedesktop.Notifications.GetServerInformation 2>&1)
 check "server information ($info)" "[[ \"$info\" == *Jantar* ]]"
+
+# The summary is plain text: a "<" in it stays.
+notify-send -t 0 "a < b" "body" 2>>"$D/ti.log"
+sleep 0.4
+check "a summary keeps its '<'" "grep -q 'from \"notify-send\": \"a < b\"' '$LOG'"
+# A new corner applies to the notifications on screen.
+printf '[notifications]\ncorner = "bottom-left"\n' >>"$XDG_CONFIG_HOME/jantar/jantar.toml"
+sleep 1.5
+shot "$D/notes-corner.png"
+n=$(python3 -I -c "
+from PIL import Image
+im = Image.open('$D/notes-corner.png').convert('RGB')
+print(sum(1 for x in range(0, 380) for y in range(450, 680) if im.getpixel((x, y)) != (0x14, 0x24, 0x3a)))")
+check "a changed corner moves the notifications on screen ($n px bottom left)" "[[ $n -gt 2000 ]]"
+# Off and at once on again: the new daemon gets the name the old one frees.
+cfg=$XDG_CONFIG_HOME/jantar/jantar.toml
+sed -i 's/^\[notifications\]$/[notifications]\nenabled = false/' "$cfg"
+sleep 0.8
+sed -i '/^enabled = false$/d' "$cfg"
+sleep 1.5
+info=$(timeout 3 gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+    --method org.freedesktop.Notifications.GetServerInformation 2>&1)
+check "turned off and on: served again ($info)" "[[ \"$info\" == *Jantar* ]] && [[ \$(grep -c 'notifications: serving' '$LOG') -eq 2 ]]"
 check "no panics" "! grep -q panicked '$LOG'"
