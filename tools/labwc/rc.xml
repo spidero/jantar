@@ -9,6 +9,7 @@
   </theme>
   <keyboard>
     <keybind key="W-Return"><action name="Execute" command="foot" /></keybind>
+    <keybind key="W-l"><action name="Execute" command="jantar-shell msg lock" /></keybind>
     <keybind key="W-q"><action name="Exit" /></keybind>
     <!-- As in the session; JANTAR_TERM points tests at a build. -->
     <keybind key="F12" overrideInhibition="yes">

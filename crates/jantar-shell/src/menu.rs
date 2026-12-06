@@ -51,6 +51,8 @@ pub enum Action {
     AddWidget(String),
     /// Start a program (no arguments).
     Run(std::path::PathBuf),
+    /// Switch the power profile (power-profiles-daemon).
+    PowerProfile(String),
     /// A row of a tray item's menu: the item's key and the row's id.
     Tray(String, i32),
     /// Do something with another program's window (the window list).
@@ -71,6 +73,7 @@ pub enum Parent<'a> {
 pub enum Opener {
     Calendar,
     Network,
+    Battery,
     Clock,
 }
 

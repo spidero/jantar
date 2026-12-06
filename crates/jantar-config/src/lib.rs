@@ -20,7 +20,7 @@ pub mod logger;
 pub mod watch;
 
 pub use error::ConfigError;
-pub use locale::Lang;
+pub use locale::{Lang, full_date, month_name};
 pub use schema::*;
 pub use values::{Bounded, Color, Interval, Length, Opacity, Scale, TimeFormat};
 
@@ -29,7 +29,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 /// Widgets built into the shell. Other names are Lua plugins.
 pub const BUILTIN_WIDGETS: &[&str] = &[
-    "launcher", "pinned", "tasklist", "spacer", "tray", "network", "volume", "clock",
+    "launcher", "pinned", "tasklist", "spacer", "tray", "network", "volume", "battery", "clock",
 ];
 
 /// A plugin name: 1-64 ASCII letters, digits, `-` and `_` (`<name>.lua`).

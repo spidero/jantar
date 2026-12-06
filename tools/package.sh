@@ -48,7 +48,7 @@ else
 fi
 
 if [[ $BUILD -eq 1 ]]; then
-    cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-term
+    cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-term -p jantar-lock
 fi
 
 # Package architecture names of what cargo builds (the toolchain's host, not the kernel's:
@@ -71,7 +71,7 @@ done
 install -Dm644 "$ROOT/LICENSE" "$stage/usr/share/licenses/jantar/LICENSE"
 
 # The newest glibc symbol version the binaries use.
-glibc=$(objdump -T "$stage"/usr/bin/jantar-shell "$stage"/usr/bin/jantar-settings "$stage"/usr/bin/jantar-term |
+glibc=$(objdump -T "$stage"/usr/bin/jantar-shell "$stage"/usr/bin/jantar-settings "$stage"/usr/bin/jantar-term "$stage"/usr/bin/jantar-lock |
     grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)
 mkdir -p "$OUT"
 
@@ -81,13 +81,16 @@ if [[ $DEB -eq 1 ]]; then
     install -Dm644 "$ROOT/LICENSE" "$deb/usr/share/doc/jantar/copyright"
     rm -r "$deb/usr/share/licenses"
     mkdir -p "$deb/DEBIAN"
+    # Files in /etc are the administrator's to change: dpkg keeps their changes.
+    (cd "$deb" && find etc -type f 2>/dev/null | sed 's|^|/|') >"$deb/DEBIAN/conffiles"
+    [[ -s $deb/DEBIAN/conffiles ]] || rm "$deb/DEBIAN/conffiles"
     cat >"$deb/DEBIAN/control" <<CONTROL
 Package: jantar
 Version: $VERSION
 Architecture: $DEB_ARCH
 Maintainer: Piotr Skwarna <piotr@skwarna.eu>
 Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
-Depends: labwc, libc6 (>= $glibc), libxkbcommon0
+Depends: labwc, libc6 (>= $glibc), libxkbcommon0, libpam0g
 Recommends: xdg-utils
 Section: x11
 Priority: optional

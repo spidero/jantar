@@ -62,6 +62,7 @@ use smithay_client_toolkit::{
 use jantar_config::{Edge, Outputs, Seen, Transition, WallpaperMode};
 
 use crate::appmenu::{self, AppMenu};
+use crate::battery;
 use crate::desktop;
 use crate::ipc;
 use crate::loader::{self, Loader};
@@ -149,6 +150,9 @@ struct OutputEntry {
     panel: Option<Panel>,
 }
 
+/// Ids of the shell's own battery warnings: from the top, far from the daemon's.
+const BATTERY_NOTE: u32 = u32::MAX;
+
 pub struct Shell {
     registry_state: RegistryState,
     output_state: OutputState,
@@ -218,6 +222,10 @@ pub struct Shell {
     editing: bool,
     /// The last state NetworkManager reported.
     nm_state: network::NetState,
+    /// The battery threshold last warned about (None: not low, or on the charger).
+    battery_warned: Option<u8>,
+    /// jantar-lock runs.
+    locking: bool,
     /// Key repeat: the compositor's delay and interval, and the timer of the held key
     /// (its raw code). Done here, not by smithay-client-toolkit: 0.21 panics when a
     /// keyboard with its repeat is released (the repeat data removes a calloop source
@@ -298,6 +306,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the network thread: {e}")))?;
     network::watch(net_tx);
+    let (bat_tx, bat_rx) = channel::channel::<battery::BatState>();
+    event_loop
+        .handle()
+        .insert_source(bat_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(state) = event {
+                shell.battery_changed(state);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the battery thread: {e}")))?;
+    battery::watch(bat_tx);
     // The kernel's view too (NetworkManager may be off or not in charge).
     match network::route_socket() {
         Ok(fd) => {
@@ -403,6 +421,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         task_apps: HashMap::new(),
         windows_dirty: false,
         nm_state: network::NetState::default(),
+        battery_warned: None,
+        locking: false,
         editing: false,
         bubbles,
         notifier: None,
@@ -930,6 +950,10 @@ impl Shell {
                 self.set_editing(on);
                 format!("ok: edit mode {}", if on { "on" } else { "off" })
             }
+            ipc::Command::Lock => {
+                self.lock_screen();
+                "ok".into()
+            }
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
             ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
                 if self.slideshow.is_none() {
@@ -1193,6 +1217,9 @@ impl Shell {
             jantar_ui::Request::NetworkMenu { x, y } => {
                 self.open_network_menu(output, (f64::from(x), f64::from(y)));
             }
+            jantar_ui::Request::BatteryMenu { x, y } => {
+                self.open_battery_menu(output, (f64::from(x), f64::from(y)));
+            }
             jantar_ui::Request::Calendar => self.open_calendar(output, r.widget),
             jantar_ui::Request::PanelMenu { x, y } => {
                 self.open_panel_menu(output, (f64::from(x), f64::from(y)))
@@ -1247,6 +1274,26 @@ impl Shell {
 
     /// The terminal starts with the session, minimized (`[term] autostart`), so F12 and new
     /// windows open at once. jantar-term does nothing if it runs already (a shell restart).
+    /// Start jantar-lock (once: a lock already running is enough). A locker that dies
+    /// (a signal) leaves the session locked: it is started again to take over the lock.
+    pub fn lock_screen(&mut self) {
+        if self.locking {
+            return;
+        }
+        let lock = spawn::find_own("jantar-lock").unwrap_or_else(|| "jantar-lock".into());
+        let on_exit: spawn::OnExit = Box::new(|shell, status| {
+            shell.locking = false;
+            if status.is_some_and(|s| s.code().is_none()) {
+                log::warn!("jantar-lock was killed; starting it again");
+                shell.lock_screen();
+            }
+        });
+        match spawn::spawn_then(&self.handle, &lock, &[] as &[&str], on_exit) {
+            Ok(()) => self.locking = true,
+            Err(e) => log::error!("jantar-lock: {e}"),
+        }
+    }
+
     fn autostart_terminal(&self) {
         if !self.config.term.autostart {
             return;
@@ -1915,6 +1962,140 @@ impl Shell {
             if let Some(panel) = entry.panel.as_mut() {
                 panel.refresh(&mut env);
             }
+        }
+    }
+
+    /// UPower's state changed: redraw the panels, warn when it gets low.
+    fn battery_changed(&mut self, state: battery::BatState) {
+        let settings = &self.config.panel.widget.battery;
+        let thresholds = [settings.low.get() as u8, settings.critical.get() as u8];
+        let was_warned = self.battery_warned.is_some();
+        if let Some(level) = battery::warning(&state, &thresholds, &mut self.battery_warned) {
+            let critical = level == thresholds[1].min(thresholds[0]);
+            let lang = self.lang;
+            let summary = tr::tr(lang, if critical { Msg::BatCritical } else { Msg::BatLow });
+            let mut body = format!("{}%", state.percent);
+            if state.seconds > 0 {
+                body.push_str(&format!(
+                    ", {} {}",
+                    battery::duration(state.seconds),
+                    tr::tr(lang, Msg::BatLeft)
+                ));
+            }
+            body.push_str(&format!(". {}", tr::tr(lang, Msg::BatLowBody)));
+            self.notification(notifications::Event::Show(notifications::Note {
+                id: BATTERY_NOTE - u32::from(critical),
+                app: "Jantar".into(),
+                summary: summary.into(),
+                body,
+                icon: Some(
+                    if critical {
+                        "battery-empty"
+                    } else {
+                        "battery-caution"
+                    }
+                    .into(),
+                ),
+                image: None,
+                actions: Vec::new(),
+                timeout: critical.then_some(None),
+                critical,
+            }));
+        }
+        // On the charger: the warnings are out of date.
+        if was_warned && self.battery_warned.is_none() {
+            for id in [BATTERY_NOTE, BATTERY_NOTE - 1] {
+                self.close_note(id, notifications::Reason::Closed);
+            }
+            log::debug!("battery warning closed");
+        }
+        if *self.shared.battery.borrow() == state {
+            return;
+        }
+        *self.shared.battery.borrow_mut() = state;
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
+        for entry in self.outputs.values_mut() {
+            if let Some(panel) = entry.panel.as_mut() {
+                panel.refresh(&mut env);
+            }
+        }
+    }
+
+    /// The battery menu: charge, time left, the power profile to choose.
+    fn open_battery_menu(&mut self, output: u32, at: (f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        let st = self.shared.battery.borrow().clone();
+        let lang = self.lang;
+        let info = |s: String| (jantar_ui::Item::disabled(s), None);
+        let status = tr::tr(
+            lang,
+            match st.charge {
+                battery::Charge::Charging => Msg::BatCharging,
+                battery::Charge::Full => Msg::BatFull,
+                battery::Charge::NotCharging => Msg::BatNotCharging,
+                battery::Charge::Discharging => Msg::BatDischarging,
+            },
+        );
+        let mut entries = vec![info(format!("{}% · {status}", st.percent))];
+        if st.seconds > 0
+            && matches!(
+                st.charge,
+                battery::Charge::Charging | battery::Charge::Discharging
+            )
+        {
+            let word = tr::tr(
+                lang,
+                if st.charge == battery::Charge::Charging {
+                    Msg::BatUntilFull
+                } else {
+                    Msg::BatLeft
+                },
+            );
+            entries.push(info(format!("{} {word}", battery::duration(st.seconds))));
+        }
+        if !st.profiles.is_empty() {
+            entries.push((jantar_ui::Item::Separator, None));
+            for profile in &st.profiles {
+                let name = match profile.as_str() {
+                    "power-saver" => tr::tr(lang, Msg::ProfileSaver).to_string(),
+                    "balanced" => tr::tr(lang, Msg::ProfileBalanced).to_string(),
+                    "performance" => tr::tr(lang, Msg::ProfilePerformance).to_string(),
+                    other => other.to_string(),
+                };
+                let mark = if *profile == st.profile { "● " } else { "    " };
+                entries.push((
+                    jantar_ui::Item::action(format!("{mark}{name}")),
+                    Some(Action::PowerProfile(profile.clone())),
+                ));
+            }
+        }
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at,
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        self.menu = ContextMenu::open(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            entries,
+        );
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Battery);
         }
     }
 
@@ -2676,6 +2857,14 @@ impl Shell {
                 }
             }
             Action::Window(key, action) => self.toplevels.act(key, action, self.seat.as_ref()),
+            Action::PowerProfile(profile) => match spawn::find_own("powerprofilesctl") {
+                Some(ctl) => {
+                    if let Err(e) = spawn::spawn(&self.handle, &ctl, &["set", profile.as_str()]) {
+                        log::warn!("powerprofilesctl: {e}");
+                    }
+                }
+                None => log::warn!("no powerprofilesctl to switch the power profile"),
+            },
             Action::Tray(key, id) => {
                 if let Some(t) = &self.tray {
                     t.send(tray::Cmd::Clicked(key, id));
@@ -3170,6 +3359,7 @@ fn opener_of(id: u32, request: &jantar_ui::Request) -> Option<(u32, Opener)> {
     match request {
         jantar_ui::Request::Calendar => Some((id, Opener::Calendar)),
         jantar_ui::Request::NetworkMenu { .. } => Some((id, Opener::Network)),
+        jantar_ui::Request::BatteryMenu { .. } => Some((id, Opener::Battery)),
         jantar_ui::Request::ClockMenu { .. } => Some((id, Opener::Clock)),
         _ => None,
     }

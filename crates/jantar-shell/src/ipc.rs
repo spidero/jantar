@@ -26,16 +26,19 @@ pub enum Command {
     /// Slideshow: show the next / previous image now.
     WallpaperNext,
     WallpaperPrev,
+    /// Lock the screen (jantar-lock).
+    Lock,
 }
 
 impl Command {
-    pub const ALL: [&str; 6] = [
+    pub const ALL: [&str; 7] = [
         "reload",
         "quit",
         "edit-panel",
         "version",
         "wallpaper-next",
         "wallpaper-prev",
+        "lock",
     ];
 
     pub fn parse(line: &str) -> Result<Self, String> {
@@ -46,6 +49,7 @@ impl Command {
             "version" => Ok(Self::Version),
             "wallpaper-next" => Ok(Self::WallpaperNext),
             "wallpaper-prev" => Ok(Self::WallpaperPrev),
+            "lock" => Ok(Self::Lock),
             "" => Err("empty command".into()),
             other => Err(format!(
                 "unknown command \"{other}\" (known: {})",

@@ -1,0 +1,24 @@
+[package]
+name = "jantar-lock"
+description = "Jantar screen locker (ext-session-lock-v1, PAM)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+jantar-config = { path = "../jantar-config", features = ["runtime"] }
+jantar-ui = { path = "../jantar-ui" }
+smithay-client-toolkit.workspace = true
+tiny-skia.workspace = true
+image.workspace = true
+fast_image_resize.workspace = true
+chrono.workspace = true
+log.workspace = true
+# PAM without bindgen (no libclang at build time); links libpam.
+nonstick = "0.1.2"
+
+[lints]
+workspace = true

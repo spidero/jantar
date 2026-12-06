@@ -28,6 +28,29 @@ pub fn spawn_in<S: AsRef<std::ffi::OsStr>>(
     args: &[S],
     dir: Option<&Path>,
 ) -> io::Result<()> {
+    start(handle, program, args, dir, None)
+}
+
+/// Called with the exit status when a child ends.
+pub type OnExit = Box<dyn FnOnce(&mut Shell, Option<std::process::ExitStatus>)>;
+
+/// [`spawn`], then `on_exit` when the program ends.
+pub fn spawn_then<S: AsRef<std::ffi::OsStr>>(
+    handle: &LoopHandle<'static, Shell>,
+    program: &Path,
+    args: &[S],
+    on_exit: OnExit,
+) -> io::Result<()> {
+    start(handle, program, args, None, Some(on_exit))
+}
+
+fn start<S: AsRef<std::ffi::OsStr>>(
+    handle: &LoopHandle<'static, Shell>,
+    program: &Path,
+    args: &[S],
+    dir: Option<&Path>,
+    on_exit: Option<OnExit>,
+) -> io::Result<()> {
     use std::os::unix::process::CommandExt;
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).process_group(0);
@@ -51,15 +74,24 @@ pub fn spawn_in<S: AsRef<std::ffi::OsStr>>(
         Err(e) => {
             // Cannot watch it: reap it on a small thread instead of leaving a zombie.
             log::debug!("pidfd for pid {pid} unavailable ({e}), waiting on a thread");
+            if on_exit.is_some() {
+                log::warn!("pid {pid}: its end will not be noticed (no pidfd)");
+            }
             std::thread::spawn(move || log_exit(pid, child.wait()));
             return Ok(());
         }
     };
     let mut child = Some(child);
+    let mut on_exit = on_exit;
     let source = Generic::new(fd, Interest::READ, Mode::Level);
-    if let Err(e) = handle.insert_source(source, move |_, _, _| {
+    if let Err(e) = handle.insert_source(source, move |_, _, shell| {
         if let Some(mut c) = child.take() {
-            log_exit(pid, c.wait());
+            let status = c.wait();
+            let code = status.as_ref().ok().copied();
+            log_exit(pid, status);
+            if let Some(f) = on_exit.take() {
+                f(shell, code);
+            }
         }
         Ok(PostAction::Remove)
     }) {

@@ -810,7 +810,7 @@ impl Default for Panel {
             outputs: Outputs::Primary,
             magnify: Magnify::default(),
             widgets: [
-                "launcher", "pinned", "tasklist", "spacer", "tray", "volume", "network", "clock",
+                "launcher", "pinned", "tasklist", "spacer", "tray", "volume", "network", "battery", "clock",
             ]
             .map(String::from)
             .to_vec(),
@@ -826,6 +826,29 @@ pub struct WidgetSettings {
     pub clock: ClockSettings,
     pub pinned: PinnedSettings,
     pub tasklist: TasklistSettings,
+    pub battery: BatterySettings,
+}
+
+/// `[panel.widget.battery]`: the battery (hidden on computers without one).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BatterySettings {
+    /// The percentage next to the icon.
+    pub percent: bool,
+    /// Below this charge (percent) the icon turns to the accent colour and a notification
+    /// warns; another, urgent one at `critical`.
+    pub low: Bounded<1, 50>,
+    pub critical: Bounded<1, 50>,
+}
+
+impl Default for BatterySettings {
+    fn default() -> Self {
+        Self {
+            percent: true,
+            low: Bounded::new(10),
+            critical: Bounded::new(5),
+        }
+    }
 }
 
 /// `[panel.widget.tasklist]`: the window list.
