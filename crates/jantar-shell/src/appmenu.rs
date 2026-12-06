@@ -30,7 +30,7 @@ use smithay_client_toolkit::{
     },
     shm::slot::SlotPool,
 };
-use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Transform};
+use tiny_skia::{Paint, Pixmap, PixmapPaint, Transform};
 
 use crate::render;
 use crate::scale::SurfaceScale;
@@ -434,7 +434,7 @@ impl AppMenu {
         let accent = theme.accent;
 
         // Background with the accent as a thin border.
-        rounded(
+        render::fill_rounded(
             &mut pm,
             0.0,
             0.0,
@@ -450,7 +450,7 @@ impl AppMenu {
 
         // Search field.
         let (sx, sy, sw, sh) = (d(PAD), d(PAD), d(lw - 2 * PAD), d(SEARCH_H));
-        rounded(
+        render::fill_rounded(
             &mut pm,
             sx,
             sy,
@@ -490,7 +490,7 @@ impl AppMenu {
         } else {
             tx as f32 + tw as f32 + f
         };
-        rounded(
+        render::fill_rounded(
             &mut pm,
             caret_x,
             sy + d(9),
@@ -507,7 +507,7 @@ impl AppMenu {
             let active = i == self.category && self.query.is_empty();
             if active || self.hover == Hover::Category(i) {
                 let a = if active { 0x70 } else { 0x30 };
-                rounded(
+                render::fill_rounded(
                     &mut pm,
                     d(PAD),
                     y,
@@ -562,7 +562,7 @@ impl AppMenu {
             let app = &self.apps[ai];
             let y = d(ly + (row - self.scroll) as u32 * ROW_H);
             if row == self.selected {
-                rounded(
+                render::fill_rounded(
                     &mut pm,
                     d(lx),
                     y,
@@ -572,7 +572,7 @@ impl AppMenu {
                     Color { a: 0x70, ..accent },
                 );
             } else if self.hover == Hover::Row(row) {
-                rounded(
+                render::fill_rounded(
                     &mut pm,
                     d(lx),
                     y,
@@ -666,35 +666,9 @@ fn category_label(lang: Lang, cat: Option<Category>) -> &'static str {
     tr::tr(lang, msg)
 }
 
-fn rounded_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {
-    let r = r.min(w / 2.0).min(h / 2.0);
-    let mut pb = PathBuilder::new();
-    pb.move_to(x + r, y);
-    pb.line_to(x + w - r, y);
-    pb.quad_to(x + w, y, x + w, y + r);
-    pb.line_to(x + w, y + h - r);
-    pb.quad_to(x + w, y + h, x + w - r, y + h);
-    pb.line_to(x + r, y + h);
-    pb.quad_to(x, y + h, x, y + h - r);
-    pb.line_to(x, y + r);
-    pb.quad_to(x, y, x + r, y);
-    pb.close();
-    pb.finish()
-}
-
-fn rounded(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
-    let Some(path) = rounded_path(x, y, w, h, r) else {
-        return;
-    };
-    let mut paint = Paint::default();
-    paint.set_color_rgba8(c.r, c.g, c.b, c.a);
-    paint.anti_alias = true;
-    pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
-}
-
 fn stroke(pm: &mut Pixmap, w: f32, h: f32, r: f32, width: f32, c: Color) {
     let half = width / 2.0;
-    let Some(path) = rounded_path(half, half, w - width, h - width, r) else {
+    let Some(path) = render::rounded_path(half, half, w - width, h - width, r) else {
         return;
     };
     let mut paint = Paint::default();

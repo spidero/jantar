@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
-use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::object_server::SignalEmitter;
 use zbus::{OwnedVariant, interface};
 
@@ -207,17 +206,13 @@ async fn serve(tx: Sender<Event>, mut rx: mpsc::UnboundedReceiver<Reply>) {
     // daemon of this shell turned off a moment ago may still hold it: a few tries.
     let mut tries = 0;
     loop {
-        match conn
-            .request_name_with_flags(NAME, RequestNameFlags::DO_NOT_QUEUE)
-            .await
-        {
-            Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => break,
-            // zbus reports a name owned by another program as an error.
-            Ok(_) | Err(zbus::Error::NameTaken) if tries < NAME_TRIES => {
+        match crate::bus::own_name(&conn, NAME).await {
+            Ok(true) => break,
+            Ok(false) if tries < NAME_TRIES => {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(200));
             }
-            Ok(_) | Err(zbus::Error::NameTaken) => {
+            Ok(false) => {
                 log::warn!("notifications: not shown by Jantar ({NAME} belongs to another program)");
                 return;
             }

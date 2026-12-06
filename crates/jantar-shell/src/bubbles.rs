@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use jantar_config::{Corner, Notifications as Settings, Theme};
-use jantar_ui::{Rect, Style, Text};
+use jantar_ui::{Rect, Text};
 use smithay_client_toolkit::{
     reexports::client::{
         QueueHandle,
@@ -21,9 +21,10 @@ use smithay_client_toolkit::{
 };
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 
-use crate::notifications::{Note, Reason};
+use crate::notifications::{Note, Reason, Reply};
 use crate::render::{self, Target};
 use crate::shell::{Globals, Shell};
+use crate::widgets::style;
 
 /// Logical px.
 const WIDTH: u32 = 360;
@@ -38,13 +39,6 @@ const BODY_LINES: usize = 5;
 /// After the pointer leaves a notification, it stays at least this long.
 const LINGER: Duration = Duration::from_secs(2);
 
-/// What a click asks for.
-#[derive(Debug, PartialEq)]
-pub enum Out {
-    Closed(u32, Reason),
-    Action(u32, String),
-}
-
 struct Shown {
     note: Note,
     /// When it expires (None: until closed).
@@ -54,8 +48,8 @@ struct Shown {
     height: u32,
     summary: Vec<String>,
     body: Vec<String>,
-    /// Action buttons (not "default"): label and x, width.
-    buttons: Vec<(String, u32, u32)>,
+    /// Action buttons (not "default"): the action's index in the note, x, width.
+    buttons: Vec<(usize, u32, u32)>,
     icon: Option<(u32, Option<Pixmap>)>,
 }
 
@@ -81,11 +75,12 @@ pub struct Bubbles {
     hovered: Option<(usize, Part)>,
     /// Where the pointer is on the surface (None: not on it).
     pointer: Option<(f64, f64)>,
-    icons: Option<jantar_xdg::icons::Icons>,
+    /// The icon theme, shared with the panel's widgets.
+    icons: crate::widgets::IconTheme,
 }
 
 impl Bubbles {
-    pub fn new(globals: &Globals) -> Self {
+    pub fn new(globals: &Globals, icons: crate::widgets::IconTheme) -> Self {
         Self {
             surface: None,
             output: None,
@@ -98,7 +93,7 @@ impl Bubbles {
             configured: false,
             hovered: None,
             pointer: None,
-            icons: None,
+            icons,
         }
     }
 
@@ -308,14 +303,16 @@ impl Bubbles {
             let mut h = PAD + (lines * line).max(ICON) + PAD;
             // Buttons in a row, right-aligned.
             s.buttons.clear();
-            let buttons: Vec<&(String, String)> =
-                s.note.actions.iter().filter(|(k, _)| k != "default").collect();
+            let buttons: Vec<(usize, &str)> = (s.note.actions.iter().enumerate())
+                .filter(|(_, (k, _))| k != "default")
+                .map(|(i, (_, label))| (i, label.as_str()))
+                .collect();
             if !buttons.is_empty() {
                 let mut x = WIDTH - PAD;
-                for (_, label) in buttons.iter().rev() {
+                for (i, label) in buttons.into_iter().rev() {
                     let w = text.measure(label, &st).0 + 2 * PAD;
                     x = x.saturating_sub(w);
-                    s.buttons.insert(0, (label.clone(), x, w));
+                    s.buttons.insert(0, (i, x, w));
                     x = x.saturating_sub(GAP);
                 }
                 h += BUTTON_H + PAD;
@@ -350,12 +347,13 @@ impl Bubbles {
         };
         let st = style(theme, f);
         let line = jantar_ui::line_height(st.px) as i32;
-        let icons = self.icons.get_or_insert_with(jantar_xdg::icons::Icons::new);
+        let mut icon_theme = self.icons.borrow_mut();
+        let icons = icon_theme.get_or_insert_with(jantar_xdg::icons::Icons::new);
         for (i, s) in self.shown.iter_mut().enumerate() {
             let (x0, y0, bw, bh) = (0.0, px(s.top) as f32, px(WIDTH) as f32, px(s.height) as f32);
             let hovered = self.hovered.filter(|(j, _)| *j == i).map(|(_, p)| p);
             // Card: background, accent border (stronger for critical ones).
-            if let Some(path) = rounded(x0 + 0.5, y0 + 0.5, bw - 1.0, bh - 1.0, 8.0 * f) {
+            if let Some(path) = render::rounded_path(x0 + 0.5, y0 + 0.5, bw - 1.0, bh - 1.0, 8.0 * f) {
                 let bg = theme.background;
                 let mut paint = Paint::default();
                 paint.set_color_rgba8(bg.r, bg.g, bg.b, 245);
@@ -444,7 +442,8 @@ impl Bubbles {
             }
             // Action buttons.
             let by = s.top + s.height - PAD - BUTTON_H;
-            for (k, (label, bx, bw)) in s.buttons.iter().enumerate() {
+            for (k, (action, bx, bw)) in s.buttons.iter().enumerate() {
+                let label = &s.note.actions[*action].1;
                 let a = theme.accent;
                 let mut paint = Paint::default();
                 paint.set_color_rgba8(
@@ -454,7 +453,7 @@ impl Bubbles {
                     if hovered == Some(Part::Button(k)) { 140 } else { 70 },
                 );
                 paint.anti_alias = true;
-                if let Some(path) = rounded(
+                if let Some(path) = render::rounded_path(
                     px(*bx) as f32,
                     px(by) as f32,
                     px(*bw) as f32,
@@ -527,20 +526,19 @@ impl Bubbles {
     }
 
     /// A left click at `pos`: what it asks for (the shell closes it and answers the program).
-    pub fn click(&self, pos: (f64, f64)) -> Option<Out> {
+    pub fn click(&self, pos: (f64, f64)) -> Option<Reply> {
         let (i, part) = self.hit(pos)?;
         let note = &self.shown[i].note;
         Some(match part {
-            Part::Close => Out::Closed(note.id, Reason::Dismissed),
+            Part::Close => Reply::Closed(note.id, Reason::Dismissed),
             Part::Button(k) => {
-                let label = &self.shown[i].buttons.get(k)?.0;
-                let key = note.actions.iter().find(|(_, l)| l == label)?.0.clone();
-                Out::Action(note.id, key)
+                let action = self.shown[i].buttons.get(k)?.0;
+                Reply::Action(note.id, note.actions.get(action)?.0.clone())
             }
             Part::Body if note.actions.iter().any(|(k, _)| k == "default") => {
-                Out::Action(note.id, "default".into())
+                Reply::Action(note.id, "default".into())
             }
-            Part::Body => Out::Closed(note.id, Reason::Dismissed),
+            Part::Body => Reply::Closed(note.id, Reason::Dismissed),
         })
     }
 }
@@ -567,28 +565,4 @@ fn deadline(note: &Note, settings: &Settings) -> Option<Instant> {
         Some(None) => None,
         Some(Some(d)) => Some(Instant::now() + d),
     }
-}
-
-fn style(theme: &Theme, scale: f32) -> Style<'_> {
-    Style {
-        font: &theme.font,
-        px: theme.font_size.get() as f32 * scale,
-        color: theme.foreground,
-    }
-}
-
-fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {
-    let r = r.min(w / 2.0).min(h / 2.0);
-    let mut pb = PathBuilder::new();
-    pb.move_to(x + r, y);
-    pb.line_to(x + w - r, y);
-    pb.quad_to(x + w, y, x + w, y + r);
-    pb.line_to(x + w, y + h - r);
-    pb.quad_to(x + w, y + h, x + w - r, y + h);
-    pb.line_to(x + r, y + h);
-    pb.quad_to(x, y + h, x, y + h - r);
-    pb.line_to(x, y + r);
-    pb.quad_to(x, y, x + r, y);
-    pb.close();
-    pb.finish()
 }

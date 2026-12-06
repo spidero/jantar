@@ -27,7 +27,7 @@ use smithay_client_toolkit::{
     seat::pointer::{PointerEvent, PointerEventKind},
     shm::slot::SlotPool,
 };
-use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
+use tiny_skia::{Pixmap, Transform};
 
 use items::Item;
 pub use items::{Open, locale};
@@ -290,7 +290,7 @@ impl Desktop {
                     ..Color::rgb(0xff, 0xff, 0xff)
                 }
             };
-            rounded(
+            render::fill_rounded(
                 &mut pixmap,
                 1.0,
                 1.0,
@@ -598,27 +598,6 @@ impl Grid {
             })
             .collect()
     }
-}
-
-/// Fill a rounded rectangle.
-fn rounded(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
-    let r = r.min(w / 2.0).min(h / 2.0);
-    let mut pb = PathBuilder::new();
-    pb.move_to(x + r, y);
-    pb.line_to(x + w - r, y);
-    pb.quad_to(x + w, y, x + w, y + r);
-    pb.line_to(x + w, y + h - r);
-    pb.quad_to(x + w, y + h, x + w - r, y + h);
-    pb.line_to(x + r, y + h);
-    pb.quad_to(x, y + h, x, y + h - r);
-    pb.line_to(x, y + r);
-    pb.quad_to(x, y, x + r, y);
-    pb.close();
-    let Some(path) = pb.finish() else { return };
-    let mut paint = Paint::default();
-    paint.set_color_rgba8(color.r, color.g, color.b, color.a);
-    paint.anti_alias = true;
-    pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
 }
 
 /// Break `label` into at most `max_lines` lines of at most `max_w` pixels, by words (a

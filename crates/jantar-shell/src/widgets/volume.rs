@@ -1,16 +1,20 @@
 //! The volume widget: a speaker drawn in the theme's colours, with waves for the level
 //! (crossed out when muted). The wheel changes the volume, a left click mutes it, the
-//! middle button opens the mixer (`pavucontrol`, when installed).
+//! middle button opens the mixer (pavucontrol, when installed).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use jantar_ui::{Button, Ctx, PointerEvent, Rect, Response, Size, Widget};
-use tiny_skia::{Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use jantar_ui::{Button, Ctx, PointerEvent, Rect, Request, Response, Size, Widget};
+use tiny_skia::{Color, FillRule, PathBuilder, Pixmap, Transform};
 
+use super::basic::{paint, stroke};
 use crate::volume::{Cmd, Mixer};
 
 pub type Vol = Rc<RefCell<Mixer>>;
+
+/// The mixer the middle button opens.
+const MIXER: &str = "org.pulseaudio.pavucontrol.desktop";
 
 /// Percent per wheel step.
 const STEP: i32 = 5;
@@ -80,6 +84,7 @@ impl Widget for Volume {
 
     fn pointer(&mut self, _: &mut Ctx, _: Rect, ev: PointerEvent) -> Response {
         let (hovered, pressed) = (self.hovered, self.pressed);
+        let mut request = None;
         match ev {
             PointerEvent::Enter | PointerEvent::Motion { .. } => self.hovered = true,
             PointerEvent::Leave => (self.hovered, self.pressed) = (false, false),
@@ -94,48 +99,23 @@ impl Widget for Volume {
                 ..
             } => {
                 self.pressed = true;
-                open_mixer();
+                // Started like a menu entry (nothing happens when it is not installed).
+                request = Some(Request::Launch(MIXER.into()));
             }
             // The right button opens the panel menu.
             PointerEvent::Press { .. } => {}
             PointerEvent::Release { .. } => self.pressed = false,
-            // Wheel up (negative steps) raises the volume.
-            PointerEvent::Scroll { steps } => self.send(Cmd::Change(-steps * STEP)),
         }
         Response {
             redraw: (hovered, pressed) != (self.hovered, self.pressed),
-            request: None,
+            request,
         }
     }
-}
 
-/// The mixer, when one is installed (started detached; its exit is reaped in a thread).
-fn open_mixer() {
-    match std::process::Command::new("pavucontrol")
-        .stdin(std::process::Stdio::null())
-        .spawn()
-    {
-        Ok(mut child) => {
-            let _ = std::thread::Builder::new()
-                .name("jantar-reap".into())
-                .spawn(move || child.wait());
-        }
-        Err(e) => log::info!("volume: no mixer to open (pavucontrol: {e})"),
-    }
-}
-
-fn paint(color: Color) -> Paint<'static> {
-    let mut p = Paint::default();
-    p.set_color(color);
-    p.anti_alias = true;
-    p
-}
-
-fn stroke(width: f32) -> Stroke {
-    Stroke {
-        width,
-        line_cap: LineCap::Round,
-        ..Stroke::default()
+    fn scroll(&mut self, _: &mut Ctx, _: Rect, steps: i32) -> Response {
+        // Wheel up (negative steps) raises the volume.
+        self.send(Cmd::Change(-steps * STEP));
+        Response::default()
     }
 }
 

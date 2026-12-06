@@ -9,7 +9,9 @@ mod tasklist;
 mod tray;
 mod volume;
 
+pub use basic::style;
 pub use network::Net;
+pub use plugin::IconTheme;
 
 pub use pinned::PinnedApp;
 

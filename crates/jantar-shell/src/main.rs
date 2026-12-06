@@ -2,6 +2,7 @@
 
 mod appmenu;
 mod bubbles;
+mod bus;
 mod calendar;
 mod desktop;
 mod displays;

@@ -80,24 +80,9 @@ pub struct Magnify {
 pub enum PointerEvent {
     Enter,
     Leave,
-    Motion {
-        x: f32,
-        y: f32,
-    },
-    Press {
-        button: Button,
-        x: f32,
-        y: f32,
-    },
-    Release {
-        button: Button,
-        x: f32,
-        y: f32,
-    },
-    /// Wheel steps (positive: down or towards the user).
-    Scroll {
-        steps: i32,
-    },
+    Motion { x: f32, y: f32 },
+    Press { button: Button, x: f32, y: f32 },
+    Release { button: Button, x: f32, y: f32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +160,11 @@ pub trait Widget {
     /// A pointer event inside `rect` (the widget's last drawn place). While a button is
     /// held, events keep going to the widget it was pressed on.
     fn pointer(&mut self, _ctx: &mut Ctx, _rect: Rect, _ev: PointerEvent) -> Response {
+        Response::default()
+    }
+
+    /// Wheel steps over the widget (positive: down or towards the user).
+    fn scroll(&mut self, _ctx: &mut Ctx, _rect: Rect, _steps: i32) -> Response {
         Response::default()
     }
 }

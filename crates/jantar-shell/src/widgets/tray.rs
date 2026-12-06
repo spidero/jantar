@@ -95,7 +95,9 @@ impl Widget for Tray {
     }
 
     fn draw(&mut self, ctx: &mut Ctx, pixmap: &mut Pixmap, rect: Rect) {
-        let items = self.items.borrow().clone();
+        // Borrowed, not copied: drawing happens on every panel redraw.
+        let shared = Rc::clone(&self.items);
+        let items = shared.borrow();
         // Icons of items that went away are dropped.
         self.cache.retain(|k, _| items.iter().any(|i| &i.key == k));
         let f = ctx.scale;
@@ -159,15 +161,19 @@ impl Widget for Tray {
                 }
             }
             PointerEvent::Release { .. } => self.pressed = None,
-            PointerEvent::Scroll { steps } => {
-                if let Some(key) = key(self.hovered) {
-                    request = Some(Request::TrayScroll { key, steps });
-                }
-            }
         }
         Response {
             redraw: (hovered, pressed) != (self.hovered, self.pressed),
             request,
+        }
+    }
+    fn scroll(&mut self, _: &mut Ctx, _: Rect, steps: i32) -> Response {
+        let key = self
+            .hovered
+            .and_then(|i| self.items.borrow().get(i).map(|t| t.key.clone()));
+        Response {
+            redraw: false,
+            request: key.map(|key| Request::TrayScroll { key, steps }),
         }
     }
 }

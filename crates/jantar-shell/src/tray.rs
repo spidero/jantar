@@ -15,7 +15,6 @@ use std::time::Duration;
 use futures_channel::mpsc;
 use futures_util::{StreamExt, stream};
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
-use zbus::fdo::RequestNameFlags;
 use zbus::message::{Header, Type as MsgType};
 use zbus::object_server::SignalEmitter;
 use zbus::{Connection, MatchRule, MessageStream, interface};
@@ -49,8 +48,9 @@ pub enum Icon {
     None,
     /// A theme icon name; the item's own icon directory, if it has one.
     Name(String, Option<String>),
-    /// Width, height, RGBA rows (not premultiplied).
-    Picture(u32, u32, Vec<u8>),
+    /// Width, height, RGBA rows (not premultiplied); shared, so passing the items on
+    /// copies no pixels and an unchanged picture compares by pointer.
+    Picture(u32, u32, Arc<[u8]>),
 }
 
 /// A row of an item's menu (submenus flattened, `depth` levels in).
@@ -115,14 +115,10 @@ pub fn start(tx: Sender<Event>) -> Option<Tray> {
     }
 }
 
-/// What the watcher object tells the tray loop.
-enum Internal {
-    Register(String),
-}
-
 /// `org.kde.StatusNotifierWatcher`, served when no other program is the watcher.
 struct Watcher {
-    tx: mpsc::UnboundedSender<Internal>,
+    /// Items registered with this watcher, to the tray loop.
+    tx: mpsc::UnboundedSender<String>,
     items: Arc<Mutex<Vec<String>>>,
 }
 
@@ -137,7 +133,7 @@ impl Watcher {
         } else {
             format!("{service}/StatusNotifierItem")
         };
-        let _ = self.tx.unbounded_send(Internal::Register(key));
+        let _ = self.tx.unbounded_send(key);
     }
 
     fn register_status_notifier_host(&self, _service: &str) {}
@@ -172,7 +168,6 @@ impl Watcher {
 
 /// An item followed.
 struct Item {
-    key: String,
     /// The bus name it was registered with, its unique name (signals come from it) and
     /// its object path.
     bus: String,
@@ -187,7 +182,7 @@ struct Item {
 enum Input {
     Msg(zbus::Result<zbus::Message>),
     Cmd(Option<Cmd>),
-    Internal(Internal),
+    Register(String),
 }
 
 struct Host {
@@ -212,7 +207,7 @@ async fn run(tx: Sender<Event>, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
             return;
         }
     };
-    let (internal_tx, internal_rx) = mpsc::unbounded::<Internal>();
+    let (internal_tx, internal_rx) = mpsc::unbounded::<String>();
     let served = Arc::new(Mutex::new(Vec::new()));
     let watcher = Watcher {
         tx: internal_tx,
@@ -221,24 +216,15 @@ async fn run(tx: Sender<Event>, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
     let mut is_watcher = false;
     if conn.object_server().at(WATCHER_PATH, watcher).await.is_ok() {
         // Never take the name from another watcher.
-        match conn
-            .request_name_with_flags(WATCHER, RequestNameFlags::DO_NOT_QUEUE)
-            .await
-        {
-            Ok(zbus::fdo::RequestNameReply::PrimaryOwner) => is_watcher = true,
-            // zbus reports a name owned by another program as an error.
-            Ok(_) | Err(zbus::Error::NameTaken) => {
-                log::info!("tray: another program is the watcher, Jantar is a host")
-            }
+        match crate::bus::own_name(&conn, WATCHER).await {
+            Ok(true) => is_watcher = true,
+            Ok(false) => log::info!("tray: another program is the watcher, Jantar is a host"),
             Err(e) => log::warn!("tray: cannot take {WATCHER}: {e}"),
         }
     }
-    let host_name = format!("org.kde.StatusNotifierHost-{}-1", std::process::id());
-    if let Err(e) = conn
-        .request_name_with_flags(host_name.as_str(), RequestNameFlags::DO_NOT_QUEUE)
-        .await
-    {
-        log::warn!("tray: cannot take {host_name}: {e}");
+    let host = host_name();
+    if !matches!(crate::bus::own_name(&conn, &host).await, Ok(true)) {
+        log::warn!("tray: cannot take {host}");
     }
 
     let signals = || MatchRule::builder().msg_type(MsgType::Signal);
@@ -277,7 +263,7 @@ async fn run(tx: Sender<Event>, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
     }
 
     let msgs = stream::select_all(streams).map(Input::Msg);
-    let internal = internal_rx.map(Input::Internal);
+    let internal = internal_rx.map(Input::Register);
     let mut inputs = stream::select(msgs, internal);
     loop {
         // Commands first: the end of the channel ends the thread.
@@ -290,7 +276,7 @@ async fn run(tx: Sender<Event>, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
         match input {
             Input::Cmd(None) => break,
             Input::Cmd(Some(cmd)) => host.command(cmd).await,
-            Input::Internal(Internal::Register(key)) => host.register(key).await,
+            Input::Register(key) => host.register(key).await,
             Input::Msg(Ok(msg)) => host.signal(&msg).await,
             Input::Msg(Err(_)) => {}
         }
@@ -302,7 +288,7 @@ async fn run(tx: Sender<Event>, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
 impl Host {
     /// An item announced itself (to this watcher or another one).
     async fn register(&mut self, key: String) {
-        if self.items.iter().any(|i| i.key == key) {
+        if self.items.iter().any(|i| i.view.key == key) {
             return;
         }
         if self.items.len() >= MAX_ITEMS {
@@ -323,7 +309,6 @@ impl Host {
             return;
         };
         let mut item = Item {
-            key: key.clone(),
             bus: bus.to_owned(),
             unique,
             path: path.to_owned(),
@@ -357,14 +342,14 @@ impl Host {
             std::mem::take(&mut self.items).into_iter().partition(gone);
         self.items = kept;
         for item in gone {
-            log::debug!("tray: item {} gone", item.key);
+            log::debug!("tray: item {} gone", item.view.key);
             if let Ok(mut l) = self.list.lock() {
-                l.retain(|k| *k != item.key);
+                l.retain(|k| *k != item.view.key);
             }
             if self.is_watcher
                 && let Ok(e) = SignalEmitter::new(&self.conn, WATCHER_PATH)
             {
-                let _ = Watcher::status_notifier_item_unregistered(&e, &item.key).await;
+                let _ = Watcher::status_notifier_item_unregistered(&e, &item.view.key).await;
             }
         }
     }
@@ -386,7 +371,7 @@ impl Host {
             .and_then(|m| m.body().deserialize::<OwnedVariant>().ok())
             .and_then(|v| Vec::<String>::try_from(v).ok())
             .unwrap_or_default();
-        let host = format!("org.kde.StatusNotifierHost-{}-1", std::process::id());
+        let host = host_name();
         let _ = self
             .conn
             .call_method(
@@ -403,18 +388,14 @@ impl Host {
     }
 
     async fn take_watcher(&mut self) {
-        match self
-            .conn
-            .request_name_with_flags(WATCHER, RequestNameFlags::DO_NOT_QUEUE)
-            .await
-        {
-            Ok(zbus::fdo::RequestNameReply::PrimaryOwner) => {
+        match crate::bus::own_name(&self.conn, WATCHER).await {
+            Ok(true) => {
                 log::info!("tray: the other watcher left, serving {WATCHER}");
                 self.is_watcher = true;
                 self.emit_host_registered().await;
             }
             // Another program was quicker.
-            Ok(_) | Err(zbus::Error::NameTaken) => {}
+            Ok(false) => {}
             Err(e) => log::warn!("tray: cannot take {WATCHER}: {e}"),
         }
     }
@@ -479,7 +460,7 @@ impl Host {
         .unwrap_or_default();
         let title = text("Title")
             .or_else(|| text("Id"))
-            .unwrap_or_else(|| item.key.clone());
+            .unwrap_or_else(|| item.view.key.clone());
         item.view.title = title;
         item.view.icon = icon;
         item.view.item_is_menu = props
@@ -520,6 +501,8 @@ impl Host {
                     self.unregister(|i| i.unique == name || i.bus == name).await;
                 }
             }
+            // The tooltip is not shown.
+            (ITEM, "NewToolTip") => {}
             (ITEM, _) => {
                 let path = hdr.path().map(|p| p.to_string()).unwrap_or_default();
                 let mut items = std::mem::take(&mut self.items);
@@ -535,7 +518,7 @@ impl Host {
             }
             (WATCHER, "StatusNotifierItemUnregistered") => {
                 if let Ok(key) = msg.body().deserialize::<String>() {
-                    self.unregister(|i| i.key == key).await;
+                    self.unregister(|i| i.view.key == key).await;
                 }
             }
             _ => {}
@@ -546,7 +529,7 @@ impl Host {
         let key = match &cmd {
             Cmd::Activate(k) | Cmd::Secondary(k) | Cmd::Scroll(k, _) | Cmd::Menu(k) | Cmd::Clicked(k, _) => k,
         };
-        let Some(item) = self.items.iter().find(|i| &i.key == key) else {
+        let Some(item) = self.items.iter().find(|i| &i.view.key == key) else {
             return;
         };
         let (bus, path, menu) = (item.bus.clone(), item.path.clone(), item.menu.clone());
@@ -669,6 +652,11 @@ impl Host {
     }
 }
 
+/// This host's bus name.
+fn host_name() -> String {
+    format!("org.kde.StatusNotifierHost-{}-1", std::process::id())
+}
+
 /// "bus/path" → (bus, "/path").
 fn split_key(key: &str) -> Option<(&str, &str)> {
     let i = key.find('/')?;
@@ -686,13 +674,13 @@ fn best_picture(v: OwnedVariant) -> Option<Icon> {
             *w > 0 && *h > 0 && *w <= MAX_PICTURE && *h <= MAX_PICTURE && d.len() == (*w * *h * 4) as usize
         })
         .max_by_key(|(w, h, _)| w * h)?;
-    let rgba = data
+    let rgba: Vec<u8> = data
         .as_chunks::<4>()
         .0
         .iter()
         .flat_map(|[a, r, g, b]| [*r, *g, *b, *a])
         .collect();
-    Some(Icon::Picture(w as u32, h as u32, rgba))
+    Some(Icon::Picture(w as u32, h as u32, rgba.into()))
 }
 
 /// A dbusmenu layout node ((ia{sv}av) in a variant) into rows.

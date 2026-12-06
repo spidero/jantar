@@ -6,6 +6,7 @@
 //! starts it only while a panel shows the volume widget.
 
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -184,18 +185,11 @@ fn follow(cmds: &mpsc::Sender<Cmd>, stop: &AtomicBool, slot: &Mutex<Option<Child
     // (even killed), instead of waiting for the next sound event to notice.
     let setpriv = crate::spawn::find_own("setpriv");
     while !stop.load(Ordering::Relaxed) {
-        let mut command = match &setpriv {
-            Some(setpriv) => {
-                let mut c = Command::new(setpriv);
-                c.args(["--pdeathsig", "TERM", "--", "pactl", "subscribe"]);
-                c
-            }
-            None => {
-                let mut c = Command::new("pactl");
-                c.arg("subscribe");
-                c
-            }
-        };
+        let mut command = Command::new(setpriv.as_deref().unwrap_or(Path::new("pactl")));
+        if setpriv.is_some() {
+            command.args(["--pdeathsig", "TERM", "--", "pactl"]);
+        }
+        command.arg("subscribe");
         let out = {
             let Ok(mut guard) = slot.lock() else { return };
             // Checked under the lock: a drop in between has nothing to kill yet.

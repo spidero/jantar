@@ -221,7 +221,6 @@ impl Widget for Tasklist {
         let (hovered, pressed) = (self.hovered, self.pressed);
         let mut request = None;
         match ev {
-            PointerEvent::Scroll { .. } => {}
             PointerEvent::Enter => {}
             PointerEvent::Leave => (self.hovered, self.pressed) = (None, None),
             PointerEvent::Motion { x, y } => self.hovered = self.key_at(ctx, rect, x, y),

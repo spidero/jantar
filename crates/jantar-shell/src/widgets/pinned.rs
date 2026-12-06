@@ -247,7 +247,6 @@ impl Widget for Pinned {
         // The icons' sizes follow the pointer.
         let mut magnified = false;
         match ev {
-            PointerEvent::Scroll { .. } => {}
             PointerEvent::Enter => {}
             PointerEvent::Leave => {
                 (self.hovered, self.pressed) = (None, None);

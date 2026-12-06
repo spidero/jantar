@@ -6,8 +6,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use jantar_ui::{Button, Ctx, PointerEvent, Rect, Request, Response, Size, Widget};
-use tiny_skia::{Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{Color, FillRule, PathBuilder, Pixmap, Transform};
 
+use super::basic::{paint, stroke};
 use crate::network::{Kind, Link, NetState};
 
 pub type Net = Rc<RefCell<NetState>>;
@@ -82,7 +83,6 @@ impl Widget for Network {
         let (hovered, pressed) = (self.hovered, self.pressed);
         let mut request = None;
         match ev {
-            PointerEvent::Scroll { .. } => {}
             PointerEvent::Enter | PointerEvent::Motion { .. } => self.hovered = true,
             PointerEvent::Leave => (self.hovered, self.pressed) = (false, false),
             PointerEvent::Press {
@@ -103,21 +103,6 @@ impl Widget for Network {
             redraw: (hovered, pressed) != (self.hovered, self.pressed),
             request,
         }
-    }
-}
-
-fn paint(color: Color) -> Paint<'static> {
-    let mut p = Paint::default();
-    p.set_color(color);
-    p.anti_alias = true;
-    p
-}
-
-fn stroke(width: f32) -> Stroke {
-    Stroke {
-        width,
-        line_cap: LineCap::Round,
-        ..Stroke::default()
     }
 }
 

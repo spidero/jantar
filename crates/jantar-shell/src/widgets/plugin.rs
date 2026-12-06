@@ -144,7 +144,6 @@ impl Widget for PluginWidget {
     fn pointer(&mut self, _: &mut Ctx, _: Rect, ev: PointerEvent) -> Response {
         let (hovered, pressed) = (self.hovered, self.pressed);
         match ev {
-            PointerEvent::Scroll { .. } => {}
             PointerEvent::Enter | PointerEvent::Motion { .. } => self.hovered = true,
             PointerEvent::Leave => (self.hovered, self.pressed) = (false, false),
             // The right button opens the panel menu (edit, settings), as on empty places.

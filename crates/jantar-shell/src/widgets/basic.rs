@@ -1,6 +1,6 @@
 use jantar_config::Theme;
 use jantar_ui::{Button, Ctx, PointerEvent, Rect, Request, Response, Size, Style, Widget};
-use tiny_skia::{Paint, Pixmap, PixmapPaint, Transform};
+use tiny_skia::{Color, LineCap, Paint, Pixmap, PixmapPaint, Stroke, Transform};
 
 /// Flexible empty space, e.g. to push the clock to the end of the panel.
 pub struct Spacer;
@@ -164,5 +164,22 @@ impl Widget for Launcher {
             redraw: (hovered, pressed) != (self.hovered, self.pressed),
             request,
         }
+    }
+}
+
+/// An anti-aliased paint of `color`.
+pub fn paint(color: Color) -> Paint<'static> {
+    let mut p = Paint::default();
+    p.set_color(color);
+    p.anti_alias = true;
+    p
+}
+
+/// A stroke with round ends.
+pub fn stroke(width: f32) -> Stroke {
+    Stroke {
+        width,
+        line_cap: LineCap::Round,
+        ..Stroke::default()
     }
 }

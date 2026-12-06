@@ -174,7 +174,7 @@ pub struct Shell {
     bubbles: bubbles::Bubbles,
     notifier: Option<notifications::Daemon>,
     notes_tx: channel::Sender<notifications::Event>,
-    bubbles_timer: Option<RegistrationToken>,
+    bubbles_timer: Option<(RegistrationToken, Instant)>,
     /// The tray thread (None: no "tray" widget), its events, and where the menu asked for
     /// opens: the item's key, the output and the position on its panel.
     tray: Option<tray::Tray>,
@@ -367,7 +367,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     );
 
     let desktop = desktop::Desktop::new(&bound);
-    let bubbles = bubbles::Bubbles::new(&bound);
+    let shared = widgets::Shared::default();
+    let bubbles = bubbles::Bubbles::new(&bound, shared.icons.clone());
     let mut shell = Shell {
         registry_state: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),
@@ -398,7 +399,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         apps: Vec::new(),
         keyboard: None,
         toplevels: toplevels::Toplevels::bind(&globals, &qh),
-        shared: widgets::Shared::default(),
+        shared,
         task_apps: HashMap::new(),
         windows_dirty: false,
         nm_state: network::NetState::default(),
@@ -1258,21 +1259,11 @@ impl Shell {
             tray::Event::Items(items) => {
                 log::debug!("tray: {} items shown", items.len());
                 *self.shared.tray.borrow_mut() = items;
-                let mut env = Env {
-                    globals: &self.globals,
-                    text: &mut self.text,
-                    config: &self.config,
-                };
-                for panel in self.outputs.values_mut().filter_map(|e| e.panel.as_mut()) {
-                    panel.refresh(&mut env);
-                }
+                self.refresh_panels();
             }
             tray::Event::Menu { key, rows } => {
                 // Only the menu last asked for, once.
-                if self.tray_menu.as_ref().is_none_or(|(k, _, _)| *k != key) {
-                    return;
-                }
-                if let Some((key, output, at)) = self.tray_menu.take() {
+                if let Some((key, output, at)) = self.tray_menu.take_if(|(k, _, _)| *k == key) {
                     self.open_tray_menu(output, at, &key, &rows);
                 }
             }
@@ -1766,10 +1757,15 @@ impl Shell {
 
     /// Wake up at the next expiry.
     fn arm_bubbles_timer(&mut self) {
-        if let Some(token) = self.bubbles_timer.take() {
+        let at = self.bubbles.next_deadline();
+        // Pointer motion asks often; the timer is only set again when the time changed.
+        if self.bubbles_timer.as_ref().map(|(_, t)| *t) == at {
+            return;
+        }
+        if let Some((token, _)) = self.bubbles_timer.take() {
             self.handle.remove(token);
         }
-        let Some(at) = self.bubbles.next_deadline() else {
+        let Some(at) = at else {
             return;
         };
         let inserted = self
@@ -1783,7 +1779,7 @@ impl Shell {
                 TimeoutAction::Drop
             });
         match inserted {
-            Ok(token) => self.bubbles_timer = Some(token),
+            Ok(token) => self.bubbles_timer = Some((token, at)),
             Err(e) => log::error!("notifications: cannot create a timer: {e}"),
         }
     }
@@ -1797,13 +1793,13 @@ impl Shell {
             }
             PointerEventKind::Leave { .. } => self.bubbles.motion(&mut self.text, &self.config.theme, None),
             PointerEventKind::Press { button: 0x110, .. } => match self.bubbles.click(ev.position) {
-                Some(bubbles::Out::Action(id, key)) => {
+                Some(notifications::Reply::Action(id, key)) => {
                     if let Some(d) = &self.notifier {
                         d.reply(notifications::Reply::Action(id, key));
                     }
                     self.close_note(id, notifications::Reason::Dismissed);
                 }
-                Some(bubbles::Out::Closed(id, reason)) => self.close_note(id, reason),
+                Some(notifications::Reply::Closed(id, reason)) => self.close_note(id, reason),
                 None => {}
             },
             _ => {}
@@ -1859,14 +1855,7 @@ impl Shell {
     /// The sound server's volume changed (or it appeared or went away).
     fn volume_changed(&mut self, state: volume::VolState) {
         self.shared.volume.borrow_mut().state = state;
-        let mut env = Env {
-            globals: &self.globals,
-            text: &mut self.text,
-            config: &self.config,
-        };
-        for panel in self.outputs.values_mut().filter_map(|e| e.panel.as_mut()) {
-            panel.refresh(&mut env);
-        }
+        self.refresh_panels();
     }
 
     /// NetworkManager's state changed.
