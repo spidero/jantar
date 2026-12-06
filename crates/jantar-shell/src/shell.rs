@@ -64,6 +64,7 @@ use jantar_config::{Edge, Outputs, Seen, Transition, WallpaperMode};
 use crate::appmenu::{self, AppMenu};
 use crate::battery;
 use crate::desktop;
+use crate::idle;
 use crate::ipc;
 use crate::loader::{self, Loader};
 use crate::menu::Opener;
@@ -71,6 +72,7 @@ use crate::menu::{Action, ContextMenu, Parent, Placement};
 use crate::network;
 use crate::panel::{self, Env, Panel};
 use crate::plugins;
+use crate::sleep;
 use crate::slideshow::Slideshow;
 use crate::spawn;
 use crate::timechange::TimeChange;
@@ -226,6 +228,7 @@ pub struct Shell {
     battery_warned: Option<u8>,
     /// jantar-lock runs.
     locking: bool,
+    idle: idle::Idle,
     /// Key repeat: the compositor's delay and interval, and the timer of the held key
     /// (its raw code). Done here, not by smithay-client-toolkit: 0.21 panics when a
     /// keyboard with its repeat is released (the repeat data removes a calloop source
@@ -316,6 +319,20 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the battery thread: {e}")))?;
     battery::watch(bat_tx);
+    let (sleep_tx, sleep_rx) = channel::channel::<sleep::Asking>();
+    event_loop
+        .handle()
+        .insert_source(sleep_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(answer) = event {
+                let lock = shell.config.power.lock_before_sleep;
+                if lock {
+                    shell.lock_screen();
+                }
+                let _ = answer.send(lock);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the sleep thread: {e}")))?;
+    sleep::watch(sleep_tx);
     // The kernel's view too (NetworkManager may be off or not in charge).
     match network::route_socket() {
         Ok(fd) => {
@@ -423,6 +440,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         nm_state: network::NetState::default(),
         battery_warned: None,
         locking: false,
+        idle: idle::Idle::bind(&globals, &qh),
         editing: false,
         bubbles,
         notifier: None,
@@ -978,6 +996,7 @@ impl Shell {
         }
         let old = std::mem::replace(&mut self.config, new);
         let qh = self.qh.clone();
+        self.idle.arm(&self.config.power, self.seat.as_ref(), &qh);
         if old.displays != self.config.displays || old.profiles != self.config.profiles {
             crate::displays::restore(&self.config);
             // The primary monitor (where the panel stands) may have changed.
@@ -1274,6 +1293,25 @@ impl Shell {
 
     /// The terminal starts with the session, minimized (`[term] autostart`), so F12 and new
     /// windows open at once. jantar-term does nothing if it runs already (a shell restart).
+    /// No use for a while (see `idle`).
+    pub fn idled(&mut self, kind: idle::Kind) {
+        log::info!("idle: {kind:?}");
+        match kind {
+            idle::Kind::ScreenOff => {
+                let outputs: Vec<WlOutput> = self.output_state.outputs().collect();
+                self.idle.screens_off(outputs.into_iter(), &self.qh);
+            }
+            idle::Kind::Lock => self.lock_screen(),
+        }
+    }
+
+    /// In use again.
+    pub fn resumed(&mut self, kind: idle::Kind) {
+        if kind == idle::Kind::ScreenOff {
+            self.idle.screens_on();
+        }
+    }
+
     /// Start jantar-lock (once: a lock already running is enough). A locker that dies
     /// (a signal) leaves the session locked: it is started again to take over the lock.
     pub fn lock_screen(&mut self) {
@@ -3095,6 +3133,7 @@ impl SeatHandler for Shell {
     }
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
     fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: WlSeat, cap: Capability) {
+        self.idle.arm(&self.config.power, Some(&seat), qh);
         if cap == Capability::Keyboard && self.keyboard.is_none() {
             // Only the application menu takes the keyboard (while open, through its grab).
             match self.seat_state.get_keyboard(qh, &seat, None) {
@@ -3139,7 +3178,9 @@ impl SeatHandler for Shell {
             p.release();
         }
     }
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {
+        self.idle.disarm();
+    }
 }
 
 /// Keys worth repeating in the menu: text, deleting and moving (not Enter or Esc).

@@ -17,6 +17,7 @@ pub struct Config {
     pub panel: Panel,
     pub notifications: Notifications,
     pub term: Term,
+    pub power: Power,
     /// `[[display]]`: saved monitor layout, restored by the shell when no profile fits
     /// (older files; the settings now write profiles).
     #[serde(rename = "display")]
@@ -250,6 +251,7 @@ impl Default for Config {
             panel: Panel::default(),
             notifications: Notifications::default(),
             term: Term::default(),
+            power: Power::default(),
             displays: Vec::new(),
             profiles: Vec::new(),
             plugins: toml::Table::new(),
@@ -594,6 +596,29 @@ impl Default for Notifications {
             corner: Corner::TopRight,
             timeout: Bounded::new(5),
             max_visible: Bounded::new(4),
+        }
+    }
+}
+
+/// `[power]`: what happens when nobody uses the computer, and before it sleeps.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Power {
+    /// Turn the screens off after this many idle minutes; 0 = never. A video playing
+    /// (an idle inhibitor) holds it off.
+    pub screen_off_after: Bounded<0, 240>,
+    /// Lock the screen after this many idle minutes; 0 = never.
+    pub lock_after: Bounded<0, 240>,
+    /// Lock the screen before the computer sleeps (the lid closed, the menu).
+    pub lock_before_sleep: bool,
+}
+
+impl Default for Power {
+    fn default() -> Self {
+        Self {
+            screen_off_after: Bounded::new(5),
+            lock_after: Bounded::new(10),
+            lock_before_sleep: true,
         }
     }
 }

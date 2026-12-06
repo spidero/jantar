@@ -65,6 +65,12 @@ corner = "top-right"       # "top-right", "top-left", "bottom-right" or "bottom-
 timeout = 5                # seconds, when the program does not say (1-120)
 max_visible = 4            # shown at once (1-10); the others wait
 
+# Idle time and sleep.
+[power]
+screen_off_after = 5       # minutes without use until the screens go off; 0 = never
+lock_after = 10            # minutes without use until the screen locks; 0 = never
+lock_before_sleep = true   # lock before the computer sleeps
+
 # jantar-term, the terminal.
 [term]
 font = "monospace"         # font family; "monospace" = the system's monospace font

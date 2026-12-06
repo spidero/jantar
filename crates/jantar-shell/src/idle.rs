@@ -1,0 +1,147 @@
+//! Idle time: the screens go off after `[power] screen_off_after` minutes without use,
+//! the screen locks after `lock_after` (ext-idle-notify-v1; the compositor counts the time,
+//! so the shell sleeps meanwhile). The screens come back on with the first use.
+//!
+//! The notifications respect idle inhibitors: a video player that asks to keep the
+//! screen on holds both back.
+
+use jantar_config::Power;
+use smithay_client_toolkit::reexports::{
+    client::{
+        Connection, QueueHandle,
+        globals::GlobalList,
+        protocol::{wl_output::WlOutput, wl_seat::WlSeat},
+    },
+    protocols::ext::idle_notify::v1::client::{
+        ext_idle_notification_v1::{self, ExtIdleNotificationV1},
+        ext_idle_notifier_v1::ExtIdleNotifierV1,
+    },
+    protocols_wlr::output_power_management::v1::client::{
+        zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1,
+        zwlr_output_power_v1::{Mode, ZwlrOutputPowerV1},
+    },
+};
+
+use crate::shell::{Ignore, Shell};
+
+/// What an idle notification is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    ScreenOff,
+    Lock,
+}
+
+/// User data of an idle notification.
+pub struct Notification(Kind);
+
+impl smithay_client_toolkit::dispatch2::Dispatch2<ExtIdleNotificationV1, Shell> for Notification {
+    fn event(
+        &self,
+        shell: &mut Shell,
+        _: &ExtIdleNotificationV1,
+        event: ext_idle_notification_v1::Event,
+        _: &Connection,
+        _: &QueueHandle<Shell>,
+    ) {
+        match event {
+            ext_idle_notification_v1::Event::Idled => shell.idled(self.0),
+            ext_idle_notification_v1::Event::Resumed => shell.resumed(self.0),
+            _ => {}
+        }
+    }
+}
+
+pub struct Idle {
+    notifier: Option<ExtIdleNotifierV1>,
+    power: Option<ZwlrOutputPowerManagerV1>,
+    notifications: Vec<ExtIdleNotificationV1>,
+    /// The settings the notifications were made for.
+    armed: Option<(u32, u32)>,
+    /// Held while the screens are off (dropping them gives the screens back).
+    off: Vec<ZwlrOutputPowerV1>,
+}
+
+impl Idle {
+    pub fn bind(globals: &GlobalList, qh: &QueueHandle<Shell>) -> Self {
+        let notifier = globals.bind(qh, 1..=1, Ignore).ok();
+        if notifier.is_none() {
+            log::info!("idle: the compositor has no ext_idle_notifier_v1; no screen off or lock when idle");
+        }
+        Self {
+            notifier,
+            power: globals.bind(qh, 1..=1, Ignore).ok(),
+            notifications: Vec::new(),
+            armed: None,
+            off: Vec::new(),
+        }
+    }
+
+    /// (Re)make the notifications for `power` (nothing when they are already right).
+    pub fn arm(&mut self, power: &Power, seat: Option<&WlSeat>, qh: &QueueHandle<Shell>) {
+        let want = (power.screen_off_after.get(), power.lock_after.get());
+        let (Some(notifier), Some(seat)) = (&self.notifier, seat) else {
+            return;
+        };
+        if self.armed == Some(want) {
+            return;
+        }
+        for n in self.notifications.drain(..) {
+            n.destroy();
+        }
+        // Tests shorten the minute (JANTAR_IDLE_UNIT_MS=1000: the settings count in seconds).
+        let unit = std::env::var("JANTAR_IDLE_UNIT_MS")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|&ms| ms > 0)
+            .unwrap_or(60_000);
+        let minutes = |m: u32| m.saturating_mul(unit);
+        if want.0 > 0 && self.power.is_some() {
+            let n = notifier.get_idle_notification(minutes(want.0), seat, qh, Notification(Kind::ScreenOff));
+            self.notifications.push(n);
+        }
+        if want.1 > 0 {
+            let n = notifier.get_idle_notification(minutes(want.1), seat, qh, Notification(Kind::Lock));
+            self.notifications.push(n);
+        }
+        log::info!(
+            "idle: screens off after {} min, lock after {} min (0 = never)",
+            want.0,
+            want.1
+        );
+        self.armed = Some(want);
+    }
+
+    /// The seat went away: its notifications are gone too.
+    pub fn disarm(&mut self) {
+        for n in self.notifications.drain(..) {
+            n.destroy();
+        }
+        self.armed = None;
+    }
+
+    /// Turn every screen off.
+    pub fn screens_off(&mut self, outputs: impl Iterator<Item = WlOutput>, qh: &QueueHandle<Shell>) {
+        let Some(power) = &self.power else { return };
+        if !self.off.is_empty() {
+            return;
+        }
+        for output in outputs {
+            let control = power.get_output_power(&output, qh, Ignore);
+            control.set_mode(Mode::Off);
+            self.off.push(control);
+        }
+        log::info!("idle: screens off");
+    }
+
+    /// Turn the screens back on (after use, or when told to lock while they are off).
+    pub fn screens_on(&mut self) {
+        if self.off.is_empty() {
+            return;
+        }
+        for control in self.off.drain(..) {
+            control.set_mode(Mode::On);
+            control.destroy();
+        }
+        log::info!("idle: screens on");
+    }
+}
