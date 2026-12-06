@@ -2339,6 +2339,18 @@ impl Shell {
         }
     }
 
+    /// A press on one of the shell's own surfaces (wallpaper, panel) while the application
+    /// menu is open: the compositor ends a popup grab only on other programs' surfaces, so
+    /// the shell closes it. Marked as closed by the compositor, so a press on the launcher
+    /// does not open it again at once.
+    fn close_app_menu_outside(&mut self) {
+        if self.app_menu.is_some() {
+            log::debug!("application menu closed (click outside)");
+            self.close_app_menu();
+            self.app_menu_closed = Some(Instant::now());
+        }
+    }
+
     fn app_menu_pointer(&mut self, ev: &PointerEvent) {
         // A click in the application menu closes a program's menu over it.
         if matches!(ev.kind, PointerEventKind::Press { .. }) {
@@ -3049,8 +3061,11 @@ impl PointerHandler for Shell {
                 continue;
             }
             if self.desktop.owns(&ev.surface) {
-                if matches!(ev.kind, PointerEventKind::Press { .. }) && self.menu.take().is_some() {
-                    log::debug!("menu closed (click outside)");
+                if matches!(ev.kind, PointerEventKind::Press { .. }) {
+                    self.close_app_menu_outside();
+                    if self.menu.take().is_some() {
+                        log::debug!("menu closed (click outside)");
+                    }
                 }
                 match self
                     .desktop
@@ -3067,6 +3082,9 @@ impl PointerHandler for Shell {
             if let Some(id) = self.panel_of(&ev.surface) {
                 // A click on the clock while its calendar is open only closes it.
                 let mut closed = None;
+                if matches!(ev.kind, PointerEventKind::Press { .. }) {
+                    self.close_app_menu_outside();
+                }
                 if matches!(ev.kind, PointerEventKind::Press { .. })
                     && let Some(menu) = self.menu.take()
                 {
@@ -3100,8 +3118,9 @@ impl PointerHandler for Shell {
                     self.desktop
                         .select(&self.globals, &mut self.text, &self.config, None);
                 }
-                // A click anywhere else on our surfaces closes the menu (clicks into other
+                // A click anywhere else on our surfaces closes the menus (clicks into other
                 // clients are handled by the compositor through the grab).
+                self.close_app_menu_outside();
                 if self.menu.take().is_some() {
                     log::debug!("menu closed (click outside)");
                 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The application menu in headless labwc: the launcher opens it, typing searches, a
 # category filters, Enter starts the selected application (a test entry that only
-# touches a file), Esc closes, a click on the launcher closes an open menu; the right
+# touches a file), Esc closes, a click on the launcher, the wallpaper or the panel closes it; the right
 # button on an application pins it to the panel, on the panel's icon unpins it.
 #
 #   tools/scenarios/appmenu.sh [--no-build]
@@ -87,4 +87,11 @@ $TI key Shift_L sleep 400 move 40 700 click left sleep 700 type bet sleep 500 ke
 grep -q 'application menu: 1 shown for "bet"' "$LOG" && pass "keyboard works after it was unplugged" ||
     fail "keyboard after replug: $(grep -o 'keyboard [a-z ]*' "$LOG" | tail -4 | tr '\n' ' ')"
 [[ -s $D/ti.log ]] && cat "$D/ti.log" >>"$RESULT"
+# A click on the wallpaper (the shell's own surface: the compositor does not end the
+# popup's grab there) closes the menu; a click on the panel too.
+before=$(grep -c 'application menu closed (click outside)' "$LOG")
+$TI move 40 700 click left sleep 800 move 900 300 click left sleep 600 \
+    move 40 700 click left sleep 800 move 700 700 click left sleep 600 >>"$D/ti.log" 2>&1
+n=$(($(grep -c 'application menu closed (click outside)' "$LOG") - before))
+[[ $n -eq 2 ]] && pass "a click on the wallpaper or the panel closes the menu" || fail "closed by a click outside $n times (want 2)"
 grep -iE 'panic' "$LOG" >>"$RESULT" && fail "panic" || pass "no panics"
