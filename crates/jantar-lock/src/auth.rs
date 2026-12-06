@@ -5,7 +5,9 @@
 
 use std::ffi::{OsStr, OsString};
 
-use nonstick::{AuthnFlags, ConversationAdapter, Result as PamResult, Transaction, TransactionBuilder};
+use nonstick::{
+    AuthnFlags, ConversationAdapter, ErrorCode, Result as PamResult, Transaction, TransactionBuilder,
+};
 
 const SERVICE: &str = "jantar-lock";
 
@@ -67,7 +69,12 @@ pub fn check(user: &str, password: String) -> bool {
         .build(answers.into_conversation())
         .and_then(|mut txn| {
             txn.authenticate(AuthnFlags::empty())?;
-            txn.account_management(AuthnFlags::empty())
+            // An expired password still unlocks (changing it is the login's business,
+            // not the locker's); a locked or expired account does not.
+            match txn.account_management(AuthnFlags::empty()) {
+                Err(ErrorCode::NewAuthTokRequired) => Ok(()),
+                other => other,
+            }
         });
     match result {
         Ok(()) => true,

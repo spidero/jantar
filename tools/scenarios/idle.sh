@@ -56,6 +56,8 @@ check "a pointer move turns them on" "[[ \$(count 'idle: screens on') -eq 1 ]]"
 check "not locked yet" "! pgrep -x jantar-lock >/dev/null"
 sleep 4.6
 check "locked after 4 s idle" "pgrep -x jantar-lock >/dev/null && grep -q 'idle: Lock' '$LOG'"
+timeout 5 "$REL/jantar-lock" >/dev/null 2>&1; second=$?
+check "a second locker while locked ends with 2 (exit $second)" "[[ $second -eq 2 ]]"
 
 # Off: the settings change applies at once (the shell would restart a killed locker, so
 # the lock stays; only the screen-off count matters now).

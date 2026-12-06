@@ -46,6 +46,20 @@ use crate::auth;
 use crate::draw::{self, Field, Picture, View};
 use crate::tr::Lang;
 
+/// Longest password taken, in characters.
+const MAX_PASSWORD: usize = 256;
+
+/// How `run` ended without unlocking.
+#[derive(Debug)]
+pub enum Failure {
+    /// The session was never locked (no protocol, or another locker holds it): nothing
+    /// to take over.
+    NotLocked(String),
+    /// Something broke while locked: the session stays locked, so another locker should
+    /// take over.
+    Broken(String),
+}
+
 /// One monitor's lock surface.
 struct Screen {
     output: WlOutput,
@@ -83,22 +97,20 @@ pub struct Lock {
     refused: bool,
 }
 
-/// Lock the session; returns when it is unlocked (Ok) or could not be locked (Err).
-pub fn run(config: Config, picture: Option<Picture>, user: String) -> Result<(), String> {
-    let conn = Connection::connect_to_env().map_err(|e| format!("Wayland: {e}"))?;
-    let (globals, queue) = registry_queue_init::<Lock>(&conn).map_err(|e| format!("Wayland globals: {e}"))?;
+/// Lock the session; returns when it is unlocked (Ok), or how it failed.
+pub fn run(config: Config, picture: Option<Picture>, user: String) -> Result<(), Failure> {
+    // Everything that may fail comes before the lock is asked for: a failure then leaves
+    // the session as it was.
+    let setup = |what: &str, e: &dyn std::fmt::Display| Failure::NotLocked(format!("{what}: {e}"));
+    let conn = Connection::connect_to_env().map_err(|e| setup("Wayland", &e))?;
+    let (globals, queue) = registry_queue_init::<Lock>(&conn).map_err(|e| setup("Wayland globals", &e))?;
     let qh = queue.handle();
     let mut event_loop: EventLoop<'static, Lock> =
-        EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?;
+        EventLoop::try_new().map_err(|e| setup("event loop", &e))?;
     let handle = event_loop.handle();
     WaylandSource::new(conn.clone(), queue)
         .insert(handle.clone())
-        .map_err(|e| format!("Wayland source: {e}"))?;
-
-    let lock_state = SessionLockState::new(&globals, &qh);
-    let session = lock_state
-        .lock(&qh)
-        .map_err(|e| format!("the compositor cannot lock the session (no ext-session-lock-v1): {e}"))?;
+        .map_err(|e| setup("Wayland source", &e))?;
 
     // PAM's answers come back from its thread.
     let (answers, answer_rx) = channel::channel::<bool>();
@@ -108,7 +120,7 @@ pub fn run(config: Config, picture: Option<Picture>, user: String) -> Result<(),
                 lock.answered(ok);
             }
         })
-        .map_err(|e| format!("event loop: {e}"))?;
+        .map_err(|e| setup("event loop", &e))?;
     // The clock: redraw at every full minute.
     handle
         .insert_source(
@@ -118,14 +130,23 @@ pub fn run(config: Config, picture: Option<Picture>, user: String) -> Result<(),
                 TimeoutAction::ToDuration(until_next_minute())
             },
         )
-        .map_err(|e| format!("event loop: {e}"))?;
+        .map_err(|e| setup("event loop", &e))?;
+    let compositor = CompositorState::bind(&globals, &qh).map_err(|e| setup("wl_compositor", &e))?;
+    let shm = Shm::bind(&globals, &qh).map_err(|e| setup("wl_shm", &e))?;
+
+    let session = SessionLockState::new(&globals, &qh).lock(&qh).map_err(|e| {
+        setup(
+            "the compositor cannot lock the session (no ext-session-lock-v1)",
+            &e,
+        )
+    })?;
 
     let mut lock = Lock {
         registry: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),
         seat_state: SeatState::new(&globals, &qh),
-        compositor: CompositorState::bind(&globals, &qh).map_err(|e| format!("wl_compositor: {e}"))?,
-        shm: Shm::bind(&globals, &qh).map_err(|e| format!("wl_shm: {e}"))?,
+        compositor,
+        shm,
         pool: None,
         qh,
         session: Some(session),
@@ -136,7 +157,8 @@ pub fn run(config: Config, picture: Option<Picture>, user: String) -> Result<(),
         user,
         picture,
         text: Text::new(),
-        password: String::new(),
+        // Room enough from the start: growing would leave copies in freed memory.
+        password: String::with_capacity(MAX_PASSWORD * 4),
         field: Field::Empty,
         checking: false,
         answers,
@@ -144,14 +166,20 @@ pub fn run(config: Config, picture: Option<Picture>, user: String) -> Result<(),
         refused: false,
     };
     while !lock.done {
-        event_loop
-            .dispatch(None, &mut lock)
-            .map_err(|e| format!("event loop: {e}"))?;
+        if let Err(e) = event_loop.dispatch(None, &mut lock) {
+            return Err(if lock.session.as_ref().is_some_and(SessionLock::is_locked) {
+                Failure::Broken(format!("event loop: {e}"))
+            } else {
+                Failure::NotLocked(format!("event loop: {e}"))
+            });
+        }
     }
     // Make sure the compositor has the unlock before the connection goes.
     let _ = conn.roundtrip();
     if lock.refused {
-        Err("the session could not be locked (another locker holds it?)".into())
+        Err(Failure::NotLocked(
+            "the session could not be locked (another locker holds it?)".into(),
+        ))
     } else {
         Ok(())
     }
@@ -289,6 +317,9 @@ impl Lock {
             _ => {
                 let Some(text) = &event.utf8 else { return };
                 if text.chars().any(char::is_control) {
+                    return;
+                }
+                if self.password.chars().count() + text.chars().count() > MAX_PASSWORD {
                     return;
                 }
                 self.password.push_str(text);

@@ -154,6 +154,10 @@ struct OutputEntry {
 
 /// Ids of the shell's own battery warnings: from the top, far from the daemon's.
 const BATTERY_NOTE: u32 = u32::MAX;
+/// A failed locker is started again at most this many times in a row…
+const LOCK_RESTARTS: u32 = 5;
+/// …unless it had run this long (then the count starts over).
+const LOCK_STEADY: Duration = Duration::from_secs(30);
 
 pub struct Shell {
     registry_state: RegistryState,
@@ -228,6 +232,8 @@ pub struct Shell {
     battery_warned: Option<u8>,
     /// jantar-lock runs.
     locking: bool,
+    /// Lockers started again in a row after failing (see `lock_screen`).
+    lock_restarts: u32,
     idle: idle::Idle,
     /// Key repeat: the compositor's delay and interval, and the timer of the held key
     /// (its raw code). Done here, not by smithay-client-toolkit: 0.21 panics when a
@@ -440,6 +446,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         nm_state: network::NetState::default(),
         battery_warned: None,
         locking: false,
+        lock_restarts: 0,
         idle: idle::Idle::bind(&globals, &qh),
         editing: false,
         bubbles,
@@ -1313,18 +1320,33 @@ impl Shell {
     }
 
     /// Start jantar-lock (once: a lock already running is enough). A locker that dies
-    /// (a signal) leaves the session locked: it is started again to take over the lock.
+    /// (a signal, or exit status 1) leaves the session locked: it is started again to take
+    /// over the lock, a few times in a row at most. Status 0 is an unlock, 2 a lock that
+    /// never was.
     pub fn lock_screen(&mut self) {
         if self.locking {
             return;
         }
         let lock = spawn::find_own("jantar-lock").unwrap_or_else(|| "jantar-lock".into());
-        let on_exit: spawn::OnExit = Box::new(|shell, status| {
+        let started = std::time::Instant::now();
+        let on_exit: spawn::OnExit = Box::new(move |shell, status| {
             shell.locking = false;
-            if status.is_some_and(|s| s.code().is_none()) {
-                log::warn!("jantar-lock was killed; starting it again");
-                shell.lock_screen();
+            let broken = status.is_some_and(|s| !s.success() && s.code() != Some(2));
+            if !broken {
+                shell.lock_restarts = 0;
+                return;
             }
+            // A locker that keeps failing at once would be started forever.
+            if started.elapsed() > LOCK_STEADY {
+                shell.lock_restarts = 0;
+            }
+            if shell.lock_restarts >= LOCK_RESTARTS {
+                log::error!("jantar-lock keeps failing; not starting it again");
+                return;
+            }
+            shell.lock_restarts += 1;
+            log::warn!("jantar-lock ended while locked ({status:?}); starting it again");
+            shell.lock_screen();
         });
         match spawn::spawn_then(&self.handle, &lock, &[] as &[&str], on_exit) {
             Ok(()) => self.locking = true,

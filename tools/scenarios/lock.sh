@@ -91,5 +91,5 @@ check "msg lock while locked starts no second locker" "[[ \$(pgrep -x jantar-loc
 kill -9 "$first"
 sleep 1
 second=$(pgrep -x jantar-lock)
-check "a killed locker is started again" "[[ -n '$second' && '$second' != '$first' ]] && grep -q 'jantar-lock was killed' '$LOG'"
+check "a killed locker is started again" "[[ -n '$second' && '$second' != '$first' ]] && grep -q 'ended while locked' '$LOG'"
 kill -9 "$second" 2>/dev/null
