@@ -8,6 +8,9 @@
 #   ~/.config/jantar/session.env  KEY=VALUE lines exported before labwc starts,
 #                                 e.g. XKB_DEFAULT_LAYOUT=pl
 #   ~/.config/jantar/autostart    script run after jantar-shell (wlr-randr, kanshi, mako ...)
+#
+# Without a GPU that draws in hardware the compositor uses the pixman (CPU) renderer: GLES on
+# the CPU (llvmpipe) costs more memory and time. WLR_RENDERER=gles2 in session.env forces GLES.
 
 export XDG_CURRENT_DESKTOP=jantar:wlroots
 export XDG_SESSION_DESKTOP=jantar
@@ -43,6 +46,31 @@ if [ -r "$config_home/jantar/session.env" ]; then
     # shellcheck disable=SC1091
     . "$config_home/jantar/session.env"
     set +a
+fi
+
+# True when a render node belongs to a GPU with 3D in hardware.
+hardware_gl() {
+    for node in /sys/class/drm/renderD*; do
+        [ -e "$node/device/driver" ] || continue
+        driver=$(basename "$(readlink -f "$node/device/driver")")
+        case $driver in
+            # Virtual devices without a GPU behind them.
+            vgem | vkms) ;;
+            # A virtual machine's GPU: 3D only with virgl, feature bit 0 of the virtio device
+            # (the render node's device, or under it when that is the PCI function).
+            virtio_gpu | virtio-gpu | virtio-pci)
+                for features in "$node"/device/features "$node"/device/virtio*/features; do
+                    [ -r "$features" ] && [ "$(cut -c1 "$features")" = 1 ] && return 0
+                done
+                ;;
+            *) return 0 ;;
+        esac
+    done
+    return 1
+}
+if [ -z "${WLR_RENDERER:-}" ] && ! hardware_gl; then
+    echo "jantar-session: no hardware GL, using the pixman renderer" >&2
+    export WLR_RENDERER=pixman
 fi
 
 # The shipped labwc configuration sits next to the binary: <prefix>/share/jantar/labwc.
