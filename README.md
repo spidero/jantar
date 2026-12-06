@@ -12,6 +12,8 @@ Lightweight graphical shell for Wayland, written in Rust.
 
 ![Jantar panel in edit mode: outlines, a remove button, add / settings / done](docs/screenshots/panel-edit.png)
 
+![Jantar notifications in the top right corner, the system tray with an application menu, the volume](docs/screenshots/tray-notifications.png)
+
 Planned components:
 
 - **jantar-shell** – wallpaper, bottom panel and start menu (layer-shell client, running on labwc),

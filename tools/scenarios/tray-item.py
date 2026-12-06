@@ -2,10 +2,10 @@
 """A StatusNotifierItem for the tray scenario: a 16x16 picture (red; green after
 SecondaryActivate), a dbusmenu, and every call written to the log file given.
 
-    tray-item.py LOG [--path]
+    tray-item.py LOG [--path] [--icon NAME] [--title TEXT]
 
 --path registers with an object path alone and has no Activate (as libappindicator
-programs do)."""
+programs do); --icon gives a theme icon name instead of the picture."""
 import os
 import sys
 
@@ -13,6 +13,14 @@ from gi.repository import Gio, GLib
 
 LOG = sys.argv[1]
 PATH_ONLY = "--path" in sys.argv
+
+
+def option(name, default):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv[:-1] else default
+
+
+ICON = option("--icon", "")
+TITLE = option("--title", "Test item")
 ITEM_PATH = "/org/ayatana/NotificationItem/test" if PATH_ONLY else "/StatusNotifierItem"
 MENU_PATH = "/MenuBar"
 XML = """<node>
@@ -81,9 +89,9 @@ def item_call(conn, sender, path, iface, method, params, inv):
 def item_prop(conn, sender, path, iface, name):
     return {
         "Id": GLib.Variant("s", "test-item"),
-        "Title": GLib.Variant("s", "Test item"),
+        "Title": GLib.Variant("s", TITLE),
         "Status": GLib.Variant("s", "Active"),
-        "IconName": GLib.Variant("s", ""),
+        "IconName": GLib.Variant("s", ICON),
         "IconPixmap": pixmap(),
         "Menu": GLib.Variant("o", MENU_PATH),
         "ItemIsMenu": GLib.Variant("b", False),
