@@ -52,13 +52,13 @@ pub enum Write {
 /// A widget name with its translated label, for the "Add" list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetName {
-    pub name: &'static str,
-    label: &'static str,
+    pub name: String,
+    label: String,
 }
 
 impl std::fmt::Display for WidgetName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.label)
+        f.write_str(&self.label)
     }
 }
 
@@ -121,7 +121,7 @@ impl PanelPage {
                 let mut w = widgets();
                 // Before the spacer's right part: after the last widget left of the
                 // clock area is a guess; at the end is predictable.
-                w.push(name.name.to_string());
+                w.push(name.name);
                 Some(Write::List(WIDGETS, w))
             }
             Message::Titles(on) => Some(Write::Bool(&["panel", "widget", "tasklist", "titles"], on)),
@@ -244,12 +244,20 @@ impl PanelPage {
                     .align_y(iced::Center),
                 )
             });
-        // Each built-in widget once, the spacer any number of times.
+        // Each built-in widget and installed plugin once, the spacer any number of times.
+        let plugins = jantar_xdg::dirs::list_plugins();
         let addable: Vec<WidgetName> = BUILTIN_WIDGETS
             .iter()
-            .filter(|w| **w == "spacer" || !p.widgets.iter().any(|x| x == *w))
+            .copied()
+            .chain(
+                plugins
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|n| !BUILTIN_WIDGETS.contains(n)),
+            )
+            .filter(|w| *w == "spacer" || !p.widgets.iter().any(|x| x == w))
             .map(|w| WidgetName {
-                name: w,
+                name: w.to_owned(),
                 label: widget_label(lang, w),
             })
             .collect();
@@ -333,8 +341,8 @@ fn align_str(a: Align) -> &'static str {
     }
 }
 
-/// A widget's name as the user reads it.
-pub fn widget_label(lang: Lang, name: &str) -> &'static str {
+/// A widget's name as the user reads it; other names are plugins ("cpu (plugin)").
+pub fn widget_label(lang: Lang, name: &str) -> String {
     let m = match name {
         "launcher" => Msg::WLauncher,
         "pinned" => Msg::WPinned,
@@ -342,9 +350,10 @@ pub fn widget_label(lang: Lang, name: &str) -> &'static str {
         "spacer" => Msg::WSpacer,
         "network" => Msg::WNetwork,
         "clock" => Msg::Clock,
+        _ if jantar_config::is_plugin_name(name) => return format!("{name} ({})", tr(lang, Msg::WPlugin)),
         _ => Msg::WUnknown,
     };
-    tr(lang, m)
+    tr(lang, m).to_owned()
 }
 
 #[cfg(test)]

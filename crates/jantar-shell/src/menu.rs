@@ -48,7 +48,7 @@ pub enum Action {
     /// The panel's edit mode on or off.
     EditPanel(bool),
     /// Append a built-in widget to the panel.
-    AddWidget(&'static str),
+    AddWidget(String),
     /// Start a program (no arguments).
     Run(std::path::PathBuf),
     /// Do something with another program's window (the window list).

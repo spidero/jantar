@@ -265,10 +265,13 @@ impl Config {
                     .map(|m| format!("profile \"{}\": {m}", p.name)),
             );
         }
+        // Other names are plugins (the shell reports a missing one); only names that
+        // cannot be plugins are reported here.
         for name in &self.panel.widgets {
-            if !BUILTIN_WIDGETS.contains(&name.as_str()) {
+            if !BUILTIN_WIDGETS.contains(&name.as_str()) && !crate::is_plugin_name(name) {
                 out.push(format!(
-                    "panel.widgets: unknown widget \"{name}\" (known: {})",
+                    "panel.widgets: \"{name}\" is not a widget (built-in: {}; plugin names use \
+                     letters, digits, - and _)",
                     BUILTIN_WIDGETS.join(", ")
                 ));
             }

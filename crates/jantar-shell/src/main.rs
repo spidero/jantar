@@ -13,6 +13,7 @@ mod menu;
 mod network;
 mod panel;
 mod panel_edit;
+mod plugins;
 mod render;
 mod scale;
 mod shell;

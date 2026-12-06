@@ -1,0 +1,124 @@
+# Panel plugins
+
+![Plugins on the panel: a command's output ("up 40h") and the bundled cpu plugin](screenshots/plugins.png)
+
+A plugin is a small Lua script that describes a widget on the panel. Jantar draws the
+widget with the theme's font and colours, so a plugin needs no graphics code.
+
+Jantar comes with two plugins:
+
+| Plugin | Shows | Settings in `[plugins.<name>]` |
+|---|---|---|
+| `cpu` | CPU load, e.g. `CPU 12%` | `interval` (seconds, default 2) |
+| `battery` | charge, e.g. `Bat 85% +` while charging, hidden without a battery | `interval` (default 30), `low` (percent, default 15: shown faded with `!`) |
+
+## Adding a plugin to the panel
+
+You can add a plugin in either of these places:
+
+- the settings application: Panel page, "Add a widget…";
+- the panel's edit mode: the "+" button.
+
+You can also add its name to the widget list in `~/.config/jantar/jantar.toml`:
+
+```toml
+[panel]
+widgets = ["launcher", "pinned", "tasklist", "cpu", "battery", "network", "clock"]
+
+[plugins.cpu]
+interval = 3
+```
+
+## A command's output, without Lua
+
+A `[plugins.<name>]` section with a `command` key works as a plugin, even without a
+script. The widget shows the first line of the command's output.
+
+```toml
+[panel]
+widgets = ["launcher", "tasklist", "updates", "clock"]
+
+[plugins.updates]
+command = "apt list --upgradable 2>/dev/null | grep -c upgradable"
+interval = 3600              # seconds between runs; 0 = once
+click = "x-terminal-emulator -e sudo apt upgrade"   # optional, on a left click
+icon = "software-update-available"                   # optional, theme icon or path
+```
+
+The command runs through `sh -c`. It is stopped after 10 s or 64 KiB of output.
+
+## Writing a plugin
+
+Save the script as `~/.local/share/jantar/plugins/<name>.lua`. System-wide plugins go in
+`/usr/share/jantar/plugins/` or `/usr/local/share/jantar/plugins/`.
+
+- A name uses only letters, digits, `-` and `_`.
+- A built-in widget with the same name always wins.
+- Jantar reloads a plugin when its file or its settings change.
+
+The script returns a table of functions. All of them are optional:
+
+```lua
+local p = {}
+local count = 0
+
+-- Once, with the [plugins.<name>] table (empty when there is none).
+function p.init(cfg)
+  count = cfg.start or 0
+end
+
+-- What the widget shows. It is called after every other function.
+-- It returns a table, a string, or nil to hide the widget.
+function p.view()
+  return { text = "clicks: " .. count, icon = "input-mouse", dim = count == 0 }
+end
+
+-- A click: "left" or "middle". The right button opens the panel menu.
+function p.click(button)
+  count = count + 1
+end
+
+-- The wall clock jumped (resume from sleep, time set).
+function p.time_changed() end
+
+return p
+```
+
+### What the shell provides
+
+| Function | What it does |
+|---|---|
+| `jantar.timer(seconds, fn)` | calls `fn` once after `seconds` (at least 0.1); call it again from `fn` to repeat |
+| `jantar.run(command, fn)` | runs `sh -c command` in the background, then calls `fn(output, exit_code)` |
+| `jantar.spawn(command)` | starts a program (`sh -c`), without waiting for it; `false` when over the limit |
+| `jantar.read(path)` | the file's text (at most 64 KiB), or `nil, error`; meant for `/proc` and `/sys` |
+| `jantar.log(...)`, `print(...)` | a line in the shell's log, `~/.local/state/jantar/jantar-shell.log` |
+| `jantar.lang()` | `"pl"` or `"en"` |
+
+Lua's `string`, `table`, `math` and `utf8` libraries are available. From `os`, only
+`os.date`, `os.time`, `os.clock` and `os.difftime` are.
+
+### Limits
+
+Every plugin runs in a thread of its own: the panel never waits for a plugin, and a
+plugin that hangs stops only itself. Jantar also enforces these rules:
+
+- **No direct system access.** There is no `io`, `require`, `load`, `debug`, or
+  `os.execute`. Files are read only through `jantar.read`, and programs start only
+  through `jantar.run` and `jantar.spawn`. A command never blocks the panel.
+- **Time:** each call into a plugin gets about 5 million Lua instructions, a few
+  milliseconds of work. An endless loop is stopped there, and `pcall` cannot catch that
+  error. One call to a string function with a pathological pattern is not counted in
+  instructions: it can keep the plugin's own thread busy, but not the panel.
+- **Memory:** each plugin gets 8 MiB. Like the time limit, `pcall` cannot catch this error.
+- **Turning a plugin off:** a plugin that goes over a limit, or fails 5 times in a row,
+  is turned off. Its widget shows `!` and the reason is written to the log. Saving the
+  file again reloads it.
+- **Pending work:** at most 32 timers and 4 running commands per plugin. At most 5
+  programs start through `jantar.spawn` in 10 seconds; it returns `false` for the ones
+  it drops.
+- **Files:** `jantar.read` reads regular files only, not pipes or devices.
+
+These limits protect the panel's responsiveness. They are not a security boundary
+against a hostile script: `jantar.run` and `jantar.spawn` can run any command as your
+user. Install plugins only from sources you trust, as with any program.

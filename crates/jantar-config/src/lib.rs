@@ -22,8 +22,17 @@ pub use values::{Bounded, Color, Interval, Length, Opacity, Scale, TimeFormat};
 /// Schema version written by this build.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Widgets built into the shell. Other names produce a warning.
+/// Widgets built into the shell. Other names are Lua plugins.
 pub const BUILTIN_WIDGETS: &[&str] = &["launcher", "pinned", "tasklist", "spacer", "network", "clock"];
+
+/// A plugin name: 1-64 ASCII letters, digits, `-` and `_` (`<name>.lua`).
+pub fn is_plugin_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
 
 /// A successfully loaded configuration together with non-fatal warnings.
 #[derive(Debug, Clone, PartialEq)]

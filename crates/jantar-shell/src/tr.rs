@@ -138,7 +138,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
 }
 
 /// A panel widget's name as the user reads it.
-pub fn widget_label(lang: Lang, name: &str) -> &'static str {
+pub fn widget_label(lang: Lang, name: &str) -> String {
     let (pl, en) = match name {
         "launcher" => ("Menu programów", "Application menu"),
         "pinned" => ("Przypięte programy", "Pinned programs"),
@@ -146,10 +146,15 @@ pub fn widget_label(lang: Lang, name: &str) -> &'static str {
         "spacer" => ("Odstęp", "Spacer"),
         "network" => ("Sieć", "Network"),
         "clock" => ("Zegar", "Clock"),
-        _ => ("Nieznany element", "Unknown widget"),
+        // Other names are plugins.
+        _ => {
+            let word = if lang == Lang::Pl { "wtyczka" } else { "plugin" };
+            return format!("{name} ({word})");
+        }
     };
     match lang {
         Lang::Pl => pl,
         Lang::En => en,
     }
+    .to_owned()
 }
