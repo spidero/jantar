@@ -74,6 +74,11 @@ impl Font {
         font
     }
 
+    /// The size in physical pixels.
+    pub fn px(&self) -> f32 {
+        self.metrics.font_size
+    }
+
     /// New size (zoom, scale change): cell size measured again, glyphs rasterized again.
     pub fn set_size(&mut self, px: f32) {
         let px = px.max(4.0);

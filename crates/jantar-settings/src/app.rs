@@ -19,6 +19,7 @@ use crate::accent;
 use crate::displays_page::{self, DisplaysPage};
 use crate::panel_page::{self, PanelPage};
 use crate::portal::{self, Kind};
+use crate::term_page::{self, TermPage};
 use crate::thumbs::{self, Rgba};
 use crate::tr::{Msg, tr};
 use jantar_config::edit::ConfigDoc;
@@ -31,6 +32,7 @@ pub enum Page {
     Panel,
     Clock,
     Appearance,
+    Terminal,
 }
 
 /// Accent swatches on the appearance page.
@@ -58,6 +60,7 @@ pub struct App {
     page: Page,
     displays: DisplaysPage,
     panel: PanelPage,
+    term: TermPage,
     doc: ConfigDoc,
     config: Config,
     lang: Lang,
@@ -131,6 +134,7 @@ pub enum Message {
     Page(Page),
     Displays(displays_page::Message),
     Panel(panel_page::Message),
+    Term(term_page::Message),
     /// One of `CLOCK_PRESETS`.
     ClockPreset(usize),
     ClockText(String),
@@ -212,6 +216,7 @@ impl App {
             page: Page::Wallpaper,
             displays: DisplaysPage::default(),
             panel: PanelPage::default(),
+            term: TermPage::default(),
             image: w.image.clone(),
             clock: config.panel.widget.clock.format.as_str().to_string(),
             ticking: false,
@@ -394,15 +399,14 @@ impl App {
                 self.color = c.to_string();
                 self.write(|d| d.set(&["wallpaper", "color"], c.to_string()));
             }
+            Message::Term(m) => {
+                if let Some(w) = self.term.update(m) {
+                    self.write(|d| w.apply(d));
+                }
+            }
             Message::Panel(m) => {
                 if let Some(w) = self.panel.update(m, &self.config) {
-                    self.write(|d| match w {
-                        panel_page::Write::Str(k, v) => d.set(k, v),
-                        panel_page::Write::Int(k, v) => d.set(k, v),
-                        panel_page::Write::Float(k, v) => d.set(k, v),
-                        panel_page::Write::Bool(k, v) => d.set(k, v),
-                        panel_page::Write::List(k, v) => d.set_strings(k, &v),
-                    });
+                    self.write(|d| w.apply(d));
                 }
             }
             Message::Scheme(scheme) => {
@@ -610,6 +614,7 @@ impl App {
             entry(Page::Panel, Msg::Panel),
             entry(Page::Clock, Msg::Clock),
             entry(Page::Appearance, Msg::Appearance),
+            entry(Page::Terminal, Msg::Terminal),
         ]
         .spacing(4)
         .padding(12)
@@ -621,6 +626,19 @@ impl App {
             Page::Panel => {
                 let page = column![
                     self.panel.view(&self.config, self.lang).map(Message::Panel),
+                    self.status_line(),
+                    text(self.doc.path().display().to_string())
+                        .size(12)
+                        .style(text::secondary),
+                ]
+                .spacing(16)
+                .padding(24)
+                .max_width(640);
+                container(scrollable(page)).height(Length::Fill).into()
+            }
+            Page::Terminal => {
+                let page = column![
+                    self.term.view(&self.config, self.lang).map(Message::Term),
                     self.status_line(),
                     text(self.doc.path().display().to_string())
                         .size(12)

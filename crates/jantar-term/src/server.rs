@@ -85,6 +85,11 @@ fn socket_path() -> Option<PathBuf> {
     Some(dir.join(format!("jantar-term-{display}.sock")))
 }
 
+/// Whether a terminal server answers on this display.
+pub fn running() -> bool {
+    socket_path().is_some_and(|p| UnixStream::connect(p).is_ok())
+}
+
 /// Hand `request` to a running terminal; Err when none answers.
 pub fn send(request: &Request) -> io::Result<()> {
     let path = socket_path().ok_or_else(|| io::Error::other("no XDG_RUNTIME_DIR"))?;

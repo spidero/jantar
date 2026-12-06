@@ -47,7 +47,7 @@ else
 fi
 
 if [[ $BUILD -eq 1 ]]; then
-    cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings
+    cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-term
 fi
 
 work=$(mktemp -d)

@@ -81,10 +81,8 @@ use crate::render::{self, Frame, Look};
 use crate::server::{self, Kind, Request};
 use crate::tab::{Input, Tab};
 use crate::tabbar::{self, Hit};
+use crate::watch::ConfigWatcher;
 
-/// Size of a new window in cells.
-const START_COLS: u32 = 90;
-const START_ROWS: u32 = 26;
 /// PTY reads per wake-up before drawing (keeps the window responsive under `cat`).
 const READS_PER_WAKE: usize = 16;
 /// Clicks closer than this make a double (word) or triple (line) click.
@@ -180,6 +178,8 @@ struct Win {
     /// What the pointer is over on the tab bar.
     hover: Option<Hit>,
     title: String,
+    /// Minimize once shown (started with the session).
+    minimize: bool,
 }
 
 impl Drop for Win {
@@ -281,12 +281,16 @@ pub struct App {
     shm: Shm,
     layer_shell: Option<LayerShell>,
     last_toggle: Option<Instant>,
+    /// The next window starts minimized (`--autostart`).
+    start_minimized: bool,
     viewporter: Option<WpViewporter>,
     fractions: Option<WpFractionalScaleManagerV1>,
     pub(crate) handle: LoopHandle<'static, App>,
     pub(crate) qh: QueueHandle<App>,
 
     config: Config,
+    config_path: Option<PathBuf>,
+    watcher: Option<ConfigWatcher>,
     shaper: Shaper,
     palette: Palette,
     wins: Vec<Win>,
@@ -335,6 +339,8 @@ pub fn run(
     config: Config,
     first: Request,
     listener: Option<std::os::unix::net::UnixListener>,
+    minimized: bool,
+    config_path: Option<PathBuf>,
 ) -> Result<(), String> {
     let conn =
         Connection::connect_to_env().map_err(|e| format!("cannot connect to the Wayland compositor: {e}"))?;
@@ -365,11 +371,14 @@ pub fn run(
             .map_err(|e| log::warn!("no layer shell, no quake terminal: {e}"))
             .ok(),
         last_toggle: None,
+        start_minimized: minimized,
         viewporter,
         fractions,
         handle: handle.clone(),
         qh: qh.clone(),
         config,
+        config_path: config_path.clone(),
+        watcher: None,
         shaper: Shaper::new(),
         palette,
         wins: Vec::new(),
@@ -408,6 +417,7 @@ pub fn run(
     } else {
         app.new_window(&first.command, first.cwd)?;
     }
+    app.watch_config();
     if let Some(listener) = listener
         && let Err(e) = server::serve(&handle, listener)
     {
@@ -525,8 +535,8 @@ impl App {
         let term = &self.config.term;
         let font = Font::new(self.shaper.clone(), &term.font, term.font_size.get() as f32);
         let pad = term.padding.get();
-        let width = START_COLS * font.cell_w + 2 * pad;
-        let height = START_ROWS * font.cell_h + 2 * pad;
+        let width = term.columns.get() * font.cell_w + 2 * pad;
+        let height = term.rows.get() * font.cell_h + 2 * pad;
         let tab = self.start_tab(command, cwd, window_size(&font, width, height, pad))?;
 
         let qh = &self.qh;
@@ -568,8 +578,102 @@ impl App {
             zoom: 0,
             hover: None,
             title: TITLE.into(),
+            minimize: std::mem::take(&mut self.start_minimized),
         });
         Ok(())
+    }
+
+    /// Watch `jantar.toml`: changes (e.g. from jantar-settings) apply at once.
+    fn watch_config(&mut self) {
+        let Some(path) = &self.config_path else {
+            return;
+        };
+        let watcher = match ConfigWatcher::new(path) {
+            Ok(w) => w,
+            Err(e) => {
+                log::warn!("cannot watch {} for changes: {e}", path.display());
+                return;
+            }
+        };
+        let inserted = watcher.fd().map_err(|e| e.to_string()).and_then(|fd| {
+            self.handle
+                .insert_source(Generic::new(fd, Interest::READ, Mode::Level), |_, _, app| {
+                    if app.watcher.as_mut().is_some_and(ConfigWatcher::read) {
+                        app.reload_config();
+                    }
+                    Ok(PostAction::Continue)
+                })
+                .map_err(|e| e.to_string())
+        });
+        match inserted {
+            Ok(_) => self.watcher = Some(watcher),
+            Err(e) => log::warn!("cannot watch {} for changes: {e}", path.display()),
+        }
+    }
+
+    /// Read `jantar.toml` again; on an error the current settings stay.
+    fn reload_config(&mut self) {
+        let Some(path) = &self.config_path else {
+            return;
+        };
+        let config = if path.exists() {
+            match jantar_config::load(path) {
+                Ok(loaded) => loaded.config,
+                Err(e) => {
+                    log::warn!("{}: {e}; keeping the current settings", path.display());
+                    return;
+                }
+            }
+        } else {
+            Config::default()
+        };
+        let (old, new) = (&self.config.term, &config.term);
+        if old == new && self.config.theme == config.theme {
+            return;
+        }
+        log::info!("settings changed");
+        let font_changed = old.font != new.font;
+        let size_changed = old.font_size != new.font_size || old.padding != new.padding;
+        let term_changed = old.scrollback != new.scrollback
+            || old.cursor != new.cursor
+            || old.cursor_blink != new.cursor_blink;
+        let quake_changed = old.quake != new.quake;
+        self.palette = Palette::new(config.term.colors, &config.theme);
+        self.config = config;
+        // A shown quake terminal takes its new size and place at once.
+        if quake_changed
+            && let Some(wi) = self
+                .wins
+                .iter()
+                .position(|w| w.quake.is_some() && w.shell.is_some())
+        {
+            let id = self.wins[wi].id;
+            if let Some(token) = self.wins[wi].quake.as_mut().and_then(|q| q.timer.take()) {
+                self.handle.remove(token);
+            }
+            self.wins[wi].unmap();
+            self.lost_keyboard(id);
+            self.show_quake(wi);
+        }
+        for wi in 0..self.wins.len() {
+            if font_changed {
+                let win = &mut self.wins[wi];
+                win.font = Font::new(self.shaper.clone(), &self.config.term.font, win.font.px());
+            }
+            if term_changed {
+                let options = crate::tab::term_config(&self.config.term);
+                for tab in &mut self.wins[wi].tabs {
+                    tab.term.set_options(options.clone());
+                }
+            }
+            if font_changed || size_changed {
+                self.apply_font_size(wi);
+            } else {
+                // Colors, opacity, the C64 frame.
+                self.relayout(wi);
+            }
+            self.wins[wi].bar_dirty = true;
+        }
     }
 
     /// Viewport and fractional scale of a new surface (when the compositor has them).
@@ -615,8 +719,8 @@ impl App {
         let term = &self.config.term;
         let font = Font::new(self.shaper.clone(), &term.font, term.font_size.get() as f32);
         let pad = term.padding.get();
-        let width = START_COLS * font.cell_w + 2 * pad;
-        let height = START_ROWS * font.cell_h + 2 * pad;
+        let width = term.columns.get() * font.cell_w + 2 * pad;
+        let height = term.rows.get() * font.cell_h + 2 * pad;
         // In the home directory, like a new login.
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let tab = self.start_tab(&[], home, window_size(&font, width, height, pad))?;
@@ -655,6 +759,7 @@ impl App {
             zoom: 0,
             hover: None,
             title: String::new(),
+            minimize: false,
         });
         self.show_quake(self.wins.len() - 1);
         Ok(())
@@ -1250,6 +1355,11 @@ impl App {
             return;
         }
         surface.commit();
+        if std::mem::take(&mut win.minimize)
+            && let Some(Shell::Window(w)) = &win.shell
+        {
+            w.set_minimized();
+        }
         win.waiting_frame = true;
         win.full = false;
         win.dirty = false;

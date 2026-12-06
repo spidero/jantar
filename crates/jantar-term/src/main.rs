@@ -16,6 +16,7 @@ mod render;
 mod server;
 mod tab;
 mod tabbar;
+mod watch;
 
 use std::process::ExitCode;
 
@@ -26,7 +27,8 @@ const USAGE: &str = "usage: jantar-term [--tab | --toggle] [--standalone] [-e CO
   -e COMMAND     run COMMAND instead of the shell
   --tab          open a tab in the focused terminal window instead of a new window
   --toggle       show or hide the terminal at the top of the screen (bound to F12)
-  --standalone   a process of its own (not shared with other terminal windows)";
+  --standalone   a process of its own (not shared with other terminal windows)
+  --autostart    start minimized, if not running yet (used by the session)";
 
 fn main() -> ExitCode {
     logger::init();
@@ -34,6 +36,7 @@ fn main() -> ExitCode {
     let mut command = Vec::new();
     let mut kind = Kind::Window;
     let mut standalone = false;
+    let mut autostart = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-e" | "--" => {
@@ -42,6 +45,7 @@ fn main() -> ExitCode {
             "--tab" => kind = Kind::Tab,
             "--toggle" => kind = Kind::Toggle,
             "--standalone" => standalone = true,
+            "--autostart" => autostart = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return ExitCode::SUCCESS;
@@ -61,6 +65,11 @@ fn main() -> ExitCode {
         cwd: std::env::current_dir().ok(),
         command,
     };
+    // With the session: a minimized window, unless the terminal runs already (the shell
+    // restarted).
+    if autostart && server::running() {
+        return ExitCode::SUCCESS;
+    }
     // One process for all windows: hand the request to a running terminal if there is one.
     let mut listening = None;
     if !standalone {
@@ -74,8 +83,9 @@ fn main() -> ExitCode {
         }
     }
     let (listener, _server) = listening.unzip();
-    let config = match jantar_config::default_path() {
-        Some(path) if path.exists() => match jantar_config::load(&path) {
+    let path = jantar_config::default_path();
+    let config = match &path {
+        Some(path) if path.exists() => match jantar_config::load(path) {
             Ok(loaded) => {
                 for w in &loaded.warnings {
                     log::warn!("{}: {w}", path.display());
@@ -89,7 +99,7 @@ fn main() -> ExitCode {
         },
         _ => jantar_config::Config::default(),
     };
-    match app::run(config, request, listener) {
+    match app::run(config, request, listener, autostart, path) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("jantar-term: {e}");

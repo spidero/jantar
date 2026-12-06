@@ -421,6 +421,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     shell.sync_notifier();
     shell.sync_tray();
     shell.tell_toolkits();
+    shell.autostart_terminal();
     shell.sync_volume();
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
@@ -1245,6 +1246,17 @@ impl Shell {
     }
 
     /// Start the tray when a panel shows it, stop it when none does.
+    /// The terminal starts with the session, minimized (`[term] autostart`), so F12 and new
+    /// windows open at once. jantar-term does nothing if it runs already (a shell restart).
+    fn autostart_terminal(&self) {
+        if !self.config.term.autostart {
+            return;
+        }
+        if let Err(e) = spawn::spawn(&self.handle, Path::new("jantar-term"), &["--autostart"]) {
+            log::info!("jantar-term: {e}");
+        }
+    }
+
     /// GTK and Qt programs follow the scheme's light/dark preference (gsettings
     /// `color-scheme`); done by the shell so a copied or hand-edited `jantar.toml` applies it.
     fn tell_toolkits(&self) {

@@ -647,6 +647,11 @@ pub struct Term {
     pub cursor_blink: bool,
     /// The window flashes when a program rings the bell.
     pub visual_bell: bool,
+    /// Start with the session, as a minimized window (F12 and new windows are then instant).
+    pub autostart: bool,
+    /// Size of a new window, in characters.
+    pub columns: Bounded<20, 500>,
+    pub rows: Bounded<5, 200>,
     pub quake: Quake,
 }
 
@@ -690,6 +695,9 @@ impl Default for Term {
             cursor: CursorShape::Block,
             cursor_blink: false,
             visual_bell: true,
+            autostart: true,
+            columns: Bounded::new(90),
+            rows: Bounded::new(26),
             quake: Quake::default(),
         }
     }

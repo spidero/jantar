@@ -13,6 +13,7 @@ jantar-config = { path = "../jantar-config" }
 alacritty_terminal.workspace = true
 smithay-client-toolkit.workspace = true
 cosmic-text.workspace = true
+inotify.workspace = true
 log.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 
