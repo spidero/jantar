@@ -6,6 +6,7 @@
 755 target/release/jantar-shell       bin/jantar-shell
 755 target/release/jantar-settings    bin/jantar-settings
 755 target/release/jantar-term        bin/jantar-term
+755 target/release/jantar-lock        bin/jantar-lock
 755 dist/session/jantar-session       bin/jantar-session
 644 dist/jantar-settings.desktop      share/applications/jantar-settings.desktop
 644 dist/jantar-term.desktop          share/applications/jantar-term.desktop
@@ -14,5 +15,6 @@
 644 dist/labwc/menu.xml               share/jantar/labwc/menu.xml
 644 dist/labwc/autostart              share/jantar/labwc/autostart
 644 dist/session/jantar.desktop       /usr/share/wayland-sessions/jantar.desktop
+644 dist/pam/jantar-lock              /etc/pam.d/jantar-lock
 644 dist/plugins/cpu.lua              share/jantar/plugins/cpu.lua
 644 dist/plugins/battery.lua          share/jantar/plugins/battery.lua

@@ -224,6 +224,8 @@ pub struct Shell {
     nm_state: network::NetState,
     /// The battery threshold last warned about (None: not low, or on the charger).
     battery_warned: Option<u8>,
+    /// jantar-lock runs.
+    locking: bool,
     /// Key repeat: the compositor's delay and interval, and the timer of the held key
     /// (its raw code). Done here, not by smithay-client-toolkit: 0.21 panics when a
     /// keyboard with its repeat is released (the repeat data removes a calloop source
@@ -420,6 +422,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         windows_dirty: false,
         nm_state: network::NetState::default(),
         battery_warned: None,
+        locking: false,
         editing: false,
         bubbles,
         notifier: None,
@@ -947,6 +950,10 @@ impl Shell {
                 self.set_editing(on);
                 format!("ok: edit mode {}", if on { "on" } else { "off" })
             }
+            ipc::Command::Lock => {
+                self.lock_screen();
+                "ok".into()
+            }
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
             ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
                 if self.slideshow.is_none() {
@@ -1267,6 +1274,26 @@ impl Shell {
 
     /// The terminal starts with the session, minimized (`[term] autostart`), so F12 and new
     /// windows open at once. jantar-term does nothing if it runs already (a shell restart).
+    /// Start jantar-lock (once: a lock already running is enough). A locker that dies
+    /// (a signal) leaves the session locked: it is started again to take over the lock.
+    pub fn lock_screen(&mut self) {
+        if self.locking {
+            return;
+        }
+        let lock = spawn::find_own("jantar-lock").unwrap_or_else(|| "jantar-lock".into());
+        let on_exit: spawn::OnExit = Box::new(|shell, status| {
+            shell.locking = false;
+            if status.is_some_and(|s| s.code().is_none()) {
+                log::warn!("jantar-lock was killed; starting it again");
+                shell.lock_screen();
+            }
+        });
+        match spawn::spawn_then(&self.handle, &lock, &[] as &[&str], on_exit) {
+            Ok(()) => self.locking = true,
+            Err(e) => log::error!("jantar-lock: {e}"),
+        }
+    }
+
     fn autostart_terminal(&self) {
         if !self.config.term.autostart {
             return;

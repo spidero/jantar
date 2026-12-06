@@ -1,0 +1,3 @@
+# PAM configuration of jantar-lock (the Jantar screen locker): the same checks as a
+# console login.
+auth include login

@@ -20,7 +20,7 @@ pub mod logger;
 pub mod watch;
 
 pub use error::ConfigError;
-pub use locale::Lang;
+pub use locale::{Lang, full_date, month_name};
 pub use schema::*;
 pub use values::{Bounded, Color, Interval, Length, Opacity, Scale, TimeFormat};
 
