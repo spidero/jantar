@@ -32,8 +32,10 @@ What works:
 - **Notifications** in the top right corner.
 - **Look:** color schemes (Jantar, light, dark, high contrast); an accent color of your own or taken from the
   wallpaper.
-- **Settings:** wallpaper, displays, panel, clock, appearance and terminal.
-- **Screen lock** with the session password (Super+L).
+- **Settings:** wallpaper, displays, panel, clock, appearance, terminal and power.
+- **Screen lock** with the session password (Super+L, the application menu).
+- **Power:** the screens go off and the screen locks after a while without use (a playing video holds it
+  back); the screen locks before the computer sleeps.
 
 Status: early development. A compositor of our own (**jantar-wm**, on Smithay) is planned.
 
@@ -85,6 +87,7 @@ How it was measured (2026-12-06):
   about 9 MB and jantar-term about 7 MB; the rest is the compositor. Without a GPU the session picks the
   pixman renderer by itself.
 - **Fluxbox:** the window manager with its toolbar only.
+- **Jantar 0.3** (battery, idle time, sleep): the session's PSS is 54 MB, jantar-shell about 10 MB.
 - **Memory used** is MemTotal − MemAvailable. **Session PSS** is the sum over the session's processes,
   Xorg included.
 
