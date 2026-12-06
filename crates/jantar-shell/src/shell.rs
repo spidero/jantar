@@ -1389,7 +1389,6 @@ impl Shell {
                         w.rearm();
                         log::debug!("plugin files changed");
                         shell.rebuild_panels();
-                        shell.arm_timer();
                     }
                     Ok(PostAction::Continue)
                 })
@@ -1485,22 +1484,23 @@ impl Shell {
         }
     }
 
-    /// A plugin's command ended, it set a timer, or it starts a program.
+    /// A plugin's view changed (redraw every panel that may show it), or it starts a program.
     fn plugin_event(&mut self, event: plugins::Event) {
         match event {
-            plugins::Event::Ran {
+            plugins::Event::View {
                 plugin,
-                id,
-                output,
-                code,
+                generation,
+                view,
             } => {
-                if self.shared.plugins.borrow_mut().ran(&plugin, id, output, code) {
+                if self
+                    .shared
+                    .plugins
+                    .borrow_mut()
+                    .view_changed(&plugin, generation, view)
+                {
                     self.refresh_panels();
                 }
-                // Its callback may have set a timer.
-                self.arm_timer();
             }
-            plugins::Event::Timers => self.arm_timer(),
             plugins::Event::Spawn(command) => {
                 if let Err(e) = spawn::spawn(&self.handle, Path::new("/bin/sh"), &["-c", command.as_str()]) {
                     log::warn!("a plugin could not start {command:?}: {e}");

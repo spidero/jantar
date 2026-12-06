@@ -98,18 +98,23 @@ Lua's `string`, `table`, `math` and `utf8` libraries are available. From `os`, o
 
 ### Limits
 
-A plugin runs inside the shell, so it must not slow it down. Jantar enforces these rules:
+Every plugin runs in a thread of its own: the panel never waits for a plugin, and a
+plugin that hangs stops only itself. Jantar also enforces these rules:
 
 - **No direct system access.** There is no `io`, `require`, `load`, `debug`, or
   `os.execute`. Files are read only through `jantar.read`, and programs start only
   through `jantar.run` and `jantar.spawn`. A command never blocks the panel.
 - **Time:** each call into a plugin gets about 5 million Lua instructions, a few
-  milliseconds of work. An endless loop is stopped there.
+  milliseconds of work. An endless loop is stopped there, and `pcall` cannot catch that
+  error. One call to a string function with a pathological pattern is not counted in
+  instructions: it can keep the plugin's own thread busy, but not the panel.
 - **Memory:** each plugin gets 8 MiB.
 - **Turning a plugin off:** a plugin that goes over a limit, or fails 5 times in a row,
   is turned off. Its widget shows `!` and the reason is written to the log. Saving the
   file again reloads it.
-- **Pending work:** at most 32 timers and 4 running commands per plugin.
+- **Pending work:** at most 32 timers and 4 running commands per plugin, and at most
+  5 programs started with `jantar.spawn` in 10 seconds.
+- **Files:** `jantar.read` reads regular files only, not pipes or devices.
 
 These limits protect the panel's responsiveness. They are not a security boundary
 against a hostile script: `jantar.run` and `jantar.spawn` can run any command as your

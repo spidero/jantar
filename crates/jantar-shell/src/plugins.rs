@@ -17,20 +17,24 @@
 //! `timer(seconds, fn)`, `run(command, fn(output, code))`, `spawn(command)`,
 //! `read(path)`, `log(...)` and `lang()`.
 //!
-//! Isolation: every plugin has its own Lua state on the event loop's thread, with only
-//! `string`, `table`, `math`, `utf8` and `os.date/time/clock/difftime`; no files except
-//! `jantar.read`, no modules, no bytecode. Each call into a plugin has an instruction
-//! budget and the state a memory limit; a plugin over a limit, or failing again and
-//! again, is turned off (its widget shows "!"). Commands run in a thread of their own,
-//! with a time and an output limit, and their results come back through the event loop.
+//! Isolation: every plugin runs in a thread of its own, so the shell's event loop never
+//! runs Lua: it sends clicks to the thread and gets views back through the event loop.
+//! A plugin stuck anywhere (an endless loop, a slow pattern inside a C function, a file
+//! that does not answer) stops only itself. Its Lua state has only `string`, `table`,
+//! `math`, `utf8` and `os.date/time/clock/difftime`; no files except `jantar.read`, no
+//! modules, no bytecode. Each call has an instruction budget that `pcall` cannot catch
+//! and the state a memory limit; a plugin over a limit, or failing again and again, is
+//! turned off (its widget shows "!"). Commands run in threads of their own, with a time
+//! and an output limit.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
+use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
 use mlua::chunk::ChunkMode;
@@ -57,24 +61,54 @@ const RUN_OUTPUT: usize = 64 << 10;
 const READ_LIMIT: u64 = 64 << 10;
 /// The shortest timer: no busy loops.
 const MIN_TIMER: f64 = 0.1;
+/// Programs `jantar.spawn` may start within [`SPAWN_WINDOW`].
+const MAX_SPAWNS: usize = 5;
+const SPAWN_WINDOW: Duration = Duration::from_secs(10);
+/// Stack of a plugin's thread (Lua limits its C recursion to 200 levels).
+const STACK: usize = 1 << 20;
+
+/// `pcall` and `xpcall` that pass a used-up budget on: a plugin cannot catch the error
+/// that stops it.
+const PCALL_GUARD: &str = r#"
+return function(killed)
+  local pcall, xpcall, error = pcall, xpcall, error
+  local function check(...)
+    if killed() then error("plugin took too long", 0) end
+    return ...
+  end
+  _G.pcall = function(...) return check(pcall(...)) end
+  _G.xpcall = function(...) return check(xpcall(...)) end
+end
+"#;
 
 /// The `command` plugin: a widget from `[plugins.<name>] command = "..."` alone.
 const COMMAND_PLUGIN: &str = include_str!("plugins/command.lua");
 
-/// What plugins ask of the shell, through the event loop.
+/// What plugins' threads tell the shell, through the event loop.
 #[derive(Debug)]
 pub enum Event {
+    /// A plugin's view changed (`generation`: which load of the plugin).
+    View {
+        plugin: String,
+        generation: u64,
+        view: View,
+    },
+    /// Start a program (`jantar.spawn`), through `sh -c`.
+    Spawn(String),
+}
+
+/// What the shell (and the plugin's commands) tell a plugin's thread.
+#[derive(Debug)]
+enum Msg {
+    Click(&'static str),
+    TimeChanged,
     /// A command started with `jantar.run` ended.
     Ran {
-        plugin: String,
         id: u64,
         output: String,
         code: Option<i32>,
     },
-    /// A plugin set a timer: the shell's timer must be re-armed.
-    Timers,
-    /// Start a program (`jantar.spawn`), through `sh -c`.
-    Spawn(String),
+    Stop,
 }
 
 /// What a plugin's widget shows.
@@ -96,14 +130,20 @@ struct State {
     timers: Vec<(Instant, Function)>,
     runs: HashMap<u64, Function>,
     next_run: u64,
-    tx: Option<Sender<Event>>,
+    /// When `jantar.spawn` started programs lately.
+    spawns: VecDeque<Instant>,
+    /// To the shell's event loop.
+    shell: Option<Sender<Event>>,
+    /// To this plugin's thread (commands' results).
+    inbox: Option<mpsc::Sender<Msg>>,
+    generation: u64,
 }
 
 /// Instruction budget left for the current call.
 struct Budget(Cell<u32>);
 
 /// Where a plugin's code came from and what it was given: a change reloads it.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Source {
     path: Option<PathBuf>,
     modified: Option<SystemTime>,
@@ -111,52 +151,72 @@ struct Source {
     lang: Lang,
 }
 
-pub struct Plugin {
-    pub name: String,
+/// The view of a plugin that is turned off.
+fn failed_view() -> View {
+    View {
+        text: "!".into(),
+        icon: None,
+        dim: true,
+        hidden: false,
+    }
+}
+
+/// A plugin's Lua side, owned by its thread.
+struct Runtime {
+    name: String,
     lua: Lua,
     module: Option<Table>,
     view: View,
-    /// Bumped whenever the view changes; widgets compare it with what they drew.
-    version: u64,
     errors: u32,
     source: Source,
 }
 
-impl Plugin {
-    fn load(name: &str, source: Source, tx: Option<Sender<Event>>) -> Self {
-        let code = match &source.path {
-            Some(path) => {
-                std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
-            }
-            None => Ok(COMMAND_PLUGIN.to_owned()),
-        };
-        let lua = sandbox().unwrap_or_else(|e| {
-            log::error!("plugin {name}: cannot create a Lua state: {e}");
-            Lua::new_with(StdLib::NONE, LuaOptions::default()).unwrap_or_else(|_| Lua::new())
-        });
+impl Runtime {
+    /// A sandboxed state for plugin `name`, with nothing loaded yet.
+    fn new(
+        name: &str,
+        source: Source,
+        shell: Option<Sender<Event>>,
+        inbox: Option<mpsc::Sender<Msg>>,
+        generation: u64,
+    ) -> Result<Self, String> {
+        let lua = sandbox().map_err(|e| format!("cannot create a Lua state: {e}"))?;
         lua.set_app_data(State {
             name: name.to_owned(),
             lang: source.lang,
             timers: Vec::new(),
             runs: HashMap::new(),
             next_run: 0,
-            tx,
+            spawns: VecDeque::new(),
+            shell,
+            inbox,
+            generation,
         });
-        lua.set_app_data(Budget(Cell::new(BUDGET)));
-        let mut plugin = Self {
+        Ok(Self {
             name: name.to_owned(),
             lua,
             module: None,
-            view: View::default(),
-            version: 0,
+            view: View {
+                hidden: true,
+                ..View::default()
+            },
             errors: 0,
             source,
+        })
+    }
+
+    /// Read the plugin's code and start it (turned off on an error).
+    fn load(&mut self) {
+        let code = match &self.source.path {
+            Some(path) => {
+                std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+            }
+            None => Ok(COMMAND_PLUGIN.to_owned()),
         };
-        match code.and_then(|code| plugin.start(&code)) {
-            Ok(()) => log::info!("plugin {name} loaded"),
-            Err(e) => plugin.fail(&e),
+        match code.and_then(|code| self.start(&code)) {
+            Ok(()) => log::info!("plugin {} loaded", self.name),
+            Err(e) => self.fail(&e),
         }
-        plugin
     }
 
     /// Run the script, then `init(cfg)`, and read the first view.
@@ -231,10 +291,20 @@ impl Plugin {
         }
     }
 
+    /// A changed view goes to the shell.
     fn set_view(&mut self, view: View) {
-        if view != self.view {
-            self.view = view;
-            self.version += 1;
+        if view == self.view {
+            return;
+        }
+        self.view = view;
+        if let Some(st) = self.lua.app_data_ref::<State>()
+            && let Some(tx) = &st.shell
+        {
+            let _ = tx.send(Event::View {
+                plugin: self.name.clone(),
+                generation: st.generation,
+                view: self.view.clone(),
+            });
         }
     }
 
@@ -257,35 +327,27 @@ impl Plugin {
             st.timers.clear();
             st.runs.clear();
         }
-        self.set_view(View {
-            text: "!".into(),
-            icon: None,
-            dim: true,
-            hidden: false,
-        });
-    }
-
-    pub fn view(&self) -> &View {
-        &self.view
-    }
-
-    pub fn version(&self) -> u64 {
-        self.version
+        self.set_view(failed_view());
     }
 
     #[cfg(test)]
-    pub fn failed(&self) -> bool {
+    fn view(&self) -> &View {
+        &self.view
+    }
+
+    #[cfg(test)]
+    fn failed(&self) -> bool {
         self.module.is_none()
     }
 
     /// The earliest timer.
-    pub fn next_update(&self) -> Option<Instant> {
+    fn next_update(&self) -> Option<Instant> {
         let st = self.lua.app_data_ref::<State>()?;
         st.timers.iter().map(|(t, _)| *t).min()
     }
 
     /// Run the timers due at `now`.
-    pub fn run_due(&mut self, now: Instant) {
+    fn run_due(&mut self, now: Instant) {
         let due: Vec<Function> = {
             let Some(mut st) = self.lua.app_data_mut::<State>() else {
                 return;
@@ -305,14 +367,34 @@ impl Plugin {
         }
     }
 
-    pub fn click(&mut self, button: &str) {
+    fn click(&mut self, button: &str) {
         let r = self.call("click", button.to_owned());
         self.after(r);
     }
 
-    pub fn time_changed(&mut self) {
+    fn time_changed(&mut self) {
         let r = self.call("time_changed", ());
         self.after(r);
+    }
+
+    /// The thread's loop: messages and timers until the shell stops the plugin.
+    fn serve(mut self, inbox: &mpsc::Receiver<Msg>) {
+        self.load();
+        loop {
+            let msg = match self.next_update() {
+                Some(t) => inbox.recv_timeout(t.saturating_duration_since(Instant::now())),
+                None => inbox.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+            };
+            match msg {
+                Ok(Msg::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Ok(Msg::Click(button)) => self.click(button),
+                Ok(Msg::TimeChanged) => self.time_changed(),
+                Ok(Msg::Ran { id, output, code }) => self.ran(id, output, code),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            self.run_due(Instant::now());
+        }
+        log::debug!("plugin {} stopped", self.name);
     }
 
     /// A command started by `jantar.run` ended.
@@ -334,6 +416,14 @@ const TIME_LIMIT: &str = "plugin took too long";
 fn sandbox() -> mlua::Result<Lua> {
     let libs = StdLib::TABLE | StdLib::STRING | StdLib::UTF8 | StdLib::MATH | StdLib::OS;
     let lua = Lua::new_with(libs, LuaOptions::default())?;
+    lua.set_app_data(Budget(Cell::new(BUDGET)));
+    let killed =
+        lua.create_function(|lua, ()| Ok(lua.app_data_ref::<Budget>().is_some_and(|b| b.0.get() == 0)))?;
+    lua.load(PCALL_GUARD)
+        .set_name("=pcall guard")
+        .set_mode(ChunkMode::Text)
+        .eval::<Function>()?
+        .call::<()>(killed)?;
     let g = lua.globals();
     // No files, no modules, no bytecode, no access to the process.
     for name in [
@@ -413,9 +503,6 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
             }
             let at = Instant::now() + Duration::from_secs_f64(seconds.clamp(MIN_TIMER, 86_400.0 * 366.0));
             st.timers.push((at, f));
-            if let Some(tx) = &st.tx {
-                let _ = tx.send(Event::Timers);
-            }
             Ok(())
         })?,
     )?;
@@ -428,22 +515,36 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
             if st.runs.len() >= MAX_RUNS {
                 return Err(mlua::Error::runtime("too many commands running"));
             }
-            let Some(tx) = st.tx.clone() else {
+            let Some(inbox) = st.inbox.clone() else {
                 return Ok(());
             };
             let id = st.next_run;
             st.next_run += 1;
             st.runs.insert(id, f);
-            let plugin = st.name.clone();
             drop(st);
-            run_in_background(plugin, id, command, tx);
+            run_in_background(id, command, inbox);
             Ok(())
         })?,
     )?;
     t.set(
         "spawn",
         lua.create_function(|lua, command: String| {
-            if let Some(tx) = lua.app_data_ref::<State>().and_then(|s| s.tx.clone()) {
+            let mut st = lua
+                .app_data_mut::<State>()
+                .ok_or_else(|| mlua::Error::runtime("no plugin state"))?;
+            let now = Instant::now();
+            while st
+                .spawns
+                .front()
+                .is_some_and(|t| now.duration_since(*t) > SPAWN_WINDOW)
+            {
+                st.spawns.pop_front();
+            }
+            if st.spawns.len() >= MAX_SPAWNS {
+                return Err(mlua::Error::runtime("too many programs started"));
+            }
+            st.spawns.push_back(now);
+            if let Some(tx) = &st.shell {
                 let _ = tx.send(Event::Spawn(command));
             }
             Ok(())
@@ -452,13 +553,22 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
     t.set(
         "read",
         lua.create_function(|_, path: String| {
+            use std::os::unix::fs::OpenOptionsExt;
             let mut text = String::new();
-            let read = std::fs::File::open(&path).and_then(|f| {
-                let mut buf = Vec::new();
-                f.take(READ_LIMIT).read_to_end(&mut buf)?;
-                text = String::from_utf8_lossy(&buf).into_owned();
-                Ok(())
-            });
+            // Regular files only, opened without waiting (a FIFO would block the thread).
+            let read = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
+                .open(&path)
+                .and_then(|f| {
+                    if !f.metadata()?.is_file() {
+                        return Err(std::io::Error::other("not a regular file"));
+                    }
+                    let mut buf = Vec::new();
+                    f.take(READ_LIMIT).read_to_end(&mut buf)?;
+                    text = String::from_utf8_lossy(&buf).into_owned();
+                    Ok(())
+                });
             Ok(match read {
                 Ok(()) => (Some(text), None),
                 Err(e) => (None, Some(e.to_string())),
@@ -482,21 +592,23 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
 }
 
 /// `sh -c command` in a thread of its own: stdout (at most [`RUN_OUTPUT`]) and the exit
-/// code go back to the event loop; after [`RUN_TIMEOUT`] the process group is killed.
-fn run_in_background(plugin: String, id: u64, command: String, tx: Sender<Event>) {
+/// code go back to the plugin's thread; after [`RUN_TIMEOUT`] the process group is killed.
+fn run_in_background(id: u64, command: String, inbox: mpsc::Sender<Msg>) {
+    let tx = inbox.clone();
     let spawned = std::thread::Builder::new()
         .name("jantar-plugin-run".into())
         .spawn(move || {
             let (output, code) = run_command(&command);
-            let _ = tx.send(Event::Ran {
-                plugin,
-                id,
-                output,
-                code,
-            });
+            let _ = tx.send(Msg::Ran { id, output, code });
         });
     if let Err(e) = spawned {
         log::error!("cannot start a thread for a plugin command: {e}");
+        // The callback still runs (no output, no exit code) and frees its place.
+        let _ = inbox.send(Msg::Ran {
+            id,
+            output: String::new(),
+            code: None,
+        });
     }
 }
 
@@ -621,6 +733,31 @@ fn toml_to_lua(lua: &Lua, v: &toml::Value) -> mlua::Result<Value> {
     })
 }
 
+/// A plugin as the shell sees it: its last view and its thread.
+pub struct Plugin {
+    view: View,
+    generation: u64,
+    source: Source,
+    inbox: mpsc::Sender<Msg>,
+}
+
+impl Plugin {
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+
+    /// "left" or "middle".
+    pub fn click(&self, button: &'static str) {
+        let _ = self.inbox.send(Msg::Click(button));
+    }
+}
+
+impl Drop for Plugin {
+    fn drop(&mut self) {
+        let _ = self.inbox.send(Msg::Stop);
+    }
+}
+
 pub type Shared = Rc<RefCell<Plugin>>;
 
 /// The loaded plugins, by name.
@@ -630,6 +767,8 @@ pub struct Host {
     /// Names already reported as missing (reported once).
     missing: Vec<String>,
     tx: Option<Sender<Event>>,
+    /// Loads so far: views from a replaced load are dropped.
+    generations: u64,
 }
 
 impl Host {
@@ -638,7 +777,7 @@ impl Host {
     }
 
     /// Load the plugins `panel.widgets` names (a built-in name is never a plugin), reload
-    /// those whose file or settings changed, drop the others.
+    /// those whose file or settings changed, stop the others.
     pub fn sync(&mut self, config: &Config, lang: Lang) {
         let wanted: Vec<&str> = config
             .panel
@@ -681,9 +820,52 @@ impl Host {
             {
                 continue;
             }
-            let plugin = Plugin::load(name, source, self.tx.clone());
+            self.generations += 1;
+            let plugin = self.start(name, source);
             self.plugins
                 .insert(name.to_owned(), Rc::new(RefCell::new(plugin)));
+        }
+    }
+
+    /// Start plugin `name` in a thread of its own.
+    fn start(&self, name: &str, source: Source) -> Plugin {
+        let (inbox, rx) = mpsc::channel();
+        let generation = self.generations;
+        let (shell, own) = (self.tx.clone(), inbox.clone());
+        let (thread_name, thread_source) = (name.to_owned(), source.clone());
+        let spawned = std::thread::Builder::new()
+            .name(format!("plugin {name}"))
+            .stack_size(STACK)
+            .spawn(move || {
+                match Runtime::new(&thread_name, thread_source, shell.clone(), Some(own), generation) {
+                    Ok(rt) => rt.serve(&rx),
+                    Err(e) => {
+                        log::error!("plugin {thread_name} turned off: {e}");
+                        if let Some(tx) = shell {
+                            let _ = tx.send(Event::View {
+                                plugin: thread_name,
+                                generation,
+                                view: failed_view(),
+                            });
+                        }
+                    }
+                }
+            });
+        let view = match spawned {
+            Ok(_) => View {
+                hidden: true,
+                ..View::default()
+            },
+            Err(e) => {
+                log::error!("plugin {name} turned off: no thread ({e})");
+                failed_view()
+            }
+        };
+        Plugin {
+            view,
+            generation,
+            source,
+            inbox,
         }
     }
 
@@ -691,20 +873,22 @@ impl Host {
         self.plugins.get(name).cloned()
     }
 
-    /// A command ended; true when the plugin's view changed.
-    pub fn ran(&mut self, plugin: &str, id: u64, output: String, code: Option<i32>) -> bool {
+    /// A plugin's thread sent a new view; true when it is shown (a current load).
+    pub fn view_changed(&mut self, plugin: &str, generation: u64, view: View) -> bool {
         let Some(p) = self.plugins.get(plugin) else {
             return false;
         };
         let mut p = p.borrow_mut();
-        let before = p.version();
-        p.ran(id, output, code);
-        p.version() != before
+        if p.generation != generation || p.view == view {
+            return false;
+        }
+        p.view = view;
+        true
     }
 
-    pub fn time_changed(&mut self) {
+    pub fn time_changed(&self) {
         for p in self.plugins.values() {
-            p.borrow_mut().time_changed();
+            let _ = p.borrow().inbox.send(Msg::TimeChanged);
         }
     }
 }
@@ -713,20 +897,17 @@ impl Host {
 mod tests {
     use super::*;
 
-    fn plugin(code: &str) -> Plugin {
-        let mut p = Plugin::load(
-            "test",
-            Source {
-                path: None,
-                modified: None,
-                settings: toml::Table::new(),
-                lang: Lang::En,
-            },
-            None,
-        );
-        p.module = None;
-        p.errors = 0;
-        p.view = View::default();
+    fn source(settings: &str, lang: Lang, path: Option<PathBuf>) -> Source {
+        Source {
+            path,
+            modified: None,
+            settings: toml::from_str(settings).expect("toml"),
+            lang,
+        }
+    }
+
+    fn plugin(code: &str) -> Runtime {
+        let mut p = Runtime::new("test", source("", Lang::En, None), None, None, 0).expect("a Lua state");
         if let Err(e) = p.start(code) {
             p.fail(&e);
         }
@@ -744,11 +925,9 @@ mod tests {
         );
         assert_eq!(p.view().text, "n=0");
         let mut p = p;
-        let v = p.version();
         p.click("left");
         assert_eq!(p.view().text, "n=1");
         assert!(p.view().dim);
-        assert!(p.version() > v);
     }
 
     #[test]
@@ -774,6 +953,64 @@ mod tests {
         p.click("left");
         assert!(p.failed());
         assert_eq!(p.view().text, "!");
+    }
+
+    #[test]
+    fn pcall_cannot_catch_the_time_limit() {
+        let mut p = plugin(
+            r#"return { view = function() return "x" end,
+                        click = function()
+                          while true do pcall(function() while true do end end) end
+                        end }"#,
+        );
+        p.click("left");
+        assert!(p.failed());
+        // Ordinary errors are still caught.
+        let p = plugin(
+            r#"local ok = pcall(error, "x"); assert(not ok); return { view = function() return "ok" end }"#,
+        );
+        assert_eq!(p.view().text, "ok");
+    }
+
+    #[test]
+    fn read_takes_regular_files_only() {
+        let p = plugin(
+            r#"local s, e = jantar.read("/dev/zero"); assert(s == nil and e)
+            assert(jantar.read("/proc/self/stat"))
+            return { view = function() return "ok" end }"#,
+        );
+        assert!(!p.failed(), "{:?}", p.view());
+    }
+
+    #[test]
+    fn a_plugin_runs_in_its_own_thread() {
+        use smithay_client_toolkit::reexports::calloop::{EventLoop, channel};
+        let mut host = Host::default();
+        let (tx, rx) = channel::channel::<Event>();
+        host.set_sender(tx);
+        let mut event_loop: EventLoop<String> = EventLoop::try_new().expect("an event loop");
+        event_loop
+            .handle()
+            .insert_source(rx, |ev, _, text: &mut String| {
+                if let channel::Event::Msg(Event::View { view, .. }) = ev {
+                    *text = view.text;
+                }
+            })
+            .expect("a source");
+        let plugin = host.start(
+            "t",
+            source("command = \"echo threaded\"\ninterval = 0", Lang::En, None),
+        );
+        // The command plugin's first view comes from its thread, after the command ran.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut text = String::new();
+        while Instant::now() < deadline && text != "threaded" {
+            event_loop
+                .dispatch(Some(Duration::from_millis(100)), &mut text)
+                .expect("dispatch");
+        }
+        assert_eq!(text, "threaded");
+        drop(plugin);
     }
 
     #[test]
@@ -822,17 +1059,14 @@ mod tests {
 
     #[test]
     fn settings_reach_init() {
-        let mut p = Plugin::load(
+        let mut p = Runtime::new(
             "test",
-            Source {
-                path: None,
-                modified: None,
-                settings: toml::from_str("command = \"echo hi\"\nlist = [1, 2]").expect("toml"),
-                lang: Lang::Pl,
-            },
+            source("command = \"echo hi\"\nlist = [1, 2]", Lang::Pl, None),
             None,
-        );
-        p.module = None;
+            None,
+            0,
+        )
+        .expect("a Lua state");
         p.start(
             r#"local c
             return { init = function(cfg) c = cfg.command .. #cfg.list .. jantar.lang() end,
@@ -855,16 +1089,11 @@ mod tests {
     fn bundled_plugins_work() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/plugins");
         let load = |name: &str| {
-            Plugin::load(
-                name,
-                Source {
-                    path: Some(dir.join(format!("{name}.lua"))),
-                    modified: None,
-                    settings: toml::from_str("interval = 1").expect("toml"),
-                    lang: Lang::Pl,
-                },
-                None,
-            )
+            let path = Some(dir.join(format!("{name}.lua")));
+            let mut rt = Runtime::new(name, source("interval = 1", Lang::Pl, path), None, None, 0)
+                .expect("a Lua state");
+            rt.load();
+            rt
         };
         let mut cpu = load("cpu");
         assert!(!cpu.failed());

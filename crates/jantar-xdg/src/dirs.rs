@@ -90,7 +90,13 @@ pub fn list_plugins() -> Vec<String> {
     names
 }
 
-/// A plain file name (no `/`, not hidden): nothing outside the plugin directories.
+/// A plugin name: 1-64 ASCII letters, digits, `-` and `_` (the same rule as
+/// `jantar_config::is_plugin_name`, which this crate does not depend on). Nothing outside
+/// the plugin directories, and only names the shell loads are offered.
 fn is_plugin_name(name: &str) -> bool {
-    !name.is_empty() && !name.contains('/') && !name.starts_with('.')
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }

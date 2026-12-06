@@ -19,7 +19,7 @@ version = 1
 [wallpaper]
 color = "#14243a"
 [panel]
-widgets = ["counter", "stuck", "cmd", "ticker", "missing", "spacer", "clock"]
+widgets = ["counter", "stuck", "cmd", "ticker", "missing", "slow", "spacer", "clock"]
 [plugins.counter]
 start = 5
 [plugins.cmd]
@@ -35,6 +35,11 @@ return p
 LUA
     cat >"$P/stuck.lua" <<'LUA'
 return { view = function() return "stuck" end, click = function() while true do end end }
+LUA
+    # A pattern that backtracks for minutes inside one C call (no instruction counted).
+    cat >"$P/slow.lua" <<'LUA'
+return { view = function() return "slow" end,
+         click = function() jantar.log("slow start"); ("a"):rep(5000):find(".-.-.-.-.-.-.-b") end }
 LUA
     cat >"$P/ticker.lua" <<'LUA'
 local p, ticks = {}, 0
@@ -96,6 +101,19 @@ sleep 1.2
 after=$(grep -c 'plugin ticker: tick' "$LOG")
 check "other plugins keep running ($before -> $after ticks)" "[[ $after -gt $before ]]"
 $TI move 600 300 click left sleep 200 >>"$D/ti.log" 2>&1
+
+# A plugin stuck inside a C function stops only its own thread.
+x=$(centre 5)
+$TI move "$x" 700 sleep 200 click left sleep 500 >>"$D/ti.log" 2>&1
+check "the slow plugin started its pattern" "grep -q 'plugin slow: slow start' '$LOG'"
+n=$(grep -c 'panel menu opened' "$LOG")
+$TI move 900 700 sleep 200 click right sleep 400 >>"$D/ti.log" 2>&1
+check "the shell answers while a plugin hangs" "[[ \$(grep -c 'panel menu opened' '$LOG') -gt $n ]]"
+$TI move 600 300 click left sleep 200 >>"$D/ti.log" 2>&1
+before=$(grep -c 'plugin ticker: tick' "$LOG")
+sleep 1.2
+after=$(grep -c 'plugin ticker: tick' "$LOG")
+check "other plugins keep running while one hangs ($before -> $after)" "[[ $after -gt $before ]]"
 
 # Editing a plugin's file and the config reloads it.
 sed -i 's/count /n /' "$PLUGINS/counter.lua"

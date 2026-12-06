@@ -1,9 +1,9 @@
 //! A Lua plugin's widget: an icon and a text the plugin describes (see `plugins.rs`).
-//! One plugin can be on several panels; each panel has its own widget.
+//! One plugin can be on several panels; each panel has its own widget. The plugin runs
+//! in a thread of its own; the widget draws its last view and passes clicks on.
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Instant;
 
 use jantar_ui::{Button, Ctx, PointerEvent, Rect, Response, Size, Widget};
 use jantar_xdg::icons::Icons;
@@ -20,8 +20,6 @@ pub struct PluginWidget {
     icons: IconTheme,
     hovered: bool,
     pressed: bool,
-    /// The plugin's view version last drawn.
-    drawn: u64,
     /// The icon rendered: its name, size (physical px) and pixmap.
     icon: Option<(String, u32, Option<Pixmap>)>,
 }
@@ -37,7 +35,6 @@ impl PluginWidget {
             icons,
             hovered: false,
             pressed: false,
-            drawn: u64::MAX,
             icon: None,
         }
     }
@@ -90,11 +87,7 @@ impl Widget for PluginWidget {
     }
 
     fn draw(&mut self, ctx: &mut Ctx, pixmap: &mut Pixmap, rect: Rect) {
-        let (view, version) = {
-            let p = self.plugin.borrow();
-            (p.view().clone(), p.version())
-        };
-        self.drawn = version;
+        let view = self.plugin.borrow().view().clone();
         if view.hidden {
             return;
         }
@@ -148,16 +141,6 @@ impl Widget for PluginWidget {
         ctx.text.draw(pixmap, &view.text, &st, tx, ty, rect);
     }
 
-    fn next_update(&self) -> Option<Instant> {
-        self.plugin.borrow().next_update()
-    }
-
-    fn update(&mut self, now: Instant) -> bool {
-        let mut p = self.plugin.borrow_mut();
-        p.run_due(now);
-        p.version() != self.drawn
-    }
-
     fn pointer(&mut self, _: &mut Ctx, _: Rect, ev: PointerEvent) -> Response {
         let (hovered, pressed) = (self.hovered, self.pressed);
         match ev {
@@ -175,13 +158,13 @@ impl Widget for PluginWidget {
                 } else {
                     "left"
                 };
-                self.plugin.borrow_mut().click(name);
+                self.plugin.borrow().click(name);
             }
             PointerEvent::Release { .. } => self.pressed = false,
         }
+        // A changed view comes from the plugin's thread later (the shell redraws then).
         Response {
-            redraw: (hovered, pressed) != (self.hovered, self.pressed)
-                || self.plugin.borrow().version() != self.drawn,
+            redraw: (hovered, pressed) != (self.hovered, self.pressed),
             request: None,
         }
     }
