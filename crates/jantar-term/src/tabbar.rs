@@ -142,6 +142,11 @@ impl Colors {
     }
 }
 
+/// The pointer is on tab `i` (or its close button).
+fn on_tab(hover: Option<Hit>, i: usize) -> bool {
+    matches!(hover, Some(Hit::Tab(j) | Hit::Close(j)) if j == i)
+}
+
 /// Draw the bar into the top `layout.height` rows of `frame`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
@@ -161,7 +166,7 @@ pub fn draw(
     let text_y = layout.top + (tab_h as i32 - font.cell_h as i32) / 2;
     let gap = 2 * s;
     for (i, (view, &(x, w))) in tabs.iter().zip(&layout.tabs).enumerate() {
-        let hovered = matches!(hover, Some(Hit::Tab(j) | Hit::Close(j)) if j == i);
+        let hovered = on_tab(hover, i);
         let is_active = i == active;
         let (bx, bw) = (x + gap as i32 / 2, w.saturating_sub(gap));
         if is_active {
@@ -180,9 +185,7 @@ pub fn draw(
             render::fill_rounded_top(frame, bx, layout.top, bw, tab_h, 7 * s, colors.hover, alpha);
         } else {
             // A thin separator after an inactive tab, unless the next one stands out.
-            let next_plain = i + 1 < tabs.len()
-                && i + 1 != active
-                && !matches!(hover, Some(Hit::Tab(j) | Hit::Close(j)) if j == i + 1);
+            let next_plain = i + 1 < tabs.len() && i + 1 != active && !on_tab(hover, i + 1);
             if next_plain {
                 let sy = layout.top + (tab_h / 4) as i32;
                 render::fill(

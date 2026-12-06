@@ -189,6 +189,13 @@ impl Drop for Win {
 }
 
 impl Win {
+    /// The quake terminal is sliding out (its surface goes when done).
+    fn quake_leaving(&self) -> bool {
+        self.quake
+            .as_ref()
+            .is_some_and(|q| matches!(q.slide, Some((_, true))))
+    }
+
     /// Take the surface away (the quake terminal hides); tabs stay.
     fn unmap(&mut self) {
         if let Some(f) = self.fractional.take() {
@@ -478,7 +485,7 @@ impl App {
     /// A request from another `jantar-term` (or the first one).
     pub fn open(&mut self, request: Request) {
         let target = match request.kind {
-            Kind::Tab => self.kbd().or(self.wins.len().checked_sub(1)),
+            Kind::Tab => self.kbd().or(self.wins.iter().rposition(|w| w.quake.is_none())),
             Kind::Window | Kind::Toggle => None,
         };
         let result = match target {
@@ -531,35 +538,25 @@ impl App {
         Ok(tab)
     }
 
-    fn new_window(&mut self, command: &[String], cwd: Option<PathBuf>) -> Result<(), String> {
+    /// A window with one tab running `command` in `cwd`, sized from the settings; no
+    /// surface yet.
+    fn new_win(&mut self, command: &[String], cwd: Option<PathBuf>) -> Result<Win, String> {
         let term = &self.config.term;
         let font = Font::new(self.shaper.clone(), &term.font, term.font_size.get() as f32);
         let pad = term.padding.get();
         let width = term.columns.get() * font.cell_w + 2 * pad;
         let height = term.rows.get() * font.cell_h + 2 * pad;
         let tab = self.start_tab(command, cwd, window_size(&font, width, height, pad))?;
-
-        let qh = &self.qh;
-        let surface = self.compositor.create_surface(qh);
-        let window = self
-            .xdg
-            .create_window(surface, WindowDecorations::RequestServer, qh);
-        window.set_title(TITLE);
-        window.set_app_id("jantar-term");
-        window.set_min_size(Some((font.cell_w * 10 + 2 * pad, font.cell_h * 3 + 2 * pad)));
-        let (viewport, fractional) = self.scale_objects(window.wl_surface());
-        window.commit();
-        let id = self.new_id();
-        self.wins.push(Win {
-            id,
-            shell: Some(Shell::Window(window)),
+        Ok(Win {
+            id: self.new_id(),
+            shell: None,
             quake: None,
             pool: None,
             frame: Frame::new(width, height),
             size: (width, height),
             scale120: 120,
-            fractional,
-            viewport,
+            fractional: None,
+            viewport: None,
             font,
             pad,
             top: 0,
@@ -578,8 +575,26 @@ impl App {
             zoom: 0,
             hover: None,
             title: TITLE.into(),
-            minimize: std::mem::take(&mut self.start_minimized),
-        });
+            minimize: false,
+        })
+    }
+
+    fn new_window(&mut self, command: &[String], cwd: Option<PathBuf>) -> Result<(), String> {
+        let mut win = self.new_win(command, cwd)?;
+        let qh = &self.qh;
+        let surface = self.compositor.create_surface(qh);
+        let window = self
+            .xdg
+            .create_window(surface, WindowDecorations::RequestServer, qh);
+        window.set_title(TITLE);
+        window.set_app_id("jantar-term");
+        let (cell_w, cell_h, pad) = (win.font.cell_w, win.font.cell_h, win.pad);
+        window.set_min_size(Some((cell_w * 10 + 2 * pad, cell_h * 3 + 2 * pad)));
+        (win.viewport, win.fractional) = self.scale_objects(window.wl_surface());
+        window.commit();
+        win.shell = Some(Shell::Window(window));
+        win.minimize = std::mem::take(&mut self.start_minimized);
+        self.wins.push(win);
         Ok(())
     }
 
@@ -697,11 +712,7 @@ impl App {
         match self.wins.iter().position(|w| w.quake.is_some()) {
             Some(wi) => {
                 let win = &self.wins[wi];
-                let leaving = win
-                    .quake
-                    .as_ref()
-                    .is_some_and(|q| matches!(q.slide, Some((_, true))));
-                if win.shell.is_some() && !leaving {
+                if win.shell.is_some() && !win.quake_leaving() {
                     self.slide(wi, true);
                 } else {
                     self.show_quake(wi);
@@ -716,51 +727,18 @@ impl App {
     }
 
     fn new_quake(&mut self) -> Result<(), String> {
-        let term = &self.config.term;
-        let font = Font::new(self.shaper.clone(), &term.font, term.font_size.get() as f32);
-        let pad = term.padding.get();
-        let width = term.columns.get() * font.cell_w + 2 * pad;
-        let height = term.rows.get() * font.cell_h + 2 * pad;
         // In the home directory, like a new login.
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let tab = self.start_tab(&[], home, window_size(&font, width, height, pad))?;
-        let id = self.new_id();
-        self.wins.push(Win {
-            id,
-            shell: None,
-            quake: Some(Quake {
-                measured: false,
-                height: 0,
-                hidden: 1.0,
-                slide: None,
-                timer: None,
-            }),
-            pool: None,
-            frame: Frame::new(width, height),
-            size: (width, height),
-            scale120: 120,
-            fractional: None,
-            viewport: None,
-            font,
-            pad,
-            top: 0,
-            tabs: vec![tab],
-            active: 0,
-            configured: false,
-            full: true,
-            dirty: true,
-            bar_dirty: false,
-            waiting_frame: false,
-            focused: false,
-            flash: false,
-            cursor_on: true,
-            blink_timer: None,
-            extra_rows: Vec::new(),
-            zoom: 0,
-            hover: None,
-            title: String::new(),
-            minimize: false,
+        let mut win = self.new_win(&[], home)?;
+        win.title = String::new();
+        win.quake = Some(Quake {
+            measured: false,
+            height: 0,
+            hidden: 1.0,
+            slide: None,
+            timer: None,
         });
+        self.wins.push(win);
         self.show_quake(self.wins.len() - 1);
         Ok(())
     }
@@ -2031,11 +2009,8 @@ impl KeyboardHandler for App {
                 self.kbd_win = None;
             }
             self.focus(wi, false);
-            let leaving = self.wins[wi]
-                .quake
-                .as_ref()
-                .is_some_and(|q| matches!(q.slide, Some((_, true))));
-            if self.config.term.quake.hide_on_focus_loss && self.wins[wi].quake.is_some() && !leaving {
+            let win = &self.wins[wi];
+            if self.config.term.quake.hide_on_focus_loss && win.quake.is_some() && !win.quake_leaving() {
                 self.slide(wi, true);
             }
         }
