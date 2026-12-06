@@ -40,7 +40,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: packages
+          pattern: packages-*
+          merge-multiple: true
           path: out
       - name: GitHub release
         run: gh release create "$GITHUB_REF_NAME" out/* --verify-tag --title "Jantar ${GITHUB_REF_NAME#v}" --generate-notes

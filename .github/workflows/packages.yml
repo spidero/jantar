@@ -1,6 +1,7 @@
-# Builds the .deb and .rpm (called by release.yml and nightly.yml). On ubuntu-24.04 on
-# purpose: its glibc (2.39) is the oldest the packages need, so they run on Ubuntu 24.04+,
-# Debian 13 and current Fedora. The rpm is signed with REPO_SIGNING_KEY.
+# Builds the .deb and .rpm for amd64 and arm64 (called by release.yml and nightly.yml), each
+# on its own architecture's runner. On ubuntu-24.04 on purpose: its glibc (2.39) is the oldest
+# the packages need, so they run on Ubuntu 24.04+, Debian 13, current Fedora and Armbian
+# (Ubuntu 24.04 or Debian 13 based). The rpms are signed with REPO_SIGNING_KEY.
 name: Packages
 
 on:
@@ -21,7 +22,14 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -46,6 +54,6 @@ jobs:
           rm -rf "$GNUPGHOME"
       - uses: actions/upload-artifact@v7
         with:
-          name: packages
+          name: packages-${{ matrix.arch }}
           path: dist-out/
           if-no-files-found: error

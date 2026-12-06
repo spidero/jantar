@@ -30,27 +30,32 @@ mkdir -p "$OUT/apt" "$OUT/rpm"
 gpg --batch --yes --armor --export "$KEY" >"$OUT/jantar.asc"
 gpg --batch --yes --export "$KEY" >"$OUT/jantar.gpg"
 sign() { gpg --batch --yes --local-user "$KEY" "$@"; }
+# Debian architectures offered (the rpm repositories take any; dnf picks its own).
+ARCHES="amd64 arm64"
 
 for channel in stable nightly; do
     src=${SRC[$channel]:-}
     pool=$OUT/apt/pool/$channel
     dist=$OUT/apt/dists/$channel
     rpms=$OUT/rpm/$channel
-    mkdir -p "$pool" "$dist/main/binary-amd64" "$rpms"
+    mkdir -p "$pool" "$rpms"
     if [[ -n $src ]]; then
         find "$src" -maxdepth 1 -name '*.deb' -exec cp -t "$pool" {} +
         find "$src" -maxdepth 1 -name '*.rpm' -exec cp -t "$rpms" {} +
     fi
 
     # apt: Packages and a signed Release (InRelease inline, Release.gpg detached).
-    (cd "$OUT/apt" && apt-ftparchive packages "pool/$channel") >"$dist/main/binary-amd64/Packages"
-    gzip -9kn "$dist/main/binary-amd64/Packages"
+    for arch in $ARCHES; do
+        mkdir -p "$dist/main/binary-$arch"
+        (cd "$OUT/apt" && apt-ftparchive --arch "$arch" packages "pool/$channel") >"$dist/main/binary-$arch/Packages"
+        gzip -9kn "$dist/main/binary-$arch/Packages"
+    done
     (cd "$dist" && apt-ftparchive \
         -o APT::FTPArchive::Release::Origin=Jantar \
         -o APT::FTPArchive::Release::Label=Jantar \
         -o APT::FTPArchive::Release::Suite="$channel" \
         -o APT::FTPArchive::Release::Codename="$channel" \
-        -o APT::FTPArchive::Release::Architectures=amd64 \
+        -o APT::FTPArchive::Release::Architectures="$ARCHES" \
         -o APT::FTPArchive::Release::Components=main \
         release .) >"$dist/Release.tmp"
     mv "$dist/Release.tmp" "$dist/Release"
@@ -74,7 +79,6 @@ Types: deb
 URIs: $BASE_URL/apt
 Suites: $channel
 Components: main
-Architectures: amd64
 Signed-By: /usr/share/keyrings/jantar.gpg
 SOURCES
 done
@@ -90,7 +94,7 @@ pre{background:#f3f3f3;padding:.8em;overflow-x:auto}</style></head><body>
 <a href="https://github.com/spidero/jantar">github.com/spidero/jantar</a>.
 Channels: <b>stable</b> (releases) and <b>nightly</b> (built every night from the
 <code>dev</code> branch). A stable release replaces a nightly build of the same version.</p>
-<h2>Ubuntu 24.04+, Debian 13</h2>
+<h2>Ubuntu 24.04+, Debian 13, Armbian (arm64, Ubuntu 24.04 or Debian 13 based)</h2>
 <pre>sudo curl -fsSLo /usr/share/keyrings/jantar.gpg $BASE_URL/jantar.gpg
 sudo curl -fsSLo /etc/apt/sources.list.d/jantar.sources $BASE_URL/apt/jantar-stable.sources
 sudo apt update &amp;&amp; sudo apt install jantar</pre>
