@@ -72,6 +72,7 @@ use crate::menu::{Action, ContextMenu, Parent, Placement};
 use crate::network;
 use crate::panel::{self, Env, Panel};
 use crate::plugins;
+use crate::session;
 use crate::sleep;
 use crate::slideshow::Slideshow;
 use crate::spawn;
@@ -979,6 +980,10 @@ impl Shell {
                 self.lock_screen();
                 "ok".into()
             }
+            ipc::Command::Session(action) => {
+                self.session(action);
+                "ok".into()
+            }
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
             ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
                 if self.slideshow.is_none() {
@@ -1323,6 +1328,14 @@ impl Shell {
     /// (a signal, or exit status 1) leaves the session locked: it is started again to take
     /// over the lock, a few times in a row at most. Status 0 is an unlock, 2 a lock that
     /// never was.
+    /// Lock, sleep, log out, restart or power off.
+    pub fn session(&mut self, action: session::Action) {
+        match action {
+            session::Action::Lock => self.lock_screen(),
+            other => session::run(other),
+        }
+    }
+
     pub fn lock_screen(&mut self) {
         if self.locking {
             return;
@@ -1739,9 +1752,9 @@ impl Shell {
                 self.launch(&app);
             }
             appmenu::Event::ItemMenu(app, at) => self.open_app_item_menu(&app.id, ItemMenuOn::AppMenu(at)),
-            appmenu::Event::Lock => {
+            appmenu::Event::Session(action) => {
                 self.close_app_menu();
-                self.lock_screen();
+                self.session(action);
             }
             appmenu::Event::Close => self.close_app_menu(),
         }

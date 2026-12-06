@@ -4,7 +4,8 @@
 //!
 //! Layout (logical px): a search field on top, categories on the left, applications
 //! on the right. Typing searches all applications; arrows, Page Up/Down, Enter and Esc
-//! work as in other menus.
+//! work as in other menus. Below the categories: lock, sleep, log out, restart and power
+//! off; the last three ask first, in place of the application list.
 
 use std::collections::HashMap;
 
@@ -34,6 +35,7 @@ use tiny_skia::{Paint, Pixmap, PixmapPaint, Transform};
 
 use crate::render;
 use crate::scale::SurfaceScale;
+use crate::session::Action;
 use crate::shell::{Globals, Shell};
 use crate::tr::{self, Lang, Msg};
 
@@ -46,6 +48,11 @@ const CATS_W: u32 = 168;
 const CAT_H: u32 = 32;
 const ROW_H: u32 = 44;
 const ICON: u32 = 32;
+/// The name of the session button under the pointer, above the buttons.
+const LABEL_H: u32 = 24;
+/// The confirmation's buttons.
+const ASK_W: u32 = 150;
+const ASK_H: u32 = 36;
 /// Rows moved by one wheel step.
 const WHEEL_ROWS: usize = 3;
 
@@ -54,8 +61,8 @@ pub enum Event {
     Launch(App),
     /// The menu of application `App` at this place of the popup (pin, unpin).
     ItemMenu(App, (f64, f64)),
-    /// Lock the screen.
-    Lock,
+    /// Lock, sleep, log out, restart or power off (asked and confirmed already).
+    Session(Action),
     Close,
 }
 
@@ -64,8 +71,11 @@ enum Hover {
     None,
     Category(usize),
     Row(usize),
-    /// The lock button at the bottom of the category column.
-    Lock,
+    /// A session button at the bottom of the category column (index into `Action::ALL`).
+    Session(usize),
+    /// The confirmation's buttons.
+    Confirm,
+    Cancel,
 }
 
 /// Where the popup opens: the panel surface and the launcher button on it.
@@ -100,6 +110,8 @@ pub struct AppMenu {
     /// First visible row.
     scroll: usize,
     hover: Hover,
+    /// The session action waiting for confirmation (shown instead of the list).
+    confirm: Option<Action>,
     /// Icon images by desktop file ID at the current device size.
     images: HashMap<String, Option<Pixmap>>,
 }
@@ -170,6 +182,7 @@ impl AppMenu {
             selected: 0,
             scroll: 0,
             hover: Hover::None,
+            confirm: None,
             images: HashMap::new(),
         };
         menu.filter();
@@ -273,11 +286,27 @@ impl AppMenu {
         )
     }
 
-    /// The lock button's top (logical px), below the categories when they fit.
-    fn lock_top(&self) -> Option<u32> {
+    /// The session buttons' top (logical px), below the categories when they fit.
+    fn session_top(&self) -> Option<u32> {
         let y = self.size.1.checked_sub(PAD + CAT_H)?;
         let cats_end = PAD * 2 + SEARCH_H + self.categories.len() as u32 * CAT_H;
-        (y >= cats_end + PAD).then_some(y)
+        (y >= cats_end + LABEL_H).then_some(y)
+    }
+
+    /// Session button `i`: its left edge and width (logical px).
+    fn session_button(i: usize) -> (u32, u32) {
+        let n = Action::ALL.len() as u32;
+        let w = CATS_W / n;
+        (PAD + (CATS_W - w * n) / 2 + i as u32 * w, w)
+    }
+
+    /// The confirmation's buttons (logical px): confirm, cancel.
+    fn ask_buttons(&self) -> [(u32, u32, u32, u32); 2] {
+        let (lx, ly, lw, lh) = self.list_rect();
+        let gap = 12;
+        let x = lx + lw.saturating_sub(ASK_W * 2 + gap) / 2;
+        let y = ly + lh / 2 + 12;
+        [(x + ASK_W + gap, y, ASK_W, ASK_H), (x, y, ASK_W, ASK_H)]
     }
 
     fn hit(&self, (px, py): (f64, f64)) -> Hover {
@@ -286,9 +315,26 @@ impl AppMenu {
         if py < top {
             return Hover::None;
         }
-        if (PAD..PAD + CATS_W).contains(&px) && self.lock_top().is_some_and(|y| (y..y + CAT_H).contains(&py))
+        if let Some(y) = self.session_top()
+            && (y..y + CAT_H).contains(&py)
         {
-            return Hover::Lock;
+            return (0..Action::ALL.len())
+                .find(|&i| {
+                    let (x, w) = Self::session_button(i);
+                    (x..x + w).contains(&px)
+                })
+                .map_or(Hover::None, Hover::Session);
+        }
+        if self.confirm.is_some() {
+            let inside =
+                |(x, y, w, h): (u32, u32, u32, u32)| (x..x + w).contains(&px) && (y..y + h).contains(&py);
+            let [yes, no] = self.ask_buttons();
+            if inside(yes) {
+                return Hover::Confirm;
+            }
+            if inside(no) {
+                return Hover::Cancel;
+            }
         }
         if (PAD..PAD + CATS_W).contains(&px) {
             let i = ((py - top) / CAT_H) as usize;
@@ -299,7 +345,7 @@ impl AppMenu {
             };
         }
         let (lx, ly, lw, lh) = self.list_rect();
-        if px >= lx && px < lx + lw && py >= ly && py < ly + lh {
+        if self.confirm.is_none() && px >= lx && px < lx + lw && py >= ly && py < ly + lh {
             let i = self.scroll + ((py - ly) / ROW_H) as usize;
             if i < self.shown.len() {
                 return Hover::Row(i);
@@ -337,13 +383,28 @@ impl AppMenu {
     ) -> Option<Event> {
         match self.hit(pos) {
             Hover::Category(i) if !right => {
+                self.confirm = None;
                 self.query.clear();
                 self.category = i;
                 self.filter();
                 self.draw(globals, text, theme, icons);
                 None
             }
-            Hover::Lock if !right => Some(Event::Lock),
+            Hover::Session(i) if !right => {
+                let action = Action::ALL[i];
+                if !action.needs_confirm() {
+                    return Some(Event::Session(action));
+                }
+                self.confirm = Some(action);
+                self.draw(globals, text, theme, icons);
+                None
+            }
+            Hover::Confirm if !right => self.confirm.map(Event::Session),
+            Hover::Cancel if !right => {
+                self.confirm = None;
+                self.draw(globals, text, theme, icons);
+                None
+            }
             Hover::Row(i) => {
                 let app = self.apps[self.shown[i]].clone();
                 Some(if right {
@@ -389,6 +450,18 @@ impl AppMenu {
         icons: &mut Icons,
         ev: &KeyEvent,
     ) -> Option<Event> {
+        if let Some(action) = self.confirm {
+            match ev.keysym {
+                Keysym::Return | Keysym::KP_Enter => return Some(Event::Session(action)),
+                Keysym::Escape => {
+                    self.confirm = None;
+                    self.draw(globals, text, theme, icons);
+                    return None;
+                }
+                // Anything else goes back to the applications.
+                _ => self.confirm = None,
+            }
+        }
         let rows = self.visible_rows();
         let last = self.shown.len().saturating_sub(1);
         match ev.keysym {
@@ -553,48 +626,131 @@ impl AppMenu {
             );
         }
 
-        // The lock button.
-        if let Some(top) = self.lock_top() {
+        // Session buttons, with the name of the one under the pointer above them.
+        if let Some(top) = self.session_top() {
             let y = d(top);
-            if self.hover == Hover::Lock {
-                render::fill_rounded(
+            for (i, action) in Action::ALL.into_iter().enumerate() {
+                let (x, w) = Self::session_button(i);
+                let alpha = if self.confirm == Some(action) {
+                    0x70
+                } else if self.hover == Hover::Session(i) {
+                    0x30
+                } else {
+                    0
+                };
+                if alpha > 0 {
+                    render::fill_rounded(
+                        &mut pm,
+                        d(x + 1),
+                        y,
+                        d(w - 2),
+                        d(CAT_H - 2),
+                        d(6),
+                        Color { a: alpha, ..accent },
+                    );
+                }
+                let size = d(16);
+                let ix = d(x) + (d(w) - size) / 2.0;
+                let iy = y + (d(CAT_H - 2) - size) / 2.0;
+                session_icon(&mut pm, action, ix, iy, size, fg);
+            }
+            if let Hover::Session(i) = self.hover {
+                let label = tr::tr(self.lang, Action::ALL[i].label());
+                let st = style(dim, body * 0.9);
+                let (w, h) = text.measure(label, &st);
+                let ly = d(top - LABEL_H);
+                let clip = Rect {
+                    x: d(PAD) as u32,
+                    y: ly as u32,
+                    w: d(CATS_W) as u32,
+                    h: d(LABEL_H) as u32,
+                };
+                let tx = d(PAD) + ((d(CATS_W) - w as f32) / 2.0).max(0.0);
+                text.draw(
                     &mut pm,
-                    d(PAD),
-                    y,
-                    d(CATS_W),
-                    d(CAT_H - 2),
-                    d(6),
-                    Color { a: 0x30, ..accent },
+                    label,
+                    &st,
+                    tx as i32,
+                    (ly + (d(LABEL_H) - h as f32) / 2.0) as i32,
+                    clip,
                 );
             }
-            let size = d(16);
-            let iy = y + (d(CAT_H - 2) - size) / 2.0;
-            padlock(&mut pm, d(PAD) + d(10), iy, size, fg);
-            let label = tr::tr(self.lang, Msg::LockScreen);
-            let st = style(fg, body);
-            let (_, h) = text.measure(label, &st);
-            let clip = Rect {
-                x: d(PAD) as u32,
-                y: y as u32,
-                w: d(CATS_W) as u32,
-                h: d(CAT_H) as u32,
-            };
-            let tx = d(PAD) + d(10) + size + d(8);
-            text.draw(
-                &mut pm,
-                label,
-                &st,
-                tx as i32,
-                (y + (d(CAT_H - 2) - h as f32) / 2.0) as i32,
-                clip,
-            );
         }
 
         // Applications.
         let (lx, ly, lw2, lh2) = self.list_rect();
         let icon_px = d(ICON) as u32;
-        let rows = self.visible_rows();
-        if self.shown.is_empty() {
+        let rows = if self.confirm.is_some() {
+            0
+        } else {
+            self.visible_rows()
+        };
+        if let Some(action) = self.confirm {
+            let (question, yes) = action.question();
+            let clip = Rect {
+                x: d(lx) as u32,
+                y: d(ly) as u32,
+                w: d(lw2) as u32,
+                h: d(lh2) as u32,
+            };
+            let mid = d(ly + lh2 / 2);
+            let centered = |w: u32| (d(lx) + ((d(lw2) - w as f32) / 2.0).max(0.0)) as i32;
+            let size = d(40);
+            session_icon(
+                &mut pm,
+                action,
+                d(lx) + (d(lw2) - size) / 2.0,
+                mid - d(118),
+                size,
+                accent,
+            );
+            let st = style(fg, body * 1.4);
+            let q = tr::tr(self.lang, question);
+            let (w, h) = text.measure(q, &st);
+            text.draw(&mut pm, q, &st, centered(w), (mid - d(58)) as i32, clip);
+            let st = style(dim, body);
+            let note = tr::tr(self.lang, Msg::AskNote);
+            let (w, _) = text.measure(note, &st);
+            text.draw(
+                &mut pm,
+                note,
+                &st,
+                centered(w),
+                (mid - d(58)) as i32 + h as i32 + d(6) as i32,
+                clip,
+            );
+            for (i, (bx, by, bw, bh)) in self.ask_buttons().into_iter().enumerate() {
+                let (label, hovered) = if i == 0 {
+                    (tr::tr(self.lang, yes), self.hover == Hover::Confirm)
+                } else {
+                    (tr::tr(self.lang, Msg::Cancel), self.hover == Hover::Cancel)
+                };
+                let (fill, color) = match (i, hovered) {
+                    (0, false) => (Color { a: 0xd8, ..accent }, theme.background),
+                    (0, true) => (Color { a: 0xff, ..accent }, theme.background),
+                    (_, false) => (Color { a: 0x1c, ..fg }, fg),
+                    (_, true) => (Color { a: 0x34, ..fg }, fg),
+                };
+                let color = Color { a: 0xff, ..color };
+                render::fill_rounded(&mut pm, d(bx), d(by), d(bw), d(bh), d(8), fill);
+                let st = style(color, body);
+                let (w, h) = text.measure(label, &st);
+                let bclip = Rect {
+                    x: d(bx) as u32,
+                    y: d(by) as u32,
+                    w: d(bw) as u32,
+                    h: d(bh) as u32,
+                };
+                text.draw(
+                    &mut pm,
+                    label,
+                    &st,
+                    (d(bx) + ((d(bw) - w as f32) / 2.0).max(0.0)) as i32,
+                    (d(by) + (d(bh) - h as f32) / 2.0) as i32,
+                    bclip,
+                );
+            }
+        } else if self.shown.is_empty() {
             let msg = tr::tr(self.lang, Msg::NoApps);
             let st = style(dim, body);
             let clip = Rect {
@@ -718,6 +874,134 @@ fn category_label(lang: Lang, cat: Option<Category>) -> &'static str {
         Some(Category::Other) => Msg::CatOther,
     };
     tr::tr(lang, msg)
+}
+
+/// The icon of a session button, `size` px square with its top left corner at (`x`, `y`).
+fn session_icon(pm: &mut Pixmap, action: Action, x: f32, y: f32, size: f32, c: Color) {
+    let u = size / 16.0;
+    let mut pb = tiny_skia::PathBuilder::new();
+    match action {
+        Action::Lock => return padlock(pm, x, y, size, c),
+        Action::Sleep => return moon(pm, x, y, size, c),
+        Action::LogOut => {
+            // A door frame open to the right, an arrow leaving through it.
+            pb.move_to(x + 9.0 * u, y + 2.0 * u);
+            pb.line_to(x + 2.5 * u, y + 2.0 * u);
+            pb.line_to(x + 2.5 * u, y + 14.0 * u);
+            pb.line_to(x + 9.0 * u, y + 14.0 * u);
+            pb.move_to(x + 6.5 * u, y + 8.0 * u);
+            pb.line_to(x + 14.5 * u, y + 8.0 * u);
+            pb.move_to(x + 11.5 * u, y + 5.0 * u);
+            pb.line_to(x + 14.5 * u, y + 8.0 * u);
+            pb.line_to(x + 11.5 * u, y + 11.0 * u);
+        }
+        Action::Restart => {
+            // A circle open at the top, clockwise, a filled arrowhead at its end.
+            let (cx, cy, r, end) = (x + 8.0 * u, y + 8.5 * u, 5.5 * u, 235.0_f32);
+            arc(&mut pb, cx, cy, r, -40.0, end);
+            let (px, py) = polar(cx, cy, r, end);
+            let (n, t) = {
+                let a = end.to_radians();
+                ((a.cos(), a.sin()), (-a.sin(), a.cos()))
+            };
+            let mut head = tiny_skia::PathBuilder::new();
+            head.move_to(px + t.0 * 3.2 * u, py + t.1 * 3.2 * u);
+            head.line_to(
+                px + n.0 * 2.8 * u - t.0 * 0.6 * u,
+                py + n.1 * 2.8 * u - t.1 * 0.6 * u,
+            );
+            head.line_to(
+                px - n.0 * 2.8 * u - t.0 * 0.6 * u,
+                py - n.1 * 2.8 * u - t.1 * 0.6 * u,
+            );
+            head.close();
+            if let Some(path) = head.finish() {
+                let mut paint = Paint::default();
+                paint.set_color_rgba8(c.r, c.g, c.b, c.a);
+                paint.anti_alias = true;
+                pm.fill_path(
+                    &path,
+                    &paint,
+                    tiny_skia::FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+        }
+        Action::PowerOff => {
+            // The power symbol: a circle open at the top, a bar through the gap.
+            arc(&mut pb, x + 8.0 * u, y + 8.5 * u, 6.0 * u, -55.0, 235.0);
+            pb.move_to(x + 8.0 * u, y + 1.0 * u);
+            pb.line_to(x + 8.0 * u, y + 8.0 * u);
+        }
+    }
+    if let Some(path) = pb.finish() {
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(c.r, c.g, c.b, c.a);
+        paint.anti_alias = true;
+        let stroke = tiny_skia::Stroke {
+            width: 1.8 * u,
+            line_cap: tiny_skia::LineCap::Round,
+            line_join: tiny_skia::LineJoin::Round,
+            ..tiny_skia::Stroke::default()
+        };
+        pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    }
+}
+
+/// The point at `deg` degrees (clockwise from 3 o'clock) on a circle.
+fn polar(cx: f32, cy: f32, r: f32, deg: f32) -> (f32, f32) {
+    let a = deg.to_radians();
+    (cx + r * a.cos(), cy + r * a.sin())
+}
+
+/// An arc from `from` to `to` degrees (clockwise from 3 o'clock) as short lines.
+fn arc(pb: &mut tiny_skia::PathBuilder, cx: f32, cy: f32, r: f32, from: f32, to: f32) {
+    const STEPS: u32 = 32;
+    let (sx, sy) = polar(cx, cy, r, from);
+    pb.move_to(sx, sy);
+    for i in 1..=STEPS {
+        let (px, py) = polar(cx, cy, r, from + (to - from) * i as f32 / STEPS as f32);
+        pb.line_to(px, py);
+    }
+}
+
+/// A crescent moon `size` px square: a disc with an offset disc cut out of it.
+fn moon(pm: &mut Pixmap, x: f32, y: f32, size: f32, c: Color) {
+    let px = size.ceil().max(1.0) as u32 + 2;
+    let Some(mut m) = Pixmap::new(px, px) else { return };
+    let u = size / 16.0;
+    let mut paint = Paint::default();
+    paint.set_color_rgba8(c.r, c.g, c.b, c.a);
+    paint.anti_alias = true;
+    let disc = |cx: f32, cy: f32, r: f32| tiny_skia::PathBuilder::from_circle(cx, cy, r);
+    if let Some(p) = disc(8.0 * u, 8.5 * u, 6.5 * u) {
+        m.fill_path(
+            &p,
+            &paint,
+            tiny_skia::FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    paint.blend_mode = tiny_skia::BlendMode::Clear;
+    if let Some(p) = disc(11.5 * u, 5.0 * u, 5.5 * u) {
+        m.fill_path(
+            &p,
+            &paint,
+            tiny_skia::FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    pm.draw_pixmap(
+        x.round() as i32,
+        y.round() as i32,
+        m.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        None,
+    );
 }
 
 /// A padlock `size` px high with its top left corner at (`x`, `y`).
