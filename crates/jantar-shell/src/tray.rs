@@ -195,6 +195,9 @@ struct Host {
     list: Arc<Mutex<Vec<String>>>,
     is_watcher: bool,
     last: Vec<TrayItem>,
+    /// Icon files found in items' own icon directories, by (directory, name): an item
+    /// that changes its icon often does not walk its directory each time.
+    own_icons: Mutex<HashMap<(String, String), Option<PathBuf>>>,
 }
 
 async fn run(tx: Sender<Event>, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
@@ -256,6 +259,7 @@ async fn run(tx: Sender<Event>, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
         list: served,
         is_watcher,
         last: Vec::new(),
+        own_icons: Mutex::new(HashMap::new()),
     };
     if is_watcher {
         log::info!("tray: serving {WATCHER}");
@@ -424,6 +428,22 @@ impl Host {
     }
 
     /// Read an item's properties; false when it does not answer.
+    /// `name`'s file in `dir` (an item's own icon directory), looked up once.
+    fn own_icon(&self, dir: String, name: &str) -> Option<PathBuf> {
+        let mut cache = self.own_icons.lock().ok()?;
+        let key = (dir, name.to_owned());
+        if let Some(found) = cache.get(&key) {
+            return found.clone();
+        }
+        let found = in_dir(Path::new(&key.0), name, 0);
+        // Bounded: items and their icons are few, but a misbehaving one could vary names.
+        if cache.len() > 256 {
+            cache.clear();
+        }
+        cache.insert(key, found.clone());
+        found
+    }
+
     async fn read(&self, item: &mut Item) -> bool {
         let reply = self
             .conn
@@ -453,7 +473,7 @@ impl Host {
         let picture = |k: &str| props.get(k).and_then(|v| best_picture(v.try_clone().ok()?));
         let named = |k: &str| {
             text(k).map(|n| {
-                let file = text("IconThemePath").and_then(|d| in_dir(Path::new(&d), &n, 0));
+                let file = text("IconThemePath").and_then(|d| self.own_icon(d, &n));
                 Icon::Name(n, file)
             })
         };

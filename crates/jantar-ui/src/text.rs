@@ -98,8 +98,19 @@ impl Text {
         let mut lines: Vec<String> = Vec::new();
         for (n, paragraph) in paragraphs.iter().enumerate() {
             let mut rest = *paragraph;
-            if rest.is_empty() && lines.len() < max_lines {
-                lines.push(String::new());
+            if rest.is_empty() {
+                // An empty line never takes the last place (text may follow it).
+                if lines.len() + 1 < max_lines {
+                    lines.push(String::new());
+                }
+                continue;
+            }
+            if lines.len() >= max_lines {
+                // Out of lines with text left: the last one shows it.
+                if let Some(last) = lines.last_mut() {
+                    *last = self.ellipsize_rest(&last.clone(), style, max_w);
+                }
+                return lines;
             }
             while !rest.is_empty() {
                 let last = lines.len() + 1 >= max_lines;
@@ -213,5 +224,11 @@ mod tests {
         let lines = text.wrap("one\ntwo\nthree", &style, 1000, 2);
         assert_eq!(lines[0], "one");
         assert!(lines[1].ends_with('…'), "{lines:?}");
+        // Empty lines count, but never past the limit.
+        for (s, max) in [("a\nb\nc\nd\n\ne", 5), ("a\n\nb", 2), ("a\n\n\n\nb\nc", 3)] {
+            let lines = text.wrap(s, &style, 1000, max);
+            assert!(lines.len() <= max, "{s:?}: {lines:?}");
+        }
+        assert_eq!(text.wrap("a\n\nb", &style, 1000, 2), ["a", "b"]);
     }
 }

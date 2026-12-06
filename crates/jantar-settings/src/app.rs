@@ -294,6 +294,16 @@ impl App {
         }
     }
 
+    /// The single wallpaper image on screen, if that is what the wallpaper shows (a
+    /// slideshow's current picture is not known here; a plain color has none).
+    fn wallpaper_image(&self) -> Option<PathBuf> {
+        let w = &self.config.wallpaper;
+        if w.mode != WallpaperMode::Single || w.image.trim().is_empty() {
+            return None;
+        }
+        self.resolve(&w.image).filter(|p| p.is_file())
+    }
+
     /// Paths as written in jantar.toml are resolved like the shell does.
     fn resolve(&self, value: &str) -> Option<PathBuf> {
         let dir = self.doc.path().parent()?.to_path_buf();
@@ -414,7 +424,7 @@ impl App {
                 }
             }
             Message::AccentFromWallpaper => {
-                let Some(path) = self.resolve(&self.image) else {
+                let Some(path) = self.wallpaper_image() else {
                     return Task::none();
                 };
                 return Task::perform(
@@ -887,7 +897,7 @@ impl App {
             r.push(swatch(c, c == theme.accent, Message::Accent(c)))
         });
         let from_wallpaper = button(text(t(Msg::FromWallpaper)))
-            .on_press_maybe((!self.image.trim().is_empty()).then_some(Message::AccentFromWallpaper));
+            .on_press_maybe(self.wallpaper_image().map(|_| Message::AccentFromWallpaper));
         let accent = column![
             swatches,
             row![
@@ -958,10 +968,12 @@ fn swatch<'a>(c: Color, selected: bool, on: Message) -> Element<'a, Message> {
         .style(move |theme: &Theme, _| button::Style {
             background: Some(Background::Color(icolor(c))),
             border: Border {
+                // The text color: the accent swatch is the accent itself, and white
+                // edges vanish on a light scheme.
                 color: if selected {
-                    theme.palette().primary
+                    theme.palette().text
                 } else {
-                    IColor::from_rgba8(255, 255, 255, 0.25)
+                    theme.palette().text.scale_alpha(0.25)
                 },
                 width: if selected { 2.0 } else { 1.0 },
                 radius: 4.0.into(),
@@ -1019,10 +1031,14 @@ fn tell_toolkits(scheme: Scheme) {
     let done = std::process::Command::new("gsettings")
         .args(["set", "org.gnome.desktop.interface", "color-scheme", value])
         .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    if let Err(e) = done {
-        eprintln!("jantar-settings: gsettings: {e}");
+        .output();
+    match done {
+        Ok(out) if out.status.success() => {}
+        Ok(out) => eprintln!(
+            "jantar-settings: gsettings color-scheme {value}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ),
+        Err(e) => eprintln!("jantar-settings: gsettings: {e}"),
     }
 }
 
