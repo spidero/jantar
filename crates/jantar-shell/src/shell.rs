@@ -69,6 +69,7 @@ use crate::menu::Opener;
 use crate::menu::{Action, ContextMenu, Parent, Placement};
 use crate::network;
 use crate::panel::{self, Env, Panel};
+use crate::plugins;
 use crate::slideshow::Slideshow;
 use crate::spawn;
 use crate::timechange::TimeChange;
@@ -302,6 +303,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         Err(e) => log::warn!("network: no route change events ({e})"),
     }
 
+    let (plugin_tx, plugin_rx) = channel::channel::<plugins::Event>();
+    event_loop
+        .handle()
+        .insert_source(plugin_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(event) = event {
+                shell.plugin_event(event);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the plugins: {e}")))?;
+
     let bound = bind_globals(&globals, &qh)?;
     let yes_no = |b: bool| if b { "yes" } else { "no" };
     log::info!(
@@ -351,6 +362,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         repeat: None,
         scroll_rest: (0, 0.0),
     };
+    shell.shared.plugins.borrow_mut().set_sender(plugin_tx);
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
     // the panel follows its main monitor.
@@ -370,6 +382,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     crate::displays::restore(&shell.config);
     shell.watch_desktop();
     shell.watch_apps();
+    shell.watch_plugins();
     shell.watch_config();
     shell.watch_time_changes();
     let socket = shell.listen()?;
@@ -713,6 +726,7 @@ impl Shell {
 
     fn on_time_change(&mut self) {
         log::info!("wall clock changed (resume or time set), refreshing");
+        self.shared.plugins.borrow_mut().time_changed();
         let now = Instant::now();
         let mut env = Env {
             globals: &self.globals,
@@ -906,7 +920,10 @@ impl Shell {
             }
             self.update_wallpapers();
         }
-        if old.panel != self.config.panel || old.theme != self.config.theme {
+        if old.panel != self.config.panel
+            || old.theme != self.config.theme
+            || old.plugins != self.config.plugins
+        {
             self.rebuild_panels();
             // `panel.outputs` may have changed.
             self.sync_panels(&qh);
@@ -1234,7 +1251,7 @@ impl Shell {
                 continue;
             };
             let geom = panel::geometry(&env.config.panel, output_size(&info));
-            let widgets = widgets::build(env.config, &pinned, &self.shared, id);
+            let widgets = widgets::build(env.config, self.lang, &pinned, &self.shared, id);
             panel.reconfigure(&mut env, geom, widgets);
         }
     }
@@ -1362,6 +1379,27 @@ impl Shell {
         }
     }
 
+    /// Reload plugins whose files changed (the panels are rebuilt; unchanged plugins stay).
+    fn watch_plugins(&mut self) {
+        let result = desktop::DirWatch::new(jantar_xdg::dirs::plugin_dirs()).and_then(|mut w| {
+            let source = Generic::new(w.fd()?, Interest::READ, Mode::Level);
+            self.handle
+                .insert_source(source, move |_, _, shell: &mut Shell| {
+                    if w.read() {
+                        w.rearm();
+                        log::debug!("plugin files changed");
+                        shell.rebuild_panels();
+                        shell.arm_timer();
+                    }
+                    Ok(PostAction::Continue)
+                })
+                .map_err(|e| io::Error::other(e.to_string()))
+        });
+        if let Err(e) = result {
+            log::warn!("cannot watch the plugin directories: {e}");
+        }
+    }
+
     fn app_menu_event(&mut self, ev: appmenu::Event) {
         match ev {
             appmenu::Event::Launch(app) => {
@@ -1444,6 +1482,42 @@ impl Shell {
             if let Some(panel) = entry.panel.as_mut() {
                 panel.refresh(&mut env);
             }
+        }
+    }
+
+    /// A plugin's command ended, it set a timer, or it starts a program.
+    fn plugin_event(&mut self, event: plugins::Event) {
+        match event {
+            plugins::Event::Ran {
+                plugin,
+                id,
+                output,
+                code,
+            } => {
+                if self.shared.plugins.borrow_mut().ran(&plugin, id, output, code) {
+                    self.refresh_panels();
+                }
+                // Its callback may have set a timer.
+                self.arm_timer();
+            }
+            plugins::Event::Timers => self.arm_timer(),
+            plugins::Event::Spawn(command) => {
+                if let Err(e) = spawn::spawn(&self.handle, Path::new("/bin/sh"), &["-c", command.as_str()]) {
+                    log::warn!("a plugin could not start {command:?}: {e}");
+                }
+            }
+        }
+    }
+
+    /// Draw every panel again (a plugin's view changed).
+    fn refresh_panels(&mut self) {
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
+        for panel in self.outputs.values_mut().filter_map(|e| e.panel.as_mut()) {
+            panel.refresh(&mut env);
         }
     }
 
@@ -2075,7 +2149,7 @@ impl Shell {
                         &entry.output,
                         geom,
                         info.scale_factor,
-                        widgets::build(&self.config, &pinned, &self.shared, *id),
+                        widgets::build(&self.config, self.lang, &pinned, &self.shared, *id),
                     );
                     // A panel on a monitor plugged in during the edit mode joins it.
                     if self.editing {

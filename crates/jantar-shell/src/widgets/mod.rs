@@ -4,6 +4,7 @@ mod basic;
 mod clock;
 mod network;
 mod pinned;
+mod plugin;
 mod tasklist;
 
 pub use network::Net;
@@ -40,14 +41,25 @@ pub type Tasks = Rc<RefCell<Vec<Task>>>;
 pub struct Shared {
     pub tasks: Tasks,
     pub net: Net,
+    pub plugins: Rc<RefCell<crate::plugins::Host>>,
+    /// The icon theme for plugins' icons, read when one shows an icon.
+    pub icons: plugin::IconTheme,
 }
 
 /// Create the widgets listed in `panel.widgets`, in order. Unknown names were already
 /// reported as config warnings; names planned for later stages are skipped quietly.
 /// `pinned` are the pinned programs that are installed, in the configured order; `tasks`
 /// `shared` the windows and the network; `output` the panel's output (registry name).
-pub fn build(config: &Config, pinned: &[PinnedApp], shared: &Shared, output: u32) -> Vec<Box<dyn Widget>> {
+pub fn build(
+    config: &Config,
+    lang: jantar_config::Lang,
+    pinned: &[PinnedApp],
+    shared: &Shared,
+    output: u32,
+) -> Vec<Box<dyn Widget>> {
     let tasks = &shared.tasks;
+    // Load, reload or drop the plugins the list names (no-op when nothing changed).
+    shared.plugins.borrow_mut().sync(config, lang);
     let mut out: Vec<Box<dyn Widget>> = Vec::new();
     for name in &config.panel.widgets {
         match name.as_str() {
@@ -64,7 +76,10 @@ pub fn build(config: &Config, pinned: &[PinnedApp], shared: &Shared, output: u32
             "network" => out.push(Box::new(network::Network::new(shared.net.clone()))),
             // Kept as an empty place, so the widgets stay at their indices in the list
             // (the edit mode moves and removes them by index).
-            _ => out.push(Box::new(basic::Unknown)),
+            name => match shared.plugins.borrow().get(name) {
+                Some(p) => out.push(Box::new(plugin::PluginWidget::new(p, shared.icons.clone()))),
+                None => out.push(Box::new(basic::Unknown)),
+            },
         }
     }
     out

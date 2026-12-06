@@ -739,6 +739,15 @@ impl Panel {
                 ctx.text.draw(&mut pm, &label, &st, x, y, bar);
             }
         }
+        if self.edit.is_none() && rects != self.hit && log::log_enabled!(log::Level::Debug) {
+            let list: Vec<String> = self
+                .widgets
+                .iter()
+                .zip(&rects)
+                .map(|(w, r)| format!("{}:{},{},{},{}", w.name(), r.x, r.y, r.w, r.h))
+                .collect();
+            log::debug!("panel layout: {}", list.join(" "));
+        }
         self.hit.clone_from(&rects);
         let damage: Vec<UiRect> = match changed {
             // Magnified icons reach outside their widget's rect: damage everything.

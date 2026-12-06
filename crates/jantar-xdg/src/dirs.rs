@@ -53,3 +53,44 @@ pub fn state_home() -> Option<PathBuf> {
 pub fn home_icons() -> Option<PathBuf> {
     Some(home()?.join(".icons"))
 }
+
+/// Directories with Jantar's Lua plugins (`<name>.lua`), the user's first.
+pub fn plugin_dirs() -> Vec<PathBuf> {
+    all_data_dirs()
+        .into_iter()
+        .map(|d| d.join("jantar/plugins"))
+        .collect()
+}
+
+/// The file of plugin `name`: the first `<name>.lua` in [`plugin_dirs`].
+pub fn find_plugin(name: &str) -> Option<PathBuf> {
+    if !is_plugin_name(name) {
+        return None;
+    }
+    plugin_dirs()
+        .into_iter()
+        .map(|d| d.join(format!("{name}.lua")))
+        .find(|p| p.is_file())
+}
+
+/// Names of the installed plugins, sorted, without duplicates.
+pub fn list_plugins() -> Vec<String> {
+    let mut names: Vec<String> = plugin_dirs()
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.strip_suffix(".lua")?.to_owned();
+            is_plugin_name(&name).then_some(name)
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// A plain file name (no `/`, not hidden): nothing outside the plugin directories.
+fn is_plugin_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains('/') && !name.starts_with('.')
+}

@@ -142,9 +142,10 @@ fn outputs() {
 
 #[test]
 fn unknown_widget_is_warning_not_error() {
-    let l = ok("[panel]\nwidgets = [\"clock\", \"weather\"]\n");
+    // "weather" may be a plugin; "my weather" cannot be one.
+    let l = ok("[panel]\nwidgets = [\"clock\", \"weather\", \"my weather\"]\n");
     assert_eq!(l.warnings.len(), 1);
-    assert!(l.warnings[0].contains("weather"));
+    assert!(l.warnings[0].contains("my weather"));
 }
 
 #[test]
