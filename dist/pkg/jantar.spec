@@ -27,8 +27,10 @@ cp -a %{staging}/. %{buildroot}/
 %license /usr/share/licenses/jantar/LICENSE
 /usr/bin/jantar-shell
 /usr/bin/jantar-settings
+/usr/bin/jantar-term
 /usr/bin/jantar-session
 /usr/share/applications/jantar-settings.desktop
+/usr/share/applications/jantar-term.desktop
 /usr/share/icons/hicolor/scalable/apps/jantar.svg
 /usr/share/jantar/
 /usr/share/wayland-sessions/jantar.desktop

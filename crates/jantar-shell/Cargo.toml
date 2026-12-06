@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-jantar-config = { path = "../jantar-config" }
+jantar-config = { path = "../jantar-config", features = ["runtime"] }
 jantar-displays = { path = "../jantar-displays" }
 jantar-ui = { path = "../jantar-ui" }
 jantar-xdg = { path = "../jantar-xdg" }

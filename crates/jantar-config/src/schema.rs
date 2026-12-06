@@ -16,6 +16,7 @@ pub struct Config {
     pub desktop: Desktop,
     pub panel: Panel,
     pub notifications: Notifications,
+    pub term: Term,
     /// `[[display]]`: saved monitor layout, restored by the shell when no profile fits
     /// (older files; the settings now write profiles).
     #[serde(rename = "display")]
@@ -248,6 +249,7 @@ impl Default for Config {
             desktop: Desktop::default(),
             panel: Panel::default(),
             notifications: Notifications::default(),
+            term: Term::default(),
             displays: Vec::new(),
             profiles: Vec::new(),
             plugins: toml::Table::new(),
@@ -393,6 +395,18 @@ impl From<RawTheme> for Theme {
             foreground: raw.foreground.unwrap_or(foreground),
             font: raw.font.unwrap_or(default.font),
             font_size: raw.font_size.unwrap_or(default.font_size),
+        }
+    }
+}
+
+impl Theme {
+    /// Text on an accent fill (hovered menu row, today in the calendar): the background
+    /// or the foreground, whichever reads better (a bright accent on a light scheme).
+    pub fn on_accent(&self) -> Color {
+        if self.background.contrast(self.accent) >= self.foreground.contrast(self.accent) {
+            self.background
+        } else {
+            self.foreground
         }
     }
 }
@@ -580,6 +594,111 @@ impl Default for Notifications {
             corner: Corner::TopRight,
             timeout: Bounded::new(5),
             max_visible: Bounded::new(4),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- terminal
+
+/// Shape of the text cursor in jantar-term (programs may change it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorShape {
+    #[default]
+    Block,
+    Beam,
+    Underline,
+}
+
+/// Colors of jantar-term.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TermColors {
+    /// The desktop color scheme (`[theme]`).
+    #[default]
+    Standard,
+    /// Green phosphor monitor, with scanlines.
+    Green,
+    /// Amber phosphor monitor, with scanlines.
+    Amber,
+    /// Blue screen with a light blue border, like an 8-bit home computer.
+    C64,
+}
+
+/// `[term]`: jantar-term, the terminal.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Term {
+    /// Font family (fontconfig); "monospace" is the system's monospace font.
+    pub font: String,
+    /// Font size in logical pixels.
+    pub font_size: Bounded<6, 72>,
+    /// Opacity of the background (text stays opaque).
+    pub opacity: Opacity,
+    /// Lines kept above the screen.
+    pub scrollback: Bounded<0, 100_000>,
+    /// Program started in a new tab; empty = the user's login shell.
+    pub shell: String,
+    /// Space around the text, logical pixels.
+    pub padding: Bounded<0, 64>,
+    pub colors: TermColors,
+    pub cursor: CursorShape,
+    /// A blinking cursor wakes the terminal twice a second while it has focus.
+    pub cursor_blink: bool,
+    /// The window flashes when a program rings the bell.
+    pub visual_bell: bool,
+    /// Start with the session, as a minimized window (F12 and new windows are then instant).
+    pub autostart: bool,
+    /// Size of a new window, in characters.
+    pub columns: Bounded<20, 500>,
+    pub rows: Bounded<5, 200>,
+    pub quake: Quake,
+}
+
+/// `[term.quake]`: the terminal that slides down from the top of the screen (F12).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Quake {
+    /// Height and width in percent of the monitor.
+    pub height: Bounded<10, 100>,
+    pub width: Bounded<20, 100>,
+    /// Monitor by name (e.g. "DP-1"); empty = where the focus is (the compositor's choice).
+    pub output: String,
+    /// Slide in and out this long; 0 = appear at once.
+    pub animation_ms: Bounded<0, 1000>,
+    /// Hide when another window takes the keyboard.
+    pub hide_on_focus_loss: bool,
+}
+
+impl Default for Quake {
+    fn default() -> Self {
+        Self {
+            height: Bounded::new(45),
+            width: Bounded::new(100),
+            output: String::new(),
+            animation_ms: Bounded::new(160),
+            hide_on_focus_loss: false,
+        }
+    }
+}
+
+impl Default for Term {
+    fn default() -> Self {
+        Self {
+            font: "monospace".into(),
+            font_size: Bounded::new(14),
+            opacity: Opacity::new_unchecked(0.9),
+            scrollback: Bounded::new(3000),
+            shell: String::new(),
+            padding: Bounded::new(8),
+            colors: TermColors::Standard,
+            cursor: CursorShape::Block,
+            cursor_blink: false,
+            visual_bell: true,
+            autostart: true,
+            columns: Bounded::new(90),
+            rows: Bounded::new(26),
+            quake: Quake::default(),
         }
     }
 }

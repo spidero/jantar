@@ -76,9 +76,9 @@ use crate::timechange::TimeChange;
 use crate::toplevels;
 use crate::tr::{self, Lang, Msg};
 use crate::wallpaper::Wallpaper;
-use crate::watch::ConfigWatcher;
 use crate::widgets;
 use crate::{bubbles, notifications, tray, volume};
+use jantar_config::watch::ConfigWatcher;
 
 /// Error shown when the compositor lacks something we cannot work without.
 #[derive(Debug)]
@@ -420,6 +420,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     shell.shared.plugins.borrow_mut().set_sender(plugin_tx);
     shell.sync_notifier();
     shell.sync_tray();
+    shell.tell_toolkits();
+    shell.autostart_terminal();
     shell.sync_volume();
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
@@ -968,6 +970,9 @@ impl Shell {
         }
         self.sync_tray();
         self.sync_volume();
+        if old.theme.scheme.is_light() != self.config.theme.scheme.is_light() {
+            self.tell_toolkits();
+        }
         if old.notifications != self.config.notifications {
             self.sync_notifier();
             // Corner and number shown apply to the notifications on screen too.
@@ -1237,6 +1242,33 @@ impl Shell {
                 *self.shared.volume.borrow_mut() = volume::Mixer::default();
             }
             _ => {}
+        }
+    }
+
+    /// The terminal starts with the session, minimized (`[term] autostart`), so F12 and new
+    /// windows open at once. jantar-term does nothing if it runs already (a shell restart).
+    fn autostart_terminal(&self) {
+        if !self.config.term.autostart {
+            return;
+        }
+        // Next to the shell first, so a development build starts its own terminal.
+        let term = spawn::find_own("jantar-term").unwrap_or_else(|| "jantar-term".into());
+        if let Err(e) = spawn::spawn(&self.handle, &term, &["--autostart"]) {
+            log::info!("jantar-term: {e}");
+        }
+    }
+
+    /// GTK and Qt programs follow the scheme's light/dark preference (gsettings
+    /// `color-scheme`); done by the shell so a copied or hand-edited `jantar.toml` applies it.
+    fn tell_toolkits(&self) {
+        let value = if self.config.theme.scheme.is_light() {
+            "prefer-light"
+        } else {
+            "prefer-dark"
+        };
+        let args = ["set", "org.gnome.desktop.interface", "color-scheme", value];
+        if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("gsettings"), &args) {
+            log::debug!("gsettings color-scheme {value}: {e}");
         }
     }
 

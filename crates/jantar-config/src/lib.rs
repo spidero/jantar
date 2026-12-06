@@ -14,6 +14,11 @@ mod values;
 
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "runtime")]
+pub mod logger;
+#[cfg(feature = "runtime")]
+pub mod watch;
+
 pub use error::ConfigError;
 pub use locale::Lang;
 pub use schema::*;

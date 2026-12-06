@@ -29,7 +29,19 @@ pub fn from_pixels(rgba: &[u8]) -> Option<Color> {
         sum[2] += g * weight;
         sum[3] += b * weight;
     }
-    let best = sums.iter().max_by(|a, b| a[0].total_cmp(&b[0]))?;
+    // A bucket counts together with its neighbours (circularly: 355° and 5° are both
+    // red), so a hue on a bucket edge is not split in two.
+    let around = |i: usize| [(i + BUCKETS - 1) % BUCKETS, i, (i + 1) % BUCKETS];
+    let best = (0..BUCKETS)
+        .map(|i| {
+            around(i).iter().fold([0f64; 4], |mut acc, &j| {
+                for (a, s) in acc.iter_mut().zip(sums[j]) {
+                    *a += s;
+                }
+                acc
+            })
+        })
+        .max_by(|a, b| a[0].total_cmp(&b[0]))?;
     if best[0] <= 0.0 {
         return None;
     }
@@ -101,5 +113,13 @@ mod tests {
             None
         );
         assert_eq!(from_pixels(&[]), None);
+    }
+
+    #[test]
+    fn reds_on_both_sides_of_zero_degrees_are_one_hue() {
+        // 40 % red at 355°, 40 % at 5°, 30 % blue: red is the main color.
+        let px = picture(&[([220, 20, 37], 400), ([220, 37, 20], 400), ([30, 90, 220], 300)]);
+        let c = from_pixels(&px).expect("a color");
+        assert!(c.r > c.b && c.r > c.g, "{c}");
     }
 }

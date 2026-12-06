@@ -60,6 +60,30 @@ corner = "top-right"       # "top-right", "top-left", "bottom-right" or "bottom-
 timeout = 5                # seconds, when the program does not say (1-120)
 max_visible = 4            # shown at once (1-10); the others wait
 
+# jantar-term, the terminal.
+[term]
+font = "monospace"         # font family; "monospace" = the system's monospace font
+font_size = 14             # logical pixels (6-72)
+opacity = 0.9              # background opacity, 0.0-1.0 (text stays opaque)
+scrollback = 3000          # lines kept above the screen (0-100000)
+shell = ""                 # program for a new tab; empty = your login shell
+padding = 8                # space around the text, logical pixels (0-64)
+colors = "standard"        # "standard" (desktop scheme), "green", "amber" (phosphor monitors) or "c64"
+cursor = "block"           # "block", "beam" or "underline"
+cursor_blink = false
+visual_bell = true         # flash the window on the bell
+autostart = true           # start with the session, minimized (F12 and new windows are then instant)
+columns = 90               # size of a new window in characters (20-500)
+rows = 26                  # (5-200)
+
+# The terminal that slides down from the top of the screen: F12 (`jantar-term --toggle`).
+[term.quake]
+height = 45                # percent of the monitor (10-100)
+width = 100                # percent of the monitor (20-100)
+output = ""                # monitor name, e.g. "DP-1"; empty = where the focus is
+animation_ms = 160         # slide in/out time; 0 = appear at once
+hide_on_focus_loss = false # hide when another window takes the keyboard
+
 # Plugins (docs/plugins.md): a name in panel.widgets that is not built in is a Lua plugin,
 # <name>.lua in ~/.local/share/jantar/plugins or /usr/share/jantar/plugins; its settings
 # are a table here. Bundled: "cpu" and "battery".

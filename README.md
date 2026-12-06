@@ -16,12 +16,18 @@ Lightweight graphical shell for Wayland, written in Rust.
 
 ![Jantar notifications in the top right corner, the system tray with an application menu, the volume](docs/screenshots/tray-notifications.png)
 
-Planned components:
+![jantar-term: a translucent window with three tabs, the active one showing a git log](docs/screenshots/terminal.png)
+
+![jantar-term's drop-down terminal (F12) over the desktop and a terminal window, with two tabs](docs/screenshots/terminal-quake.png)
+
+![Jantar settings: the Terminal page (start with the session, size, font, opacity, colors, drop-down terminal)](docs/screenshots/settings-terminal.png)
+
+Components:
 
 - **jantar-shell** – wallpaper, bottom panel and start menu (layer-shell client, running on labwc),
 - **jantar-settings** – settings application (iced),
 - **jantar-term** – terminal with tabs, transparency and a drop-down (quake) mode toggled with F12,
-- **jantar-wm** – own compositor based on Smithay (later).
+- **jantar-wm** – own compositor based on Smithay (planned).
 
 Goals: smooth and fast on low-end hardware, highly configurable through a single
 `~/.config/jantar/jantar.toml` file, extensible with plugins.
@@ -30,7 +36,8 @@ Status: early development. Working: wallpaper (single image or slideshow), deskt
 application menu (search, categories), pinned programs, the window list, the network state, the volume (wheel, click to mute), the system tray (StatusNotifierItem), notifications, and the clock with
 a calendar, the panel's edit mode (drag widgets, thickness, screen edge), icon magnification and Lua plugins, color
 schemes (Jantar, light, dark, high contrast; an accent color of one's own or taken from the wallpaper), the settings
-application (wallpaper, displays, panel, clock format, appearance).
+application (wallpaper, displays, panel, clock format, appearance, terminal), and jantar-term (tabs, windows,
+the drop-down terminal, color schemes from the desktop's to green / amber phosphor and an 8-bit home computer).
 
 ## Building
 
@@ -80,7 +87,7 @@ then publishes both channels.
 
 Log out and choose **Jantar** in the session menu of GDM, SDDM or another display manager. The **Jantar** button
 on the panel opens the application menu (type to search, right button on a program to pin it to the panel);
-Super+Space still opens labwc's menu and Super+Return opens a terminal. The other
+Super+Space still opens labwc's menu, Super+Return opens a terminal window and F12 the drop-down terminal. The other
 labwc keys stay the same (Alt+Tab, Alt+F4, Super+arrows). The shell log is in
 `~/.local/state/jantar/jantar-shell.log`; after a crash the shell is restarted (up to 5 times in a row).
 
@@ -112,6 +119,26 @@ jantar-shell msg wallpaper-next  # slideshow: next image now (also wallpaper-pre
 ```
 
 The reply is `ok` or `error: ...`; the exit code is 0 only for `ok`.
+
+### Terminal
+
+jantar-term starts with the session as a minimized window (`[term] autostart`), so new windows and the
+drop-down terminal open at once; all windows and tabs share that one process (about 16 MB of memory for
+a window, 22 MB with three tabs and a second window; no CPU use while idle).
+
+| Keys | |
+|---|---|
+| F12 | drop-down terminal: show / hide (`jantar-term --toggle`) |
+| Ctrl+Shift+T / W / N | new tab (in the current tab's directory) / close tab / new window |
+| Ctrl+PageUp / PageDown, Ctrl+Tab | previous / next tab; with Shift+PageUp/PageDown: move the tab |
+| Ctrl+Shift+C / V, Shift+Insert | copy / paste; selecting copies, the middle button pastes |
+| Shift+PageUp / PageDown / Home / End | scroll the history |
+| Ctrl+plus / minus / 0 | font size |
+
+Tabs can be dragged, closed with the middle button, and the wheel over the tab bar goes through them.
+`jantar-term -e COMMAND` runs a command instead of the shell, `--tab` opens a tab in the focused window,
+`--standalone` a process of its own. Settings: `[term]` and `[term.quake]` in `jantar.toml`, or the Terminal
+page of the settings; changes apply at once.
 
 Panel widgets can be added as Lua plugins, or made from a command's output with no code.
 Jantar comes with `cpu` and `battery`. See [docs/plugins.md](docs/plugins.md).

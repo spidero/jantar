@@ -13,6 +13,8 @@ export XDG_CURRENT_DESKTOP=jantar:wlroots
 export XDG_SESSION_DESKTOP=jantar
 export XDG_SESSION_TYPE=wayland
 export MOZ_ENABLE_WAYLAND=1
+# Programs that open a terminal (and labwc's own fallback) use Jantar's, unless set already.
+[ -n "${TERMINAL:-}" ] || export TERMINAL=jantar-term
 
 config_home=${XDG_CONFIG_HOME:-$HOME/.config}
 

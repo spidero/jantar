@@ -197,7 +197,7 @@ struct Host {
     last: Vec<TrayItem>,
     /// Icon files found in items' own icon directories, by (directory, name): an item
     /// that changes its icon often does not walk its directory each time.
-    own_icons: Mutex<HashMap<(String, String), Option<PathBuf>>>,
+    own_icons: Mutex<HashMap<(String, String), PathBuf>>,
 }
 
 async fn run(tx: Sender<Event>, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
@@ -427,23 +427,24 @@ impl Host {
         reply.body().deserialize::<String>().ok()
     }
 
-    /// Read an item's properties; false when it does not answer.
-    /// `name`'s file in `dir` (an item's own icon directory), looked up once.
+    /// `name`'s file in `dir` (an item's own icon directory), looked up once it exists:
+    /// a miss is not kept, the app may write the file just after registering.
     fn own_icon(&self, dir: String, name: &str) -> Option<PathBuf> {
         let mut cache = self.own_icons.lock().ok()?;
         let key = (dir, name.to_owned());
         if let Some(found) = cache.get(&key) {
-            return found.clone();
+            return Some(found.clone());
         }
-        let found = in_dir(Path::new(&key.0), name, 0);
+        let found = in_dir(Path::new(&key.0), name, 0)?;
         // Bounded: items and their icons are few, but a misbehaving one could vary names.
         if cache.len() > 256 {
             cache.clear();
         }
         cache.insert(key, found.clone());
-        found
+        Some(found)
     }
 
+    /// Read an item's properties; false when it does not answer.
     async fn read(&self, item: &mut Item) -> bool {
         let reply = self
             .conn

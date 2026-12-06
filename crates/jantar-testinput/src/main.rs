@@ -10,7 +10,8 @@
 //!   scroll N           wheel steps (positive: down)
 //!   sleep MS           wait (events are flushed first)
 //!   type TEXT          type TEXT (one argument; US layout characters)
-//!   key NAME           press and release a key by its keysym name (Return, Escape, Down...)
+//!   key NAME           press and release a key by its keysym name (Return, Escape, Down...),
+//!                      with modifiers before it: ctrl+shift+c, alt+Return, super+space
 //!
 //! `extent` is the size of the output layout (default 1280 720, one nested labwc output).
 //! Needs zwlr_virtual_pointer_manager_v1, and zwp_virtual_keyboard_manager_v1 for keys
@@ -169,8 +170,22 @@ fn run(extent: (u32, u32), cmds: &[Cmd]) -> Result<(), String> {
             }
             Cmd::Key(name) => {
                 let k = keyboard.as_ref().ok_or("no keyboard")?;
-                let sym = xkb::keysym_from_name(name, xkb::KEYSYM_NO_FLAGS);
-                k.tap(sym, now()).map_err(|e| format!("key {name}: {e}"))?;
+                // "ctrl+shift+c": modifiers, then the key's keysym name.
+                let mut parts: Vec<&str> = name.split('+').collect();
+                let key = parts.pop().filter(|k| !k.is_empty()).unwrap_or("plus");
+                let mut mods = 0;
+                for m in parts {
+                    mods |= match m.to_ascii_lowercase().as_str() {
+                        "shift" => 1,
+                        "ctrl" | "control" => 4,
+                        "alt" => 8,
+                        "super" | "logo" => 64,
+                        _ => return Err(format!("key {name}: unknown modifier {m}")),
+                    };
+                }
+                let sym = xkb::keysym_from_name(key, xkb::KEYSYM_NO_FLAGS);
+                k.tap_with(sym, mods, now())
+                    .map_err(|e| format!("key {name}: {e}"))?;
             }
             _ => {}
         }
@@ -266,16 +281,23 @@ impl Keyboard {
 
     /// Press and release the key that gives `sym` (with Shift when needed).
     fn tap(&self, sym: xkb::Keysym, time: u32) -> Result<(), String> {
+        self.tap_with(sym, 0, time)
+    }
+
+    /// [`tap`](Self::tap) with the modifier mask `mods` held (xkb: 1 shift, 4 ctrl, 8 alt,
+    /// 64 super).
+    fn tap_with(&self, sym: xkb::Keysym, mods: u32, time: u32) -> Result<(), String> {
         const SHIFT: u32 = 1;
         let (code, shift) = self
             .find(sym)
             .ok_or("no key gives this symbol in the US layout")?;
-        if shift {
-            self.kbd.modifiers(SHIFT, 0, 0, 0);
+        let held = mods | if shift { SHIFT } else { 0 };
+        if held != 0 {
+            self.kbd.modifiers(held, 0, 0, 0);
         }
         self.kbd.key(time, code, 1);
         self.kbd.key(time + 1, code, 0);
-        if shift {
+        if held != 0 {
             self.kbd.modifiers(0, 0, 0, 0);
         }
         Ok(())

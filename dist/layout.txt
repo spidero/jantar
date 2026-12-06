@@ -5,8 +5,10 @@
 # display manager, not all look in /usr/local.
 755 target/release/jantar-shell       bin/jantar-shell
 755 target/release/jantar-settings    bin/jantar-settings
+755 target/release/jantar-term        bin/jantar-term
 755 dist/session/jantar-session       bin/jantar-session
 644 dist/jantar-settings.desktop      share/applications/jantar-settings.desktop
+644 dist/jantar-term.desktop          share/applications/jantar-term.desktop
 644 dist/icons/jantar.svg             share/icons/hicolor/scalable/apps/jantar.svg
 644 dist/labwc/rc.xml                 share/jantar/labwc/rc.xml
 644 dist/labwc/menu.xml               share/jantar/labwc/menu.xml

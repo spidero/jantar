@@ -49,6 +49,18 @@ pub enum Write {
     List(&'static [&'static str], Vec<String>),
 }
 
+impl Write {
+    pub fn apply(self, d: &mut jantar_config::edit::ConfigDoc) {
+        match self {
+            Write::Str(k, v) => d.set(k, v),
+            Write::Int(k, v) => d.set(k, v),
+            Write::Float(k, v) => d.set(k, v),
+            Write::Bool(k, v) => d.set(k, v),
+            Write::List(k, v) => d.set_strings(k, &v),
+        }
+    }
+}
+
 /// A widget name with its translated label, for the "Add" list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetName {

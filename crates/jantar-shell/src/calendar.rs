@@ -248,7 +248,7 @@ impl Calendar {
             let in_month = day.month() == self.month.month();
             let color = if day == self.today {
                 fill(pm, px(x + 2), px(y + 1), px(CELL_W - 4), px(dh - 2), theme.accent);
-                theme.background
+                theme.on_accent()
             } else if in_month {
                 theme.foreground
             } else {

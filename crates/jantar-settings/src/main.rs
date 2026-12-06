@@ -11,6 +11,7 @@ mod displays_page;
 mod heap;
 mod panel_page;
 mod portal;
+mod term_page;
 mod thumbcache;
 mod thumbs;
 mod tr;
@@ -34,6 +35,7 @@ fn main() -> ExitCode {
                 Some("clock") => page = Page::Clock,
                 Some("panel") => page = Page::Panel,
                 Some("appearance") => page = Page::Appearance,
+                Some("terminal") => page = Page::Terminal,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
             "--version" => {
@@ -41,7 +43,9 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             _ => {
-                eprintln!("usage: jantar-settings [--page wallpaper|displays|panel|clock] [--version]");
+                eprintln!(
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal] [--version]"
+                );
                 return ExitCode::from(2);
             }
         }

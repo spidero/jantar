@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name=Jantar Terminal
+Name[pl]=Terminal Jantar
+GenericName=Terminal
+GenericName[pl]=Terminal
+Comment=Terminal with tabs and a drop-down window (F12)
+Comment[pl]=Terminal z kartami i oknem wysuwanym z góry ekranu (F12)
+Exec=jantar-term
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;commandline;cmd;konsola;
+StartupNotify=false
+X-TerminalArgExec=-e
+Actions=new-window;toggle;
+
+[Desktop Action new-window]
+Name=New Window
+Name[pl]=Nowe okno
+Exec=jantar-term
+
+[Desktop Action toggle]
+Name=Drop-down terminal
+Name[pl]=Terminal z góry ekranu
+Exec=jantar-term --toggle
