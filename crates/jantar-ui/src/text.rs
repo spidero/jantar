@@ -94,7 +94,25 @@ impl Text {
     /// word too long cut by characters (file names), paragraphs (`\n`) kept; the last
     /// line ends with "…" when text is left over.
     pub fn wrap(&mut self, s: &str, style: &Style, max_w: u32, max_lines: usize) -> Vec<String> {
-        let paragraphs: Vec<&str> = s.trim().lines().map(str::trim).collect();
+        // Every measurement shapes the text it is given, so a huge body (a log dump in a
+        // notification) is first cut to what `max_lines` lines could ever show: no glyph is
+        // narrower than a quarter of the font size in practice.
+        let budget = max_lines.saturating_mul(max_w as usize / (style.px / 4.0).max(1.0) as usize + 1);
+        let s = s.trim();
+        let cut_at = s.char_indices().nth(budget).map(|(i, _)| i);
+        let s = cut_at.map_or(s, |i| &s[..i]);
+        let mut lines = self.wrap_bounded(s, style, max_w, max_lines);
+        if cut_at.is_some()
+            && let Some(last) = lines.last_mut()
+            && !last.ends_with('…')
+        {
+            *last = self.ellipsize_rest(&last.clone(), style, max_w);
+        }
+        lines
+    }
+
+    fn wrap_bounded(&mut self, s: &str, style: &Style, max_w: u32, max_lines: usize) -> Vec<String> {
+        let paragraphs: Vec<&str> = s.lines().map(str::trim).collect();
         let mut lines: Vec<String> = Vec::new();
         for (n, paragraph) in paragraphs.iter().enumerate() {
             let mut rest = *paragraph;
@@ -125,7 +143,7 @@ impl Text {
                 }
                 // The longest run of whole words that fits; else as many characters as fit.
                 let mut cut = None;
-                for (i, _) in rest.match_indices(' ') {
+                for (i, _) in rest.char_indices().filter(|(_, c)| c.is_whitespace()) {
                     if self.measure(&rest[..i], style).0 <= max_w {
                         cut = Some(i);
                     } else {
@@ -220,6 +238,13 @@ mod tests {
         let (w, _) = text.measure("abcdef", &style);
         let lines = text.wrap("abcdefghijkl", &style, w, 3);
         assert_eq!(lines.concat(), "abcdefghijkl", "{lines:?}");
+        // Tabs break lines too; a huge body is cut, not shaped whole.
+        let w = text.measure("aaaa", &style).0;
+        assert_eq!(text.wrap("aaaa\taaaa", &style, w, 2), ["aaaa", "aaaa"]);
+        let huge = "word ".repeat(200_000);
+        let lines = text.wrap(&huge, &style, 300, 3);
+        assert_eq!(lines.len(), 3);
+        assert!(lines[2].ends_with('…'));
         // Text left in a later paragraph: the last line shows "…".
         let lines = text.wrap("one\ntwo\nthree", &style, 1000, 2);
         assert_eq!(lines[0], "one");

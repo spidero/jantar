@@ -210,7 +210,7 @@ impl Menu {
                         );
                     }
                     let color = match (enabled, hovered) {
-                        (_, true) => theme.background,
+                        (_, true) => theme.on_accent(),
                         (true, false) => theme.foreground,
                         (false, false) => with_alpha(theme.foreground, 110),
                     };

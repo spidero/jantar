@@ -397,6 +397,18 @@ impl From<RawTheme> for Theme {
     }
 }
 
+impl Theme {
+    /// Text on an accent fill (hovered menu row, today in the calendar): the background
+    /// or the foreground, whichever reads better (a bright accent on a light scheme).
+    pub fn on_accent(&self) -> Color {
+        if self.background.contrast(self.accent) >= self.foreground.contrast(self.accent) {
+            self.background
+        } else {
+            self.foreground
+        }
+    }
+}
+
 impl Default for Theme {
     fn default() -> Self {
         let [accent, background, foreground] = Scheme::default().colors();

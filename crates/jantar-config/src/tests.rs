@@ -395,3 +395,15 @@ fn display_modes_and_problems() {
     assert!(!a.matches("DP-2", "DEL", "U2414", ""));
     assert!(!a.matches_output("DP-2", "DEL", "U2414", "DEL U2414 (DP-2)"));
 }
+
+#[test]
+fn text_on_the_accent_stays_readable() {
+    let mut theme = ok("[theme]\nscheme = \"light\"\naccent = \"#ffd800\"\n")
+        .config
+        .theme;
+    // Light background on yellow would be unreadable: dark text instead.
+    assert_eq!(theme.on_accent(), theme.foreground);
+    theme.accent = Color::rgb(0x1f, 0x6f, 0xc4);
+    assert_eq!(theme.on_accent(), theme.background);
+    assert!(Color::rgb(0, 0, 0).contrast(Color::rgb(255, 255, 255)) > 20.9);
+}

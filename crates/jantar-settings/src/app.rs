@@ -72,6 +72,9 @@ pub struct App {
     color: String,
     /// The accent field as typed.
     accent: String,
+    /// Number of the last accent change: a slow "From the wallpaper" answer is dropped when
+    /// the user chose something else meanwhile.
+    accent_request: u64,
     /// Placeholder of the directory field: the slideshow directory used when it is empty.
     dir_hint: String,
     status: Status,
@@ -138,7 +141,8 @@ pub enum Message {
     AccentText(String),
     /// "From the wallpaper": the accent found in the wallpaper's thumbnail.
     AccentFromWallpaper,
-    AccentFound(Option<Color>),
+    /// The accent found in the wallpaper, for request number `.0`.
+    AccentFound(u64, Result<Option<Color>, String>),
     Mode(WallpaperMode),
     Fit(Choice<Fit>),
     Swatch(Color),
@@ -215,6 +219,7 @@ impl App {
             interval: w.slideshow.interval.to_string(),
             color: w.color.to_string(),
             accent: config.theme.accent.to_string(),
+            accent_request: 0,
             dir_hint: format!("{}{}", tr(lang, Msg::DirHint), default_slideshow_dir()),
             doc,
             config,
@@ -301,7 +306,8 @@ impl App {
         if w.mode != WallpaperMode::Single || w.image.trim().is_empty() {
             return None;
         }
-        self.resolve(&w.image).filter(|p| p.is_file())
+        // No disk access: this is called on every redraw of the Appearance page.
+        self.resolve(&w.image)
     }
 
     /// Paths as written in jantar.toml are resolved like the shell does.
@@ -400,6 +406,7 @@ impl App {
                 }
             }
             Message::Scheme(scheme) => {
+                self.accent_request += 1;
                 self.accent = scheme.colors()[0].to_string();
                 self.write(|d| {
                     d.set(&["theme", "scheme"], scheme.name());
@@ -408,13 +415,15 @@ impl App {
                         d.remove(&["theme", key]);
                     }
                 });
-                return Task::future(async move { tell_toolkits(scheme) }).discard();
+                // The shell tells GTK and Qt (gsettings) when it reloads the file.
             }
             Message::Accent(c) => {
+                self.accent_request += 1;
                 self.accent = c.to_string();
                 self.write(|d| d.set(&["theme", "accent"], c.to_string()));
             }
             Message::AccentText(s) => {
+                self.accent_request += 1;
                 self.accent = s.clone();
                 match Color::try_from(s.trim().to_string()) {
                     Ok(c) => self.write(|d| d.set(&["theme", "accent"], c.to_string())),
@@ -424,22 +433,26 @@ impl App {
                 }
             }
             Message::AccentFromWallpaper => {
-                let Some(path) = self.wallpaper_image() else {
+                let Some(path) = self.wallpaper_image().filter(|p| p.is_file()) else {
                     return Task::none();
                 };
+                self.accent_request += 1;
+                let request = self.accent_request;
                 return Task::perform(
                     async move {
                         thumbs::make(&path)
-                            .ok()
-                            .and_then(|t| accent::from_pixels(&t.pixels))
+                            .map(|t| accent::from_pixels(&t.pixels))
+                            .map_err(|e| format!("{}: {e}", path.display()))
                     },
-                    Message::AccentFound,
+                    move |r| Message::AccentFound(request, r),
                 );
             }
-            Message::AccentFound(Some(c)) => return self.update(Message::Accent(c)),
-            Message::AccentFound(None) => {
+            Message::AccentFound(request, _) if request != self.accent_request => {}
+            Message::AccentFound(_, Ok(Some(c))) => return self.update(Message::Accent(c)),
+            Message::AccentFound(_, Ok(None)) => {
                 self.status = Status::Field(Field::Accent, tr(lang, Msg::NoAccent).into());
             }
+            Message::AccentFound(_, Err(e)) => self.status = Status::Error(e),
             Message::ClockTick => {
                 self.ticking = false;
                 if self.page == Page::Clock {
@@ -1018,28 +1031,6 @@ fn preview<'a>([accent, bg, fg]: [Color; 3], wallpaper: Color) -> Element<'a, Me
     .height(68)
     .style(fill(wallpaper))
     .into()
-}
-
-/// Programs that follow the desktop's light/dark preference (GTK 4, libadwaita, Qt 6 with
-/// the portal) learn it from this setting.
-fn tell_toolkits(scheme: Scheme) {
-    let value = if scheme.is_light() {
-        "prefer-light"
-    } else {
-        "prefer-dark"
-    };
-    let done = std::process::Command::new("gsettings")
-        .args(["set", "org.gnome.desktop.interface", "color-scheme", value])
-        .stdin(std::process::Stdio::null())
-        .output();
-    match done {
-        Ok(out) if out.status.success() => {}
-        Ok(out) => eprintln!(
-            "jantar-settings: gsettings color-scheme {value}: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ),
-        Err(e) => eprintln!("jantar-settings: gsettings: {e}"),
-    }
 }
 
 fn labeled<'a>(label: &'a str, content: Element<'a, Message>) -> Element<'a, Message> {

@@ -420,6 +420,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     shell.shared.plugins.borrow_mut().set_sender(plugin_tx);
     shell.sync_notifier();
     shell.sync_tray();
+    shell.tell_toolkits();
     shell.sync_volume();
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
@@ -968,6 +969,9 @@ impl Shell {
         }
         self.sync_tray();
         self.sync_volume();
+        if old.theme.scheme.is_light() != self.config.theme.scheme.is_light() {
+            self.tell_toolkits();
+        }
         if old.notifications != self.config.notifications {
             self.sync_notifier();
             // Corner and number shown apply to the notifications on screen too.
@@ -1241,6 +1245,20 @@ impl Shell {
     }
 
     /// Start the tray when a panel shows it, stop it when none does.
+    /// GTK and Qt programs follow the scheme's light/dark preference (gsettings
+    /// `color-scheme`); done by the shell so a copied or hand-edited `jantar.toml` applies it.
+    fn tell_toolkits(&self) {
+        let value = if self.config.theme.scheme.is_light() {
+            "prefer-light"
+        } else {
+            "prefer-dark"
+        };
+        let args = ["set", "org.gnome.desktop.interface", "color-scheme", value];
+        if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("gsettings"), &args) {
+            log::debug!("gsettings color-scheme {value}: {e}");
+        }
+    }
+
     fn sync_tray(&mut self) {
         let wanted = self.config.panel.widgets.iter().any(|w| w == "tray");
         match (wanted, self.tray.is_some()) {
