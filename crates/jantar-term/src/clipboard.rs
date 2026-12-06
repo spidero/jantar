@@ -211,6 +211,11 @@ impl App {
             Paste::Own(text) => self.paste_text(&text),
             Paste::Nothing => {}
             Paste::Pipe(pipe) => {
+                // Read only what has arrived: a slow program must not stop the terminal.
+                if let Err(e) = rustix::fs::fcntl_setfl(&pipe, rustix::fs::OFlags::NONBLOCK) {
+                    log::warn!("paste pipe: {e}");
+                    return;
+                }
                 let mut got = Vec::new();
                 let inserted = self.handle.insert_source(pipe, move |(), file, app| {
                     let mut f: &std::fs::File = file;

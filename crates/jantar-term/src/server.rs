@@ -11,7 +11,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use smithay_client_toolkit::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
+use smithay_client_toolkit::reexports::calloop::{
+    Interest, LoopHandle, Mode, PostAction, RegistrationToken, generic::Generic,
+};
 
 use crate::app::App;
 
@@ -142,10 +144,10 @@ pub fn listen() -> Option<(UnixListener, Server)> {
 }
 
 /// Serve requests in the event loop: each connection is read as it arrives.
-pub fn serve(handle: &LoopHandle<'static, App>, listener: UnixListener) -> io::Result<()> {
+pub fn serve(handle: &LoopHandle<'static, App>, listener: UnixListener) -> io::Result<RegistrationToken> {
     listener.set_nonblocking(true)?;
     let inner = handle.clone();
-    handle
+    let token = handle
         .insert_source(
             Generic::new(listener, Interest::READ, Mode::Level),
             move |_, listener, _| {
@@ -164,7 +166,7 @@ pub fn serve(handle: &LoopHandle<'static, App>, listener: UnixListener) -> io::R
             },
         )
         .map_err(|e| io::Error::other(e.to_string()))?;
-    Ok(())
+    Ok(token)
 }
 
 fn accept(handle: &LoopHandle<'static, App>, stream: UnixStream) {

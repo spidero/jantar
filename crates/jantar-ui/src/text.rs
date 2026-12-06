@@ -143,7 +143,7 @@ impl Text {
                 }
                 // The longest run of whole words that fits; else as many characters as fit.
                 let mut cut = None;
-                for (i, _) in rest.char_indices().filter(|(_, c)| c.is_whitespace()) {
+                for (i, _) in rest.char_indices().filter(|&(_, c)| breaks(c)) {
                     if self.measure(&rest[..i], style).0 <= max_w {
                         cut = Some(i);
                     } else {
@@ -213,6 +213,11 @@ impl Text {
             }
         });
     }
+}
+
+/// A line may break at `c`: whitespace, but not the no-break spaces.
+fn breaks(c: char) -> bool {
+    c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{2007}' | '\u{202f}')
 }
 
 #[cfg(test)]

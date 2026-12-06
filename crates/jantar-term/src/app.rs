@@ -332,6 +332,8 @@ pub struct App {
     held: Option<Button>,
     /// Selecting with the left button.
     selecting: bool,
+    /// Touchpad scrolling not yet a whole step.
+    scroll_rest: f64,
     /// Dragging a tab on the bar: its window and place.
     dragging: Option<(u64, usize)>,
     /// Last left click: time, cell and how many in a row.
@@ -412,6 +414,7 @@ pub fn run(
         pointer_at: (0.0, 0.0),
         held: None,
         selecting: false,
+        scroll_rest: 0.0,
         dragging: None,
         last_click: None,
         serial: 0,
@@ -427,11 +430,11 @@ pub fn run(
         app.new_window(&first.command, first.cwd)?;
     }
     app.watch_config();
-    if let Some(listener) = listener
-        && let Err(e) = server::serve(&handle, listener)
-    {
-        log::warn!("terminal socket: {e}");
-    }
+    let serving = listener.and_then(|l| {
+        server::serve(&handle, l)
+            .map_err(|e| log::warn!("terminal socket: {e}"))
+            .ok()
+    });
 
     while !app.exit {
         event_loop
@@ -439,7 +442,21 @@ pub fn run(
             .map_err(|e| format!("event loop: {e}"))?;
         app.after_dispatch();
     }
-    // Programs that ignored SIGHUP: do not wait for them.
+    // No new windows while closing.
+    if let Some(token) = serving {
+        handle.remove(token);
+    }
+    // Closed tabs' programs get their grace time (a shell saves its history), then SIGKILL.
+    let deadline = Instant::now() + HANGUP_GRACE;
+    while !app.closing.is_empty() {
+        let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        event_loop
+            .dispatch(Some(left), &mut app)
+            .map_err(|e| format!("event loop: {e}"))?;
+        app.after_dispatch();
+    }
     for tab in app.closing.drain(..) {
         tab.hang_up(true);
     }
@@ -528,7 +545,7 @@ impl App {
                     .insert_source(
                         Generic::new(pidfd, Interest::READ, Mode::Level),
                         move |_, _, app| {
-                            app.ended.push(id);
+                            app.program_exited(id);
                             Ok(PostAction::Remove)
                         },
                     )
@@ -961,6 +978,14 @@ impl App {
         for tab in &mut win.tabs {
             tab.resize(size);
         }
+        // At least 10×3 cells of the current font (zoom, font and tab bar change it).
+        if let Some(Shell::Window(w)) = &win.shell {
+            let s = win.scale_factor();
+            let logical = |px: u32| (f64::from(px) / s).ceil() as u32;
+            let min_w = logical(win.font.cell_w * 10 + 2 * win.pad);
+            let min_h = logical(win.font.cell_h * 3 + 2 * win.pad + win.top);
+            w.set_min_size(Some((min_w, min_h)));
+        }
         win.bar_dirty = true;
         win.touch();
     }
@@ -1135,6 +1160,18 @@ impl App {
         false
     }
 
+    /// The pidfd of tab `id` says its program has ended.
+    fn program_exited(&mut self, id: u64) {
+        let tab = match self.find_tab(id) {
+            Some((wi, ti)) => Some(&mut self.wins[wi].tabs[ti]),
+            None => self.closing.iter_mut().find(|t| t.id == id),
+        };
+        if let Some(tab) = tab {
+            tab.exited = true;
+        }
+        self.ended.push(id);
+    }
+
     /// The program of tab `id` ended (or closed the terminal).
     fn tab_ended(&mut self, id: u64) {
         if let Some(i) = self.closing.iter().position(|t| t.id == id) {
@@ -1193,10 +1230,9 @@ impl App {
     }
 
     /// A tab no longer shown: its program is asked to end and reaped when it has.
+    /// Dropping a `Tab` waits for its program, so only an ended one is dropped here.
     fn retire(&mut self, tab: Tab) {
-        if tab.ender.is_none() {
-            // Ended already, or no pidfd to wait with: dropping it waits for the end.
-            tab.hang_up(false);
+        if tab.exited {
             return;
         }
         tab.hang_up(false);
@@ -1205,9 +1241,16 @@ impl App {
         let _ = self
             .handle
             .insert_source(Timer::from_duration(HANGUP_GRACE), move |_, _, app| {
-                if let Some(tab) = app.closing.iter().find(|t| t.id == id) {
-                    log::info!("a closed tab's program ignored SIGHUP; killing it");
-                    tab.hang_up(true);
+                if let Some(i) = app.closing.iter().position(|t| t.id == id) {
+                    let tab = &app.closing[i];
+                    if !tab.exited {
+                        log::info!("a closed tab's program did not end after SIGHUP; killing it");
+                        tab.hang_up(true);
+                    }
+                    // Without a pidfd nothing else reaps it; after SIGKILL the wait is short.
+                    if tab.ender.is_none() {
+                        app.closing.swap_remove(i);
+                    }
                 }
                 TimeoutAction::Drop
             });
@@ -1435,9 +1478,12 @@ impl App {
             }
         }
         let win = &mut self.wins[wi];
+        // The alternate screen has no history: full-screen programs get these keys.
+        let alt_screen = win.tab().term.mode().contains(TermMode::ALT_SCREEN);
         if m.shift && !m.ctrl && !m.alt {
             let lines = win.tab().term.screen_lines() as i32 - 1;
             let scroll = match sym {
+                _ if alt_screen => None,
                 Keysym::Page_Up => Some(Scroll::Delta(lines)),
                 Keysym::Page_Down => Some(Scroll::Delta(-lines)),
                 Keysym::Home => Some(Scroll::Top),
@@ -1665,7 +1711,9 @@ impl App {
             BTN_RIGHT => Button::Right,
             _ => return,
         };
-        if self.reporting(wi) {
+        // A selection started without reporting (Shift held) ends here, whatever the mode now.
+        let ends_selection = self.selecting && button == Button::Left && !pressed;
+        if self.reporting(wi) && !ends_selection {
             self.held = pressed.then_some(button);
             self.report(
                 wi,
@@ -2172,9 +2220,14 @@ impl PointerHandler for App {
                 PointerEventKind::Axis { vertical, .. } => {
                     // Three lines a notch; touchpads by distance.
                     let steps = if vertical.discrete != 0 {
+                        self.scroll_rest = 0.0;
                         vertical.discrete * 3
                     } else {
-                        (vertical.absolute / 10.0).round() as i32
+                        // Small movements add up (a slow two-finger scroll).
+                        self.scroll_rest += vertical.absolute / 10.0;
+                        let whole = self.scroll_rest.trunc();
+                        self.scroll_rest -= whole;
+                        whole as i32
                     };
                     if steps != 0 {
                         self.wheel(wi, steps);

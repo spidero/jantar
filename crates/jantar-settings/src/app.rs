@@ -437,7 +437,8 @@ impl App {
                 }
             }
             Message::AccentFromWallpaper => {
-                let Some(path) = self.wallpaper_image().filter(|p| p.is_file()) else {
+                // A missing file fails in `thumbs::make`, and the error shows on the page.
+                let Some(path) = self.wallpaper_image() else {
                     return Task::none();
                 };
                 self.accent_request += 1;

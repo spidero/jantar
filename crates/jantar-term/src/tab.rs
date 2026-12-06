@@ -62,6 +62,8 @@ pub struct Tab {
     pub writer: Option<RegistrationToken>,
     pub sync_timer: Option<RegistrationToken>,
     pub ender: Option<RegistrationToken>,
+    /// The program has ended (its pidfd said so): dropping the tab reaps it at once.
+    pub exited: bool,
 }
 
 pub fn term_config(cfg: &jantar_config::Term) -> TermConfig {
@@ -132,6 +134,7 @@ impl Tab {
             writer: None,
             sync_timer: None,
             ender: None,
+            exited: false,
         })
     }
 

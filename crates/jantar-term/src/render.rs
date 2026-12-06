@@ -244,8 +244,11 @@ fn draw_row<T: EventListener>(
     if pal.scanlines {
         // Every other pixel row a little darker, like the lines of a phosphor monitor.
         for py in (y.max(0) as u32..(y as u32 + ch).min(frame.height)).filter(|py| py % 2 == 1) {
-            let start = (py * frame.width) as usize + pad as usize;
-            for px in &mut frame.pixels[start..start + line_width as usize] {
+            // Cells may be wider than a tiny window: stay inside the row.
+            let x0 = look.pad.min(frame.width);
+            let x1 = (look.pad + line_width).min(frame.width);
+            let row = (py * frame.width) as usize;
+            for px in &mut frame.pixels[row + x0 as usize..row + x1 as usize] {
                 *px = darken(*px);
             }
         }
