@@ -1734,13 +1734,23 @@ impl Shell {
         let Some(seat) = self.seat.clone() else { return };
         let lang = self.lang;
         let used = &self.config.panel.widgets;
-        let entries: Vec<_> = jantar_config::BUILTIN_WIDGETS
+        // Each built-in widget and installed plugin once, the spacer any number of times.
+        let builtin = jantar_config::BUILTIN_WIDGETS;
+        let plugins = jantar_xdg::dirs::list_plugins();
+        let entries: Vec<_> = builtin
             .iter()
-            .filter(|w| **w == "spacer" || !used.iter().any(|u| u == *w))
+            .copied()
+            .chain(
+                plugins
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|n| !builtin.contains(n)),
+            )
+            .filter(|w| *w == "spacer" || !used.iter().any(|u| u == w))
             .map(|w| {
                 (
                     jantar_ui::Item::action(tr::widget_label(lang, w)),
-                    Some(Action::AddWidget(w)),
+                    Some(Action::AddWidget(w.to_owned())),
                 )
             })
             .collect();
@@ -2279,7 +2289,7 @@ impl Shell {
             Action::EditPanel(on) => self.set_editing(on),
             Action::AddWidget(name) => {
                 let mut widgets = self.config.panel.widgets.clone();
-                widgets.push(name.to_string());
+                widgets.push(name);
                 self.save_widgets(&widgets);
             }
             Action::Run(program) => {

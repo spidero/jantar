@@ -849,4 +849,35 @@ mod tests {
         let (out, _) = run_command("yes");
         assert_eq!(out.len(), RUN_OUTPUT);
     }
+
+    /// The plugins installed with Jantar load and show something sensible here.
+    #[test]
+    fn bundled_plugins_work() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/plugins");
+        let load = |name: &str| {
+            Plugin::load(
+                name,
+                Source {
+                    path: Some(dir.join(format!("{name}.lua"))),
+                    modified: None,
+                    settings: toml::from_str("interval = 1").expect("toml"),
+                    lang: Lang::Pl,
+                },
+                None,
+            )
+        };
+        let mut cpu = load("cpu");
+        assert!(!cpu.failed());
+        assert!(cpu.view().hidden, "no load before the second sample");
+        let at = cpu.next_update().expect("a timer");
+        // /proc/stat counts in 10 ms steps.
+        std::thread::sleep(Duration::from_millis(50));
+        cpu.run_due(at);
+        let text = &cpu.view().text;
+        assert!(text.starts_with("CPU ") && text.ends_with('%'), "{text}");
+        let battery = load("battery");
+        assert!(!battery.failed());
+        let v = battery.view();
+        assert!(v.hidden || v.text.starts_with("Bat. "), "{v:?}");
+    }
 }

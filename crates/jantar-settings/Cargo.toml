@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 jantar-config = { path = "../jantar-config" }
 jantar-displays = { path = "../jantar-displays" }
+jantar-xdg = { path = "../jantar-xdg" }
 iced.workspace = true
 image.workspace = true
 zbus.workspace = true
