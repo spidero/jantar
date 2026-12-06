@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Jantar</title>
+<meta name="description" content="Install Jantar from the signed apt and dnf repositories: Ubuntu, Debian, Armbian and Fedora, stable and nightly.">
+<meta name="theme-color" content="#1d140c">
+<link rel="icon" href="img/jantar.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="./"><img src="img/jantar.svg" alt="" width="32" height="32">Jantar</a>
+  <nav aria-label="Site">
+    <a href="./#memory">Memory</a>
+    <a href="./#parts">What's in it</a>
+    <a href="install.html" aria-current="page">Install</a>
+    <a href="https://github.com/spidero/jantar">Source code</a>
+  </nav>
+</header>
+
+<main class="wrap page">
+  <h1>Install Jantar</h1>
+  <p>The packages come from signed repositories on this site and pull in the
+    <a href="https://labwc.github.io/">labwc</a> compositor. Once installed, log out and choose
+    <em>Jantar</em> in the session menu of the login screen.</p>
+
+  <h2>Ubuntu, Debian and Armbian</h2>
+  <p>Ubuntu 24.04 or newer, Debian 13, and Armbian images based on either, on x86_64 or arm64.</p>
+  <div class="code">
+    <div class="code-bar">apt<button class="copy" type="button">Copy</button></div>
+    <pre><code><span class="prompt">$ </span>sudo curl -fsSLo /usr/share/keyrings/jantar.gpg @BASE_URL@/jantar.gpg
+<span class="prompt">$ </span>sudo curl -fsSLo /etc/apt/sources.list.d/jantar.sources @BASE_URL@/apt/jantar-stable.sources
+<span class="prompt">$ </span>sudo apt update &amp;&amp; sudo apt install jantar</code></pre>
+  </div>
+
+  <h2>Fedora</h2>
+  <div class="code">
+    <div class="code-bar">dnf<button class="copy" type="button">Copy</button></div>
+    <pre><code><span class="prompt">$ </span>sudo dnf config-manager addrepo --from-repofile=@BASE_URL@/rpm/jantar-stable.repo
+<span class="prompt">$ </span>sudo dnf install jantar</code></pre>
+  </div>
+
+  <h2>Stable or nightly</h2>
+  <dl>
+    <dt>Stable</dt>
+    <dd>Releases. Use the commands above.</dd>
+    <dt>Nightly</dt>
+    <dd>Built every night from the <code>dev</code> branch when it has changed. Write
+      <code>jantar-nightly</code> instead of <code>jantar-stable</code> in the commands above.
+      A stable release of the same version replaces it.</dd>
+  </dl>
+
+  <h2>Signing key</h2>
+  <p>The repositories are signed with <a href="jantar.asc">this key</a>, fingerprint
+    <code>@FINGERPRINT@</code>.</p>
+
+  <h2>Other ways</h2>
+  <p>The <code>.deb</code> and <code>.rpm</code> files are attached to the
+    <a href="https://github.com/spidero/jantar/releases">GitHub releases</a>.
+    To build Jantar yourself, see
+    <a href="https://github.com/spidero/jantar/blob/main/docs/development.md">building from source</a>.</p>
+
+  <h2>After installing</h2>
+  <p>The <em>Jantar</em> button on the panel opens the application menu. <kbd>Super</kbd>+<kbd>Return</kbd>
+    opens a terminal window, <kbd>F12</kbd> the drop-down terminal, and <kbd>Super</kbd>+<kbd>L</kbd> locks
+    the screen. The settings are in the menu, or run <code>jantar-settings</code>.</p>
+</main>
+
+<footer class="wrap foot">
+  <p>Jantar is free software under the GNU GPL version 3 or later.</p>
+  <p>Jantar is the old Polish word for amber.</p>
+</footer>
+
+<script src="site.js" defer></script>
+</body>
+</html>
