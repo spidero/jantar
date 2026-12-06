@@ -26,8 +26,9 @@ Goals: smooth and fast on low-end hardware, highly configurable through a single
 
 Status: early development. Working: wallpaper (single image or slideshow), desktop icons, the panel with the
 application menu (search, categories), pinned programs, the window list, the network state, the volume (wheel, click to mute), the system tray (StatusNotifierItem), notifications, and the clock with
-a calendar, the panel's edit mode (drag widgets, thickness, screen edge), icon magnification and Lua plugins, the settings
-application (wallpaper, displays, panel, clock format).
+a calendar, the panel's edit mode (drag widgets, thickness, screen edge), icon magnification and Lua plugins, color
+schemes (Jantar, light, dark, high contrast; an accent color of one's own or taken from the wallpaper), the settings
+application (wallpaper, displays, panel, clock format, appearance).
 
 ## Building
 

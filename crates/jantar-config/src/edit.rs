@@ -89,6 +89,21 @@ impl ConfigDoc {
         table.insert(last, Item::Value(value));
     }
 
+    /// Remove `keys` (nothing happens when it is not there).
+    pub fn remove(&mut self, keys: &[&str]) {
+        let Some((last, tables)) = keys.split_last() else {
+            return;
+        };
+        let mut table: &mut Table = self.doc.as_table_mut();
+        for key in tables {
+            let Some(t) = table.get_mut(key).and_then(Item::as_table_mut) else {
+                return;
+            };
+            table = t;
+        }
+        table.remove(last);
+    }
+
     /// Set `keys` to a list of strings.
     pub fn set_strings(&mut self, keys: &[&str], items: &[String]) {
         let array: Array = items.iter().map(String::as_str).collect();

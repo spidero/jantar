@@ -295,9 +295,72 @@ impl Config {
 
 // ---------------------------------------------------------------- theme
 
+/// A ready-made set of colors; `accent`, `background` and `foreground` in `[theme]`
+/// replace its colors one by one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scheme {
+    /// Warm amber on dark brown.
+    #[default]
+    Jantar,
+    /// Dark text on light grey.
+    Light,
+    /// Neutral grey, dark.
+    Dark,
+    /// White on black, yellow accent.
+    Contrast,
+}
+
+impl Scheme {
+    pub const ALL: [Scheme; 4] = [Scheme::Jantar, Scheme::Light, Scheme::Dark, Scheme::Contrast];
+
+    /// The name in `jantar.toml`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Scheme::Jantar => "jantar",
+            Scheme::Light => "light",
+            Scheme::Dark => "dark",
+            Scheme::Contrast => "contrast",
+        }
+    }
+
+    /// Accent, background, foreground.
+    pub fn colors(self) -> [Color; 3] {
+        match self {
+            Scheme::Jantar => [
+                Color::rgb(0xe8, 0xa0, 0x30),
+                Color::rgb(0x1c, 0x16, 0x10),
+                Color::rgb(0xf0, 0xe1, 0xc8),
+            ],
+            Scheme::Light => [
+                Color::rgb(0x1f, 0x6f, 0xc4),
+                Color::rgb(0xf2, 0xf2, 0xf0),
+                Color::rgb(0x22, 0x22, 0x22),
+            ],
+            Scheme::Dark => [
+                Color::rgb(0x5b, 0x9b, 0xe0),
+                Color::rgb(0x23, 0x25, 0x29),
+                Color::rgb(0xe4, 0xe6, 0xea),
+            ],
+            Scheme::Contrast => [
+                Color::rgb(0xff, 0xd8, 0x00),
+                Color::rgb(0x00, 0x00, 0x00),
+                Color::rgb(0xff, 0xff, 0xff),
+            ],
+        }
+    }
+
+    /// Light background (for programs that follow a light/dark preference).
+    pub fn is_light(self) -> bool {
+        self == Scheme::Light
+    }
+}
+
+/// The colors in use: the scheme's, with the ones set in `[theme]` instead.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(from = "RawTheme")]
 pub struct Theme {
+    pub scheme: Scheme,
     pub accent: Color,
     pub background: Color,
     pub foreground: Color,
@@ -307,12 +370,41 @@ pub struct Theme {
     pub font_size: Bounded<6, 72>,
 }
 
+/// `[theme]` as written.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawTheme {
+    scheme: Scheme,
+    accent: Option<Color>,
+    background: Option<Color>,
+    foreground: Option<Color>,
+    font: Option<String>,
+    font_size: Option<Bounded<6, 72>>,
+}
+
+impl From<RawTheme> for Theme {
+    fn from(raw: RawTheme) -> Self {
+        let [accent, background, foreground] = raw.scheme.colors();
+        let default = Theme::default();
+        Self {
+            scheme: raw.scheme,
+            accent: raw.accent.unwrap_or(accent),
+            background: raw.background.unwrap_or(background),
+            foreground: raw.foreground.unwrap_or(foreground),
+            font: raw.font.unwrap_or(default.font),
+            font_size: raw.font_size.unwrap_or(default.font_size),
+        }
+    }
+}
+
 impl Default for Theme {
     fn default() -> Self {
+        let [accent, background, foreground] = Scheme::default().colors();
         Self {
-            accent: Color::rgb(0xe8, 0xa0, 0x30),
-            background: Color::rgb(0x1c, 0x16, 0x10),
-            foreground: Color::rgb(0xf0, 0xe1, 0xc8),
+            scheme: Scheme::default(),
+            accent,
+            background,
+            foreground,
             font: "sans-serif".into(),
             font_size: Bounded::new(14),
         }
