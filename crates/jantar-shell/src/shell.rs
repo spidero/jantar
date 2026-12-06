@@ -78,6 +78,7 @@ use crate::tr::{self, Lang, Msg};
 use crate::wallpaper::Wallpaper;
 use crate::watch::ConfigWatcher;
 use crate::widgets;
+use crate::{bubbles, notifications};
 
 /// Error shown when the compositor lacks something we cannot work without.
 #[derive(Debug)]
@@ -169,6 +170,11 @@ pub struct Shell {
     handle: LoopHandle<'static, Shell>,
     /// The widget timer; re-armed when panels or widgets change.
     timer: Option<RegistrationToken>,
+    /// Notifications on screen, the daemon (None: off or not started) and the expiry timer.
+    bubbles: bubbles::Bubbles,
+    notifier: Option<notifications::Daemon>,
+    notes_tx: channel::Sender<notifications::Event>,
+    bubbles_timer: Option<RegistrationToken>,
     config_path: Option<PathBuf>,
     watcher: Option<ConfigWatcher>,
     /// A reload is scheduled (editors write in several steps; wait for them to finish).
@@ -303,6 +309,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         Err(e) => log::warn!("network: no route change events ({e})"),
     }
 
+    let (notes_tx, notes_rx) = channel::channel::<notifications::Event>();
+    event_loop
+        .handle()
+        .insert_source(notes_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(event) = event {
+                shell.notification(event);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the notifications: {e}")))?;
+
     let (plugin_tx, plugin_rx) = channel::channel::<plugins::Event>();
     event_loop
         .handle()
@@ -323,6 +339,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     );
 
     let desktop = desktop::Desktop::new(&bound);
+    let bubbles = bubbles::Bubbles::new(&bound);
     let mut shell = Shell {
         registry_state: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),
@@ -358,11 +375,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         windows_dirty: false,
         nm_state: network::NetState::default(),
         editing: false,
+        bubbles,
+        notifier: None,
+        notes_tx,
+        bubbles_timer: None,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
     };
     shell.shared.plugins.borrow_mut().set_sender(plugin_tx);
+    shell.sync_notifier();
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
     // the panel follows its main monitor.
@@ -907,6 +929,9 @@ impl Shell {
         {
             self.desktop
                 .rebuild(&self.globals, &self.qh, &mut self.text, &self.config);
+        }
+        if old.notifications != self.config.notifications {
+            self.sync_notifier();
         }
         if old.wallpaper != self.config.wallpaper {
             // The transition's kind and length do not restart the countdown.
@@ -1482,6 +1507,110 @@ impl Shell {
                 panel.refresh(&mut env);
             }
         }
+    }
+
+    /// Start or stop the notification daemon as `[notifications] enabled` says.
+    fn sync_notifier(&mut self) {
+        match (self.config.notifications.enabled, self.notifier.is_some()) {
+            (true, false) => self.notifier = notifications::start(self.notes_tx.clone()),
+            (false, true) => {
+                self.notifier = None;
+                self.close_all_notes();
+            }
+            _ => {}
+        }
+    }
+
+    fn close_all_notes(&mut self) {
+        while let Some(id) = self.bubbles.first_id() {
+            self.close_note(id, notifications::Reason::Closed);
+        }
+    }
+
+    /// From the daemon: show or close a notification.
+    fn notification(&mut self, event: notifications::Event) {
+        match event {
+            notifications::Event::Show(note) => {
+                let Some(entry) = self.primary_output().and_then(|id| self.outputs.get(&id)) else {
+                    log::debug!("notification {} not shown: no monitor", note.id);
+                    return;
+                };
+                let output = (entry.output.clone(), entry.wallpaper.scale120());
+                self.bubbles.show(
+                    &self.globals,
+                    &self.qh,
+                    &mut self.text,
+                    &self.config.theme,
+                    &self.config.notifications,
+                    (&output.0, output.1),
+                    note,
+                );
+            }
+            notifications::Event::Close(id) => self.close_note(id, notifications::Reason::Closed),
+        }
+        self.arm_bubbles_timer();
+    }
+
+    /// Close notification `id` and tell its program why.
+    fn close_note(&mut self, id: u32, reason: notifications::Reason) {
+        let closed = self.bubbles.close(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            &self.config.notifications,
+            id,
+        );
+        if closed && let Some(d) = &self.notifier {
+            d.reply(notifications::Reply::Closed(id, reason));
+        }
+    }
+
+    /// Wake up at the next expiry.
+    fn arm_bubbles_timer(&mut self) {
+        if let Some(token) = self.bubbles_timer.take() {
+            self.handle.remove(token);
+        }
+        let Some(at) = self.bubbles.next_deadline() else {
+            return;
+        };
+        let inserted = self
+            .handle
+            .insert_source(Timer::from_deadline(at), |_, _, shell: &mut Shell| {
+                shell.bubbles_timer = None;
+                for id in shell.bubbles.expired(Instant::now()) {
+                    shell.close_note(id, notifications::Reason::Expired);
+                }
+                shell.arm_bubbles_timer();
+                TimeoutAction::Drop
+            });
+        match inserted {
+            Ok(token) => self.bubbles_timer = Some(token),
+            Err(e) => log::error!("notifications: cannot create a timer: {e}"),
+        }
+    }
+
+    /// The pointer on the notifications.
+    fn bubbles_pointer(&mut self, ev: &PointerEvent) {
+        match ev.kind {
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                self.bubbles
+                    .motion(&mut self.text, &self.config.theme, Some(ev.position));
+            }
+            PointerEventKind::Leave { .. } => self.bubbles.motion(&mut self.text, &self.config.theme, None),
+            PointerEventKind::Press { button: 0x110, .. } => match self.bubbles.click(ev.position) {
+                Some(bubbles::Out::Action(id, key)) => {
+                    if let Some(d) = &self.notifier {
+                        d.reply(notifications::Reply::Action(id, key));
+                    }
+                    self.close_note(id, notifications::Reason::Dismissed);
+                }
+                Some(bubbles::Out::Closed(id, reason)) => self.close_note(id, reason),
+                None => {}
+            },
+            _ => {}
+        }
+        self.arm_bubbles_timer();
     }
 
     /// A plugin's view changed (redraw every panel that may show it), or it starts a program.
@@ -2491,6 +2620,10 @@ impl LayerShellHandler for Shell {
             config: &self.config,
         };
         let surface = layer.wl_surface();
+        if self.bubbles.owns(surface) {
+            self.bubbles.configure(env.text, &self.config.theme, cfg.new_size);
+            return;
+        }
         for entry in self.outputs.values_mut() {
             if entry.wallpaper.layer.wl_surface() == surface {
                 if entry.wallpaper.configure(env.globals, qh, cfg.new_size) {
@@ -2692,6 +2825,10 @@ impl PointerHandler for Shell {
             }
             if self.menu.as_ref().is_some_and(|m| m.surface() == &ev.surface) {
                 self.menu_pointer(ev);
+                continue;
+            }
+            if self.bubbles.owns(&ev.surface) {
+                self.bubbles_pointer(ev);
                 continue;
             }
             if self.app_menu.as_ref().is_some_and(|m| m.surface() == &ev.surface) {

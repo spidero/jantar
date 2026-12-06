@@ -52,6 +52,12 @@ outputs = "all"            # "all" windows on every panel, or "current": those o
 max_width = 200            # widest button, px
 hide_pinned = false        # true: windows of pinned programs only at their pinned icon
 
+[notifications]
+enabled = true             # false: leave notifications to another daemon (mako, dunst...)
+corner = "top-right"       # "top-right", "top-left", "bottom-right" or "bottom-left" of the main monitor
+timeout = 5                # seconds, when the program does not say (1-120)
+max_visible = 4            # shown at once (1-10); the others wait
+
 # Plugins (docs/plugins.md): a name in panel.widgets that is not built in is a Lua plugin,
 # <name>.lua in ~/.local/share/jantar/plugins or /usr/share/jantar/plugins; its settings
 # are a table here. Bundled: "cpu" and "battery".

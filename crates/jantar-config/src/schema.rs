@@ -15,6 +15,7 @@ pub struct Config {
     pub wallpaper: Wallpaper,
     pub desktop: Desktop,
     pub panel: Panel,
+    pub notifications: Notifications,
     /// `[[display]]`: saved monitor layout, restored by the shell when no profile fits
     /// (older files; the settings now write profiles).
     #[serde(rename = "display")]
@@ -246,6 +247,7 @@ impl Default for Config {
             wallpaper: Wallpaper::default(),
             desktop: Desktop::default(),
             panel: Panel::default(),
+            notifications: Notifications::default(),
             displays: Vec::new(),
             profiles: Vec::new(),
             plugins: toml::Table::new(),
@@ -449,6 +451,43 @@ impl Default for Desktop {
             icons: true,
             system_icons: vec![SystemIcon::Computer, SystemIcon::Trash],
             icon_size: Bounded::new(48),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- notifications
+
+/// The corner of the main monitor where notifications appear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    #[default]
+    TopRight,
+    TopLeft,
+    BottomRight,
+    BottomLeft,
+}
+
+/// `[notifications]`: the shell shows notifications of programs
+/// (`org.freedesktop.Notifications`) unless another notification daemon runs.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Notifications {
+    pub enabled: bool,
+    pub corner: Corner,
+    /// Seconds a notification stays when its program does not say.
+    pub timeout: Bounded<1, 120>,
+    /// Shown at once; older ones wait.
+    pub max_visible: Bounded<1, 10>,
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            corner: Corner::TopRight,
+            timeout: Bounded::new(5),
+            max_visible: Bounded::new(4),
         }
     }
 }
