@@ -49,12 +49,13 @@ cargo build --release
 
 ## Installing
 
-Packages for Ubuntu 24.04+, Debian 13 and current Fedora (x86_64) come from signed repositories at
+Packages for Ubuntu 24.04+, Debian 13, current Fedora (x86_64 and arm64) and Armbian on arm64 boards
+(the Ubuntu 24.04 or Debian 13 based images) come from signed repositories at
 <https://spidero.github.io/jantar/>; they pull in the [labwc](https://labwc.github.io/) compositor.
 Two channels: **stable** (releases) and **nightly** (built every night from `dev`; a stable release of the
 same version replaces it). For nightly builds use `jantar-nightly` instead of `jantar-stable` below.
 
-Ubuntu, Debian:
+Ubuntu, Debian, Armbian:
 
 ```
 sudo curl -fsSLo /usr/share/keyrings/jantar.gpg https://spidero.github.io/jantar/jantar.gpg

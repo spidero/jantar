@@ -8,7 +8,8 @@
 #          it (the "~" sorts first in dpkg and rpm); the next version is the Cargo.toml version,
 #          or its next patch release once that version is tagged.
 # Needs dpkg-deb for .deb and rpmbuild for .rpm (apt install rpm). Binaries are built on the
-# machine running this: their glibc decides the oldest system the packages run on.
+# machine running this: its architecture is the packages' (amd64 or arm64), its glibc decides
+# the oldest system they run on.
 # Prints the paths of the built packages.
 set -euo pipefail
 
@@ -50,6 +51,13 @@ if [[ $BUILD -eq 1 ]]; then
     cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-term
 fi
 
+# Package architecture names of this machine.
+case $(uname -m) in
+    x86_64) DEB_ARCH=amd64 RPM_ARCH=x86_64 ;;
+    aarch64) DEB_ARCH=arm64 RPM_ARCH=aarch64 ;;
+    *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 stage=$work/root
@@ -61,7 +69,7 @@ done
 install -Dm644 "$ROOT/LICENSE" "$stage/usr/share/licenses/jantar/LICENSE"
 
 # The newest glibc symbol version the binaries use.
-glibc=$(objdump -T "$stage"/usr/bin/jantar-shell "$stage"/usr/bin/jantar-settings |
+glibc=$(objdump -T "$stage"/usr/bin/jantar-shell "$stage"/usr/bin/jantar-settings "$stage"/usr/bin/jantar-term |
     grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)
 mkdir -p "$OUT"
 
@@ -74,7 +82,7 @@ if [[ $DEB -eq 1 ]]; then
     cat >"$deb/DEBIAN/control" <<CONTROL
 Package: jantar
 Version: $VERSION
-Architecture: amd64
+Architecture: $DEB_ARCH
 Maintainer: Piotr Skwarna <piotr@skwarna.eu>
 Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
 Depends: labwc, libc6 (>= $glibc), libxkbcommon0
@@ -87,7 +95,7 @@ Description: lightweight graphical shell for Wayland (on labwc)
  panel, desktop icons and a settings application, running on the labwc compositor.
  Choose the "Jantar" session on the login screen.
 CONTROL
-    file=$OUT/jantar_${VERSION}_amd64.deb
+    file=$OUT/jantar_${VERSION}_$DEB_ARCH.deb
     dpkg-deb --root-owner-group -Zxz --build "$deb" "$file" >/dev/null
     echo "$file"
 fi
@@ -99,7 +107,7 @@ if [[ $RPM -eq 1 ]]; then
         --define "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm" \
         --define "jantar_version $VERSION" \
         --define "staging $stage" \
-        --target x86_64 \
+        --target "$RPM_ARCH" \
         "$ROOT/dist/pkg/jantar.spec" >/dev/null
-    echo "$OUT/jantar-$VERSION-1.x86_64.rpm"
+    echo "$OUT/jantar-$VERSION-1.$RPM_ARCH.rpm"
 fi

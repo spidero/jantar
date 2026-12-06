@@ -54,7 +54,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: packages
+          pattern: packages-*
+          merge-multiple: true
           path: out
       - name: Replace the nightly prerelease
         run: |
