@@ -58,6 +58,20 @@ pub struct Ctx<'a> {
     /// The panel's side facing the middle of the screen (top for a bottom panel): where
     /// marks like the active window's line go.
     pub inner: Side,
+    /// Icon magnification under the pointer, when on.
+    pub magnify: Option<Magnify>,
+}
+
+/// Icon magnification (like a macOS dock): icons near the pointer grow towards the
+/// screen into a transparent room beyond the widget's rect.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Magnify {
+    /// Size of the icon right under the pointer, relative to normal.
+    pub scale: f32,
+    /// How many neighbouring icons (on each side) grow too.
+    pub range: u32,
+    /// The room beyond the widget's rect on the inner side (physical px).
+    pub room: u32,
 }
 
 /// A pointer event on a widget; positions in physical pixels of the panel (the widget's
@@ -99,6 +113,8 @@ pub enum Request {
     NetworkMenu { x: f32, y: f32 },
     /// The calendar next to the widget.
     Calendar,
+    /// The panel's own menu (edit mode, settings) at this position (logical px).
+    PanelMenu { x: f32, y: f32 },
     /// The clock's menu at this position of the panel (logical px).
     ClockMenu { x: f32, y: f32 },
 }

@@ -24,6 +24,11 @@ pub struct Pinned {
     /// Rendered icons and the size they were rendered at (physical px).
     images: Vec<Option<Pixmap>>,
     image_px: u32,
+    /// The same at the largest magnified size (rendered when magnification is on).
+    big: Vec<Option<Pixmap>>,
+    big_px: u32,
+    /// The pointer along the panel (physical px), for the magnification.
+    pointer: Option<f32>,
     hovered: Option<usize>,
     pressed: Option<(usize, Button)>,
 }
@@ -35,6 +40,9 @@ impl Pinned {
             tasks,
             images: Vec::new(),
             image_px: 0,
+            big: Vec::new(),
+            big_px: 0,
+            pointer: None,
             hovered: None,
             pressed: None,
         }
@@ -80,7 +88,21 @@ impl Widget for Pinned {
                 })
                 .collect();
         }
+        let magnify = ctx.magnify;
+        if let Some(m) = magnify {
+            let big_px = (icon_px as f32 * m.scale).round() as u32;
+            if big_px != self.big_px || self.big.len() != self.apps.len() {
+                self.big_px = big_px;
+                self.big = self
+                    .apps
+                    .iter()
+                    .map(|a| a.icon.as_ref().and_then(|p| jantar_xdg::icons::render(p, big_px)))
+                    .collect();
+            }
+        }
         let inset = (4.0 * ctx.scale) as u32;
+        // Magnified icons are drawn after the others, so they cover their neighbours.
+        let mut grown = Vec::new();
         for i in 0..self.apps.len() {
             let off = i as u32 * cell;
             let (cx, cy) = if ctx.horizontal {
@@ -149,6 +171,16 @@ impl Widget for Pinned {
                     }
                 }
             }
+            let along = if ctx.horizontal { cx } else { cy } as f32 + cell as f32 / 2.0;
+            let s = match (magnify, self.pointer) {
+                (Some(m), Some(p)) => grow(m, (p - along).abs() / cell as f32),
+                _ => 1.0,
+            };
+            let size = (icon_px as f32 * s).round() as u32;
+            if size > icon_px && self.big.get(i).is_some_and(Option::is_some) {
+                grown.push((i, cx, cy, size));
+                continue;
+            }
             if let Some(img) = &self.images[i] {
                 pixmap.draw_pixmap(
                     (cx + (cell - img.width()) / 2) as i32,
@@ -177,15 +209,68 @@ impl Widget for Pinned {
                 ctx.text.draw(pixmap, letter, &st, x, y, clip);
             }
         }
+        for (i, cx, cy, size) in grown {
+            let Some(img) = self.big.get(i).and_then(Option::as_ref) else {
+                continue;
+            };
+            // Centred on its cell along the panel, its base where the normal icon's is,
+            // growing towards the screen.
+            let (cell_f, icon_f, size_f) = (cell as f32, icon_px as f32, size as f32);
+            let mid = (cell_f - size_f) / 2.0;
+            let near = (cell_f - icon_f) / 2.0;
+            let far = (cell_f + icon_f) / 2.0 - size_f;
+            let (x, y) = match ctx.inner {
+                jantar_ui::Side::Top => (cx as f32 + mid, cy as f32 + far),
+                jantar_ui::Side::Bottom => (cx as f32 + mid, cy as f32 + near),
+                jantar_ui::Side::Left => (cx as f32 + far, cy as f32 + mid),
+                jantar_ui::Side::Right => (cx as f32 + near, cy as f32 + mid),
+            };
+            let k = size_f / img.width() as f32;
+            let paint = PixmapPaint {
+                quality: tiny_skia::FilterQuality::Bilinear,
+                ..PixmapPaint::default()
+            };
+            pixmap.draw_pixmap(
+                0,
+                0,
+                img.as_ref(),
+                &paint,
+                Transform::from_row(k, 0.0, 0.0, k, x, y),
+                None,
+            );
+        }
     }
 
     fn pointer(&mut self, ctx: &mut Ctx, rect: Rect, ev: PointerEvent) -> Response {
         let (hovered, pressed) = (self.hovered, self.pressed);
         let mut request = None;
+        // The icons' sizes follow the pointer.
+        let mut magnified = false;
         match ev {
             PointerEvent::Enter => {}
-            PointerEvent::Leave => (self.hovered, self.pressed) = (None, None),
-            PointerEvent::Motion { x, y } => self.hovered = self.index_at(ctx, rect, x, y),
+            PointerEvent::Leave => {
+                (self.hovered, self.pressed) = (None, None);
+                if self.pointer.take().is_some() && ctx.magnify.is_some() {
+                    magnified = true;
+                }
+            }
+            PointerEvent::Motion { x, y } => {
+                self.hovered = self.index_at(ctx, rect, x, y);
+                if let Some(m) = ctx.magnify {
+                    // Redraw only while some icon is (or was) grown: within `range` cells
+                    // of the widget.
+                    let (start, len, cell) = if ctx.horizontal {
+                        (rect.x as f32, rect.w as f32, rect.h as f32)
+                    } else {
+                        (rect.y as f32, rect.h as f32, rect.w as f32)
+                    };
+                    let reach = m.range as f32 * cell;
+                    let near = |p: f32| p > start - reach && p < start + len + reach;
+                    let p = if ctx.horizontal { x } else { y };
+                    magnified = near(p) || self.pointer.is_some_and(near);
+                    self.pointer = Some(p);
+                }
+            }
             PointerEvent::Press { button, x, y } => {
                 let i = self.index_at(ctx, rect, x, y);
                 match button {
@@ -217,8 +302,37 @@ impl Widget for Pinned {
             }
         }
         Response {
-            redraw: (hovered, pressed) != (self.hovered, self.pressed),
+            redraw: magnified || (hovered, pressed) != (self.hovered, self.pressed),
             request,
         }
+    }
+}
+
+/// Size of an icon `d` cells from the pointer, relative to normal: the full scale under
+/// the pointer, falling smoothly (a cosine) to 1 at `range` cells.
+fn grow(m: jantar_ui::Magnify, d: f32) -> f32 {
+    let range = m.range.max(1) as f32;
+    if d >= range {
+        return 1.0;
+    }
+    let k = 0.5 * (1.0 + (std::f32::consts::PI * d / range).cos());
+    1.0 + (m.scale - 1.0) * k
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icons_grow_near_the_pointer() {
+        let m = jantar_ui::Magnify {
+            scale: 2.0,
+            range: 2,
+            room: 0,
+        };
+        assert!((grow(m, 0.0) - 2.0).abs() < 1e-5);
+        assert!((grow(m, 1.0) - 1.5).abs() < 1e-5);
+        assert_eq!(grow(m, 2.0), 1.0);
+        assert_eq!(grow(m, 5.0), 1.0);
     }
 }

@@ -120,6 +120,20 @@ kill -0 "$SP" 2>/dev/null && pass "displays page runs" || fail "displays page ex
 kill "$SP" 2>/dev/null
 wait "$SP" 2>/dev/null
 
+# Panel page.
+"$REL/jantar-settings" --page panel >>"$D/settings.log" 2>&1 &
+SP=$!
+sleep 2
+shot "$D/settings-5-panel.png"
+# "Top" in the position row: written at once, the shell moves the panel.
+$REL/jantar-testinput extent 1280 720 move 761 139 click left sleep 1200 >>"$D/ti.log" 2>&1
+grep -q '^edge = "top"' "$XDG_CONFIG_HOME/jantar/jantar.toml" && pass "panel edge written" || fail "edge not written: $(grep -A3 '^\[panel\]' "$XDG_CONFIG_HOME/jantar/jantar.toml")"
+[[ $(grep -c 'reloading configuration' "$LOG") -ge 2 ]] && pass "shell reloaded the panel" || fail "no reload after the edge change"
+shot "$D/settings-6-top.png"
+kill -0 "$SP" 2>/dev/null && pass "panel page runs" || fail "panel page exited: $(tail -2 "$D/settings.log")"
+kill "$SP" 2>/dev/null
+wait "$SP" 2>/dev/null
+
 # Clock page: a ready-made format is written to jantar.toml and the panel clock follows.
 "$REL/jantar-settings" --page clock >>"$D/settings.log" 2>&1 &
 SP=$!

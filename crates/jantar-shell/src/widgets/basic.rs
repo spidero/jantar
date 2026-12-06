@@ -17,6 +17,21 @@ impl Widget for Spacer {
     fn draw(&mut self, _: &mut Ctx, _: &mut Pixmap, _: Rect) {}
 }
 
+/// A name in `panel.widgets` that is not a widget (a warning was logged on reading).
+pub struct Unknown;
+
+impl Widget for Unknown {
+    fn name(&self) -> &'static str {
+        "unknown"
+    }
+
+    fn size(&mut self, _: &mut Ctx) -> Size {
+        Size::Fixed(0)
+    }
+
+    fn draw(&mut self, _: &mut Ctx, _: &mut Pixmap, _: Rect) {}
+}
+
 /// The Jantar logo (a drop of amber, made with Recraft), also installed as the
 /// `jantar` icon.
 const LOGO: &[u8] = include_bytes!("../../../../dist/icons/jantar.svg");

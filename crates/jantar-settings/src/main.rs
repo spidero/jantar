@@ -1,6 +1,6 @@
 //! jantar-settings: the settings window of the Jantar desktop.
 //!
-//!   jantar-settings [--page wallpaper|displays|clock]
+//!   jantar-settings [--page wallpaper|displays|panel|clock]
 //!
 //! Changes are written to `jantar.toml` immediately; the shell reloads it on its own.
 //! Only one instance runs per Wayland display.
@@ -8,6 +8,7 @@
 mod app;
 mod displays_page;
 mod heap;
+mod panel_page;
 mod portal;
 mod thumbcache;
 mod thumbs;
@@ -30,6 +31,7 @@ fn main() -> ExitCode {
                 Some("wallpaper") => page = Page::Wallpaper,
                 Some("displays") => page = Page::Displays,
                 Some("clock") => page = Page::Clock,
+                Some("panel") => page = Page::Panel,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
             "--version" => {
@@ -37,7 +39,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             _ => {
-                eprintln!("usage: jantar-settings [--page wallpaper|displays|clock] [--version]");
+                eprintln!("usage: jantar-settings [--page wallpaper|displays|panel|clock] [--version]");
                 return ExitCode::from(2);
             }
         }

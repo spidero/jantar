@@ -12,6 +12,7 @@ mod logger;
 mod menu;
 mod network;
 mod panel;
+mod panel_edit;
 mod render;
 mod scale;
 mod shell;

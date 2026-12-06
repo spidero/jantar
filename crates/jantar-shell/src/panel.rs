@@ -19,11 +19,13 @@ use smithay_client_toolkit::{
     },
     shm::slot::SlotPool,
 };
-use tiny_skia::{Color, Paint, Pixmap, Rect, Transform};
+use tiny_skia::{Paint, Pixmap, Rect, Transform};
 
+use crate::panel_edit::{Edit, EditEvent};
 use crate::render::{self};
 use crate::scale::SurfaceScale;
 use crate::shell::{Globals, Shell};
+use smithay_client_toolkit::compositor::Region;
 
 /// Where and how big the panel surface is, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +37,20 @@ pub struct Geometry {
     pub exclusive_zone: i32,
     /// Margins (top, right, bottom, left) that place a shorter panel at the start or end.
     pub margin: (i32, i32, i32, i32),
+    /// Transparent room on the inner side for magnified icons (logical px); the surface
+    /// is that much thicker than the panel, the exclusive zone is not.
+    pub room: u32,
+}
+
+/// Room for magnified icons on a panel. Pinned icons are 0.6 of its thickness and grow
+/// from the outer end of their normal place (0.8 of the thickness from the screen edge).
+fn magnify_room(cfg: &PanelConfig) -> u32 {
+    let m = &cfg.magnify;
+    if !m.enabled || !cfg.widgets.iter().any(|w| w == "pinned") {
+        return 0;
+    }
+    let t = cfg.size.get() as f32;
+    (t * 0.6 * m.scale.get() - t * 0.8).ceil().max(0.0) as u32
 }
 
 /// Compute the panel geometry for an output of logical size `output` (w, h).
@@ -77,10 +93,11 @@ pub fn geometry(cfg: &PanelConfig, output: (u32, u32)) -> Geometry {
     } else {
         (before, 0, after, 0)
     };
+    let room = magnify_room(cfg);
     let (width, height) = if horizontal {
-        (len, thickness)
+        (len, thickness + room)
     } else {
-        (thickness, len)
+        (thickness + room, len)
     };
     Geometry {
         anchor: edge_anchor | side,
@@ -88,6 +105,7 @@ pub fn geometry(cfg: &PanelConfig, output: (u32, u32)) -> Geometry {
         height,
         exclusive_zone: thickness as i32,
         margin,
+        room,
     }
 }
 
@@ -111,6 +129,16 @@ pub struct Panel {
     /// The panel takes the keyboard while its application menu is open: labwc gives a
     /// layer surface's popup the keyboard only when the layer surface accepts it.
     keyboard: bool,
+    /// Edit mode (outlines, dragging, end buttons) when on.
+    edit: Option<Edit>,
+    /// The input region last set (logical bar), None = the whole surface.
+    input: Option<UiRect>,
+}
+
+/// What a pointer event on the panel asks of the shell.
+pub enum PanelOut {
+    Widget(PanelRequest),
+    Edit(EditEvent),
 }
 
 /// The side of a panel on `edge` that faces the middle of the screen.
@@ -172,6 +200,8 @@ impl Panel {
             hovered: None,
             pressed: None,
             keyboard: false,
+            edit: None,
+            input: None,
         };
         panel.apply_geometry(geom);
         panel
@@ -179,11 +209,14 @@ impl Panel {
 
     /// Send a new geometry when it differs from the current one; takes effect on the next
     /// configure.
-    pub fn set_geometry(&mut self, geom: Geometry) {
-        if geom != self.geom {
-            self.geom = geom;
-            self.apply_geometry(geom);
+    /// True when it changed (a configure with the new size follows).
+    pub fn set_geometry(&mut self, geom: Geometry) -> bool {
+        if geom == self.geom {
+            return false;
         }
+        self.geom = geom;
+        self.apply_geometry(geom);
+        true
     }
 
     fn apply_geometry(&self, geom: Geometry) {
@@ -199,8 +232,71 @@ impl Panel {
     fn interactivity(&self) -> KeyboardInteractivity {
         if self.keyboard {
             KeyboardInteractivity::Exclusive
+        } else if self.edit.is_some() {
+            // Esc ends the edit mode; other programs still get the keyboard on a click.
+            KeyboardInteractivity::OnDemand
         } else {
             KeyboardInteractivity::None
+        }
+    }
+
+    /// The panel's top left corner on an output of logical size `out`.
+    pub fn origin(&self, out: (u32, u32)) -> (f64, f64) {
+        let (top, right, bottom, left) = self.geom.margin;
+        let a = self.geom.anchor;
+        let place = |len: u32, size: u32, start: Anchor, end: Anchor, m0: i32, m1: i32| -> f64 {
+            if a.contains(start) {
+                f64::from(m0)
+            } else if a.contains(end) {
+                f64::from(len) - f64::from(size) - f64::from(m1)
+            } else {
+                (f64::from(len) - f64::from(size)) / 2.0
+            }
+        };
+        (
+            place(out.0, self.size.0, Anchor::LEFT, Anchor::RIGHT, left, right),
+            place(out.1, self.size.1, Anchor::TOP, Anchor::BOTTOM, top, bottom),
+        )
+    }
+
+    pub fn is_editing(&self) -> bool {
+        self.edit.is_some()
+    }
+
+    /// A new panel starts in edit mode (drawn on its first configure).
+    pub fn begin_editing(&mut self, edge: Edge) {
+        self.edit = Some(Edit::new(edge));
+        self.layer.set_keyboard_interactivity(self.interactivity());
+    }
+
+    /// Turn the edit mode on or off; `edge` is the panel's current one.
+    pub fn set_editing(&mut self, env: &mut Env, on: bool) {
+        if on == self.edit.is_some() {
+            return;
+        }
+        // The widget under the pointer hears that it left (e.g. magnified icons shrink).
+        let cfg = &env.config.panel;
+        let (thickness, magnify) = (self.thickness(cfg.edge), self.magnify(cfg));
+        if let Some(i) = self.hovered.take()
+            && let (Some(w), Some(&rect)) = (self.widgets.get_mut(i), self.hit.get(i))
+        {
+            let mut ctx = Ctx {
+                text: env.text,
+                theme: &env.config.theme,
+                scale: self.scale.factor(),
+                horizontal: cfg.edge.is_horizontal(),
+                inner: inner_side(cfg.edge),
+                thickness,
+                magnify,
+            };
+            w.pointer(&mut ctx, rect, PointerEvent::Leave);
+        }
+        self.edit = on.then(|| Edit::new(env.config.panel.edge));
+        (self.hovered, self.pressed) = (None, None);
+        self.layer.set_keyboard_interactivity(self.interactivity());
+        self.layer.commit();
+        if self.configured {
+            self.draw(env);
         }
     }
 
@@ -224,10 +320,15 @@ impl Panel {
 
     pub fn reconfigure(&mut self, env: &mut Env, geom: Geometry, widgets: Vec<Box<dyn Widget>>) {
         self.widgets = widgets;
+        // The edit mode stays on across the reloads its own changes cause.
+        if self.edit.is_some() {
+            self.edit = Some(Edit::new(env.config.panel.edge));
+        }
         (self.hovered, self.pressed) = (None, None);
         self.hit.clear();
-        self.set_geometry(geom);
-        if self.configured {
+        // A new geometry is drawn on its configure: the size, the room for magnified
+        // icons or the edge drawn now would not match the surface yet.
+        if !self.set_geometry(geom) && self.configured {
             self.draw(env);
         }
     }
@@ -298,14 +399,12 @@ impl Panel {
 
     /// Draw everything and damage the whole surface.
     /// A pointer event on the panel (position in logical px of the panel surface).
-    pub fn pointer(
-        &mut self,
-        env: &mut Env,
-        kind: &PointerEventKind,
-        pos: (f64, f64),
-    ) -> Option<PanelRequest> {
+    pub fn pointer(&mut self, env: &mut Env, kind: &PointerEventKind, pos: (f64, f64)) -> Option<PanelOut> {
         let f = self.scale.factor();
         let (x, y) = ((pos.0 * f64::from(f)) as f32, (pos.1 * f64::from(f)) as f32);
+        if self.edit.is_some() {
+            return self.edit_pointer(env, kind, (x, y));
+        }
         let under = self.hit.iter().position(|r| {
             r.w > 0 && x >= r.x as f32 && x < (r.x + r.w) as f32 && y >= r.y as f32 && y < (r.y + r.h) as f32
         });
@@ -343,6 +442,12 @@ impl Panel {
                 if let (Some(i), Some(button)) = (under, button(*b)) {
                     self.pressed = Some(i);
                     events.push((i, PointerEvent::Press { button, x, y }));
+                } else if under.is_none() && button(*b) == Some(Button::Right) {
+                    // The panel's own menu on its empty ends.
+                    return Some(PanelOut::Widget(PanelRequest {
+                        request: jantar_ui::Request::PanelMenu { x: x / f, y: y / f },
+                        widget: (pos.0, pos.1, 1.0, 1.0),
+                    }));
                 }
             }
             PointerEventKind::Release { button: b, .. } => {
@@ -369,11 +474,8 @@ impl Panel {
             scale: f,
             horizontal: cfg.edge.is_horizontal(),
             inner: inner_side(cfg.edge),
-            thickness: if cfg.edge.is_horizontal() {
-                self.size.1
-            } else {
-                self.size.0
-            },
+            thickness: self.thickness(cfg.edge),
+            magnify: self.magnify(cfg),
         };
         let mut changed = Vec::new();
         let mut out = None;
@@ -381,20 +483,132 @@ impl Panel {
             let (Some(w), Some(&rect)) = (self.widgets.get_mut(i), self.hit.get(i)) else {
                 continue;
             };
-            let r = w.pointer(&mut ctx, rect, ev);
+            let right = matches!(
+                ev,
+                PointerEvent::Press {
+                    button: Button::Right,
+                    ..
+                }
+            );
+            let mut r = w.pointer(&mut ctx, rect, ev);
+            // A right click a widget has no menu for opens the panel's menu.
+            if right && r.request.is_none() {
+                r.request = Some(jantar_ui::Request::PanelMenu { x: x / f, y: y / f });
+            }
             if r.redraw && !changed.contains(&i) {
                 changed.push(i);
             }
             if let Some(request) = r.request {
                 let l = |v: u32| f64::from(v) / f64::from(f);
-                out = Some(PanelRequest {
+                out = Some(PanelOut::Widget(PanelRequest {
                     request,
                     widget: (l(rect.x), l(rect.y), l(rect.w), l(rect.h)),
-                });
+                }));
             }
         }
         if !changed.is_empty() {
             self.redraw(env, Some(&changed));
+        }
+        out
+    }
+
+    /// The bar in logical px of the surface: without the room for magnified icons.
+    fn bar_logical(&self, edge: Edge) -> UiRect {
+        let (w, h) = self.size;
+        let r = self.geom.room;
+        match edge {
+            Edge::Bottom => UiRect {
+                x: 0,
+                y: r.min(h),
+                w,
+                h: h.saturating_sub(r),
+            },
+            Edge::Top => UiRect {
+                x: 0,
+                y: 0,
+                w,
+                h: h.saturating_sub(r),
+            },
+            Edge::Left => UiRect {
+                x: 0,
+                y: 0,
+                w: w.saturating_sub(r),
+                h,
+            },
+            Edge::Right => UiRect {
+                x: r.min(w),
+                y: 0,
+                w: w.saturating_sub(r),
+                h,
+            },
+        }
+    }
+
+    /// The panel's thickness (logical px): the bar's.
+    fn thickness(&self, edge: Edge) -> u32 {
+        let b = self.bar_logical(edge);
+        if edge.is_horizontal() { b.h } else { b.w }
+    }
+
+    /// Magnification for the widgets, when on and there is room for it (not while editing).
+    fn magnify(&self, cfg: &PanelConfig) -> Option<jantar_ui::Magnify> {
+        let m = &cfg.magnify;
+        (self.geom.room > 0 && self.edit.is_none()).then(|| jantar_ui::Magnify {
+            scale: m.scale.get(),
+            range: m.range.get(),
+            room: self.scale.to_device()(self.geom.room),
+        })
+    }
+
+    /// Pointer input only on the bar: clicks in the transparent room go through.
+    fn set_input(&mut self, env: &Env, bar: UiRect) {
+        let want = (self.geom.room > 0).then_some(bar);
+        if want == self.input {
+            return;
+        }
+        let surface = self.layer.wl_surface();
+        match want {
+            Some(b) => match Region::new(&env.globals.compositor) {
+                Ok(region) => {
+                    region.add(b.x as i32, b.y as i32, b.w as i32, b.h as i32);
+                    surface.set_input_region(Some(region.wl_region()));
+                }
+                Err(e) => log::warn!("panel: no input region: {e}"),
+            },
+            None => surface.set_input_region(None),
+        }
+        self.input = want;
+    }
+
+    /// Pointer events in edit mode: they go to the edit state, not to the widgets.
+    fn edit_pointer(&mut self, env: &mut Env, kind: &PointerEventKind, pos: (f32, f32)) -> Option<PanelOut> {
+        let f = self.scale.factor();
+        let thickness = self.thickness(env.config.panel.edge);
+        let edit = self.edit.as_mut()?;
+        let rects = &self.hit;
+        let mut out = None;
+        let redraw = match kind {
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => edit.motion(rects, f, pos),
+            PointerEventKind::Leave { .. } => edit.leave(),
+            PointerEventKind::Press { button: 0x110, .. } => edit.press(rects, f, pos, thickness),
+            // The panel menu ("Done editing", the settings) works in edit mode too.
+            PointerEventKind::Press { button: 0x111, .. } => {
+                return Some(PanelOut::Widget(PanelRequest {
+                    request: jantar_ui::Request::PanelMenu {
+                        x: pos.0 / f,
+                        y: pos.1 / f,
+                    },
+                    widget: (f64::from(pos.0 / f), f64::from(pos.1 / f), 1.0, 1.0),
+                }));
+            }
+            PointerEventKind::Release { button: 0x110, .. } => {
+                out = edit.release(rects, f, pos).map(PanelOut::Edit);
+                true
+            }
+            _ => false,
+        };
+        if redraw && self.configured {
+            self.draw(env);
         }
         out
     }
@@ -415,18 +629,31 @@ impl Panel {
         let Some(mut pm) = Pixmap::new(px(w), px(h)) else {
             return;
         };
+        // The bar: the surface without the transparent room for magnified icons.
+        let lb = self.bar_logical(cfg.edge);
+        let bar = UiRect {
+            x: px(lb.x),
+            y: px(lb.y),
+            w: px(lb.x + lb.w) - px(lb.x),
+            h: px(lb.y + lb.h) - px(lb.y),
+        };
+        self.set_input(env, lb);
         let bg = theme.background;
         let alpha = (f32::from(bg.a) * cfg.opacity.get()).round() as u8;
-        pm.fill(Color::from_rgba8(bg.r, bg.g, bg.b, alpha));
+        let (bx, by, bw, bh) = (bar.x as f32, bar.y as f32, bar.w as f32, bar.h as f32);
+        if let Some(r) = Rect::from_xywh(bx, by, bw, bh) {
+            let mut paint = Paint::default();
+            paint.set_color_rgba8(bg.r, bg.g, bg.b, alpha);
+            pm.fill_rect(r, &paint, Transform::identity(), None);
+        }
 
         // Accent line on the side facing the screen center.
         let line = (2.0 * f).round().max(1.0);
-        let (pw, ph) = (pm.width() as f32, pm.height() as f32);
         let rect = match cfg.edge {
-            Edge::Bottom => Rect::from_xywh(0.0, 0.0, pw, line),
-            Edge::Top => Rect::from_xywh(0.0, ph - line, pw, line),
-            Edge::Left => Rect::from_xywh(pw - line, 0.0, line, ph),
-            Edge::Right => Rect::from_xywh(0.0, 0.0, line, ph),
+            Edge::Bottom => Rect::from_xywh(bx, by, bw, line),
+            Edge::Top => Rect::from_xywh(bx, by + bh - line, bw, line),
+            Edge::Left => Rect::from_xywh(bx + bw - line, by, line, bh),
+            Edge::Right => Rect::from_xywh(bx, by, line, bh),
         };
         if let Some(rect) = rect {
             let mut paint = Paint::default();
@@ -437,7 +664,7 @@ impl Panel {
 
         // Widgets along the main axis.
         let horizontal = cfg.edge.is_horizontal();
-        let (main, cross) = if horizontal { (w, h) } else { (h, w) };
+        let (main, cross) = if horizontal { (lb.w, lb.h) } else { (lb.h, lb.w) };
         let mut ctx = Ctx {
             text: env.text,
             theme,
@@ -445,9 +672,21 @@ impl Panel {
             horizontal,
             thickness: cross,
             inner: inner_side(cfg.edge),
+            magnify: self.magnify(cfg),
         };
-        let sizes: Vec<Size> = self.widgets.iter_mut().map(|wd| wd.size(&mut ctx)).collect();
-        let slots = layout(&sizes, main, PADDING, SPACING);
+        let mut sizes: Vec<Size> = self.widgets.iter_mut().map(|wd| wd.size(&mut ctx)).collect();
+        let mut room = main;
+        if self.edit.is_some() {
+            // Every widget can be seen and grabbed, even an empty one; the end buttons
+            // get their own room.
+            for s in &mut sizes {
+                if matches!(s, Size::Fixed(0) | Size::UpTo(0)) {
+                    *s = Size::Fixed(cross);
+                }
+            }
+            room = main.saturating_sub(Edit::controls_len(cross) + SPACING);
+        }
+        let slots = layout(&sizes, room, PADDING, SPACING);
         let mut rects = Vec::with_capacity(slots.len());
         for (wd, (start, len)) in self.widgets.iter_mut().zip(slots) {
             if len == 0 {
@@ -459,24 +698,53 @@ impl Panel {
             let r = if horizontal {
                 UiRect {
                     x: a,
-                    y: 0,
+                    y: bar.y,
                     w: b - a,
-                    h: pm.height(),
+                    h: bar.h,
                 }
             } else {
                 UiRect {
-                    x: 0,
+                    x: bar.x,
                     y: a,
-                    w: pm.width(),
+                    w: bar.w,
                     h: b - a,
                 }
             };
             wd.draw(&mut ctx, &mut pm, r);
             rects.push(r);
         }
+        if let Some(edit) = self.edit.as_mut() {
+            let start = px(room).saturating_sub(px(PADDING));
+            edit.place(bar, start);
+            edit.draw(&mut pm, theme, &rects, f);
+            if log::log_enabled!(log::Level::Debug) {
+                let list: Vec<String> = rects
+                    .iter()
+                    .map(|r| format!("{},{},{},{}", r.x, r.y, r.w, r.h))
+                    .collect();
+                log::debug!("panel edit layout: {}", list.join(" "));
+            }
+            // The thickness being dragged to, in the middle of the panel.
+            if let Some(t) = edit.dragged_thickness() {
+                let label = format!("{t} px");
+                let st = jantar_ui::Style {
+                    font: &theme.font,
+                    px: theme.font_size.get() as f32 * f,
+                    color: theme.foreground,
+                };
+                let (tw, th) = ctx.text.measure(&label, &st);
+                // On the bar, not over the transparent room.
+                let x = bar.x as i32 + (bar.w as i32 - tw as i32) / 2;
+                let y = bar.y as i32 + (bar.h as i32 - th as i32) / 2;
+                ctx.text.draw(&mut pm, &label, &st, x, y, bar);
+            }
+        }
         self.hit.clone_from(&rects);
         let damage: Vec<UiRect> = match changed {
-            Some(idx) if rects == self.rects => idx.iter().filter_map(|&i| rects.get(i).copied()).collect(),
+            // Magnified icons reach outside their widget's rect: damage everything.
+            Some(idx) if rects == self.rects && self.geom.room == 0 => {
+                idx.iter().filter_map(|&i| rects.get(i).copied()).collect()
+            }
             _ => Vec::new(),
         };
         // Forget the layout until this frame is really on screen; a failed present must

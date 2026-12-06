@@ -6,6 +6,9 @@ pub use jantar_config::Lang;
 pub enum Msg {
     WallpaperSettings,
     ClockSettings,
+    EditPanel,
+    EditDone,
+    PanelSettings,
     Computer,
     Trash,
     Open,
@@ -47,6 +50,12 @@ pub enum Msg {
 
 pub fn tr(lang: Lang, msg: Msg) -> &'static str {
     match (lang, msg) {
+        (Lang::Pl, Msg::EditPanel) => "Edytuj pasek",
+        (Lang::En, Msg::EditPanel) => "Edit the panel",
+        (Lang::Pl, Msg::EditDone) => "Zakończ edycję",
+        (Lang::En, Msg::EditDone) => "Done editing",
+        (Lang::Pl, Msg::PanelSettings) => "Ustawienia paska…",
+        (Lang::En, Msg::PanelSettings) => "Panel settings…",
         (Lang::Pl, Msg::ClockSettings) => "Ustawienia zegara…",
         (Lang::En, Msg::ClockSettings) => "Clock settings…",
         (Lang::Pl, Msg::WallpaperSettings) => "Ustawienia tapety…",
@@ -125,5 +134,22 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
         (Lang::En, Msg::CatSettings) => "Settings",
         (Lang::Pl, Msg::CatOther) => "Inne",
         (Lang::En, Msg::CatOther) => "Other",
+    }
+}
+
+/// A panel widget's name as the user reads it.
+pub fn widget_label(lang: Lang, name: &str) -> &'static str {
+    let (pl, en) = match name {
+        "launcher" => ("Menu programów", "Application menu"),
+        "pinned" => ("Przypięte programy", "Pinned programs"),
+        "tasklist" => ("Lista okien", "Window list"),
+        "spacer" => ("Odstęp", "Spacer"),
+        "network" => ("Sieć", "Network"),
+        "clock" => ("Zegar", "Clock"),
+        _ => ("Nieznany element", "Unknown widget"),
+    };
+    match lang {
+        Lang::Pl => pl,
+        Lang::En => en,
     }
 }
