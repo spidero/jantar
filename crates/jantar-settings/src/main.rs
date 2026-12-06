@@ -11,6 +11,7 @@ mod displays_page;
 mod heap;
 mod panel_page;
 mod portal;
+mod power_page;
 mod term_page;
 mod thumbcache;
 mod thumbs;
@@ -36,6 +37,7 @@ fn main() -> ExitCode {
                 Some("panel") => page = Page::Panel,
                 Some("appearance") => page = Page::Appearance,
                 Some("terminal") => page = Page::Terminal,
+                Some("power") => page = Page::Power,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
             "--version" => {

@@ -19,6 +19,7 @@ use crate::accent;
 use crate::displays_page::{self, DisplaysPage};
 use crate::panel_page::{self, PanelPage};
 use crate::portal::{self, Kind};
+use crate::power_page::{self, PowerPage};
 use crate::term_page::{self, TermPage};
 use crate::thumbs::{self, Rgba};
 use crate::tr::{Msg, tr};
@@ -33,6 +34,7 @@ pub enum Page {
     Clock,
     Appearance,
     Terminal,
+    Power,
 }
 
 /// Accent swatches on the appearance page.
@@ -61,6 +63,7 @@ pub struct App {
     displays: DisplaysPage,
     panel: PanelPage,
     term: TermPage,
+    power: PowerPage,
     doc: ConfigDoc,
     config: Config,
     lang: Lang,
@@ -135,6 +138,7 @@ pub enum Message {
     Displays(displays_page::Message),
     Panel(panel_page::Message),
     Term(term_page::Message),
+    Power(power_page::Message),
     /// One of `CLOCK_PRESETS`.
     ClockPreset(usize),
     ClockText(String),
@@ -217,6 +221,7 @@ impl App {
             displays: DisplaysPage::default(),
             panel: PanelPage::default(),
             term: TermPage::default(),
+            power: PowerPage::default(),
             image: w.image.clone(),
             clock: config.panel.widget.clock.format.as_str().to_string(),
             ticking: false,
@@ -401,6 +406,11 @@ impl App {
             }
             Message::Term(m) => {
                 if let Some(w) = self.term.update(m) {
+                    self.write(|d| w.apply(d));
+                }
+            }
+            Message::Power(m) => {
+                if let Some(w) = self.power.update(m) {
                     self.write(|d| w.apply(d));
                 }
             }
@@ -616,6 +626,7 @@ impl App {
             entry(Page::Clock, Msg::Clock),
             entry(Page::Appearance, Msg::Appearance),
             entry(Page::Terminal, Msg::Terminal),
+            entry(Page::Power, Msg::Power),
         ]
         .spacing(4)
         .padding(12)
@@ -637,9 +648,14 @@ impl App {
                 .max_width(640);
                 container(scrollable(page)).height(Length::Fill).into()
             }
-            Page::Terminal => {
+            Page::Terminal | Page::Power => {
+                let view = if self.page == Page::Power {
+                    self.power.view(&self.config, self.lang).map(Message::Power)
+                } else {
+                    self.term.view(&self.config, self.lang).map(Message::Term)
+                };
                 let page = column![
-                    self.term.view(&self.config, self.lang).map(Message::Term),
+                    view,
                     self.status_line(),
                     text(self.doc.path().display().to_string())
                         .size(12)
