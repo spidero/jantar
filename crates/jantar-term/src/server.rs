@@ -1,7 +1,7 @@
 //! One process for all terminal windows: the first `jantar-term` listens on a socket in
 //! `$XDG_RUNTIME_DIR`, later ones ask it for a window (or tab) and exit at once.
 //!
-//! A request is NUL-separated: a version tag, the kind ("window" or "tab"), the caller's
+//! A request is NUL-separated: a version tag, the kind ("window", "tab" or "toggle"), the caller's
 //! working directory, then the command and its arguments (none: the shell). The server
 //! answers "ok". The runtime directory belongs to the user alone (0700), so only the
 //! user's own programs can connect.
@@ -23,6 +23,8 @@ const MAX_REQUEST: usize = 256 * 1024;
 pub enum Kind {
     Window,
     Tab,
+    /// Show or hide the quake terminal.
+    Toggle,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -37,6 +39,7 @@ impl Request {
         let kind = match self.kind {
             Kind::Window => "window",
             Kind::Tab => "tab",
+            Kind::Toggle => "toggle",
         };
         let cwd = self.cwd.as_ref().and_then(|p| p.to_str()).unwrap_or_default();
         let mut fields = vec![TAG, kind, cwd];
@@ -53,6 +56,7 @@ impl Request {
         let kind = match fields.next()? {
             "window" => Kind::Window,
             "tab" => Kind::Tab,
+            "toggle" => Kind::Toggle,
             _ => return None,
         };
         let cwd = Some(fields.next()?).filter(|c| !c.is_empty()).map(PathBuf::from);

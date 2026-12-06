@@ -73,6 +73,14 @@ cursor = "block"           # "block", "beam" or "underline"
 cursor_blink = false
 visual_bell = true         # flash the window on the bell
 
+# The terminal that slides down from the top of the screen: F12 (`jantar-term --toggle`).
+[term.quake]
+height = 45                # percent of the monitor (10-100)
+width = 100                # percent of the monitor (20-100)
+output = ""                # monitor name, e.g. "DP-1"; empty = where the focus is
+animation_ms = 160         # slide in/out time; 0 = appear at once
+hide_on_focus_loss = false # hide when another window takes the keyboard
+
 # Plugins (docs/plugins.md): a name in panel.widgets that is not built in is a Lua plugin,
 # <name>.lua in ~/.local/share/jantar/plugins or /usr/share/jantar/plugins; its settings
 # are a table here. Bundled: "cpu" and "battery".

@@ -10,6 +10,10 @@
   <keyboard>
     <keybind key="W-Return"><action name="Execute" command="foot" /></keybind>
     <keybind key="W-q"><action name="Exit" /></keybind>
+    <!-- As in the session; JANTAR_TERM points tests at a build. -->
+    <keybind key="F12" overrideInhibition="yes">
+      <action name="Execute" command="sh -c 'exec ${JANTAR_TERM:-jantar-term} --toggle'" />
+    </keybind>
   </keyboard>
   <!-- Test windows start maximized, so screenshots show whether the panel's exclusive
        zone is respected. -->

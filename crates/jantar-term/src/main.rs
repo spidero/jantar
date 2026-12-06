@@ -21,10 +21,11 @@ use std::process::ExitCode;
 
 use server::{Kind, Request};
 
-const USAGE: &str = "usage: jantar-term [--tab] [--standalone] [-e COMMAND [ARGS...]]
+const USAGE: &str = "usage: jantar-term [--tab | --toggle] [--standalone] [-e COMMAND [ARGS...]]
 
   -e COMMAND     run COMMAND instead of the shell
   --tab          open a tab in the focused terminal window instead of a new window
+  --toggle       show or hide the terminal at the top of the screen (bound to F12)
   --standalone   a process of its own (not shared with other terminal windows)";
 
 fn main() -> ExitCode {
@@ -39,6 +40,7 @@ fn main() -> ExitCode {
                 command.extend(args.by_ref());
             }
             "--tab" => kind = Kind::Tab,
+            "--toggle" => kind = Kind::Toggle,
             "--standalone" => standalone = true,
             "-h" | "--help" => {
                 println!("{USAGE}");

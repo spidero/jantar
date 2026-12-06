@@ -647,6 +647,34 @@ pub struct Term {
     pub cursor_blink: bool,
     /// The window flashes when a program rings the bell.
     pub visual_bell: bool,
+    pub quake: Quake,
+}
+
+/// `[term.quake]`: the terminal that slides down from the top of the screen (F12).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Quake {
+    /// Height and width in percent of the monitor.
+    pub height: Bounded<10, 100>,
+    pub width: Bounded<20, 100>,
+    /// Monitor by name (e.g. "DP-1"); empty = where the focus is (the compositor's choice).
+    pub output: String,
+    /// Slide in and out this long; 0 = appear at once.
+    pub animation_ms: Bounded<0, 1000>,
+    /// Hide when another window takes the keyboard.
+    pub hide_on_focus_loss: bool,
+}
+
+impl Default for Quake {
+    fn default() -> Self {
+        Self {
+            height: Bounded::new(45),
+            width: Bounded::new(100),
+            output: String::new(),
+            animation_ms: Bounded::new(160),
+            hide_on_focus_loss: false,
+        }
+    }
 }
 
 impl Default for Term {
@@ -662,6 +690,7 @@ impl Default for Term {
             cursor: CursorShape::Block,
             cursor_blink: false,
             visual_bell: true,
+            quake: Quake::default(),
         }
     }
 }

@@ -60,6 +60,10 @@ use smithay_client_toolkit::{
     },
     shell::{
         WaylandSurface,
+        wlr_layer::{
+            Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
+            LayerSurfaceConfigure,
+        },
         xdg::{
             XdgShell,
             window::{Window, WindowConfigure, WindowDecorations, WindowHandler},
@@ -90,11 +94,57 @@ const FLASH: Duration = Duration::from_millis(120);
 /// A closed tab's program gets this long after SIGHUP before SIGKILL.
 const HANGUP_GRACE: Duration = Duration::from_secs(3);
 const TITLE: &str = "jantar-term";
+/// F12 held down repeats: toggles closer than this are one.
+const TOGGLE_DEBOUNCE: Duration = Duration::from_millis(250);
+/// Frame time of the quake slide.
+const SLIDE_STEP: Duration = Duration::from_millis(8);
+
+/// The Wayland role of a window's surface.
+enum Shell {
+    Window(Window),
+    /// The quake terminal: a layer surface on top of everything.
+    Layer(LayerSurface),
+}
+
+impl Shell {
+    fn surface(&self) -> &WlSurface {
+        match self {
+            Shell::Window(w) => w.wl_surface(),
+            Shell::Layer(l) => l.wl_surface(),
+        }
+    }
+}
+
+/// State of the quake terminal. Hidden, it has no surface (its tabs live on); shown,
+/// a new layer surface is made on the monitor of the moment.
+struct Quake {
+    /// The first configure (full monitor) gave the size; the real one follows.
+    measured: bool,
+    /// Height in logical pixels.
+    height: u32,
+    /// How much is above the screen edge, 0..=1.
+    hidden: f32,
+    /// Sliding: start, and true when sliding out (the surface goes when done).
+    slide: Option<(Instant, bool)>,
+    timer: Option<RegistrationToken>,
+}
+
+/// Slide progress `p` (0..=1) to the hidden part: in decelerates, out accelerates.
+fn slide_hidden(p: f32, out: bool) -> f32 {
+    if out { p * p } else { (1.0 - p).powi(3) }
+}
+
+/// The progress at which a slide shows `hidden` (to turn around mid-way).
+fn slide_progress(hidden: f32, out: bool) -> f32 {
+    if out { hidden.sqrt() } else { 1.0 - hidden.cbrt() }
+}
 
 /// One terminal window and its tabs.
 struct Win {
     id: u64,
-    window: Window,
+    /// None while the quake terminal is hidden.
+    shell: Option<Shell>,
+    quake: Option<Quake>,
     pool: Option<SlotPool>,
     frame: Frame,
     /// Logical window size and the scale in 1/120 units (180 = 150 %).
@@ -134,16 +184,25 @@ struct Win {
 
 impl Drop for Win {
     fn drop(&mut self) {
+        self.unmap();
+    }
+}
+
+impl Win {
+    /// Take the surface away (the quake terminal hides); tabs stay.
+    fn unmap(&mut self) {
         if let Some(f) = self.fractional.take() {
             f.destroy();
         }
         if let Some(v) = self.viewport.take() {
             v.destroy();
         }
+        self.shell = None;
+        self.configured = false;
+        self.waiting_frame = false;
+        self.focused = false;
     }
-}
 
-impl Win {
     fn tab(&self) -> &Tab {
         &self.tabs[self.active]
     }
@@ -220,6 +279,8 @@ pub struct App {
     compositor: CompositorState,
     xdg: XdgShell,
     shm: Shm,
+    layer_shell: Option<LayerShell>,
+    last_toggle: Option<Instant>,
     viewporter: Option<WpViewporter>,
     fractions: Option<WpFractionalScaleManagerV1>,
     pub(crate) handle: LoopHandle<'static, App>,
@@ -300,6 +361,10 @@ pub fn run(
         compositor,
         xdg,
         shm,
+        layer_shell: LayerShell::bind(&globals, &qh)
+            .map_err(|e| log::warn!("no layer shell, no quake terminal: {e}"))
+            .ok(),
+        last_toggle: None,
         viewporter,
         fractions,
         handle: handle.clone(),
@@ -335,7 +400,14 @@ pub fn run(
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeating: None,
     };
-    app.new_window(&first.command, first.cwd)?;
+    if first.kind == Kind::Toggle {
+        app.toggle_quake();
+        if app.wins.is_empty() {
+            return Err("cannot show the quake terminal".into());
+        }
+    } else {
+        app.new_window(&first.command, first.cwd)?;
+    }
     if let Some(listener) = listener
         && let Err(e) = server::serve(&handle, listener)
     {
@@ -376,7 +448,9 @@ impl App {
     }
 
     fn win_of(&self, surface: &WlSurface) -> Option<usize> {
-        self.wins.iter().position(|w| w.window.wl_surface() == surface)
+        self.wins
+            .iter()
+            .position(|w| w.shell.as_ref().is_some_and(|s| s.surface() == surface))
     }
 
     /// Window and place of the tab `id`.
@@ -395,9 +469,13 @@ impl App {
     pub fn open(&mut self, request: Request) {
         let target = match request.kind {
             Kind::Tab => self.kbd().or(self.wins.len().checked_sub(1)),
-            Kind::Window => None,
+            Kind::Window | Kind::Toggle => None,
         };
         let result = match target {
+            _ if request.kind == Kind::Toggle => {
+                self.toggle_quake();
+                Ok(())
+            }
             Some(wi) => self.new_tab(wi, &request.command, request.cwd),
             None => self.new_window(&request.command, request.cwd),
         };
@@ -459,18 +537,13 @@ impl App {
         window.set_title(TITLE);
         window.set_app_id("jantar-term");
         window.set_min_size(Some((font.cell_w * 10 + 2 * pad, font.cell_h * 3 + 2 * pad)));
-        let (viewport, fractional) = match (&self.viewporter, &self.fractions) {
-            (Some(v), Some(f)) => (
-                Some(v.get_viewport(window.wl_surface(), qh, Ignore)),
-                Some(f.get_fractional_scale(window.wl_surface(), qh, FractionalScale)),
-            ),
-            _ => (None, None),
-        };
+        let (viewport, fractional) = self.scale_objects(window.wl_surface());
         window.commit();
         let id = self.new_id();
         self.wins.push(Win {
             id,
-            window,
+            shell: Some(Shell::Window(window)),
+            quake: None,
             pool: None,
             frame: Frame::new(width, height),
             size: (width, height),
@@ -497,6 +570,210 @@ impl App {
             title: TITLE.into(),
         });
         Ok(())
+    }
+
+    /// Viewport and fractional scale of a new surface (when the compositor has them).
+    fn scale_objects(&self, surface: &WlSurface) -> (Option<WpViewport>, Option<WpFractionalScaleV1>) {
+        match (&self.viewporter, &self.fractions) {
+            (Some(v), Some(f)) => (
+                Some(v.get_viewport(surface, &self.qh, Ignore)),
+                Some(f.get_fractional_scale(surface, &self.qh, FractionalScale)),
+            ),
+            _ => (None, None),
+        }
+    }
+
+    /// F12: show the quake terminal, or hide it.
+    fn toggle_quake(&mut self) {
+        let now = Instant::now();
+        if self.last_toggle.is_some_and(|t| now - t < TOGGLE_DEBOUNCE) {
+            return;
+        }
+        self.last_toggle = Some(now);
+        match self.wins.iter().position(|w| w.quake.is_some()) {
+            Some(wi) => {
+                let win = &self.wins[wi];
+                let leaving = win
+                    .quake
+                    .as_ref()
+                    .is_some_and(|q| matches!(q.slide, Some((_, true))));
+                if win.shell.is_some() && !leaving {
+                    self.slide(wi, true);
+                } else {
+                    self.show_quake(wi);
+                }
+            }
+            None => {
+                if let Err(e) = self.new_quake() {
+                    log::error!("{e}");
+                }
+            }
+        }
+    }
+
+    fn new_quake(&mut self) -> Result<(), String> {
+        let term = &self.config.term;
+        let font = Font::new(self.shaper.clone(), &term.font, term.font_size.get() as f32);
+        let pad = term.padding.get();
+        let width = START_COLS * font.cell_w + 2 * pad;
+        let height = START_ROWS * font.cell_h + 2 * pad;
+        // In the home directory, like a new login.
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let tab = self.start_tab(&[], home, window_size(&font, width, height, pad))?;
+        let id = self.new_id();
+        self.wins.push(Win {
+            id,
+            shell: None,
+            quake: Some(Quake {
+                measured: false,
+                height: 0,
+                hidden: 1.0,
+                slide: None,
+                timer: None,
+            }),
+            pool: None,
+            frame: Frame::new(width, height),
+            size: (width, height),
+            scale120: 120,
+            fractional: None,
+            viewport: None,
+            font,
+            pad,
+            top: 0,
+            tabs: vec![tab],
+            active: 0,
+            configured: false,
+            full: true,
+            dirty: true,
+            bar_dirty: false,
+            waiting_frame: false,
+            focused: false,
+            flash: false,
+            cursor_on: true,
+            blink_timer: None,
+            extra_rows: Vec::new(),
+            zoom: 0,
+            hover: None,
+            title: String::new(),
+        });
+        self.show_quake(self.wins.len() - 1);
+        Ok(())
+    }
+
+    /// Map the quake terminal (or turn it around while it slides out).
+    fn show_quake(&mut self, wi: usize) {
+        if self.wins[wi].shell.is_some() {
+            self.slide(wi, false);
+            return;
+        }
+        let Some(layer_shell) = &self.layer_shell else {
+            log::warn!("the compositor has no layer shell: no quake terminal");
+            return;
+        };
+        let name = &self.config.term.quake.output;
+        let output = (!name.is_empty())
+            .then(|| {
+                self.output_state.outputs().find(|o| {
+                    self.output_state
+                        .info(o)
+                        .is_some_and(|i| i.name.as_deref() == Some(name.as_str()))
+                })
+            })
+            .flatten();
+        let surface = self.compositor.create_surface(&self.qh);
+        let layer = layer_shell.create_layer_surface(
+            &self.qh,
+            surface,
+            Layer::Overlay,
+            Some("jantar-quake"),
+            output.as_ref(),
+        );
+        // First the whole monitor, to learn its size (see `configure`).
+        layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        layer.set_size(0, 0);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+        let (viewport, fractional) = self.scale_objects(layer.wl_surface());
+        layer.commit();
+        let win = &mut self.wins[wi];
+        win.shell = Some(Shell::Layer(layer));
+        win.viewport = viewport;
+        win.fractional = fractional;
+        win.configured = false;
+        win.touch();
+        if let Some(q) = &mut win.quake {
+            q.measured = false;
+            q.hidden = 1.0;
+            q.slide = None;
+        }
+    }
+
+    /// Slide the quake terminal in or out from where it is now.
+    fn slide(&mut self, wi: usize, out: bool) {
+        let ms = self.config.term.quake.animation_ms.get();
+        let win = &mut self.wins[wi];
+        let id = win.id;
+        let Some(q) = &mut win.quake else {
+            return;
+        };
+        if ms == 0 {
+            if out {
+                win.unmap();
+                self.lost_keyboard(id);
+            }
+            return;
+        }
+        let dur = Duration::from_millis(u64::from(ms));
+        let done = slide_progress(q.hidden, out);
+        q.slide = Some((Instant::now() - dur.mul_f32(done.clamp(0.0, 1.0)), out));
+        if q.timer.is_none() {
+            q.timer = self
+                .handle
+                .insert_source(Timer::immediate(), move |_, _, app| app.slide_step(id, dur))
+                .ok();
+        }
+    }
+
+    fn slide_step(&mut self, id: u64, dur: Duration) -> TimeoutAction {
+        let Some(wi) = self.win_index(id) else {
+            return TimeoutAction::Drop;
+        };
+        let win = &mut self.wins[wi];
+        let Some(q) = &mut win.quake else {
+            return TimeoutAction::Drop;
+        };
+        let Some((start, out)) = q.slide else {
+            q.timer = None;
+            return TimeoutAction::Drop;
+        };
+        let p = (start.elapsed().as_secs_f32() / dur.as_secs_f32()).min(1.0);
+        q.hidden = slide_hidden(p, out);
+        let margin = -((q.height as f32 * q.hidden).round() as i32);
+        if let Some(Shell::Layer(layer)) = &win.shell {
+            layer.set_margin(margin, 0, 0, 0);
+            layer.commit();
+        }
+        if p < 1.0 {
+            return TimeoutAction::ToDuration(SLIDE_STEP);
+        }
+        q.slide = None;
+        q.timer = None;
+        if out {
+            win.unmap();
+            self.lost_keyboard(id);
+        }
+        TimeoutAction::Drop
+    }
+
+    /// Window `id` lost its surface: the compositor sends no leave for it.
+    fn lost_keyboard(&mut self, id: u64) {
+        if self.kbd_win == Some(id) {
+            self.kbd_win = None;
+            self.stop_repeat();
+        }
+        if self.ptr_win == Some(id) {
+            self.ptr_win = None;
+        }
     }
 
     /// A new tab after the active one of window `wi`, in the active tab's directory
@@ -552,7 +829,9 @@ impl App {
         }
         .to_string();
         if win.title != title {
-            win.window.set_title(&title);
+            if let Some(Shell::Window(w)) = &win.shell {
+                w.set_title(&title);
+            }
             win.title = title;
         }
     }
@@ -789,8 +1068,14 @@ impl App {
             self.dragging = None;
         }
         if win.tabs.is_empty() {
-            let win = self.wins.remove(wi);
-            if let Some(token) = win.blink_timer {
+            let mut win = self.wins.remove(wi);
+            for token in [
+                win.blink_timer.take(),
+                win.quake.as_mut().and_then(|q| q.timer.take()),
+            ]
+            .into_iter()
+            .flatten()
+            {
                 self.handle.remove(token);
             }
             if self.kbd_win == Some(win.id) {
@@ -839,7 +1124,7 @@ impl App {
         let palette = &self.palette;
         let alpha = (self.config.term.opacity.get() * 255.0).round() as u8;
         let win = &mut self.wins[wi];
-        if !win.configured {
+        if !win.configured || win.shell.is_none() {
             return;
         }
         let look = Look {
@@ -899,6 +1184,20 @@ impl App {
             );
         }
         win.bar_dirty = false;
+        if full && win.quake.is_some() {
+            // The quake terminal's lower edge: an accent line.
+            let t = win.device(2);
+            let (fw, fh) = (win.frame.width, win.frame.height);
+            render::fill(
+                &mut win.frame,
+                0,
+                fh.saturating_sub(t) as i32,
+                fw,
+                t,
+                palette.get(NamedColor::Cursor as usize),
+                255,
+            );
+        }
         if win.flash {
             render::flash(&mut win.frame, palette.get(NamedColor::Foreground as usize));
         }
@@ -928,7 +1227,9 @@ impl App {
         for (dst, src) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(&win.frame.pixels) {
             *dst = src.to_le_bytes();
         }
-        let surface = win.window.wl_surface();
+        let Some(surface) = win.shell.as_ref().map(Shell::surface) else {
+            return;
+        };
         match &win.viewport {
             Some(viewport) => viewport.set_destination(win.size.0 as i32, win.size.1 as i32),
             None => surface.set_buffer_scale((win.scale120 / 120).max(1) as i32),
@@ -1481,6 +1782,67 @@ impl WindowHandler for App {
     }
 }
 
+impl LayerShellHandler for App {
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        // Its monitor went away: hidden, shown again on the next F12.
+        if let Some(wi) = self.win_of(layer.wl_surface()) {
+            let id = self.wins[wi].id;
+            if let Some(token) = self.wins[wi].quake.as_mut().and_then(|q| q.timer.take()) {
+                self.handle.remove(token);
+            }
+            self.wins[wi].unmap();
+            self.lost_keyboard(id);
+        }
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        layer: &LayerSurface,
+        configure: LayerSurfaceConfigure,
+        _: u32,
+    ) {
+        let Some(wi) = self.win_of(layer.wl_surface()) else {
+            return;
+        };
+        let cfg = &self.config.term.quake;
+        let animate = cfg.animation_ms.get() > 0;
+        let (w, h) = configure.new_size;
+        let win = &mut self.wins[wi];
+        let Some(q) = &mut win.quake else {
+            return;
+        };
+        if !q.measured {
+            // The monitor's size: now the real size, at the top edge.
+            q.measured = true;
+            let height = (h * cfg.height.get() / 100).max(1);
+            q.height = height;
+            q.hidden = if animate { 1.0 } else { 0.0 };
+            if cfg.width.get() >= 100 {
+                layer.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
+                layer.set_size(0, height);
+            } else {
+                layer.set_anchor(Anchor::TOP);
+                layer.set_size((w * cfg.width.get() / 100).max(1), height);
+            }
+            layer.set_margin(-((height as f32 * q.hidden) as i32), 0, 0, 0);
+            layer.commit();
+            return;
+        }
+        let first = !win.configured;
+        win.size = (w.max(1), h.max(1));
+        win.configured = true;
+        self.relayout(wi);
+        if !self.wins[wi].waiting_frame {
+            self.draw(wi);
+        }
+        if first && animate {
+            self.slide(wi, false);
+        }
+    }
+}
+
 impl SeatHandler for App {
     fn seat_state(&mut self) -> &mut SeatState {
         &mut self.seat_state
@@ -1559,6 +1921,13 @@ impl KeyboardHandler for App {
                 self.kbd_win = None;
             }
             self.focus(wi, false);
+            let leaving = self.wins[wi]
+                .quake
+                .as_ref()
+                .is_some_and(|q| matches!(q.slide, Some((_, true))));
+            if self.config.term.quake.hide_on_focus_loss && self.wins[wi].quake.is_some() && !leaving {
+                self.slide(wi, true);
+            }
         }
     }
 
