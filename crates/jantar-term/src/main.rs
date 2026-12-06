@@ -1,6 +1,7 @@
 //! jantar-term: the Jantar terminal.
 //!
 //! `jantar-term [-e COMMAND ARGS…]` opens a window with the user's shell (or COMMAND).
+//! All windows run in one process: a second `jantar-term` asks the first for a window.
 //! Settings come from `[term]` in `jantar.toml`.
 
 mod app;
@@ -12,21 +13,35 @@ mod logger;
 mod mouse;
 mod palette;
 mod render;
+mod server;
 mod tab;
+mod tabbar;
 
 use std::process::ExitCode;
+
+use server::{Kind, Request};
+
+const USAGE: &str = "usage: jantar-term [--tab] [--standalone] [-e COMMAND [ARGS...]]
+
+  -e COMMAND     run COMMAND instead of the shell
+  --tab          open a tab in the focused terminal window instead of a new window
+  --standalone   a process of its own (not shared with other terminal windows)";
 
 fn main() -> ExitCode {
     logger::init();
     let mut args = std::env::args().skip(1);
     let mut command = Vec::new();
+    let mut kind = Kind::Window;
+    let mut standalone = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-e" | "--" => {
                 command.extend(args.by_ref());
             }
+            "--tab" => kind = Kind::Tab,
+            "--standalone" => standalone = true,
             "-h" | "--help" => {
-                println!("usage: jantar-term [-e COMMAND [ARGS...]]");
+                println!("{USAGE}");
                 return ExitCode::SUCCESS;
             }
             "-V" | "--version" => {
@@ -39,6 +54,24 @@ fn main() -> ExitCode {
             }
         }
     }
+    let request = Request {
+        kind,
+        cwd: std::env::current_dir().ok(),
+        command,
+    };
+    // One process for all windows: hand the request to a running terminal if there is one.
+    let mut listening = None;
+    if !standalone {
+        if server::send(&request).is_ok() {
+            return ExitCode::SUCCESS;
+        }
+        listening = server::listen();
+        // Another terminal started meanwhile and won the socket.
+        if listening.is_none() && server::send(&request).is_ok() {
+            return ExitCode::SUCCESS;
+        }
+    }
+    let (listener, _server) = listening.unzip();
     let config = match jantar_config::default_path() {
         Some(path) if path.exists() => match jantar_config::load(&path) {
             Ok(loaded) => {
@@ -54,7 +87,7 @@ fn main() -> ExitCode {
         },
         _ => jantar_config::Config::default(),
     };
-    match app::run(config, command) {
+    match app::run(config, request, listener) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("jantar-term: {e}");

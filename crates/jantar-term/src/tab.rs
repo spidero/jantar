@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::OwnedFd;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -17,6 +18,7 @@ use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config as TermConfig, Osc52};
 use alacritty_terminal::tty::{self, Options, Pty, Shell};
 use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle, Processor, StdSyncHandler};
+use smithay_client_toolkit::reexports::calloop::RegistrationToken;
 
 /// Events the terminal sends while it parses, handled after each read.
 #[derive(Clone, Default)]
@@ -39,6 +41,8 @@ pub enum Input {
 }
 
 pub struct Tab {
+    /// Unique in the process: event-loop sources find their tab by it.
+    pub id: u64,
     pub term: Term<Events>,
     parser: Processor<StdSyncHandler>,
     /// Kept for its lifetime: dropping it hangs up the program.
@@ -50,6 +54,14 @@ pub struct Tab {
     unwritten: Vec<u8>,
     pub title: String,
     pub size: WindowSize,
+    /// The bell rang while the tab was in the background.
+    pub bell: bool,
+    /// Event-loop sources: the PTY reader, the writer while output waits, the
+    /// synchronized-update timer, the program's end.
+    pub reader: Option<RegistrationToken>,
+    pub writer: Option<RegistrationToken>,
+    pub sync_timer: Option<RegistrationToken>,
+    pub ender: Option<RegistrationToken>,
 }
 
 pub fn term_config(cfg: &jantar_config::Term) -> TermConfig {
@@ -72,7 +84,13 @@ pub fn term_config(cfg: &jantar_config::Term) -> TermConfig {
 impl Tab {
     /// Start `command` (or the configured shell, or the login shell) in a terminal of
     /// `size`.
-    pub fn new(cfg: &jantar_config::Term, command: &[String], size: WindowSize) -> io::Result<Self> {
+    pub fn new(
+        id: u64,
+        cfg: &jantar_config::Term,
+        command: &[String],
+        cwd: Option<PathBuf>,
+        size: WindowSize,
+    ) -> io::Result<Self> {
         let shell = match command.split_first() {
             Some((program, args)) => Some(Shell::new(program.clone(), args.to_vec())),
             None => {
@@ -90,7 +108,7 @@ impl Tab {
         .collect();
         let options = Options {
             shell,
-            working_directory: None,
+            working_directory: cwd.filter(|d| d.is_dir()),
             drain_on_exit: false,
             env,
         };
@@ -100,6 +118,7 @@ impl Tab {
         let dims = TermSize::new(usize::from(size.num_cols), usize::from(size.num_lines));
         let term = Term::new(term_config(cfg), &dims, events.clone());
         Ok(Self {
+            id,
             term,
             parser: Processor::new(),
             pty,
@@ -108,6 +127,11 @@ impl Tab {
             unwritten: Vec::new(),
             title: String::new(),
             size,
+            bell: false,
+            reader: None,
+            writer: None,
+            sync_timer: None,
+            ender: None,
         })
     }
 
@@ -118,11 +142,29 @@ impl Tab {
 
     /// A pidfd of the program: readable when it ends.
     pub fn pidfd(&self) -> io::Result<OwnedFd> {
-        let pid = rustix::process::Pid::from_child(self.pty.child());
         Ok(rustix::process::pidfd_open(
-            pid,
+            self.pid(),
             rustix::process::PidfdFlags::empty(),
         )?)
+    }
+
+    fn pid(&self) -> rustix::process::Pid {
+        rustix::process::Pid::from_child(self.pty.child())
+    }
+
+    /// The program's working directory (a new tab starts there).
+    pub fn cwd(&self) -> Option<PathBuf> {
+        std::fs::read_link(format!("/proc/{}/cwd", self.pid().as_raw_nonzero())).ok()
+    }
+
+    /// Ask the program to end (closing the tab) or make it (it did not listen).
+    pub fn hang_up(&self, force: bool) {
+        let signal = if force {
+            rustix::process::Signal::KILL
+        } else {
+            rustix::process::Signal::HUP
+        };
+        let _ = rustix::process::kill_process(self.pid(), signal);
     }
 
     /// Read what the program wrote (at most `buf.len()` bytes) and parse it.

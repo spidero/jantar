@@ -1,9 +1,15 @@
-//! The terminal window: Wayland objects, input, and drawing on demand.
+//! The terminal process: Wayland objects, input, and every window with its tabs.
 //!
-//! One thread and one calloop loop: Wayland events, the PTY (readable / writable), the
-//! program's end (pidfd) and the synchronized-update timer are all sources of the loop.
-//! Drawing happens only when something changed, at most once per frame callback.
+//! One thread and one calloop loop for all of them: Wayland events, each tab's PTY
+//! (readable / writable) and program end (pidfd), timers and the single-instance socket
+//! are all sources of the loop. A window draws only when something changed, at most
+//! once per frame callback, and only its active tab.
+//!
+//! Tabs and windows are closed after the batch of events that asked for it (never from
+//! inside the source being removed). A tab closed while its program runs gets SIGHUP and
+//! waits (out of sight) for the program's end; SIGKILL follows if it does not end.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event, WindowSize};
@@ -11,6 +17,7 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::TermMode;
+use alacritty_terminal::vte::ansi::NamedColor;
 use jantar_config::Config;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData},
@@ -29,7 +36,7 @@ use smithay_client_toolkit::{
             globals::registry_queue_init,
             protocol::{
                 wl_keyboard::WlKeyboard, wl_output, wl_pointer::WlPointer, wl_seat::WlSeat, wl_shm,
-                wl_surface,
+                wl_surface::WlSurface,
             },
         },
         protocols::wp::{
@@ -62,12 +69,14 @@ use smithay_client_toolkit::{
 };
 
 use crate::clipboard::Clipboard;
-use crate::font::Font;
+use crate::font::{Font, Shaper};
 use crate::keys;
 use crate::mouse::{self, Action, Button};
 use crate::palette::Palette;
 use crate::render::{self, Frame, Look};
+use crate::server::{self, Kind, Request};
 use crate::tab::{Input, Tab};
+use crate::tabbar::{self, Hit};
 
 /// Size of a new window in cells.
 const START_COLS: u32 = 90;
@@ -78,22 +87,15 @@ const READS_PER_WAKE: usize = 16;
 const MULTI_CLICK: Duration = Duration::from_millis(400);
 const BLINK: Duration = Duration::from_millis(530);
 const FLASH: Duration = Duration::from_millis(120);
+/// A closed tab's program gets this long after SIGHUP before SIGKILL.
+const HANGUP_GRACE: Duration = Duration::from_secs(3);
+const TITLE: &str = "jantar-term";
 
-pub struct App {
-    registry: RegistryState,
-    seat_state: SeatState,
-    output_state: OutputState,
-    _compositor: CompositorState,
-    shm: Shm,
+/// One terminal window and its tabs.
+struct Win {
+    id: u64,
     window: Window,
     pool: Option<SlotPool>,
-    pub(crate) handle: LoopHandle<'static, App>,
-
-    config: Config,
-    font: Font,
-    palette: Palette,
-    tab: Tab,
-
     frame: Frame,
     /// Logical window size and the scale in 1/120 units (180 = 150 %).
     size: (u32, u32),
@@ -101,37 +103,22 @@ pub struct App {
     /// Fractional scaling: buffers at the exact device size, mapped by the viewport.
     fractional: Option<WpFractionalScaleV1>,
     viewport: Option<WpViewport>,
+    font: Font,
+    /// Space around the grid and the height of the tab bar, physical pixels.
+    pad: u32,
+    top: u32,
+    tabs: Vec<Tab>,
+    active: usize,
     configured: bool,
-    /// The whole frame must be drawn again (resize, focus, colors).
+    /// The whole frame must be drawn again (resize, focus, tab switch, colors).
     full: bool,
     /// Something changed since the last draw.
     dirty: bool,
+    /// The tab bar changed (titles, hover).
+    bar_dirty: bool,
     /// A frame callback is pending: draw when it comes.
     waiting_frame: bool,
     focused: bool,
-    modifiers: Modifiers,
-    keyboard: Option<WlKeyboard>,
-    pointer: Option<WlPointer>,
-    /// Writable-PTY source while a paste waits.
-    writer: Option<RegistrationToken>,
-    sync_timer: Option<RegistrationToken>,
-    pub exit: bool,
-    read_buf: Vec<u8>,
-
-    qh: QueueHandle<App>,
-    pub(crate) clip: Clipboard,
-    shapes: Option<CursorShapeManager>,
-    shape_device: Option<WpCursorShapeDeviceV1>,
-    /// Pointer position, surface coordinates.
-    pointer_at: (f64, f64),
-    /// The button held for mouse reports.
-    held: Option<Button>,
-    /// Selecting with the left button.
-    selecting: bool,
-    /// Last left click: time, cell and how many in a row.
-    last_click: Option<(Instant, Point, u8)>,
-    /// Serial of the last key or button press (needed to set a selection).
-    serial: u32,
     /// Visual bell on screen.
     flash: bool,
     cursor_on: bool,
@@ -140,421 +127,29 @@ pub struct App {
     extra_rows: Vec<usize>,
     /// Font zoom steps (Ctrl+plus / Ctrl+minus).
     zoom: i32,
-    /// Key repeat from the compositor (delay, interval) and the key repeating now.
-    /// Our own timer: sctk's repeat breaks when the keyboard goes away during dispatch.
-    repeat_info: Option<(Duration, Duration)>,
-    repeating: Option<(u32, RegistrationToken)>,
+    /// What the pointer is over on the tab bar.
+    hover: Option<Hit>,
+    title: String,
 }
 
-pub fn run(config: Config, command: Vec<String>) -> Result<(), String> {
-    let conn =
-        Connection::connect_to_env().map_err(|e| format!("cannot connect to the Wayland compositor: {e}"))?;
-    let (globals, queue) = registry_queue_init::<App>(&conn).map_err(|e| format!("Wayland globals: {e}"))?;
-    let qh = queue.handle();
-    let mut event_loop: EventLoop<'static, App> =
-        EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?;
-    let handle = event_loop.handle();
-    WaylandSource::new(conn.clone(), queue)
-        .insert(handle.clone())
-        .map_err(|e| format!("event loop: {e}"))?;
-
-    let compositor = CompositorState::bind(&globals, &qh).map_err(|e| format!("wl_compositor: {e}"))?;
-    let xdg = XdgShell::bind(&globals, &qh).map_err(|e| format!("xdg_wm_base: {e}"))?;
-    let shm = Shm::bind(&globals, &qh).map_err(|e| format!("wl_shm: {e}"))?;
-
-    let font = Font::new(&config.term.font, config.term.font_size.get() as f32);
-    let pad = config.term.padding.get();
-    let width = START_COLS * font.cell_w + 2 * pad;
-    let height = START_ROWS * font.cell_h + 2 * pad;
-    let size = window_size(&font, width, height, pad);
-    let tab = Tab::new(&config.term, &command, size).map_err(|e| format!("cannot start the shell: {e}"))?;
-
-    let surface = compositor.create_surface(&qh);
-    let window = xdg.create_window(surface, WindowDecorations::RequestServer, &qh);
-    window.set_title("jantar-term");
-    window.set_app_id("jantar-term");
-    window.set_min_size(Some((font.cell_w * 10 + 2 * pad, font.cell_h * 3 + 2 * pad)));
-    // Fractional scale: the compositor tells the preferred scale of the window.
-    let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, Ignore).ok();
-    let fractions: Option<WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, Ignore).ok();
-    let (viewport, fractional) = match (&viewporter, &fractions) {
-        (Some(v), Some(f)) => (
-            Some(v.get_viewport(window.wl_surface(), &qh, Ignore)),
-            Some(f.get_fractional_scale(window.wl_surface(), &qh, FractionalScale)),
-        ),
-        _ => (None, None),
-    };
-    window.commit();
-
-    let palette = Palette::new(config.term.colors, &config.theme);
-    let mut app = App {
-        registry: RegistryState::new(&globals),
-        seat_state: SeatState::new(&globals, &qh),
-        output_state: OutputState::new(&globals, &qh),
-        _compositor: compositor,
-        shm,
-        window,
-        pool: None,
-        handle: handle.clone(),
-        config,
-        font,
-        palette,
-        tab,
-        frame: Frame::new(width, height),
-        size: (width, height),
-        scale120: 120,
-        fractional,
-        viewport,
-        configured: false,
-        full: true,
-        dirty: true,
-        waiting_frame: false,
-        focused: false,
-        modifiers: Modifiers::default(),
-        keyboard: None,
-        pointer: None,
-        writer: None,
-        sync_timer: None,
-        exit: false,
-        read_buf: vec![0; 64 * 1024],
-        qh: qh.clone(),
-        clip: Clipboard::bind(&globals, &qh),
-        shapes: CursorShapeManager::bind(&globals, &qh).ok(),
-        shape_device: None,
-        pointer_at: (0.0, 0.0),
-        held: None,
-        selecting: false,
-        last_click: None,
-        serial: 0,
-        flash: false,
-        cursor_on: true,
-        blink_timer: None,
-        extra_rows: Vec::new(),
-        zoom: 0,
-        repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
-        repeating: None,
-    };
-    app.watch_tab()?;
-    // xdg_wm_base is kept alive by the window.
-    drop(xdg);
-
-    while !app.exit {
-        event_loop
-            .dispatch(None, &mut app)
-            .map_err(|e| format!("event loop: {e}"))?;
-        app.after_dispatch(&qh);
-    }
-    Ok(())
-}
-
-fn window_size(font: &Font, width: u32, height: u32, pad: u32) -> WindowSize {
-    let (cols, rows) = render::grid_size(font, width, height, pad);
-    WindowSize {
-        num_lines: rows.min(u16::MAX as usize) as u16,
-        num_cols: cols.min(u16::MAX as usize) as u16,
-        cell_width: font.cell_w.min(u16::MAX as u32) as u16,
-        cell_height: font.cell_h.min(u16::MAX as u32) as u16,
+impl Drop for Win {
+    fn drop(&mut self) {
+        if let Some(f) = self.fractional.take() {
+            f.destroy();
+        }
+        if let Some(v) = self.viewport.take() {
+            v.destroy();
+        }
     }
 }
 
-impl App {
-    /// Wait on the PTY and on the program's end.
-    fn watch_tab(&mut self) -> Result<(), String> {
-        let master = self.tab.master().map_err(|e| format!("terminal: {e}"))?;
-        self.handle
-            .insert_source(Generic::new(master, Interest::READ, Mode::Level), |_, _, app| {
-                Ok(app.on_readable())
-            })
-            .map_err(|e| format!("event loop: {e}"))?;
-        match self.tab.pidfd() {
-            Ok(pidfd) => {
-                self.handle
-                    .insert_source(Generic::new(pidfd, Interest::READ, Mode::Level), |_, _, app| {
-                        log::info!("the program ended");
-                        // Show what it wrote last, then close.
-                        app.on_readable();
-                        app.exit = true;
-                        Ok(PostAction::Remove)
-                    })
-                    .map_err(|e| format!("event loop: {e}"))?;
-            }
-            // Without a pidfd the end is seen when the PTY closes.
-            Err(e) => log::warn!("pidfd: {e}"),
-        }
-        Ok(())
+impl Win {
+    fn tab(&self) -> &Tab {
+        &self.tabs[self.active]
     }
 
-    fn on_readable(&mut self) -> PostAction {
-        for _ in 0..READS_PER_WAKE {
-            match self.tab.read(&mut self.read_buf) {
-                Input::Data => self.dirty = true,
-                Input::Empty => break,
-                Input::Closed => {
-                    self.exit = true;
-                    return PostAction::Remove;
-                }
-            }
-        }
-        self.handle_events();
-        PostAction::Continue
-    }
-
-    fn handle_events(&mut self) {
-        for event in self.tab.take_events() {
-            match event {
-                Event::PtyWrite(text) => self.write(text.as_bytes()),
-                Event::Title(title) => {
-                    self.window.set_title(&title);
-                    self.tab.title = title;
-                }
-                Event::ResetTitle => {
-                    self.window.set_title("jantar-term");
-                    self.tab.title.clear();
-                }
-                Event::ColorRequest(index, reply) => {
-                    let color = self.tab.term.colors()[index].unwrap_or_else(|| self.palette.get(index));
-                    self.write(reply(color).as_bytes());
-                }
-                Event::TextAreaSizeRequest(reply) => {
-                    let size = self.tab.size;
-                    self.write(reply(size).as_bytes());
-                }
-                Event::CursorBlinkingChange | Event::MouseCursorDirty => self.dirty = true,
-                Event::Bell => self.bell(),
-                // Bell, clipboard (OSC 52 is off): later steps.
-                other => log::debug!("terminal event {other:?}"),
-            }
-        }
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        if self.tab.write(bytes) && self.writer.is_none() {
-            let Ok(master) = self.tab.master() else {
-                return;
-            };
-            let token =
-                self.handle
-                    .insert_source(Generic::new(master, Interest::WRITE, Mode::Level), |_, _, app| {
-                        if app.tab.flush() {
-                            Ok(PostAction::Continue)
-                        } else {
-                            app.writer = None;
-                            Ok(PostAction::Remove)
-                        }
-                    });
-            self.writer = token.ok();
-        }
-    }
-
-    /// After each batch of events: start the synchronized-update timer, draw.
-    fn after_dispatch(&mut self, qh: &QueueHandle<Self>) {
-        if self.tab.in_sync() {
-            if self.sync_timer.is_none()
-                && let Some(deadline) = self.tab.sync_deadline()
-            {
-                let timer = Timer::from_deadline(deadline);
-                self.sync_timer = self
-                    .handle
-                    .insert_source(timer, |_, _, app| {
-                        app.sync_timer = None;
-                        app.tab.stop_sync();
-                        app.dirty = true;
-                        TimeoutAction::Drop
-                    })
-                    .ok();
-            }
-            // Wait for the end of the update.
-            return;
-        }
-        if let Some(token) = self.sync_timer.take() {
-            self.handle.remove(token);
-        }
-        self.sync_blink();
-        if self.dirty && !self.waiting_frame {
-            self.draw(qh);
-        }
-    }
-
-    fn pad(&self) -> u32 {
-        let pad = self.device(self.config.term.padding.get());
-        if self.palette.border.is_some() {
-            // The C64 look: a wide frame around the screen.
-            pad.max(self.device(self.size.0.min(self.size.1)) / 14)
-        } else {
-            pad
-        }
-    }
-
-    fn resize(&mut self, width: u32, height: u32) {
-        let (bw, bh) = (self.device(width), self.device(height));
-        if (bw, bh) != (self.frame.width, self.frame.height) {
-            self.frame = Frame::new(bw, bh);
-            self.full = true;
-        }
-        self.size = (width, height);
-        let size = window_size(&self.font, bw, bh, self.pad());
-        self.tab.resize(size);
-        self.dirty = true;
-    }
-
-    fn draw(&mut self, qh: &QueueHandle<Self>) {
-        if !self.configured {
-            return;
-        }
-        let look = Look {
-            palette: &self.palette,
-            alpha: (self.config.term.opacity.get() * 255.0).round() as u8,
-            pad: self.pad(),
-            focused: self.focused,
-            cursor_on: self.cursor_on,
-            scale: self.device(1),
-        };
-        let rows = self.tab.term.screen_lines();
-        let mut damaged: Vec<usize> = Vec::new();
-        if self.full {
-            render::draw_border(&mut self.frame, &look);
-            damaged.extend(0..rows);
-        } else {
-            match self.tab.term.damage() {
-                alacritty_terminal::term::TermDamage::Full => damaged.extend(0..rows),
-                alacritty_terminal::term::TermDamage::Partial(lines) => damaged.extend(lines.map(|l| l.line)),
-            }
-        }
-        self.tab.term.reset_damage();
-        damaged.append(&mut self.extra_rows);
-        damaged.retain(|&r| r < rows);
-        damaged.sort_unstable();
-        damaged.dedup();
-        render::draw_rows(
-            &mut self.frame,
-            &mut self.font,
-            &self.tab.term,
-            &look,
-            damaged.iter().copied(),
-        );
-
-        if self.flash {
-            render::flash(
-                &mut self.frame,
-                self.palette
-                    .get(alacritty_terminal::vte::ansi::NamedColor::Foreground as usize),
-            );
-        }
-        let (w, h) = (self.frame.width as i32, self.frame.height as i32);
-        let len = (w * h * 4) as usize;
-        let pool = match &mut self.pool {
-            Some(pool) => pool,
-            None => match SlotPool::new(len * 2, &self.shm) {
-                Ok(pool) => self.pool.insert(pool),
-                Err(e) => {
-                    log::error!("cannot create shm pool: {e}");
-                    return;
-                }
-            },
-        };
-        let (buffer, canvas) = match pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) {
-            Ok(b) => b,
-            Err(e) => {
-                log::error!("cannot create shm buffer {w}x{h}: {e}");
-                return;
-            }
-        };
-        let Some(canvas) = canvas.get_mut(..len) else {
-            return;
-        };
-        for (dst, src) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(&self.frame.pixels) {
-            *dst = src.to_le_bytes();
-        }
-        let surface = self.window.wl_surface();
-        match &self.viewport {
-            Some(viewport) => viewport.set_destination(self.size.0 as i32, self.size.1 as i32),
-            None => surface.set_buffer_scale((self.scale120 / 120).max(1) as i32),
-        }
-        if self.full {
-            surface.damage_buffer(0, 0, w, h);
-        } else {
-            let (pad, ch) = (look.pad as i32, self.font.cell_h as i32);
-            for row in &damaged {
-                surface.damage_buffer(0, pad + *row as i32 * ch, w, ch);
-            }
-        }
-        surface.frame(qh, FrameCallbackData(surface.clone()));
-        if buffer.attach_to(surface).is_err() {
-            return;
-        }
-        surface.commit();
-        self.waiting_frame = true;
-        self.full = false;
-        self.dirty = false;
-    }
-
-    fn key(&mut self, event: &KeyEvent) {
-        let m = self.modifiers;
-        // Our own shortcuts first.
-        if m.ctrl && m.shift && !m.alt {
-            match event.keysym {
-                Keysym::C | Keysym::c => {
-                    if let Some(text) = self.tab.term.selection_to_string().filter(|t| !t.is_empty()) {
-                        let qh = self.qh.clone();
-                        self.clip.copy(&qh, text, self.serial);
-                    }
-                    return;
-                }
-                Keysym::V | Keysym::v => {
-                    self.paste_from(false);
-                    return;
-                }
-                _ => {}
-            }
-        }
-        if m.shift && !m.ctrl && !m.alt {
-            let lines = self.tab.term.screen_lines() as i32 - 1;
-            let scroll = match event.keysym {
-                Keysym::Page_Up => Some(Scroll::Delta(lines)),
-                Keysym::Page_Down => Some(Scroll::Delta(-lines)),
-                Keysym::Home => Some(Scroll::Top),
-                Keysym::End => Some(Scroll::Bottom),
-                _ => None,
-            };
-            if let Some(scroll) = scroll {
-                self.tab.term.scroll_display(scroll);
-                self.dirty = true;
-                return;
-            }
-            if event.keysym == Keysym::Insert {
-                self.paste_from(false);
-                return;
-            }
-        }
-        if m.ctrl && !m.alt {
-            let zoom = match event.keysym {
-                Keysym::plus | Keysym::equal | Keysym::KP_Add => Some(self.zoom + 1),
-                Keysym::minus | Keysym::KP_Subtract => Some(self.zoom - 1),
-                Keysym::_0 | Keysym::KP_0 => Some(0),
-                _ => None,
-            };
-            if let Some(zoom) = zoom {
-                self.set_zoom(zoom);
-                return;
-            }
-        }
-        let mode = *self.tab.term.mode();
-        if let Some(bytes) = keys::encode(event.keysym, event.utf8.as_deref(), m, mode) {
-            if self.tab.term.grid().display_offset() != 0 {
-                self.tab.term.scroll_display(Scroll::Bottom);
-                self.dirty = true;
-            }
-            // Typing shows the cursor at once and starts the blink over.
-            if !self.cursor_on {
-                self.cursor_on = true;
-                self.dirty = true;
-                self.extra_rows.push(self.cursor_row());
-            }
-            if let Some(token) = self.blink_timer.take() {
-                self.handle.remove(token);
-            }
-            self.write(&bytes);
-        }
+    fn tab_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.active]
     }
 
     /// Scale as a factor; without fractional scaling only whole steps.
@@ -575,114 +170,30 @@ impl App {
         }
     }
 
-    pub(crate) fn set_scale(&mut self, scale120: u32) {
-        let scale120 = scale120.max(1);
-        if scale120 == self.scale120 {
-            return;
-        }
-        log::debug!("scale {scale120}/120");
-        self.scale120 = scale120;
-        self.font.set_size(self.font_px());
-        let (w, h) = self.size;
-        self.resize(w, h);
-        self.full = true;
-        self.dirty = true;
-    }
-
-    fn stop_repeat(&mut self) {
-        if let Some((_, token)) = self.repeating.take() {
-            self.handle.remove(token);
-        }
-    }
-
-    /// Font size: the configured one plus one logical pixel per zoom step.
-    fn font_px(&self) -> f32 {
-        let base = self.config.term.font_size.get() as i32;
-        (base + self.zoom).clamp(6, 72) as f32 * self.scale_factor() as f32
-    }
-
-    fn set_zoom(&mut self, zoom: i32) {
-        let base = self.config.term.font_size.get() as i32;
-        let zoom = (base + zoom).clamp(6, 72) - base;
-        if zoom == self.zoom {
-            return;
-        }
-        self.zoom = zoom;
-        self.font.set_size(self.font_px());
-        let (w, h) = self.size;
-        self.resize(w, h);
-        self.full = true;
+    fn bar(&self) -> tabbar::Layout {
+        tabbar::layout(self.frame.width, self.tabs.len(), &self.font, self.device(1))
     }
 
     /// Viewport row of the cursor.
     fn cursor_row(&self) -> usize {
-        let line = self.tab.term.grid().cursor.point.line.0 + self.tab.term.grid().display_offset() as i32;
-        line.max(0) as usize
+        let grid = self.tab().term.grid();
+        (grid.cursor.point.line.0 + grid.display_offset() as i32).max(0) as usize
     }
 
-    /// Visual bell: the window flashes briefly.
-    fn bell(&mut self) {
-        if !self.config.term.visual_bell || self.flash {
-            return;
-        }
-        self.flash = true;
-        self.full = true;
-        self.dirty = true;
-        let _ = self
-            .handle
-            .insert_source(Timer::from_duration(FLASH), |_, _, app| {
-                app.flash = false;
-                app.full = true;
-                app.dirty = true;
-                TimeoutAction::Drop
-            });
-    }
-
-    /// A blinking cursor blinks only while the window has focus: no wake-ups otherwise.
-    fn sync_blink(&mut self) {
-        let want = self.focused && self.tab.term.cursor_style().blinking;
-        if want && self.blink_timer.is_none() {
-            self.blink_timer = self
-                .handle
-                .insert_source(Timer::from_duration(BLINK), |_, _, app| {
-                    app.cursor_on = !app.cursor_on;
-                    app.extra_rows.push(app.cursor_row());
-                    app.dirty = true;
-                    TimeoutAction::ToDuration(BLINK)
-                })
-                .ok();
-        } else if !want && let Some(token) = self.blink_timer.take() {
-            self.handle.remove(token);
-            if !self.cursor_on {
-                self.cursor_on = true;
-                self.extra_rows.push(self.cursor_row());
-                self.dirty = true;
-            }
-        }
-    }
-
-    pub(crate) fn paste_text(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        let bytes = mouse::paste(text, *self.tab.term.mode());
-        if self.tab.term.grid().display_offset() != 0 {
-            self.tab.term.scroll_display(Scroll::Bottom);
-            self.dirty = true;
-        }
-        self.write(&bytes);
+    /// Pointer position (surface coordinates) in buffer pixels.
+    fn to_device(&self, (x, y): (f64, f64)) -> (i32, i32) {
+        let s = self.scale_factor();
+        ((x * s) as i32, (y * s) as i32)
     }
 
     /// The cell under surface position (`x`, `y`), clamped to the grid, and the half of it.
     fn cell_at(&self, x: f64, y: f64) -> (usize, usize, Side) {
-        let pad = f64::from(self.pad());
         let (cw, ch) = (f64::from(self.font.cell_w), f64::from(self.font.cell_h));
-        let px = (x * self.scale_factor() - pad).max(0.0);
-        let py = (y * self.scale_factor() - pad).max(0.0);
-        let cols = self.tab.term.columns();
-        let rows = self.tab.term.screen_lines();
-        let col = ((px / cw) as usize).min(cols.saturating_sub(1));
-        let row = ((py / ch) as usize).min(rows.saturating_sub(1));
+        let px = (x * self.scale_factor() - f64::from(self.pad)).max(0.0);
+        let py = (y * self.scale_factor() - f64::from(self.top + self.pad)).max(0.0);
+        let term = &self.tab().term;
+        let col = ((px / cw) as usize).min(term.columns().saturating_sub(1));
+        let row = ((py / ch) as usize).min(term.screen_lines().saturating_sub(1));
         let side = if px % cw < cw / 2.0 {
             Side::Left
         } else {
@@ -692,34 +203,1073 @@ impl App {
     }
 
     fn point(&self, col: usize, row: usize) -> Point {
-        let offset = self.tab.term.grid().display_offset() as i32;
+        let offset = self.tab().term.grid().display_offset() as i32;
         Point::new(Line(row as i32 - offset), Column(col))
     }
 
-    /// Mouse reports go to the program unless Shift is held (Shift selects as usual).
-    fn reporting(&self) -> bool {
-        self.tab.term.mode().intersects(TermMode::MOUSE_MODE) && !self.modifiers.shift
+    fn touch(&mut self) {
+        self.full = true;
+        self.dirty = true;
+    }
+}
+
+pub struct App {
+    registry: RegistryState,
+    seat_state: SeatState,
+    output_state: OutputState,
+    compositor: CompositorState,
+    xdg: XdgShell,
+    shm: Shm,
+    viewporter: Option<WpViewporter>,
+    fractions: Option<WpFractionalScaleManagerV1>,
+    pub(crate) handle: LoopHandle<'static, App>,
+    pub(crate) qh: QueueHandle<App>,
+
+    config: Config,
+    shaper: Shaper,
+    palette: Palette,
+    wins: Vec<Win>,
+    /// Tabs closed while their program ran: kept until it ends.
+    closing: Vec<Tab>,
+    next_id: u64,
+    /// Asked for during event handling, done after it.
+    ended: Vec<u64>,
+    to_close: Vec<u64>,
+    wins_to_close: Vec<u64>,
+    pub exit: bool,
+    read_buf: Vec<u8>,
+
+    modifiers: Modifiers,
+    keyboard: Option<WlKeyboard>,
+    pointer: Option<WlPointer>,
+    /// Window with the keyboard focus, window under the pointer.
+    kbd_win: Option<u64>,
+    ptr_win: Option<u64>,
+    pub(crate) clip: Clipboard,
+    /// The tab a pending paste goes to.
+    paste_to: Option<u64>,
+    shapes: Option<CursorShapeManager>,
+    shape_device: Option<WpCursorShapeDeviceV1>,
+    shape: Option<Shape>,
+    enter_serial: u32,
+    /// Pointer position, surface coordinates.
+    pointer_at: (f64, f64),
+    /// The button held for mouse reports.
+    held: Option<Button>,
+    /// Selecting with the left button.
+    selecting: bool,
+    /// Dragging a tab on the bar: its window and place.
+    dragging: Option<(u64, usize)>,
+    /// Last left click: time, cell and how many in a row.
+    last_click: Option<(Instant, Point, u8)>,
+    /// Serial of the last key or button press (needed to set a selection).
+    serial: u32,
+    /// Key repeat from the compositor (delay, interval) and the key repeating now.
+    /// Our own timer: sctk's repeat breaks when the keyboard goes away during dispatch.
+    repeat_info: Option<(Duration, Duration)>,
+    repeating: Option<(u32, RegistrationToken)>,
+}
+
+pub fn run(
+    config: Config,
+    first: Request,
+    listener: Option<std::os::unix::net::UnixListener>,
+) -> Result<(), String> {
+    let conn =
+        Connection::connect_to_env().map_err(|e| format!("cannot connect to the Wayland compositor: {e}"))?;
+    let (globals, queue) = registry_queue_init::<App>(&conn).map_err(|e| format!("Wayland globals: {e}"))?;
+    let qh = queue.handle();
+    let mut event_loop: EventLoop<'static, App> =
+        EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?;
+    let handle = event_loop.handle();
+    WaylandSource::new(conn.clone(), queue)
+        .insert(handle.clone())
+        .map_err(|e| format!("event loop: {e}"))?;
+
+    let compositor = CompositorState::bind(&globals, &qh).map_err(|e| format!("wl_compositor: {e}"))?;
+    let xdg = XdgShell::bind(&globals, &qh).map_err(|e| format!("xdg_wm_base: {e}"))?;
+    let shm = Shm::bind(&globals, &qh).map_err(|e| format!("wl_shm: {e}"))?;
+    let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, Ignore).ok();
+    let fractions: Option<WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, Ignore).ok();
+
+    let palette = Palette::new(config.term.colors, &config.theme);
+    let mut app = App {
+        registry: RegistryState::new(&globals),
+        seat_state: SeatState::new(&globals, &qh),
+        output_state: OutputState::new(&globals, &qh),
+        compositor,
+        xdg,
+        shm,
+        viewporter,
+        fractions,
+        handle: handle.clone(),
+        qh: qh.clone(),
+        config,
+        shaper: Shaper::new(),
+        palette,
+        wins: Vec::new(),
+        closing: Vec::new(),
+        next_id: 1,
+        ended: Vec::new(),
+        to_close: Vec::new(),
+        wins_to_close: Vec::new(),
+        exit: false,
+        read_buf: vec![0; 64 * 1024],
+        modifiers: Modifiers::default(),
+        keyboard: None,
+        pointer: None,
+        kbd_win: None,
+        ptr_win: None,
+        clip: Clipboard::bind(&globals, &qh),
+        paste_to: None,
+        shapes: CursorShapeManager::bind(&globals, &qh).ok(),
+        shape_device: None,
+        shape: None,
+        enter_serial: 0,
+        pointer_at: (0.0, 0.0),
+        held: None,
+        selecting: false,
+        dragging: None,
+        last_click: None,
+        serial: 0,
+        repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
+        repeating: None,
+    };
+    app.new_window(&first.command, first.cwd)?;
+    if let Some(listener) = listener
+        && let Err(e) = server::serve(&handle, listener)
+    {
+        log::warn!("terminal socket: {e}");
     }
 
-    fn report(&mut self, button: Option<Button>, action: Action) {
-        let (col, row, _) = self.cell_at(self.pointer_at.0, self.pointer_at.1);
-        let m = self.modifiers;
-        let bits = mouse::modifier_bits(m.shift, m.alt, m.ctrl);
-        if let Some(bytes) = mouse::report(*self.tab.term.mode(), button, action, col, row, bits) {
-            self.write(&bytes);
+    while !app.exit {
+        event_loop
+            .dispatch(None, &mut app)
+            .map_err(|e| format!("event loop: {e}"))?;
+        app.after_dispatch();
+    }
+    // Programs that ignored SIGHUP: do not wait for them.
+    for tab in app.closing.drain(..) {
+        tab.hang_up(true);
+    }
+    Ok(())
+}
+
+fn window_size(font: &Font, width: u32, height: u32, pad: u32) -> WindowSize {
+    let (cols, rows) = render::grid_size(font, width, height, pad);
+    WindowSize {
+        num_lines: rows.min(u16::MAX as usize) as u16,
+        num_cols: cols.min(u16::MAX as usize) as u16,
+        cell_width: font.cell_w.min(u16::MAX as u32) as u16,
+        cell_height: font.cell_h.min(u16::MAX as u32) as u16,
+    }
+}
+
+impl App {
+    fn new_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    fn win_index(&self, id: u64) -> Option<usize> {
+        self.wins.iter().position(|w| w.id == id)
+    }
+
+    fn win_of(&self, surface: &WlSurface) -> Option<usize> {
+        self.wins.iter().position(|w| w.window.wl_surface() == surface)
+    }
+
+    /// Window and place of the tab `id`.
+    fn find_tab(&self, id: u64) -> Option<(usize, usize)> {
+        self.wins
+            .iter()
+            .enumerate()
+            .find_map(|(wi, w)| w.tabs.iter().position(|t| t.id == id).map(|ti| (wi, ti)))
+    }
+
+    fn kbd(&self) -> Option<usize> {
+        self.kbd_win.and_then(|id| self.win_index(id))
+    }
+
+    /// A request from another `jantar-term` (or the first one).
+    pub fn open(&mut self, request: Request) {
+        let target = match request.kind {
+            Kind::Tab => self.kbd().or(self.wins.len().checked_sub(1)),
+            Kind::Window => None,
+        };
+        let result = match target {
+            Some(wi) => self.new_tab(wi, &request.command, request.cwd),
+            None => self.new_window(&request.command, request.cwd),
+        };
+        if let Err(e) = result {
+            log::error!("{e}");
         }
     }
 
-    fn mouse_button(&mut self, code: u32, pressed: bool) {
+    fn start_tab(
+        &mut self,
+        command: &[String],
+        cwd: Option<PathBuf>,
+        size: WindowSize,
+    ) -> Result<Tab, String> {
+        let id = self.new_id();
+        let mut tab = Tab::new(id, &self.config.term, command, cwd, size)
+            .map_err(|e| format!("cannot start the shell: {e}"))?;
+        let master = tab.master().map_err(|e| format!("terminal: {e}"))?;
+        tab.reader = Some(
+            self.handle
+                .insert_source(
+                    Generic::new(master, Interest::READ, Mode::Level),
+                    move |_, _, app| Ok(app.on_readable(id)),
+                )
+                .map_err(|e| format!("event loop: {e}"))?,
+        );
+        match tab.pidfd() {
+            Ok(pidfd) => {
+                tab.ender = self
+                    .handle
+                    .insert_source(
+                        Generic::new(pidfd, Interest::READ, Mode::Level),
+                        move |_, _, app| {
+                            app.ended.push(id);
+                            Ok(PostAction::Remove)
+                        },
+                    )
+                    .ok();
+            }
+            // Without a pidfd the end is seen when the PTY closes.
+            Err(e) => log::warn!("pidfd: {e}"),
+        }
+        Ok(tab)
+    }
+
+    fn new_window(&mut self, command: &[String], cwd: Option<PathBuf>) -> Result<(), String> {
+        let term = &self.config.term;
+        let font = Font::new(self.shaper.clone(), &term.font, term.font_size.get() as f32);
+        let pad = term.padding.get();
+        let width = START_COLS * font.cell_w + 2 * pad;
+        let height = START_ROWS * font.cell_h + 2 * pad;
+        let tab = self.start_tab(command, cwd, window_size(&font, width, height, pad))?;
+
+        let qh = &self.qh;
+        let surface = self.compositor.create_surface(qh);
+        let window = self
+            .xdg
+            .create_window(surface, WindowDecorations::RequestServer, qh);
+        window.set_title(TITLE);
+        window.set_app_id("jantar-term");
+        window.set_min_size(Some((font.cell_w * 10 + 2 * pad, font.cell_h * 3 + 2 * pad)));
+        let (viewport, fractional) = match (&self.viewporter, &self.fractions) {
+            (Some(v), Some(f)) => (
+                Some(v.get_viewport(window.wl_surface(), qh, Ignore)),
+                Some(f.get_fractional_scale(window.wl_surface(), qh, FractionalScale)),
+            ),
+            _ => (None, None),
+        };
+        window.commit();
+        let id = self.new_id();
+        self.wins.push(Win {
+            id,
+            window,
+            pool: None,
+            frame: Frame::new(width, height),
+            size: (width, height),
+            scale120: 120,
+            fractional,
+            viewport,
+            font,
+            pad,
+            top: 0,
+            tabs: vec![tab],
+            active: 0,
+            configured: false,
+            full: true,
+            dirty: true,
+            bar_dirty: false,
+            waiting_frame: false,
+            focused: false,
+            flash: false,
+            cursor_on: true,
+            blink_timer: None,
+            extra_rows: Vec::new(),
+            zoom: 0,
+            hover: None,
+            title: TITLE.into(),
+        });
+        Ok(())
+    }
+
+    /// A new tab after the active one of window `wi`, in the active tab's directory
+    /// unless `cwd` says otherwise.
+    fn new_tab(&mut self, wi: usize, command: &[String], cwd: Option<PathBuf>) -> Result<(), String> {
+        let win = &self.wins[wi];
+        let cwd = cwd.or_else(|| win.tab().cwd());
+        let size = win.tab().size;
+        let tab = self.start_tab(command, cwd, size)?;
+        let win = &mut self.wins[wi];
+        let at = win.active + 1;
+        win.tabs.insert(at, tab);
+        self.switch(wi, at);
+        self.relayout(wi);
+        Ok(())
+    }
+
+    /// Show tab `index` of window `wi`.
+    fn switch(&mut self, wi: usize, index: usize) {
+        let win = &mut self.wins[wi];
+        if index >= win.tabs.len() {
+            return;
+        }
+        let old = win.active;
+        if index != old {
+            // Programs that follow the focus hear that their tab went away / came back.
+            let focused = win.focused;
+            win.tabs[old].term.is_focused = false;
+            win.tabs[index].term.is_focused = focused;
+            win.active = index;
+            let report = |t: &Tab| focused && t.term.mode().contains(TermMode::FOCUS_IN_OUT);
+            let (out, inn) = (report(&win.tabs[old]), report(&win.tabs[index]));
+            if out {
+                self.write_tab(wi, old, b"\x1b[O");
+            }
+            if inn {
+                self.write_tab(wi, index, b"\x1b[I");
+            }
+        }
+        let win = &mut self.wins[wi];
+        win.tab_mut().bell = false;
+        win.bar_dirty = true;
+        win.touch();
+        self.selecting = false;
+        self.update_title(wi);
+    }
+
+    fn update_title(&mut self, wi: usize) {
+        let win = &mut self.wins[wi];
+        let title = match win.tab().title.as_str() {
+            "" => TITLE,
+            t => t,
+        }
+        .to_string();
+        if win.title != title {
+            win.window.set_title(&title);
+            win.title = title;
+        }
+    }
+
+    /// Move the active tab of window `wi` to `index`.
+    fn move_tab(&mut self, wi: usize, index: usize) {
+        let win = &mut self.wins[wi];
+        let from = win.active;
+        if index >= win.tabs.len() || index == from {
+            return;
+        }
+        log::debug!("tab moved from {from} to {index}");
+        let tab = win.tabs.remove(from);
+        win.tabs.insert(index, tab);
+        win.active = index;
+        win.bar_dirty = true;
+        win.dirty = true;
+    }
+
+    /// After a size, scale, zoom or tab-count change: grid sizes of all tabs.
+    fn relayout(&mut self, wi: usize) {
+        let border = self.palette.border.is_some();
+        let base_pad = self.config.term.padding.get();
+        let win = &mut self.wins[wi];
+        let (bw, bh) = (win.device(win.size.0), win.device(win.size.1));
+        if (bw, bh) != (win.frame.width, win.frame.height) {
+            win.frame = Frame::new(bw, bh);
+        }
+        let pad = win.device(base_pad);
+        // The C64 look: a wide frame around the screen.
+        win.pad = if border {
+            pad.max(win.device(win.size.0.min(win.size.1)) / 14)
+        } else {
+            pad
+        };
+        win.top = if win.tabs.len() > 1 {
+            tabbar::height(&win.font)
+        } else {
+            0
+        };
+        let size = window_size(&win.font, bw, bh.saturating_sub(win.top), win.pad);
+        for tab in &mut win.tabs {
+            tab.resize(size);
+        }
+        win.bar_dirty = true;
+        win.touch();
+    }
+
+    fn on_readable(&mut self, id: u64) -> PostAction {
+        let Some((wi, ti)) = self.find_tab(id) else {
+            return PostAction::Remove;
+        };
+        let mut post = PostAction::Continue;
+        for _ in 0..READS_PER_WAKE {
+            let win = &mut self.wins[wi];
+            match win.tabs[ti].read(&mut self.read_buf) {
+                Input::Data => win.dirty |= ti == win.active,
+                Input::Empty => break,
+                Input::Closed => {
+                    self.ended.push(id);
+                    post = PostAction::Remove;
+                    break;
+                }
+            }
+        }
+        self.handle_events(wi, ti);
+        post
+    }
+
+    fn handle_events(&mut self, wi: usize, ti: usize) {
+        let events = self.wins[wi].tabs[ti].take_events();
+        for event in events {
+            let win = &mut self.wins[wi];
+            let active = ti == win.active;
+            match event {
+                Event::PtyWrite(text) => self.write_tab(wi, ti, text.as_bytes()),
+                Event::Title(title) => {
+                    win.tabs[ti].title = title;
+                    win.bar_dirty = true;
+                    win.dirty = true;
+                    self.update_title(wi);
+                }
+                Event::ResetTitle => {
+                    win.tabs[ti].title.clear();
+                    win.bar_dirty = true;
+                    win.dirty = true;
+                    self.update_title(wi);
+                }
+                Event::ColorRequest(index, reply) => {
+                    let color = win.tabs[ti].term.colors()[index].unwrap_or_else(|| self.palette.get(index));
+                    self.write_tab(wi, ti, reply(color).as_bytes());
+                }
+                Event::TextAreaSizeRequest(reply) => {
+                    let size = win.tabs[ti].size;
+                    self.write_tab(wi, ti, reply(size).as_bytes());
+                }
+                Event::CursorBlinkingChange | Event::MouseCursorDirty => win.dirty |= active,
+                Event::Bell if active => self.bell(wi),
+                Event::Bell => {
+                    // Shown on the tab until it is looked at.
+                    win.tabs[ti].bell = true;
+                    win.bar_dirty = true;
+                    win.dirty = true;
+                }
+                other => log::debug!("terminal event {other:?}"),
+            }
+        }
+    }
+
+    fn write_tab(&mut self, wi: usize, ti: usize, bytes: &[u8]) {
+        let handle = &self.handle;
+        let tab = &mut self.wins[wi].tabs[ti];
+        if tab.write(bytes) && tab.writer.is_none() {
+            let id = tab.id;
+            let Ok(master) = tab.master() else {
+                return;
+            };
+            tab.writer = handle
+                .insert_source(
+                    Generic::new(master, Interest::WRITE, Mode::Level),
+                    move |_, _, app| {
+                        let Some((wi, ti)) = app.find_tab(id) else {
+                            return Ok(PostAction::Remove);
+                        };
+                        let tab = &mut app.wins[wi].tabs[ti];
+                        if tab.flush() {
+                            Ok(PostAction::Continue)
+                        } else {
+                            tab.writer = None;
+                            Ok(PostAction::Remove)
+                        }
+                    },
+                )
+                .ok();
+        }
+    }
+
+    /// Write to the active tab of window `wi`.
+    fn write(&mut self, wi: usize, bytes: &[u8]) {
+        let ti = self.wins[wi].active;
+        self.write_tab(wi, ti, bytes);
+    }
+
+    /// After each batch of events: close what was asked, start timers, draw.
+    fn after_dispatch(&mut self) {
+        for id in std::mem::take(&mut self.ended) {
+            self.tab_ended(id);
+        }
+        for id in std::mem::take(&mut self.to_close) {
+            if let Some((wi, ti)) = self.find_tab(id) {
+                self.remove_tab(wi, ti);
+            }
+        }
+        for id in std::mem::take(&mut self.wins_to_close) {
+            if let Some(wi) = self.win_index(id) {
+                while !self.wins[wi].tabs.is_empty() {
+                    self.remove_tab(wi, 0);
+                    if self.win_index(id).is_none() {
+                        break;
+                    }
+                }
+            }
+        }
+        if self.wins.is_empty() {
+            self.exit = true;
+            return;
+        }
+        for wi in 0..self.wins.len() {
+            if self.sync_wait(wi) {
+                continue;
+            }
+            self.sync_blink(wi);
+            let win = &self.wins[wi];
+            if win.dirty && !win.waiting_frame {
+                self.draw(wi);
+            }
+        }
+    }
+
+    /// While the active tab's program updates the screen in one go, wait (up to its
+    /// deadline) before drawing. True while waiting.
+    fn sync_wait(&mut self, wi: usize) -> bool {
+        let handle = &self.handle;
+        let win = &mut self.wins[wi];
+        let tab = win.tab_mut();
+        if tab.in_sync() {
+            if tab.sync_timer.is_none()
+                && let Some(deadline) = tab.sync_deadline()
+            {
+                let id = tab.id;
+                tab.sync_timer = handle
+                    .insert_source(Timer::from_deadline(deadline), move |_, _, app| {
+                        if let Some((wi, ti)) = app.find_tab(id) {
+                            let win = &mut app.wins[wi];
+                            win.tabs[ti].sync_timer = None;
+                            win.tabs[ti].stop_sync();
+                            win.dirty = true;
+                        }
+                        TimeoutAction::Drop
+                    })
+                    .ok();
+            }
+            return true;
+        }
+        if let Some(token) = tab.sync_timer.take() {
+            handle.remove(token);
+        }
+        false
+    }
+
+    /// The program of tab `id` ended (or closed the terminal).
+    fn tab_ended(&mut self, id: u64) {
+        if let Some(i) = self.closing.iter().position(|t| t.id == id) {
+            // Dropping it reaps the program, which has ended: no wait.
+            self.closing.swap_remove(i);
+            return;
+        }
+        if let Some((wi, ti)) = self.find_tab(id) {
+            self.remove_tab(wi, ti);
+        }
+    }
+
+    /// Take tab `ti` out of window `wi` (closing the window with its last tab).
+    fn remove_tab(&mut self, wi: usize, ti: usize) {
+        let win = &mut self.wins[wi];
+        let mut tab = win.tabs.remove(ti);
+        for token in [tab.reader.take(), tab.writer.take(), tab.sync_timer.take()]
+            .into_iter()
+            .flatten()
+        {
+            self.handle.remove(token);
+        }
+        if self.dragging.is_some_and(|(w, _)| w == win.id) {
+            self.dragging = None;
+        }
+        if win.tabs.is_empty() {
+            let win = self.wins.remove(wi);
+            if let Some(token) = win.blink_timer {
+                self.handle.remove(token);
+            }
+            if self.kbd_win == Some(win.id) {
+                self.kbd_win = None;
+                self.stop_repeat();
+            }
+            if self.ptr_win == Some(win.id) {
+                self.ptr_win = None;
+            }
+        } else {
+            if ti < win.active || win.active >= win.tabs.len() {
+                win.active = win.active.saturating_sub(1);
+            }
+            // The tab now shown takes over the focus, bell and title.
+            let focused = win.focused;
+            win.tab_mut().term.is_focused = focused;
+            let active = win.active;
+            self.switch(wi, active);
+            self.relayout(wi);
+        }
+        self.retire(tab);
+    }
+
+    /// A tab no longer shown: its program is asked to end and reaped when it has.
+    fn retire(&mut self, tab: Tab) {
+        if tab.ender.is_none() {
+            // Ended already, or no pidfd to wait with: dropping it waits for the end.
+            tab.hang_up(false);
+            return;
+        }
+        tab.hang_up(false);
+        let id = tab.id;
+        self.closing.push(tab);
+        let _ = self
+            .handle
+            .insert_source(Timer::from_duration(HANGUP_GRACE), move |_, _, app| {
+                if let Some(tab) = app.closing.iter().find(|t| t.id == id) {
+                    log::info!("a closed tab's program ignored SIGHUP; killing it");
+                    tab.hang_up(true);
+                }
+                TimeoutAction::Drop
+            });
+    }
+
+    fn draw(&mut self, wi: usize) {
+        let palette = &self.palette;
+        let alpha = (self.config.term.opacity.get() * 255.0).round() as u8;
+        let win = &mut self.wins[wi];
+        if !win.configured {
+            return;
+        }
+        let look = Look {
+            palette,
+            alpha,
+            pad: win.pad,
+            top: win.top,
+            focused: win.focused,
+            cursor_on: win.cursor_on,
+            scale: win.device(1),
+        };
+        let rows = win.tab().term.screen_lines();
+        let mut damaged: Vec<usize> = Vec::new();
+        let full = win.full;
+        if full {
+            render::draw_border(&mut win.frame, &look);
+            damaged.extend(0..rows);
+        } else {
+            match win.tabs[win.active].term.damage() {
+                alacritty_terminal::term::TermDamage::Full => damaged.extend(0..rows),
+                alacritty_terminal::term::TermDamage::Partial(lines) => damaged.extend(lines.map(|l| l.line)),
+            }
+        }
+        let active = win.active;
+        win.tabs[active].term.reset_damage();
+        damaged.append(&mut win.extra_rows);
+        damaged.retain(|&r| r < rows);
+        damaged.sort_unstable();
+        damaged.dedup();
+        render::draw_rows(
+            &mut win.frame,
+            &mut win.font,
+            &win.tabs[active].term,
+            &look,
+            damaged.iter().copied(),
+        );
+        let bar = win.top > 0 && (full || win.bar_dirty);
+        if bar {
+            let layout = win.bar();
+            let views: Vec<tabbar::TabView> = win
+                .tabs
+                .iter()
+                .map(|t| tabbar::TabView {
+                    title: &t.title,
+                    bell: t.bell,
+                })
+                .collect();
+            tabbar::draw(
+                &mut win.frame,
+                &mut win.font,
+                &layout,
+                &views,
+                active,
+                win.hover,
+                &tabbar::Colors::new(palette),
+                alpha,
+            );
+        }
+        win.bar_dirty = false;
+        if win.flash {
+            render::flash(&mut win.frame, palette.get(NamedColor::Foreground as usize));
+        }
+
+        let (w, h) = (win.frame.width as i32, win.frame.height as i32);
+        let len = (w * h * 4) as usize;
+        let pool = match &mut win.pool {
+            Some(pool) => pool,
+            None => match SlotPool::new(len * 2, &self.shm) {
+                Ok(pool) => win.pool.insert(pool),
+                Err(e) => {
+                    log::error!("cannot create shm pool: {e}");
+                    return;
+                }
+            },
+        };
+        let (buffer, canvas) = match pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) {
+            Ok(b) => b,
+            Err(e) => {
+                log::error!("cannot create shm buffer {w}x{h}: {e}");
+                return;
+            }
+        };
+        let Some(canvas) = canvas.get_mut(..len) else {
+            return;
+        };
+        for (dst, src) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(&win.frame.pixels) {
+            *dst = src.to_le_bytes();
+        }
+        let surface = win.window.wl_surface();
+        match &win.viewport {
+            Some(viewport) => viewport.set_destination(win.size.0 as i32, win.size.1 as i32),
+            None => surface.set_buffer_scale((win.scale120 / 120).max(1) as i32),
+        }
+        if full || win.flash {
+            surface.damage_buffer(0, 0, w, h);
+        } else {
+            if bar {
+                surface.damage_buffer(0, 0, w, win.top as i32);
+            }
+            let (y0, ch) = ((win.top + win.pad) as i32, win.font.cell_h as i32);
+            for row in &damaged {
+                surface.damage_buffer(0, y0 + *row as i32 * ch, w, ch);
+            }
+        }
+        surface.frame(&self.qh, FrameCallbackData(surface.clone()));
+        if buffer.attach_to(surface).is_err() {
+            return;
+        }
+        surface.commit();
+        win.waiting_frame = true;
+        win.full = false;
+        win.dirty = false;
+    }
+
+    fn key(&mut self, event: &KeyEvent) {
+        let Some(wi) = self.kbd() else {
+            return;
+        };
+        let m = self.modifiers;
+        let sym = event.keysym;
+        // Our own shortcuts first.
+        if m.ctrl && !m.alt {
+            let count = self.wins[wi].tabs.len();
+            let active = self.wins[wi].active;
+            let next = (active + 1) % count;
+            let prev = (active + count - 1) % count;
+            let done = match (m.shift, sym) {
+                (true, Keysym::T | Keysym::t) => {
+                    if let Err(e) = self.new_tab(wi, &[], None) {
+                        log::error!("{e}");
+                    }
+                    true
+                }
+                (true, Keysym::W | Keysym::w) => {
+                    self.to_close.push(self.wins[wi].tab().id);
+                    true
+                }
+                (true, Keysym::N | Keysym::n) => {
+                    let cwd = self.wins[wi].tab().cwd();
+                    if let Err(e) = self.new_window(&[], cwd) {
+                        log::error!("{e}");
+                    }
+                    true
+                }
+                (false, Keysym::Page_Down) | (false, Keysym::Tab) => {
+                    self.switch(wi, next);
+                    true
+                }
+                (false, Keysym::Page_Up) | (true, Keysym::ISO_Left_Tab | Keysym::Tab) => {
+                    self.switch(wi, prev);
+                    true
+                }
+                (true, Keysym::Page_Down) => {
+                    self.move_tab(wi, (active + 1).min(count - 1));
+                    true
+                }
+                (true, Keysym::Page_Up) => {
+                    self.move_tab(wi, active.saturating_sub(1));
+                    true
+                }
+                (true, Keysym::C | Keysym::c) => {
+                    if let Some(text) = self.wins[wi]
+                        .tab()
+                        .term
+                        .selection_to_string()
+                        .filter(|t| !t.is_empty())
+                    {
+                        let qh = self.qh.clone();
+                        self.clip.copy(&qh, text, self.serial);
+                    }
+                    true
+                }
+                (true, Keysym::V | Keysym::v) => {
+                    self.paste_to = Some(self.wins[wi].tab().id);
+                    self.paste_from(false);
+                    true
+                }
+                (_, Keysym::plus | Keysym::equal | Keysym::KP_Add) => {
+                    self.set_zoom(wi, self.wins[wi].zoom + 1);
+                    true
+                }
+                (_, Keysym::minus | Keysym::KP_Subtract) => {
+                    self.set_zoom(wi, self.wins[wi].zoom - 1);
+                    true
+                }
+                (_, Keysym::_0 | Keysym::KP_0) => {
+                    self.set_zoom(wi, 0);
+                    true
+                }
+                _ => false,
+            };
+            if done {
+                return;
+            }
+        }
+        let win = &mut self.wins[wi];
+        if m.shift && !m.ctrl && !m.alt {
+            let lines = win.tab().term.screen_lines() as i32 - 1;
+            let scroll = match sym {
+                Keysym::Page_Up => Some(Scroll::Delta(lines)),
+                Keysym::Page_Down => Some(Scroll::Delta(-lines)),
+                Keysym::Home => Some(Scroll::Top),
+                Keysym::End => Some(Scroll::Bottom),
+                _ => None,
+            };
+            if let Some(scroll) = scroll {
+                win.tab_mut().term.scroll_display(scroll);
+                win.dirty = true;
+                return;
+            }
+            if sym == Keysym::Insert {
+                self.paste_to = Some(win.tab().id);
+                self.paste_from(false);
+                return;
+            }
+        }
+        let mode = *win.tab().term.mode();
+        if let Some(bytes) = keys::encode(sym, event.utf8.as_deref(), m, mode) {
+            if win.tab().term.grid().display_offset() != 0 {
+                win.tab_mut().term.scroll_display(Scroll::Bottom);
+                win.dirty = true;
+            }
+            // Typing shows the cursor at once and starts the blink over.
+            if !win.cursor_on {
+                win.cursor_on = true;
+                win.dirty = true;
+                let row = win.cursor_row();
+                win.extra_rows.push(row);
+            }
+            if let Some(token) = win.blink_timer.take() {
+                self.handle.remove(token);
+            }
+            self.write(wi, &bytes);
+        }
+    }
+
+    pub(crate) fn set_scale(&mut self, wi: usize, scale120: u32) {
+        let scale120 = scale120.max(1);
+        if scale120 == self.wins[wi].scale120 {
+            return;
+        }
+        log::debug!("scale {scale120}/120");
+        self.wins[wi].scale120 = scale120;
+        self.apply_font_size(wi);
+    }
+
+    fn stop_repeat(&mut self) {
+        if let Some((_, token)) = self.repeating.take() {
+            self.handle.remove(token);
+        }
+    }
+
+    /// Font size of window `wi`: the configured one plus one logical pixel per zoom
+    /// step, times the scale.
+    fn apply_font_size(&mut self, wi: usize) {
+        let base = self.config.term.font_size.get() as i32;
+        let win = &mut self.wins[wi];
+        let px = (base + win.zoom).clamp(6, 72) as f32 * win.scale_factor() as f32;
+        win.font.set_size(px);
+        self.relayout(wi);
+    }
+
+    fn set_zoom(&mut self, wi: usize, zoom: i32) {
+        let base = self.config.term.font_size.get() as i32;
+        let zoom = (base + zoom).clamp(6, 72) - base;
+        if zoom != self.wins[wi].zoom {
+            self.wins[wi].zoom = zoom;
+            self.apply_font_size(wi);
+        }
+    }
+
+    /// Visual bell: the window flashes briefly.
+    fn bell(&mut self, wi: usize) {
+        let win = &mut self.wins[wi];
+        if !self.config.term.visual_bell || win.flash {
+            return;
+        }
+        win.flash = true;
+        win.touch();
+        let id = win.id;
+        let _ = self
+            .handle
+            .insert_source(Timer::from_duration(FLASH), move |_, _, app| {
+                if let Some(wi) = app.win_index(id) {
+                    app.wins[wi].flash = false;
+                    app.wins[wi].touch();
+                }
+                TimeoutAction::Drop
+            });
+    }
+
+    /// A blinking cursor blinks only while the window has focus: no wake-ups otherwise.
+    fn sync_blink(&mut self, wi: usize) {
+        let win = &mut self.wins[wi];
+        let want = win.focused && win.tab().term.cursor_style().blinking;
+        if want && win.blink_timer.is_none() {
+            let id = win.id;
+            win.blink_timer = self
+                .handle
+                .insert_source(Timer::from_duration(BLINK), move |_, _, app| {
+                    let Some(wi) = app.win_index(id) else {
+                        return TimeoutAction::Drop;
+                    };
+                    let win = &mut app.wins[wi];
+                    win.cursor_on = !win.cursor_on;
+                    let row = win.cursor_row();
+                    win.extra_rows.push(row);
+                    win.dirty = true;
+                    TimeoutAction::ToDuration(BLINK)
+                })
+                .ok();
+        } else if !want && let Some(token) = win.blink_timer.take() {
+            self.handle.remove(token);
+            if !win.cursor_on {
+                win.cursor_on = true;
+                let row = win.cursor_row();
+                win.extra_rows.push(row);
+                win.dirty = true;
+            }
+        }
+    }
+
+    pub(crate) fn paste_text(&mut self, text: &str) {
+        let Some((wi, ti)) = self.paste_to.and_then(|id| self.find_tab(id)) else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        let win = &mut self.wins[wi];
+        let bytes = mouse::paste(text, *win.tabs[ti].term.mode());
+        if win.tabs[ti].term.grid().display_offset() != 0 {
+            win.tabs[ti].term.scroll_display(Scroll::Bottom);
+            win.dirty |= ti == win.active;
+        }
+        self.write_tab(wi, ti, &bytes);
+    }
+
+    /// Mouse reports go to the program unless Shift is held (Shift selects as usual).
+    fn reporting(&self, wi: usize) -> bool {
+        self.wins[wi].tab().term.mode().intersects(TermMode::MOUSE_MODE) && !self.modifiers.shift
+    }
+
+    fn report(&mut self, wi: usize, button: Option<Button>, action: Action) {
+        let win = &self.wins[wi];
+        let (col, row, _) = win.cell_at(self.pointer_at.0, self.pointer_at.1);
+        let m = self.modifiers;
+        let bits = mouse::modifier_bits(m.shift, m.alt, m.ctrl);
+        if let Some(bytes) = mouse::report(*win.tab().term.mode(), button, action, col, row, bits) {
+            self.write(wi, &bytes);
+        }
+    }
+
+    /// Whether the pointer is on the tab bar of window `wi` (and not busy in the grid).
+    fn on_bar(&self, wi: usize) -> bool {
+        let win = &self.wins[wi];
+        let (_, y) = win.to_device(self.pointer_at);
+        win.top > 0 && y < win.top as i32 && !self.selecting && self.held.is_none()
+    }
+
+    fn set_shape(&mut self, shape: Shape) {
+        if self.shape == Some(shape) {
+            return;
+        }
+        if let Some(device) = &self.shape_device {
+            device.set_shape(self.enter_serial, shape);
+            self.shape = Some(shape);
+        }
+    }
+
+    fn bar_button(&mut self, wi: usize, code: u32, pressed: bool) {
+        let win = &self.wins[wi];
+        let (x, y) = win.to_device(self.pointer_at);
+        let hit = win.bar().hit(x, y);
+        if !pressed {
+            if code == BTN_LEFT {
+                self.dragging = None;
+            }
+            return;
+        }
+        match (code, hit) {
+            (BTN_LEFT, Hit::Tab(i)) => {
+                self.switch(wi, i);
+                self.dragging = Some((self.wins[wi].id, i));
+            }
+            (BTN_LEFT | BTN_MIDDLE, Hit::Close(i)) | (BTN_MIDDLE, Hit::Tab(i)) => {
+                self.to_close.push(self.wins[wi].tabs[i].id);
+            }
+            (BTN_LEFT, Hit::New) => {
+                if let Err(e) = self.new_tab(wi, &[], None) {
+                    log::error!("{e}");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn bar_motion(&mut self, wi: usize) {
+        let win = &self.wins[wi];
+        let (x, y) = win.to_device(self.pointer_at);
+        let layout = win.bar();
+        let hover = (y < win.top as i32).then(|| layout.hit(x, y));
+        if let Some((id, at)) = self.dragging
+            && id == win.id
+        {
+            let slot = layout.slot(x);
+            if slot != at {
+                self.move_tab(wi, slot);
+                self.dragging = Some((id, slot));
+            }
+        }
+        let win = &mut self.wins[wi];
+        if win.hover != hover {
+            win.hover = hover;
+            win.bar_dirty = true;
+            win.dirty = true;
+        }
+    }
+
+    fn mouse_button(&mut self, wi: usize, code: u32, pressed: bool) {
         let button = match code {
             BTN_LEFT => Button::Left,
             BTN_MIDDLE => Button::Middle,
             BTN_RIGHT => Button::Right,
             _ => return,
         };
-        if self.reporting() {
+        if self.reporting(wi) {
             self.held = pressed.then_some(button);
             self.report(
+                wi,
                 Some(button),
                 if pressed { Action::Press } else { Action::Release },
             );
@@ -727,8 +1277,9 @@ impl App {
         }
         match (button, pressed) {
             (Button::Left, true) => {
-                let (col, row, side) = self.cell_at(self.pointer_at.0, self.pointer_at.1);
-                let point = self.point(col, row);
+                let win = &self.wins[wi];
+                let (col, row, side) = win.cell_at(self.pointer_at.0, self.pointer_at.1);
+                let point = win.point(col, row);
                 let now = Instant::now();
                 let count = match self.last_click {
                     Some((t, p, n)) if now - t < MULTI_CLICK && p == point => n % 3 + 1,
@@ -740,72 +1291,98 @@ impl App {
                     2 => SelectionType::Semantic,
                     _ => SelectionType::Lines,
                 };
-                self.tab.term.selection = Some(Selection::new(ty, point, side));
+                let win = &mut self.wins[wi];
+                win.tab_mut().term.selection = Some(Selection::new(ty, point, side));
+                win.touch();
                 self.selecting = true;
-                self.full = true;
-                self.dirty = true;
             }
             (Button::Left, false) => {
                 self.selecting = false;
-                let text = self.tab.term.selection_to_string().filter(|t| !t.is_empty());
+                let win = &mut self.wins[wi];
+                let text = win.tab().term.selection_to_string().filter(|t| !t.is_empty());
                 match text {
                     Some(text) => {
                         let qh = self.qh.clone();
                         self.clip.copy_primary(&qh, text, self.serial);
                     }
                     // A plain click: no selection left on screen.
-                    None if self.tab.term.selection.take().is_some() => {
-                        self.full = true;
-                        self.dirty = true;
-                    }
+                    None if win.tab_mut().term.selection.take().is_some() => win.touch(),
                     None => {}
                 }
             }
-            (Button::Middle, true) => self.paste_from(true),
+            (Button::Middle, true) => {
+                self.paste_to = Some(self.wins[wi].tab().id);
+                self.paste_from(true);
+            }
             _ => {}
         }
     }
 
-    fn mouse_motion(&mut self) {
-        if self.reporting() {
-            self.report(self.held, Action::Motion);
+    fn mouse_motion(&mut self, wi: usize) {
+        if self.reporting(wi) {
+            self.report(wi, self.held, Action::Motion);
             return;
         }
         if self.selecting {
-            let (col, row, side) = self.cell_at(self.pointer_at.0, self.pointer_at.1);
-            let point = self.point(col, row);
-            if let Some(selection) = &mut self.tab.term.selection {
+            let win = &mut self.wins[wi];
+            let (col, row, side) = win.cell_at(self.pointer_at.0, self.pointer_at.1);
+            let point = win.point(col, row);
+            if let Some(selection) = &mut win.tab_mut().term.selection {
                 selection.update(point, side);
-                self.full = true;
-                self.dirty = true;
+                win.touch();
             }
         }
     }
 
-    fn wheel(&mut self, steps: i32) {
-        if self.reporting() {
+    fn wheel(&mut self, wi: usize, steps: i32) {
+        if self.on_bar(wi) {
+            // The wheel over the tabs goes through them.
+            let win = &self.wins[wi];
+            let count = win.tabs.len();
+            let target = if steps > 0 {
+                (win.active + 1).min(count - 1)
+            } else {
+                win.active.saturating_sub(1)
+            };
+            self.switch(wi, target);
+            return;
+        }
+        if self.reporting(wi) {
             let button = if steps < 0 {
                 Button::WheelUp
             } else {
                 Button::WheelDown
             };
             for _ in 0..steps.unsigned_abs() {
-                self.report(Some(button), Action::Press);
+                self.report(wi, Some(button), Action::Press);
             }
             return;
         }
-        let mode = *self.tab.term.mode();
+        let win = &mut self.wins[wi];
+        let mode = *win.tab().term.mode();
         if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
             // Full-screen programs without mouse support get arrow keys.
             let key = if steps < 0 { b'A' } else { b'B' };
             let app = mode.contains(TermMode::APP_CURSOR);
             let seq = [0x1b, if app { b'O' } else { b'[' }, key];
             for _ in 0..steps.unsigned_abs() {
-                self.write(&seq);
+                self.write(wi, &seq);
             }
         } else {
-            self.tab.term.scroll_display(Scroll::Delta(-steps));
-            self.dirty = true;
+            win.tab_mut().term.scroll_display(Scroll::Delta(-steps));
+            win.dirty = true;
+        }
+    }
+
+    fn focus(&mut self, wi: usize, focused: bool) {
+        let win = &mut self.wins[wi];
+        win.focused = focused;
+        let tab = win.tab_mut();
+        tab.term.is_focused = focused;
+        let report = tab.term.mode().contains(TermMode::FOCUS_IN_OUT);
+        win.touch();
+        if report {
+            self.write(wi, if focused { b"\x1b[I" } else { b"\x1b[O" });
         }
     }
 }
@@ -815,12 +1392,14 @@ impl CompositorHandler for App {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        surface: &WlSurface,
         factor: i32,
     ) {
         // With fractional scaling the preferred scale comes from wp_fractional_scale.
-        if self.fractional.is_none() {
-            self.set_scale(factor.max(1) as u32 * 120);
+        if let Some(wi) = self.win_of(surface)
+            && self.wins[wi].fractional.is_none()
+        {
+            self.set_scale(wi, factor.max(1) as u32 * 120);
         }
     }
 
@@ -828,15 +1407,19 @@ impl CompositorHandler for App {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        _: &WlSurface,
         _: wl_output::Transform,
     ) {
     }
 
-    fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
-        self.waiting_frame = false;
-        if self.dirty && !self.tab.in_sync() {
-            self.draw(qh);
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &WlSurface, _: u32) {
+        let Some(wi) = self.win_of(surface) else {
+            return;
+        };
+        let win = &mut self.wins[wi];
+        win.waiting_frame = false;
+        if win.dirty && !win.tab().in_sync() {
+            self.draw(wi);
         }
     }
 
@@ -844,7 +1427,7 @@ impl CompositorHandler for App {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        _: &WlSurface,
         _: &wl_output::WlOutput,
     ) {
     }
@@ -853,7 +1436,7 @@ impl CompositorHandler for App {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        _: &WlSurface,
         _: &wl_output::WlOutput,
     ) {
     }
@@ -869,26 +1452,31 @@ impl OutputHandler for App {
 }
 
 impl WindowHandler for App {
-    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &Window) {
-        self.exit = true;
+    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, window: &Window) {
+        if let Some(wi) = self.win_of(window.wl_surface()) {
+            self.wins_to_close.push(self.wins[wi].id);
+        }
     }
 
     fn configure(
         &mut self,
         _: &Connection,
-        qh: &QueueHandle<Self>,
-        _: &Window,
+        _: &QueueHandle<Self>,
+        window: &Window,
         configure: WindowConfigure,
         _: u32,
     ) {
-        let (w, h) = match configure.new_size {
-            (Some(w), Some(h)) => (w.get(), h.get()),
-            _ => self.size,
+        let Some(wi) = self.win_of(window.wl_surface()) else {
+            return;
         };
-        self.configured = true;
-        self.resize(w, h);
-        if !self.waiting_frame {
-            self.draw(qh);
+        let win = &mut self.wins[wi];
+        if let (Some(w), Some(h)) = configure.new_size {
+            win.size = (w.get(), h.get());
+        }
+        win.configured = true;
+        self.relayout(wi);
+        if !self.wins[wi].waiting_frame {
+            self.draw(wi);
         }
     }
 }
@@ -937,6 +1525,9 @@ impl SeatHandler for App {
         if capability == Capability::Pointer
             && let Some(p) = self.pointer.take()
         {
+            if let Some(device) = self.shape_device.take() {
+                device.destroy();
+            }
             p.release();
         }
     }
@@ -950,36 +1541,25 @@ impl KeyboardHandler for App {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &WlKeyboard,
-        _: &wl_surface::WlSurface,
+        surface: &WlSurface,
         _: u32,
         _: &[u32],
         _: &[Keysym],
     ) {
-        self.focused = true;
-        self.tab.term.is_focused = true;
-        if self.tab.term.mode().contains(TermMode::FOCUS_IN_OUT) {
-            self.write(b"\x1b[I");
+        if let Some(wi) = self.win_of(surface) {
+            self.kbd_win = Some(self.wins[wi].id);
+            self.focus(wi, true);
         }
-        self.full = true;
-        self.dirty = true;
     }
 
-    fn leave(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &WlKeyboard,
-        _: &wl_surface::WlSurface,
-        _: u32,
-    ) {
-        self.focused = false;
-        self.tab.term.is_focused = false;
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, surface: &WlSurface, _: u32) {
         self.stop_repeat();
-        if self.tab.term.mode().contains(TermMode::FOCUS_IN_OUT) {
-            self.write(b"\x1b[O");
+        if let Some(wi) = self.win_of(surface) {
+            if self.kbd_win == Some(self.wins[wi].id) {
+                self.kbd_win = None;
+            }
+            self.focus(wi, false);
         }
-        self.full = true;
-        self.dirty = true;
     }
 
     fn press_key(
@@ -1069,23 +1649,62 @@ impl PointerHandler for App {
         events: &[PointerEvent],
     ) {
         for event in events {
+            let Some(wi) = self.win_of(&event.surface) else {
+                continue;
+            };
             self.pointer_at = event.position;
             match &event.kind {
                 PointerEventKind::Enter { serial } => {
-                    if let Some(shapes) = &self.shapes {
-                        let device = self
-                            .shape_device
-                            .get_or_insert_with(|| shapes.get_shape_device(pointer, &self.qh));
-                        device.set_shape(*serial, Shape::Text);
+                    self.ptr_win = Some(self.wins[wi].id);
+                    self.enter_serial = *serial;
+                    self.shape = None;
+                    if self.shape_device.is_none()
+                        && let Some(shapes) = &self.shapes
+                    {
+                        self.shape_device = Some(shapes.get_shape_device(pointer, &self.qh));
+                    }
+                    self.bar_motion(wi);
+                    self.set_shape(if self.on_bar(wi) {
+                        Shape::Default
+                    } else {
+                        Shape::Text
+                    });
+                }
+                PointerEventKind::Leave { .. } => {
+                    let win = &mut self.wins[wi];
+                    if win.hover.take().is_some() {
+                        win.bar_dirty = true;
+                        win.dirty = true;
+                    }
+                    if self.ptr_win == Some(win.id) {
+                        self.ptr_win = None;
                     }
                 }
-                PointerEventKind::Leave { .. } => {}
-                PointerEventKind::Motion { .. } => self.mouse_motion(),
+                PointerEventKind::Motion { .. } => {
+                    if self.wins[wi].top > 0 {
+                        self.bar_motion(wi);
+                    }
+                    let on_bar = self.on_bar(wi);
+                    self.set_shape(if on_bar { Shape::Default } else { Shape::Text });
+                    if !on_bar && self.dragging.is_none() {
+                        self.mouse_motion(wi);
+                    }
+                }
                 PointerEventKind::Press { button, serial, .. } => {
                     self.serial = *serial;
-                    self.mouse_button(*button, true);
+                    if self.on_bar(wi) {
+                        self.bar_button(wi, *button, true);
+                    } else {
+                        self.mouse_button(wi, *button, true);
+                    }
                 }
-                PointerEventKind::Release { button, .. } => self.mouse_button(*button, false),
+                PointerEventKind::Release { button, .. } => {
+                    if self.dragging.is_some() || (self.on_bar(wi) && !self.selecting) {
+                        self.bar_button(wi, *button, false);
+                    } else {
+                        self.mouse_button(wi, *button, false);
+                    }
+                }
                 PointerEventKind::Axis { vertical, .. } => {
                     // Three lines a notch; touchpads by distance.
                     let steps = if vertical.discrete != 0 {
@@ -1094,7 +1713,7 @@ impl PointerHandler for App {
                         (vertical.absolute / 10.0).round() as i32
                     };
                     if steps != 0 {
-                        self.wheel(steps);
+                        self.wheel(wi, steps);
                     }
                 }
             }
@@ -1126,20 +1745,22 @@ impl<I: Proxy> Dispatch2<I, App> for Ignore {
     fn event(&self, _: &mut App, _: &I, _: I::Event, _: &Connection, _: &QueueHandle<App>) {}
 }
 
-/// User data for wp_fractional_scale_v1: the window's preferred scale.
+/// User data for wp_fractional_scale_v1: a window's preferred scale.
 pub struct FractionalScale;
 
 impl Dispatch2<WpFractionalScaleV1, App> for FractionalScale {
     fn event(
         &self,
         app: &mut App,
-        _: &WpFractionalScaleV1,
+        obj: &WpFractionalScaleV1,
         event: wp_fractional_scale_v1::Event,
         _: &Connection,
         _: &QueueHandle<App>,
     ) {
-        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
-            app.set_scale(scale);
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event
+            && let Some(wi) = app.wins.iter().position(|w| w.fractional.as_ref() == Some(obj))
+        {
+            app.set_scale(wi, scale);
         }
     }
 }

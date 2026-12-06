@@ -4,7 +4,9 @@
 //! a whole-pixel position, then copied into the cells that show it. Characters missing
 //! from the font come from fallback fonts (cosmic-text picks them).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use cosmic_text::{
     Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, SwashContent, Weight, Wrap,
@@ -32,9 +34,19 @@ pub struct Glyph {
     pub color: bool,
 }
 
+/// The font database and rasterizer, shared by the fonts of all windows (loading the
+/// system's fonts is the expensive part).
+#[derive(Clone)]
+pub struct Shaper(Rc<RefCell<(FontSystem, SwashCache)>>);
+
+impl Shaper {
+    pub fn new() -> Self {
+        Self(Rc::new(RefCell::new((FontSystem::new(), SwashCache::new()))))
+    }
+}
+
 pub struct Font {
-    system: FontSystem,
-    swash: SwashCache,
+    shaper: Shaper,
     family: String,
     metrics: Metrics,
     /// Cell size in physical pixels.
@@ -48,10 +60,9 @@ pub struct Font {
 impl Font {
     /// `family` "monospace" is the system's monospace font; `px` is the size in physical
     /// pixels (logical size × scale).
-    pub fn new(family: &str, px: f32) -> Self {
+    pub fn new(shaper: Shaper, family: &str, px: f32) -> Self {
         let mut font = Self {
-            system: FontSystem::new(),
-            swash: SwashCache::new(),
+            shaper,
             family: family.to_string(),
             metrics: Metrics::new(px, px),
             cell_w: 1,
@@ -82,7 +93,9 @@ impl Font {
     }
 
     fn shape(&mut self, text: &str, bold: bool, italic: bool) -> Buffer {
-        let mut buffer = Buffer::new(&mut self.system, self.metrics);
+        let mut shaper = self.shaper.0.borrow_mut();
+        let system = &mut shaper.0;
+        let mut buffer = Buffer::new(system, self.metrics);
         buffer.set_wrap(Wrap::None);
         buffer.set_size(None, None);
         let family = if self.family.is_empty() || self.family == "monospace" {
@@ -98,7 +111,7 @@ impl Font {
             attrs = attrs.style(Style::Italic);
         }
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut self.system, false);
+        buffer.shape_until_scroll(system, false);
         buffer
     }
 
@@ -125,9 +138,11 @@ impl Font {
         let baseline = run.line_y.round() as i32;
         let layout = run.glyphs.first()?;
         let physical = layout.physical((0.0, 0.0), 1.0);
-        let image = self
-            .swash
-            .get_image_uncached(&mut self.system, physical.cache_key)?;
+        let image = {
+            let mut shaper = self.shaper.0.borrow_mut();
+            let (system, swash) = &mut *shaper;
+            swash.get_image_uncached(system, physical.cache_key)?
+        };
         let p = image.placement;
         if p.width == 0 || p.height == 0 {
             return None;

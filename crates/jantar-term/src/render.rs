@@ -18,7 +18,7 @@ use crate::font::Font;
 use crate::palette::Palette;
 
 /// Premultiplied ARGB, as `wl_shm` Argb8888 expects in memory (little endian).
-fn argb(c: Rgb, alpha: u8) -> u32 {
+pub fn argb(c: Rgb, alpha: u8) -> u32 {
     let a = u32::from(alpha);
     let p = |v: u8| u32::from(v) * a / 255;
     (a << 24) | (p(c.r) << 16) | (p(c.g) << 8) | p(c.b)
@@ -71,6 +71,8 @@ pub struct Look<'a> {
     pub alpha: u8,
     /// Space between the window edge and the grid, physical pixels.
     pub pad: u32,
+    /// Height of the tab bar above (the grid starts at `top + pad`).
+    pub top: u32,
     pub focused: bool,
     /// Blink phase: false hides a blinking cursor.
     pub cursor_on: bool,
@@ -123,7 +125,7 @@ fn draw_row<T: EventListener>(
 ) {
     let (cw, ch) = (font.cell_w, font.cell_h);
     let pad = look.pad as i32;
-    let y = pad + (row as u32 * ch) as i32;
+    let y = look.top as i32 + pad + (row as u32 * ch) as i32;
     let grid = term.grid();
     if row >= grid.screen_lines() {
         return;
@@ -192,7 +194,7 @@ fn draw_row<T: EventListener>(
         if !shape && !cell.flags.contains(Flags::HIDDEN) {
             let bold = cell.flags.contains(Flags::BOLD);
             let italic = cell.flags.contains(Flags::ITALIC);
-            draw_glyph(frame, font, cell.c, bold, italic, x, y, fg);
+            draw_glyph(frame, font, cell.c, bold, italic, x, y, fg, i32::MAX);
         }
         let thick = look.scale.max(1);
         if cell.flags.intersects(Flags::ALL_UNDERLINES) {
@@ -291,6 +293,94 @@ pub fn flash(frame: &mut Frame, c: Rgb) {
     }
 }
 
+/// Source-over of premultiplied `src` with coverage `cov` (0..=255) onto `dst`.
+fn over(dst: u32, src: u32, cov: u32) -> u32 {
+    let ch = |shift: u32| {
+        let s = ((src >> shift) & 0xff) * cov / 255;
+        let d = (dst >> shift) & 0xff;
+        (s + d * (255 - ((src >> 24) & 0xff) * cov / 255) / 255).min(255) << shift
+    };
+    ch(24) | ch(16) | ch(8) | ch(0)
+}
+
+/// A rectangle of `c` at opacity `alpha`, replacing what was there.
+pub fn fill(frame: &mut Frame, x: i32, y: i32, w: u32, h: u32, c: Rgb, alpha: u8) {
+    frame.fill(x, y, w, h, argb(c, alpha));
+}
+
+/// A rectangle with rounded top corners of radius `r` (anti-aliased), replacing what was
+/// there except outside the corners, where it is drawn over.
+#[allow(clippy::too_many_arguments)]
+pub fn fill_rounded_top(frame: &mut Frame, x: i32, y: i32, w: u32, h: u32, r: u32, c: Rgb, alpha: u8) {
+    let src = argb(c, alpha);
+    let r = r.min(w / 2).min(h);
+    frame.fill(x, y + r as i32, w, h - r, src);
+    let (fw, fh) = (frame.width as i32, frame.height as i32);
+    let rf = r as f32;
+    for dy in 0..r as i32 {
+        let py = y + dy;
+        if py < 0 || py >= fh {
+            continue;
+        }
+        for dx in 0..w as i32 {
+            let px = x + dx;
+            if px < 0 || px >= fw {
+                continue;
+            }
+            // Distance from the corner circle's center, if in a corner.
+            let cx = if dx < r as i32 {
+                rf - dx as f32 - 0.5
+            } else if dx >= w as i32 - r as i32 {
+                dx as f32 + 0.5 - (w as f32 - rf)
+            } else {
+                0.0
+            };
+            let cy = rf - dy as f32 - 0.5;
+            let cov = if cx <= 0.0 {
+                1.0
+            } else {
+                (rf - (cx * cx + cy * cy).sqrt() + 0.5).clamp(0.0, 1.0)
+            };
+            let p = &mut frame.pixels[(py * fw + px) as usize];
+            if cov >= 1.0 {
+                *p = src;
+            } else if cov > 0.0 {
+                *p = over(*p, src, (cov * 255.0) as u32);
+            }
+        }
+    }
+}
+
+/// `text` in one line from (`x`, `y`) (top of a cell row), cut with "…" so it ends
+/// before `max_x`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_text(
+    frame: &mut Frame,
+    font: &mut Font,
+    text: &str,
+    x: i32,
+    y: i32,
+    max_x: i32,
+    c: Rgb,
+    bold: bool,
+) {
+    let cw = font.cell_w as i32;
+    let fits = ((max_x - x) / cw).max(0) as usize;
+    let count = text.chars().count();
+    let mut cx = x;
+    for (i, ch) in text.chars().enumerate() {
+        if count > fits && i + 1 == fits {
+            draw_glyph(frame, font, '…', bold, false, cx, y, c, max_x);
+            break;
+        }
+        if i >= fits {
+            break;
+        }
+        draw_glyph(frame, font, ch, bold, false, cx, y, c, max_x);
+        cx += cw;
+    }
+}
+
 fn darken(px: u32) -> u32 {
     let a = px & 0xff00_0000;
     let c = |shift: u32| (((px >> shift) & 0xff) * 13 / 16) << shift;
@@ -307,11 +397,13 @@ fn draw_glyph(
     x: i32,
     y: i32,
     fg: Rgb,
+    clip: i32,
 ) {
     let Some(glyph) = font.glyph(ch, bold, italic) else {
         return;
     };
     let (fw, fh) = (frame.width as i32, frame.height as i32);
+    let fw_clip = fw.min(clip);
     for gy in 0..glyph.height as i32 {
         let py = y + glyph.top + gy;
         if py < 0 || py >= fh {
@@ -319,7 +411,7 @@ fn draw_glyph(
         }
         for gx in 0..glyph.width as i32 {
             let px = x + glyph.left + gx;
-            if px < 0 || px >= fw {
+            if px < 0 || px >= fw_clip {
                 continue;
             }
             let i = (gy * glyph.width as i32 + gx) as usize;

@@ -174,7 +174,7 @@ fn luma(c: Rgb) -> f32 {
 }
 
 /// `a` × `t` + `b` × (1 − `t`).
-fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let m = |x: u8, y: u8| (f32::from(x) * t + f32::from(y) * (1.0 - t)).round() as u8;
     Rgb {
         r: m(a.r, b.r),
