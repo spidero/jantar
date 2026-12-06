@@ -138,9 +138,27 @@ fn pactl(args: &[&str]) -> Option<String> {
 /// Follow `pactl subscribe`: sink and server changes (default output, volume, mute)
 /// ask for a new read. Started again when it ends (the sound server restarted).
 fn follow(cmds: &mpsc::Sender<Cmd>) {
+    if crate::spawn::find_own("pactl").is_none() {
+        log::info!("volume: no pactl, the volume widget stays hidden");
+        return;
+    }
+    // It runs as long as the shell: through setpriv it gets SIGTERM when the shell ends
+    // (even killed), instead of waiting for the next sound event to notice.
+    let setpriv = crate::spawn::find_own("setpriv");
     loop {
-        let child = Command::new("pactl")
-            .arg("subscribe")
+        let mut command = match &setpriv {
+            Some(setpriv) => {
+                let mut c = Command::new(setpriv);
+                c.args(["--pdeathsig", "TERM", "--", "pactl", "subscribe"]);
+                c
+            }
+            None => {
+                let mut c = Command::new("pactl");
+                c.arg("subscribe");
+                c
+            }
+        };
+        let child = command
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -149,7 +167,7 @@ fn follow(cmds: &mpsc::Sender<Cmd>) {
         let mut child = match child {
             Ok(c) => c,
             Err(e) => {
-                log::info!("volume: no pactl ({e}), the volume widget stays hidden");
+                log::warn!("volume: cannot follow the changes ({e})");
                 return;
             }
         };
