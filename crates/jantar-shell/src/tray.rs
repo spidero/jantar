@@ -9,6 +9,7 @@
 //! names.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -46,8 +47,9 @@ pub struct TrayItem {
 pub enum Icon {
     #[default]
     None,
-    /// A theme icon name; the item's own icon directory, if it has one.
-    Name(String, Option<String>),
+    /// A theme icon name, and the file of that name in the item's own icon directory
+    /// (found in the tray thread, so drawing reads no directories).
+    Name(String, Option<PathBuf>),
     /// Width, height, RGBA rows (not premultiplied); shared, so passing the items on
     /// copies no pixels and an unchanged picture compares by pointer.
     Picture(u32, u32, Arc<[u8]>),
@@ -193,6 +195,9 @@ struct Host {
     list: Arc<Mutex<Vec<String>>>,
     is_watcher: bool,
     last: Vec<TrayItem>,
+    /// Icon files found in items' own icon directories, by (directory, name): an item
+    /// that changes its icon often does not walk its directory each time.
+    own_icons: Mutex<HashMap<(String, String), Option<PathBuf>>>,
 }
 
 async fn run(tx: Sender<Event>, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
@@ -254,6 +259,7 @@ async fn run(tx: Sender<Event>, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
         list: served,
         is_watcher,
         last: Vec::new(),
+        own_icons: Mutex::new(HashMap::new()),
     };
     if is_watcher {
         log::info!("tray: serving {WATCHER}");
@@ -422,6 +428,22 @@ impl Host {
     }
 
     /// Read an item's properties; false when it does not answer.
+    /// `name`'s file in `dir` (an item's own icon directory), looked up once.
+    fn own_icon(&self, dir: String, name: &str) -> Option<PathBuf> {
+        let mut cache = self.own_icons.lock().ok()?;
+        let key = (dir, name.to_owned());
+        if let Some(found) = cache.get(&key) {
+            return found.clone();
+        }
+        let found = in_dir(Path::new(&key.0), name, 0);
+        // Bounded: items and their icons are few, but a misbehaving one could vary names.
+        if cache.len() > 256 {
+            cache.clear();
+        }
+        cache.insert(key, found.clone());
+        found
+    }
+
     async fn read(&self, item: &mut Item) -> bool {
         let reply = self
             .conn
@@ -449,7 +471,12 @@ impl Host {
         let status = text("Status").unwrap_or_default();
         let attention = status == "NeedsAttention";
         let picture = |k: &str| props.get(k).and_then(|v| best_picture(v.try_clone().ok()?));
-        let named = |k: &str| text(k).map(|n| Icon::Name(n, text("IconThemePath")));
+        let named = |k: &str| {
+            text(k).map(|n| {
+                let file = text("IconThemePath").and_then(|d| self.own_icon(d, &n));
+                Icon::Name(n, file)
+            })
+        };
         let icon = if attention {
             named("AttentionIconName").or_else(|| picture("AttentionIconPixmap"))
         } else {
@@ -650,6 +677,29 @@ impl Host {
             let _ = self.tx.send(Event::Items(now));
         }
     }
+}
+
+/// `name.png` or `name.svg` in `dir` or (a few levels) below it.
+fn in_dir(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
+    for ext in ["png", "svg"] {
+        let p = dir.join(format!("{name}.{ext}"));
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if depth >= 4 {
+        return None;
+    }
+    let mut subdirs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .collect();
+    // The same choice every time (larger sizes sort after smaller ones by name only
+    // roughly; any match is better than none).
+    subdirs.sort();
+    subdirs.iter().rev().find_map(|d| in_dir(d, name, depth + 1))
 }
 
 /// This host's bus name.

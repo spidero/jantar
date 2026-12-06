@@ -12,6 +12,8 @@ Lightweight graphical shell for Wayland, written in Rust.
 
 ![Jantar panel in edit mode: outlines, a remove button, add / settings / done](docs/screenshots/panel-edit.png)
 
+![Jantar settings: the light color scheme on the Appearance page](docs/screenshots/appearance.png)
+
 ![Jantar notifications in the top right corner, the system tray with an application menu, the volume](docs/screenshots/tray-notifications.png)
 
 Planned components:
@@ -26,8 +28,9 @@ Goals: smooth and fast on low-end hardware, highly configurable through a single
 
 Status: early development. Working: wallpaper (single image or slideshow), desktop icons, the panel with the
 application menu (search, categories), pinned programs, the window list, the network state, the volume (wheel, click to mute), the system tray (StatusNotifierItem), notifications, and the clock with
-a calendar, the panel's edit mode (drag widgets, thickness, screen edge), icon magnification and Lua plugins, the settings
-application (wallpaper, displays, panel, clock format).
+a calendar, the panel's edit mode (drag widgets, thickness, screen edge), icon magnification and Lua plugins, color
+schemes (Jantar, light, dark, high contrast; an accent color of one's own or taken from the wallpaper), the settings
+application (wallpaper, displays, panel, clock format, appearance).
 
 ## Building
 

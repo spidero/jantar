@@ -13,7 +13,14 @@ use crate::{Rect, Style, Text};
 /// One menu entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
-    Action { label: String, enabled: bool },
+    Action {
+        label: String,
+        enabled: bool,
+        /// Nesting level (a flattened submenu), drawn as indentation.
+        depth: u8,
+        /// A check mark (`Some(true)`), an empty check column (`Some(false)`), or none.
+        check: Option<bool>,
+    },
     Separator,
 }
 
@@ -22,6 +29,8 @@ impl Item {
         Item::Action {
             label: label.into(),
             enabled: true,
+            depth: 0,
+            check: None,
         }
     }
 
@@ -29,7 +38,27 @@ impl Item {
         Item::Action {
             label: label.into(),
             enabled: false,
+            depth: 0,
+            check: None,
         }
+    }
+
+    /// The same item indented `level` steps and with the check state `check`.
+    pub fn nested(mut self, level: u8, mark: Option<bool>) -> Self {
+        if let Item::Action { depth, check, .. } = &mut self {
+            *depth = level;
+            *check = mark;
+        }
+        self
+    }
+
+    /// Where the label starts (logical px from the menu's left edge).
+    fn label_x(&self, checks: bool) -> u32 {
+        let depth = match self {
+            Item::Action { depth, .. } => u32::from(*depth),
+            Item::Separator => 0,
+        };
+        PAD_X + depth * INDENT + if checks { CHECK_W } else { 0 }
     }
 
     fn is_enabled(&self) -> bool {
@@ -41,6 +70,10 @@ impl Item {
 const PAD_Y: u32 = 4;
 /// Text inset from the menu's left and right edges.
 const PAD_X: u32 = 14;
+/// Indentation per nesting level and the check mark column (logical px).
+const INDENT: u32 = 16;
+const CHECK_W: u32 = 20;
+
 /// Space above and below a label inside its row.
 const ROW_PAD: u32 = 5;
 /// Height of a separator row; the line is drawn in its middle.
@@ -103,17 +136,23 @@ impl Menu {
             px: theme.font_size.get() as f32,
             color: theme.foreground,
         };
+        let checks = self.has_checks();
         let label_w = self
             .items
             .iter()
             .filter_map(|i| match i {
-                Item::Action { label, .. } => Some(text.measure(label, &style).0),
+                Item::Action { label, .. } => Some(i.label_x(checks) - PAD_X + text.measure(label, &style).0),
                 Item::Separator => None,
             })
             .max()
             .unwrap_or(0);
         let height = self.rows(theme).last().map_or(0, |r| r.y + r.h) + PAD_Y;
         ((label_w + 2 * PAD_X).max(MIN_WIDTH), height)
+    }
+
+    /// Whether any item has a check column (then all labels leave room for it).
+    fn has_checks(&self) -> bool {
+        (self.items.iter()).any(|i| matches!(i, Item::Action { check: Some(_), .. }))
     }
 
     /// The enabled action under (`x`, `y`) (logical, relative to the menu), if any.
@@ -135,6 +174,7 @@ impl Menu {
 
         let font_px = theme.font_size.get() as f32 * scale;
         let line_h = line_height(font_px);
+        let checks = self.has_checks();
         for (i, (item, row)) in self.items.iter().zip(self.rows(theme)).enumerate() {
             let (y0, y1) = (px(row.y), px(row.y + row.h).min(ph));
             match item {
@@ -151,7 +191,12 @@ impl Menu {
                         with_alpha(theme.foreground, 50),
                     );
                 }
-                Item::Action { label, enabled } => {
+                Item::Action {
+                    label,
+                    enabled,
+                    check,
+                    ..
+                } => {
                     let hovered = self.hovered == Some(i);
                     if hovered {
                         let inset = px(PAD_Y) as f32;
@@ -181,7 +226,11 @@ impl Menu {
                         h: y1 - y0,
                     };
                     let ty = y0 as i32 + ((y1 - y0) as i32 - line_h as i32) / 2;
-                    text.draw(pixmap, label, &style, px(PAD_X) as i32, ty, clip);
+                    let x = px(item.label_x(checks)) as i32;
+                    if *check == Some(true) {
+                        text.draw(pixmap, "✓", &style, x - px(CHECK_W) as i32, ty, clip);
+                    }
+                    text.draw(pixmap, label, &style, x, ty, clip);
                 }
             }
         }

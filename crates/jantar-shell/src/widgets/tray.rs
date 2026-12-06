@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use jantar_ui::{Button, Ctx, PointerEvent, Rect, Request, Response, Size, Widget};
@@ -64,14 +64,14 @@ impl Tray {
             let pm = match &item.icon {
                 Icon::None => None,
                 Icon::Picture(w, h, rgba) => crate::render::picture(*w, *h, rgba, px),
-                Icon::Name(name, dir) => {
+                Icon::Name(name, file) => {
                     let mut theme = self.icons.borrow_mut();
                     let icons = theme.get_or_insert_with(Icons::new);
                     // Absolute paths, the theme, then the item's own directory.
                     let path = Some(PathBuf::from(name))
                         .filter(|p| p.is_absolute() && p.is_file())
                         .or_else(|| icons.lookup(name, px, 1))
-                        .or_else(|| dir.as_deref().and_then(|d| in_dir(Path::new(d), name, 0)));
+                        .or_else(|| file.clone());
                     path.and_then(|p| jantar_xdg::icons::render(&p, px))
                 }
             };
@@ -178,34 +178,11 @@ impl Widget for Tray {
     }
 }
 
-/// `name.png` or `name.svg` in `dir` or (a few levels) below it.
-fn in_dir(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
-    for ext in ["png", "svg"] {
-        let p = dir.join(format!("{name}.{ext}"));
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    if depth >= 4 {
-        return None;
-    }
-    let mut subdirs: Vec<PathBuf> = std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|e| e.path())
-        .collect();
-    // The same choice every time (larger sizes sort after smaller ones by name only
-    // roughly; any match is better than none).
-    subdirs.sort();
-    subdirs.iter().rev().find_map(|d| in_dir(d, name, depth + 1))
-}
-
 /// An icon for the log, without the picture's bytes.
 fn short(icon: &Icon) -> String {
     match icon {
         Icon::None => "none".into(),
-        Icon::Name(n, d) => format!("{n} in {d:?}"),
+        Icon::Name(n, f) => format!("{n} (own file {f:?})"),
         Icon::Picture(w, h, _) => format!("picture {w}x{h}"),
     }
 }

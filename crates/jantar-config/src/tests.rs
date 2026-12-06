@@ -99,6 +99,21 @@ fn colors() {
 }
 
 #[test]
+fn schemes() {
+    let l = ok("[theme]\nscheme = \"light\"\n");
+    assert_eq!(l.config.theme.scheme, Scheme::Light);
+    assert_eq!(l.config.theme.background, Scheme::Light.colors()[1]);
+    // A color set in [theme] replaces the scheme's.
+    let l = ok("[theme]\nscheme = \"dark\"\naccent = \"#ff0000\"\n");
+    assert_eq!(l.config.theme.accent, Color::rgb(255, 0, 0));
+    assert_eq!(l.config.theme.foreground, Scheme::Dark.colors()[2]);
+    let e = err("[theme]\nscheme = \"pink\"\n");
+    assert_eq!(e.line, Some(2), "{}", e.message);
+    let e = err("[theme]\ncolour = \"#ffffff\"\n");
+    assert!(e.message.contains("colour"), "{}", e.message);
+}
+
+#[test]
 fn time_formats() {
     let l = ok("[panel.widget.clock]\nformat = \"%a %d.%m  %H:%M:%-S\"\n");
     assert_eq!(l.config.panel.widget.clock.format.as_str(), "%a %d.%m  %H:%M:%-S");

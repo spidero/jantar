@@ -5,9 +5,11 @@
 version = 1
 
 [theme]
-accent = "#e8a030"         # "#rrggbb" or "#rrggbbaa"
-background = "#1c1610"
-foreground = "#f0e1c8"
+scheme = "jantar"          # jantar | light | dark | contrast
+# Colors of the scheme, each replaced when set here ("#rrggbb" or "#rrggbbaa"):
+# accent = "#e8a030"
+# background = "#1c1610"
+# foreground = "#f0e1c8"
 font = "sans-serif"
 font_size = 14             # logical pixels, 6-72
 

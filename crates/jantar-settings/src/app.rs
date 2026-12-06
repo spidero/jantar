@@ -13,8 +13,9 @@ use iced::widget::{
     text_input,
 };
 use iced::{Background, Border, Color as IColor, Element, Length, Task, Theme, theme::Palette};
-use jantar_config::{Color, Config, Fit, Lang, Transition, WallpaperMode};
+use jantar_config::{Color, Config, Fit, Lang, Scheme, Transition, WallpaperMode};
 
+use crate::accent;
 use crate::displays_page::{self, DisplaysPage};
 use crate::panel_page::{self, PanelPage};
 use crate::portal::{self, Kind};
@@ -29,7 +30,20 @@ pub enum Page {
     Displays,
     Panel,
     Clock,
+    Appearance,
 }
+
+/// Accent swatches on the appearance page.
+const ACCENTS: [Color; 8] = [
+    Color::rgb(0xe8, 0xa0, 0x30),
+    Color::rgb(0xe0, 0x60, 0x50),
+    Color::rgb(0xd0, 0x5c, 0x9a),
+    Color::rgb(0x8e, 0x6c, 0xd8),
+    Color::rgb(0x1f, 0x6f, 0xc4),
+    Color::rgb(0x2a, 0xa1, 0x98),
+    Color::rgb(0x5c, 0xa8, 0x3c),
+    Color::rgb(0xff, 0xd8, 0x00),
+];
 
 /// Ready-made clock formats: (strftime, label).
 const CLOCK_PRESETS: [(&str, Msg); 5] = [
@@ -56,6 +70,8 @@ pub struct App {
     dir: String,
     interval: String,
     color: String,
+    /// The accent field as typed.
+    accent: String,
     /// Placeholder of the directory field: the slideshow directory used when it is empty.
     dir_hint: String,
     status: Status,
@@ -104,6 +120,7 @@ enum Field {
     Interval,
     Color,
     Clock,
+    Accent,
 }
 
 #[derive(Debug, Clone)]
@@ -116,6 +133,12 @@ pub enum Message {
     ClockText(String),
     /// A second passed (only while the clock page is shown: its previews follow).
     ClockTick,
+    Scheme(Scheme),
+    Accent(Color),
+    AccentText(String),
+    /// "From the wallpaper": the accent found in the wallpaper's thumbnail.
+    AccentFromWallpaper,
+    AccentFound(Option<Color>),
     Mode(WallpaperMode),
     Fit(Choice<Fit>),
     Swatch(Color),
@@ -191,6 +214,7 @@ impl App {
             dir: w.slideshow.dir.clone(),
             interval: w.slideshow.interval.to_string(),
             color: w.color.to_string(),
+            accent: config.theme.accent.to_string(),
             dir_hint: format!("{}{}", tr(lang, Msg::DirHint), default_slideshow_dir()),
             doc,
             config,
@@ -268,6 +292,16 @@ impl App {
             }
             Err(e) => self.status = Status::Error(e),
         }
+    }
+
+    /// The single wallpaper image on screen, if that is what the wallpaper shows (a
+    /// slideshow's current picture is not known here; a plain color has none).
+    fn wallpaper_image(&self) -> Option<PathBuf> {
+        let w = &self.config.wallpaper;
+        if w.mode != WallpaperMode::Single || w.image.trim().is_empty() {
+            return None;
+        }
+        self.resolve(&w.image).filter(|p| p.is_file())
     }
 
     /// Paths as written in jantar.toml are resolved like the shell does.
@@ -364,6 +398,47 @@ impl App {
                         panel_page::Write::List(k, v) => d.set_strings(k, &v),
                     });
                 }
+            }
+            Message::Scheme(scheme) => {
+                self.accent = scheme.colors()[0].to_string();
+                self.write(|d| {
+                    d.set(&["theme", "scheme"], scheme.name());
+                    // The scheme's own colors.
+                    for key in ["accent", "background", "foreground"] {
+                        d.remove(&["theme", key]);
+                    }
+                });
+                return Task::future(async move { tell_toolkits(scheme) }).discard();
+            }
+            Message::Accent(c) => {
+                self.accent = c.to_string();
+                self.write(|d| d.set(&["theme", "accent"], c.to_string()));
+            }
+            Message::AccentText(s) => {
+                self.accent = s.clone();
+                match Color::try_from(s.trim().to_string()) {
+                    Ok(c) => self.write(|d| d.set(&["theme", "accent"], c.to_string())),
+                    Err(_) => {
+                        self.status = Status::Field(Field::Accent, tr(lang, Msg::BadColor).into());
+                    }
+                }
+            }
+            Message::AccentFromWallpaper => {
+                let Some(path) = self.wallpaper_image() else {
+                    return Task::none();
+                };
+                return Task::perform(
+                    async move {
+                        thumbs::make(&path)
+                            .ok()
+                            .and_then(|t| accent::from_pixels(&t.pixels))
+                    },
+                    Message::AccentFound,
+                );
+            }
+            Message::AccentFound(Some(c)) => return self.update(Message::Accent(c)),
+            Message::AccentFound(None) => {
+                self.status = Status::Field(Field::Accent, tr(lang, Msg::NoAccent).into());
             }
             Message::ClockTick => {
                 self.ticking = false;
@@ -521,6 +596,7 @@ impl App {
             entry(Page::Displays, Msg::Displays),
             entry(Page::Panel, Msg::Panel),
             entry(Page::Clock, Msg::Clock),
+            entry(Page::Appearance, Msg::Appearance),
         ]
         .spacing(4)
         .padding(12)
@@ -528,6 +604,7 @@ impl App {
         let content = match self.page {
             Page::Wallpaper => self.wallpaper_page(),
             Page::Clock => self.clock_page(),
+            Page::Appearance => self.appearance_page(),
             Page::Panel => {
                 let page = column![
                     self.panel.view(&self.config, self.lang).map(Message::Panel),
@@ -657,25 +734,7 @@ impl App {
         let fit = fits.iter().copied().find(|c| c.value == w.fit);
 
         let swatches = SWATCHES.iter().fold(row![].spacing(6), |r, &c| {
-            let selected = c == w.color;
-            r.push(
-                button(space().width(22).height(22))
-                    .padding(0)
-                    .on_press(Message::Swatch(c))
-                    .style(move |theme: &Theme, _| button::Style {
-                        background: Some(Background::Color(icolor(c))),
-                        border: Border {
-                            color: if selected {
-                                theme.palette().primary
-                            } else {
-                                IColor::from_rgba8(255, 255, 255, 0.25)
-                            },
-                            width: if selected { 2.0 } else { 1.0 },
-                            radius: 4.0.into(),
-                        },
-                        ..button::Style::default()
-                    }),
-            )
+            r.push(swatch(c, c == w.color, Message::Swatch(c)))
         });
         let color = column![
             swatches,
@@ -783,6 +842,96 @@ impl App {
         container(scrollable(page)).height(Length::Fill).into()
     }
 
+    /// Color scheme and accent.
+    fn appearance_page(&self) -> Element<'_, Message> {
+        let lang = self.lang;
+        let t = |m| tr(lang, m);
+        let theme = &self.config.theme;
+        let schemes = Scheme::ALL.iter().fold(row![].spacing(12), |r, &scheme| {
+            let selected = scheme == theme.scheme;
+            let label = match scheme {
+                Scheme::Jantar => Msg::SchemeJantar,
+                Scheme::Light => Msg::SchemeLight,
+                Scheme::Dark => Msg::SchemeDark,
+                Scheme::Contrast => Msg::SchemeContrast,
+            };
+            // The current accent shows on the chosen scheme, the scheme's own on the others.
+            let [accent, bg, fg] = scheme.colors();
+            let colors = if selected {
+                [theme.accent, theme.background, theme.foreground]
+            } else {
+                [accent, bg, fg]
+            };
+            r.push(
+                button(
+                    column![
+                        preview(colors, self.config.wallpaper.color),
+                        text(t(label)).size(13)
+                    ]
+                    .spacing(6),
+                )
+                .padding(6)
+                .on_press(Message::Scheme(scheme))
+                .style(move |th: &Theme, status| button::Style {
+                    background: match status {
+                        button::Status::Hovered => {
+                            Some(Background::Color(th.palette().primary.scale_alpha(0.12)))
+                        }
+                        _ => None,
+                    },
+                    text_color: th.palette().text,
+                    border: Border {
+                        color: if selected {
+                            th.palette().primary
+                        } else {
+                            IColor::TRANSPARENT
+                        },
+                        width: 2.0,
+                        radius: 6.0.into(),
+                    },
+                    ..button::Style::default()
+                }),
+            )
+        });
+        let swatches = ACCENTS.iter().fold(row![].spacing(6), |r, &c| {
+            r.push(swatch(c, c == theme.accent, Message::Accent(c)))
+        });
+        let from_wallpaper = button(text(t(Msg::FromWallpaper)))
+            .on_press_maybe(self.wallpaper_image().map(|_| Message::AccentFromWallpaper));
+        let accent = column![
+            swatches,
+            row![
+                self.field(
+                    "",
+                    text_input("#e8a030", &self.accent)
+                        .on_input(Message::AccentText)
+                        .width(120),
+                    Field::Accent,
+                ),
+                from_wallpaper,
+            ]
+            .spacing(8),
+        ]
+        .spacing(8);
+        let page = column![
+            text(t(Msg::Appearance)).size(22),
+            rule::horizontal(1),
+            text(t(Msg::Scheme)),
+            schemes,
+            labeled(t(Msg::Accent), accent.into()),
+            text(t(Msg::AccentHelp)).size(12).style(text::secondary),
+            space().height(Length::Fill),
+            self.status_line(),
+            text(self.doc.path().display().to_string())
+                .size(12)
+                .style(text::secondary),
+        ]
+        .spacing(16)
+        .padding(24)
+        .max_width(640);
+        container(scrollable(page)).height(Length::Fill).into()
+    }
+
     /// A labeled input with its error line (only shown while that field is invalid).
     fn field<'a>(
         &self,
@@ -811,6 +960,88 @@ fn default_slideshow_dir() -> String {
     jantar_config::portable_path(&dir)
 }
 
+/// A color square to click; the selected one has an accent border.
+fn swatch<'a>(c: Color, selected: bool, on: Message) -> Element<'a, Message> {
+    button(space().width(22).height(22))
+        .padding(0)
+        .on_press(on)
+        .style(move |theme: &Theme, _| button::Style {
+            background: Some(Background::Color(icolor(c))),
+            border: Border {
+                // The text color: the accent swatch is the accent itself, and white
+                // edges vanish on a light scheme.
+                color: if selected {
+                    theme.palette().text
+                } else {
+                    theme.palette().text.scale_alpha(0.25)
+                },
+                width: if selected { 2.0 } else { 1.0 },
+                radius: 4.0.into(),
+            },
+            ..button::Style::default()
+        })
+        .into()
+}
+
+/// A small picture of the desktop in these colors (accent, background, foreground): the
+/// wallpaper, an open menu with a highlighted row and the panel.
+fn preview<'a>([accent, bg, fg]: [Color; 3], wallpaper: Color) -> Element<'a, Message> {
+    let fill = |c: Color| move |_: &Theme| container::Style::default().background(icolor(c));
+    let bar = |c: Color, w: f32| container(space().width(w).height(4)).style(fill(c));
+    let menu = container(
+        column![
+            bar(fg, 32.0),
+            container(bar(bg, 26.0)).padding([3, 3]).style(fill(accent)),
+            bar(fg, 24.0),
+            bar(fg, 36.0),
+        ]
+        .spacing(4),
+    )
+    .padding(5)
+    .style(fill(bg));
+    let panel = container(
+        row![
+            container(space().width(10).height(10)).style(fill(accent)),
+            space().width(Length::Fill),
+            bar(fg, 18.0),
+        ]
+        .align_y(iced::Center),
+    )
+    .padding([3, 4])
+    .width(Length::Fill)
+    .style(fill(bg));
+    container(column![
+        container(menu).padding([6, 8]).height(Length::Fill),
+        panel
+    ])
+    .width(104)
+    .height(68)
+    .style(fill(wallpaper))
+    .into()
+}
+
+/// Programs that follow the desktop's light/dark preference (GTK 4, libadwaita, Qt 6 with
+/// the portal) learn it from this setting.
+fn tell_toolkits(scheme: Scheme) {
+    let value = if scheme.is_light() {
+        "prefer-light"
+    } else {
+        "prefer-dark"
+    };
+    let done = std::process::Command::new("gsettings")
+        .args(["set", "org.gnome.desktop.interface", "color-scheme", value])
+        .stdin(std::process::Stdio::null())
+        .output();
+    match done {
+        Ok(out) if out.status.success() => {}
+        Ok(out) => eprintln!(
+            "jantar-settings: gsettings color-scheme {value}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ),
+        Err(e) => eprintln!("jantar-settings: gsettings: {e}"),
+    }
+}
+
 fn labeled<'a>(label: &'a str, content: Element<'a, Message>) -> Element<'a, Message> {
     row![text(label).width(170), content]
         .spacing(12)
@@ -836,6 +1067,34 @@ mod tests {
         let _ = app.update(Message::Interval("10 minutes".into()));
         assert_eq!(app.interval, "10 minutes");
         assert!(matches!(app.status, Status::Field(Field::Interval, _)));
+    }
+
+    #[test]
+    fn a_scheme_brings_back_its_own_colors() {
+        let dir = std::env::temp_dir().join(format!("jantar-scheme-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("jantar.toml");
+        let text = "version = 1\n\n[theme]\naccent = \"#ff0000\"\nbackground = \"#000000\"\nfont_size = 15\n";
+        let doc = ConfigDoc::from_text(&path, text).expect("parses");
+        let config = doc.config().expect("valid");
+        let mut app = App::new(doc, config, Lang::En);
+        // The returned task (telling GTK/Qt) is not run in the test.
+        let _ = app.update(Message::Scheme(Scheme::Light));
+        let written = std::fs::read_to_string(&path).unwrap_or_default();
+        assert_eq!(app.config.theme.scheme, Scheme::Light);
+        assert_eq!(app.config.theme.accent, Scheme::Light.colors()[0]);
+        assert_eq!(app.accent, Scheme::Light.colors()[0].to_string());
+        // The other settings stay.
+        assert_eq!(app.config.theme.font_size.get(), 15);
+        // An accent of one's own on top of the scheme.
+        let _ = app.update(Message::Accent(ACCENTS[2]));
+        assert_eq!(app.config.theme.accent, ACCENTS[2]);
+        assert_eq!(app.config.theme.background, Scheme::Light.colors()[1]);
+        let _ = app.update(Message::AccentText("nope".into()));
+        assert!(matches!(app.status, Status::Field(Field::Accent, _)));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(written.contains("scheme = \"light\""), "{written}");
+        assert!(!written.contains("background"), "{written}");
     }
 
     #[test]

@@ -457,9 +457,10 @@ impl AppMenu {
             sw,
             sh,
             d(8),
+            // A shade of the text color: visible on dark and light schemes.
             Color {
-                a: 0x18,
-                ..Color::rgb(0xff, 0xff, 0xff)
+                a: 0x1c,
+                ..theme.foreground
             },
         );
         let body = theme.font_size.get() as f32 * f;
