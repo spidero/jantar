@@ -78,7 +78,7 @@ use crate::tr::{self, Lang, Msg};
 use crate::wallpaper::Wallpaper;
 use crate::watch::ConfigWatcher;
 use crate::widgets;
-use crate::{bubbles, notifications, volume};
+use crate::{bubbles, notifications, tray, volume};
 
 /// Error shown when the compositor lacks something we cannot work without.
 #[derive(Debug)]
@@ -175,6 +175,11 @@ pub struct Shell {
     notifier: Option<notifications::Daemon>,
     notes_tx: channel::Sender<notifications::Event>,
     bubbles_timer: Option<RegistrationToken>,
+    /// The tray thread (None: no "tray" widget), its events, and where the menu asked for
+    /// opens: the item's key, the output and the position on its panel.
+    tray: Option<tray::Tray>,
+    tray_tx: channel::Sender<tray::Event>,
+    tray_menu: Option<(String, u32, (f64, f64))>,
     config_path: Option<PathBuf>,
     watcher: Option<ConfigWatcher>,
     /// A reload is scheduled (editors write in several steps; wait for them to finish).
@@ -319,6 +324,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the notifications: {e}")))?;
 
+    let (tray_tx, tray_rx) = channel::channel::<tray::Event>();
+    event_loop
+        .handle()
+        .insert_source(tray_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(event) = event {
+                shell.tray_event(event);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the tray: {e}")))?;
+
     let (vol_tx, vol_rx) = channel::channel::<volume::VolState>();
     event_loop
         .handle()
@@ -389,12 +404,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         notifier: None,
         notes_tx,
         bubbles_timer: None,
+        tray: None,
+        tray_tx,
+        tray_menu: None,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
     };
     shell.shared.plugins.borrow_mut().set_sender(plugin_tx);
     shell.sync_notifier();
+    shell.sync_tray();
     shell.shared.volume.borrow_mut().control = volume::start(vol_tx);
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
@@ -941,6 +960,7 @@ impl Shell {
             self.desktop
                 .rebuild(&self.globals, &self.qh, &mut self.text, &self.config);
         }
+        self.sync_tray();
         if old.notifications != self.config.notifications {
             self.sync_notifier();
         }
@@ -1171,6 +1191,129 @@ impl Shell {
             jantar_ui::Request::AppItemMenu { id, x, y } => {
                 self.open_app_item_menu(&id, ItemMenuOn::Panel(output, (f64::from(x), f64::from(y))));
             }
+            jantar_ui::Request::Tray { key, button, x, y } => {
+                self.close_app_menu();
+                let Some(t) = &self.tray else { return };
+                // Left: its action, or its menu when that is all it has (or it has no
+                // action); right: its menu. A menu that comes opens here.
+                let cmd = match button {
+                    jantar_ui::Button::Left => tray::Cmd::Activate(key.clone()),
+                    jantar_ui::Button::Middle => tray::Cmd::Secondary(key.clone()),
+                    jantar_ui::Button::Right => tray::Cmd::Menu(key.clone()),
+                };
+                t.send(cmd);
+                self.tray_menu = Some((key, output, (f64::from(x), f64::from(y))));
+            }
+            jantar_ui::Request::TrayScroll { key, steps } => {
+                if let Some(t) = &self.tray {
+                    t.send(tray::Cmd::Scroll(key, steps));
+                }
+            }
+        }
+    }
+
+    /// Start the tray when a panel shows it, stop it when none does.
+    fn sync_tray(&mut self) {
+        let wanted = self.config.panel.widgets.iter().any(|w| w == "tray");
+        match (wanted, self.tray.is_some()) {
+            (true, false) => self.tray = tray::start(self.tray_tx.clone()),
+            (false, true) => {
+                self.tray = None;
+                self.tray_menu = None;
+                self.shared.tray.borrow_mut().clear();
+            }
+            _ => {}
+        }
+    }
+
+    fn tray_event(&mut self, event: tray::Event) {
+        match event {
+            tray::Event::Items(items) => {
+                log::debug!("tray: {} items shown", items.len());
+                *self.shared.tray.borrow_mut() = items;
+                let mut env = Env {
+                    globals: &self.globals,
+                    text: &mut self.text,
+                    config: &self.config,
+                };
+                for panel in self.outputs.values_mut().filter_map(|e| e.panel.as_mut()) {
+                    panel.refresh(&mut env);
+                }
+            }
+            tray::Event::Menu { key, rows } => {
+                // Only the menu last asked for, once.
+                if self.tray_menu.as_ref().is_none_or(|(k, _, _)| *k != key) {
+                    return;
+                }
+                if let Some((key, output, at)) = self.tray_menu.take() {
+                    self.open_tray_menu(output, at, &key, &rows);
+                }
+            }
+        }
+    }
+
+    /// A tray item's menu (submenus flattened and indented).
+    fn open_tray_menu(&mut self, output: u32, at: (f64, f64), key: &str, rows: &[tray::MenuRow]) {
+        let Some(seat) = self.seat.clone() else { return };
+        let mut entries = Vec::new();
+        for row in rows {
+            if row.separator {
+                // No separators at the top or two in a row.
+                if entries
+                    .last()
+                    .is_some_and(|(i, _): &(jantar_ui::Item, _)| *i != jantar_ui::Item::Separator)
+                {
+                    entries.push((jantar_ui::Item::Separator, None));
+                }
+                continue;
+            }
+            let mark = match row.checked {
+                Some(true) => "✓ ",
+                Some(false) => "    ",
+                None => "",
+            };
+            let label = format!("{}{mark}{}", "    ".repeat(row.depth as usize), row.label);
+            if row.header || !row.enabled {
+                entries.push((jantar_ui::Item::disabled(label), None));
+            } else {
+                entries.push((
+                    jantar_ui::Item::action(label),
+                    Some(Action::Tray(key.to_owned(), row.id)),
+                ));
+            }
+        }
+        while entries
+            .last()
+            .is_some_and(|(i, _)| *i == jantar_ui::Item::Separator)
+        {
+            entries.pop();
+        }
+        if entries.is_empty() {
+            log::debug!("tray: {key} has an empty menu");
+            return;
+        }
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at,
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        self.menu = ContextMenu::open(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            entries,
+        );
+        if self.menu.is_some() {
+            log::debug!("tray menu of {key} opened ({} rows)", rows.len());
         }
     }
 
@@ -2459,6 +2602,11 @@ impl Shell {
                 }
             }
             Action::Window(key, action) => self.toplevels.act(key, action, self.seat.as_ref()),
+            Action::Tray(key, id) => {
+                if let Some(t) = &self.tray {
+                    t.send(tray::Cmd::Clicked(key, id));
+                }
+            }
             Action::Pin(id) => self.set_pinned(&id, true),
             Action::Unpin(id) => self.set_pinned(&id, false),
         }

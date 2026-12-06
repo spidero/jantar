@@ -8,7 +8,7 @@ use smithay_client_toolkit::{
     },
     shm::{Shm, slot::SlotPool},
 };
-use tiny_skia::Pixmap;
+use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 /// Pick the shm format: tiny-skia stores premultiplied RGBA bytes, which is `Abgr8888`
 /// on little-endian, so no conversion is needed when the compositor supports it.
@@ -94,4 +94,29 @@ pub fn present(
             false
         }
     }
+}
+
+/// An RGBA picture (not premultiplied; a notification's or a tray item's), scaled into
+/// a `px` square, aspect kept.
+pub fn picture(w: u32, h: u32, rgba: &[u8], px: u32) -> Option<Pixmap> {
+    let mut src = Pixmap::new(w, h)?;
+    for (d, s) in src.pixels_mut().iter_mut().zip(rgba.as_chunks::<4>().0) {
+        *d = tiny_skia::ColorU8::from_rgba(s[0], s[1], s[2], s[3]).premultiply();
+    }
+    let mut out = Pixmap::new(px, px)?;
+    let k = px as f32 / w.max(h) as f32;
+    let (dx, dy) = ((px as f32 - w as f32 * k) / 2.0, (px as f32 - h as f32 * k) / 2.0);
+    let paint = PixmapPaint {
+        quality: tiny_skia::FilterQuality::Bilinear,
+        ..PixmapPaint::default()
+    };
+    out.draw_pixmap(
+        0,
+        0,
+        src.as_ref(),
+        &paint,
+        Transform::from_row(k, 0.0, 0.0, k, dx, dy),
+        None,
+    );
+    Some(out)
 }

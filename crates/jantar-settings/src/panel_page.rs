@@ -350,6 +350,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
         "spacer" => Msg::WSpacer,
         "network" => Msg::WNetwork,
         "volume" => Msg::WVolume,
+        "tray" => Msg::WTray,
         "clock" => Msg::Clock,
         _ if jantar_config::is_plugin_name(name) => return format!("{name} ({})", tr(lang, Msg::WPlugin)),
         _ => Msg::WUnknown,

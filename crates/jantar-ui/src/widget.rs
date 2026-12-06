@@ -132,6 +132,15 @@ pub enum Request {
     PanelMenu { x: f32, y: f32 },
     /// The clock's menu at this position of the panel (logical px).
     ClockMenu { x: f32, y: f32 },
+    /// A tray item clicked at this position of the panel (logical px).
+    Tray {
+        key: String,
+        button: Button,
+        x: f32,
+        y: f32,
+    },
+    /// Wheel steps over a tray item.
+    TrayScroll { key: String, steps: i32 },
 }
 
 /// The outcome of a pointer event.

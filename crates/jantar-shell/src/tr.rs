@@ -146,6 +146,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
         "spacer" => ("Odstęp", "Spacer"),
         "network" => ("Sieć", "Network"),
         "volume" => ("Głośność", "Volume"),
+        "tray" => ("Zasobnik systemowy", "System tray"),
         "clock" => ("Zegar", "Clock"),
         // Other names are plugins.
         _ => {

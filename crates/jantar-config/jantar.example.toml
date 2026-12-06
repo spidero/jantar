@@ -37,7 +37,7 @@ align = "center"           # start | center | end (when shorter than the edge)
 opacity = 0.9              # 0.0-1.0
 outputs = "primary"        # "primary", "all" or a list of names, e.g. ["DP-1", "HDMI-A-1"]
 magnify = { enabled = false, scale = 1.6, range = 3 }
-widgets = ["launcher", "pinned", "tasklist", "spacer", "volume", "network", "clock"]
+widgets = ["launcher", "pinned", "tasklist", "spacer", "tray", "volume", "network", "clock"]
 
 [panel.widget.clock]
 format = "%H:%M"           # strftime

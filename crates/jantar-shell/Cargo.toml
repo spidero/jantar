@@ -24,7 +24,7 @@ fast_image_resize.workspace = true
 zbus.workspace = true
 mlua.workspace = true
 toml.workspace = true
-futures-util = { version = "0.3.34", default-features = false }
+futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 futures-channel = { version = "0.3.34", default-features = false, features = ["std"] }
 
 [lints]

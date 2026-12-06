@@ -348,7 +348,7 @@ impl Bubbles {
                     .note
                     .image
                     .as_ref()
-                    .and_then(|(w, h, rgba)| picture(*w, *h, rgba, icon_px))
+                    .and_then(|(w, h, rgba)| render::picture(*w, *h, rgba, icon_px))
                     .or_else(|| {
                         let name = s.note.icon.as_deref()?;
                         let path = icons.lookup(name, ICON, self.scale as u32)?;
@@ -523,30 +523,6 @@ impl Shown {
             icon: None,
         }
     }
-}
-
-/// A picture sent with a notification, scaled into a `px` square (aspect kept).
-fn picture(w: u32, h: u32, rgba: &[u8], px: u32) -> Option<Pixmap> {
-    let mut src = Pixmap::new(w, h)?;
-    for (d, s) in src.pixels_mut().iter_mut().zip(rgba.as_chunks::<4>().0) {
-        *d = tiny_skia::ColorU8::from_rgba(s[0], s[1], s[2], s[3]).premultiply();
-    }
-    let mut out = Pixmap::new(px, px)?;
-    let k = px as f32 / w.max(h) as f32;
-    let (dx, dy) = ((px as f32 - w as f32 * k) / 2.0, (px as f32 - h as f32 * k) / 2.0);
-    let paint = PixmapPaint {
-        quality: tiny_skia::FilterQuality::Bilinear,
-        ..PixmapPaint::default()
-    };
-    out.draw_pixmap(
-        0,
-        0,
-        src.as_ref(),
-        &paint,
-        Transform::from_row(k, 0.0, 0.0, k, dx, dy),
-        None,
-    );
-    Some(out)
 }
 
 fn deadline(note: &Note, settings: &Settings) -> Option<Instant> {

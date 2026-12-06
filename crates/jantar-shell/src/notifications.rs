@@ -184,7 +184,10 @@ pub fn start(tx: Sender<Event>) -> Option<Daemon> {
 
 async fn serve(tx: Sender<Event>, mut rx: mpsc::UnboundedReceiver<Reply>) {
     let server = Server { tx, next: 0 };
+    // Neither take the name from another daemon nor give it up to one started later.
     let built = zbus::connection::Builder::session()
+        .replace_existing_names(false)
+        .allow_name_replacements(false)
         .name(NAME)
         .serve_at(PATH, server)
         .build()
