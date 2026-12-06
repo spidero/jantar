@@ -60,6 +60,18 @@ corner = "top-right"       # "top-right", "top-left", "bottom-right" or "bottom-
 timeout = 5                # seconds, when the program does not say (1-120)
 max_visible = 4            # shown at once (1-10); the others wait
 
+# jantar-term, the terminal.
+[term]
+font = "monospace"         # font family; "monospace" = the system's monospace font
+font_size = 14             # logical pixels (6-72)
+opacity = 0.9              # background opacity, 0.0-1.0 (text stays opaque)
+scrollback = 3000          # lines kept above the screen (0-100000)
+shell = ""                 # program for a new tab; empty = your login shell
+padding = 8                # space around the text, logical pixels (0-64)
+colors = "standard"        # "standard" (desktop scheme), "green", "amber" (phosphor monitors) or "c64"
+cursor = "block"           # "block", "beam" or "underline"
+cursor_blink = false
+
 # Plugins (docs/plugins.md): a name in panel.widgets that is not built in is a Lua plugin,
 # <name>.lua in ~/.local/share/jantar/plugins or /usr/share/jantar/plugins; its settings
 # are a table here. Bundled: "cpu" and "battery".

@@ -16,6 +16,7 @@ pub struct Config {
     pub desktop: Desktop,
     pub panel: Panel,
     pub notifications: Notifications,
+    pub term: Term,
     /// `[[display]]`: saved monitor layout, restored by the shell when no profile fits
     /// (older files; the settings now write profiles).
     #[serde(rename = "display")]
@@ -248,6 +249,7 @@ impl Default for Config {
             desktop: Desktop::default(),
             panel: Panel::default(),
             notifications: Notifications::default(),
+            term: Term::default(),
             displays: Vec::new(),
             profiles: Vec::new(),
             plugins: toml::Table::new(),
@@ -592,6 +594,71 @@ impl Default for Notifications {
             corner: Corner::TopRight,
             timeout: Bounded::new(5),
             max_visible: Bounded::new(4),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- terminal
+
+/// Shape of the text cursor in jantar-term (programs may change it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorShape {
+    #[default]
+    Block,
+    Beam,
+    Underline,
+}
+
+/// Colors of jantar-term.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TermColors {
+    /// The desktop color scheme (`[theme]`).
+    #[default]
+    Standard,
+    /// Green phosphor monitor, with scanlines.
+    Green,
+    /// Amber phosphor monitor, with scanlines.
+    Amber,
+    /// Blue screen with a light blue border, like an 8-bit home computer.
+    C64,
+}
+
+/// `[term]`: jantar-term, the terminal.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Term {
+    /// Font family (fontconfig); "monospace" is the system's monospace font.
+    pub font: String,
+    /// Font size in logical pixels.
+    pub font_size: Bounded<6, 72>,
+    /// Opacity of the background (text stays opaque).
+    pub opacity: Opacity,
+    /// Lines kept above the screen.
+    pub scrollback: Bounded<0, 100_000>,
+    /// Program started in a new tab; empty = the user's login shell.
+    pub shell: String,
+    /// Space around the text, logical pixels.
+    pub padding: Bounded<0, 64>,
+    pub colors: TermColors,
+    pub cursor: CursorShape,
+    /// A blinking cursor wakes the terminal twice a second while it has focus.
+    pub cursor_blink: bool,
+}
+
+impl Default for Term {
+    fn default() -> Self {
+        Self {
+            font: "monospace".into(),
+            font_size: Bounded::new(14),
+            opacity: Opacity::new_unchecked(0.9),
+            scrollback: Bounded::new(3000),
+            shell: String::new(),
+            padding: Bounded::new(8),
+            colors: TermColors::Standard,
+            cursor: CursorShape::Block,
+            cursor_blink: false,
         }
     }
 }
