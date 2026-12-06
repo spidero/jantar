@@ -117,6 +117,15 @@ pub enum Request {
     PanelMenu { x: f32, y: f32 },
     /// The clock's menu at this position of the panel (logical px).
     ClockMenu { x: f32, y: f32 },
+    /// A tray item clicked at this position of the panel (logical px).
+    Tray {
+        key: String,
+        button: Button,
+        x: f32,
+        y: f32,
+    },
+    /// Wheel steps over a tray item.
+    TrayScroll { key: String, steps: i32 },
 }
 
 /// The outcome of a pointer event.
@@ -151,6 +160,11 @@ pub trait Widget {
     /// A pointer event inside `rect` (the widget's last drawn place). While a button is
     /// held, events keep going to the widget it was pressed on.
     fn pointer(&mut self, _ctx: &mut Ctx, _rect: Rect, _ev: PointerEvent) -> Response {
+        Response::default()
+    }
+
+    /// Wheel steps over the widget (positive: down or towards the user).
+    fn scroll(&mut self, _ctx: &mut Ctx, _rect: Rect, _steps: i32) -> Response {
         Response::default()
     }
 }

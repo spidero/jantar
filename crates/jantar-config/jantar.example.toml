@@ -37,7 +37,7 @@ align = "center"           # start | center | end (when shorter than the edge)
 opacity = 0.9              # 0.0-1.0
 outputs = "primary"        # "primary", "all" or a list of names, e.g. ["DP-1", "HDMI-A-1"]
 magnify = { enabled = false, scale = 1.6, range = 3 }
-widgets = ["launcher", "pinned", "tasklist", "spacer", "network", "clock"]
+widgets = ["launcher", "pinned", "tasklist", "spacer", "tray", "volume", "network", "clock"]
 
 [panel.widget.clock]
 format = "%H:%M"           # strftime
@@ -51,6 +51,12 @@ titles = true
 outputs = "all"            # "all" windows on every panel, or "current": those on the panel's monitor
 max_width = 200            # widest button, px
 hide_pinned = false        # true: windows of pinned programs only at their pinned icon
+
+[notifications]
+enabled = true             # false: leave notifications to another daemon (mako, dunst...)
+corner = "top-right"       # "top-right", "top-left", "bottom-right" or "bottom-left" of the main monitor
+timeout = 5                # seconds, when the program does not say (1-120)
+max_visible = 4            # shown at once (1-10); the others wait
 
 # Plugins (docs/plugins.md): a name in panel.widgets that is not built in is a Lua plugin,
 # <name>.lua in ~/.local/share/jantar/plugins or /usr/share/jantar/plugins; its settings

@@ -6,8 +6,12 @@ mod network;
 mod pinned;
 mod plugin;
 mod tasklist;
+mod tray;
+mod volume;
 
+pub use basic::style;
 pub use network::Net;
+pub use plugin::IconTheme;
 
 pub use pinned::PinnedApp;
 
@@ -41,6 +45,8 @@ pub type Tasks = Rc<RefCell<Vec<Task>>>;
 pub struct Shared {
     pub tasks: Tasks,
     pub net: Net,
+    pub volume: volume::Vol,
+    pub tray: tray::Items,
     pub plugins: Rc<RefCell<crate::plugins::Host>>,
     /// The icon theme for plugins' icons, read when one shows an icon.
     pub icons: plugin::IconTheme,
@@ -74,6 +80,11 @@ pub fn build(
                 config.panel.widget.pinned.apps.clone(),
             ))),
             "network" => out.push(Box::new(network::Network::new(shared.net.clone()))),
+            "tray" => out.push(Box::new(tray::Tray::new(
+                shared.tray.clone(),
+                shared.icons.clone(),
+            ))),
+            "volume" => out.push(Box::new(volume::Volume::new(shared.volume.clone()))),
             // Kept as an empty place, so the widgets stay at their indices in the list
             // (the edit mode moves and removes them by index).
             name => match shared.plugins.borrow().get(name) {

@@ -126,6 +126,8 @@ pub struct Panel {
     /// events until the release).
     hovered: Option<usize>,
     pressed: Option<usize>,
+    /// Parts of a wheel step carried to the next event.
+    scroll_rest: (i32, f64),
     /// The panel takes the keyboard while its application menu is open: labwc gives a
     /// layer surface's popup the keyboard only when the layer surface accepts it.
     keyboard: bool,
@@ -199,6 +201,7 @@ impl Panel {
             hit: Vec::new(),
             hovered: None,
             pressed: None,
+            scroll_rest: (0, 0.0),
             keyboard: false,
             edit: None,
             input: None,
@@ -415,6 +418,7 @@ impl Panel {
             _ => None,
         };
         let mut events: Vec<(usize, PointerEvent)> = Vec::new();
+        let mut scroll = None;
         match kind {
             PointerEventKind::Leave { .. } => {
                 if let Some(i) = self.hovered.take() {
@@ -462,9 +466,14 @@ impl Panel {
                     }
                 }
             }
-            _ => {}
+            PointerEventKind::Axis { vertical, .. } => {
+                let steps = crate::shell::scroll_steps(&mut self.scroll_rest, vertical);
+                if let (Some(i), true) = (under, steps != 0) {
+                    scroll = Some((i, steps));
+                }
+            }
         }
-        if events.is_empty() {
+        if events.is_empty() && scroll.is_none() {
             return None;
         }
         let cfg = &env.config.panel;
@@ -479,18 +488,22 @@ impl Panel {
         };
         let mut changed = Vec::new();
         let mut out = None;
-        for (i, ev) in events {
+        let events = events.into_iter().map(|(i, ev)| (i, Some(ev)));
+        for (i, ev) in events.chain(scroll.map(|(i, _)| (i, None))) {
             let (Some(w), Some(&rect)) = (self.widgets.get_mut(i), self.hit.get(i)) else {
                 continue;
             };
             let right = matches!(
                 ev,
-                PointerEvent::Press {
+                Some(PointerEvent::Press {
                     button: Button::Right,
                     ..
-                }
+                })
             );
-            let mut r = w.pointer(&mut ctx, rect, ev);
+            let mut r = match ev {
+                Some(ev) => w.pointer(&mut ctx, rect, ev),
+                None => w.scroll(&mut ctx, rect, scroll.map_or(0, |(_, s)| s)),
+            };
             // A right click a widget has no menu for opens the panel's menu.
             if right && r.request.is_none() {
                 r.request = Some(jantar_ui::Request::PanelMenu { x: x / f, y: y / f });

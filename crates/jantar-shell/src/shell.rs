@@ -78,6 +78,7 @@ use crate::tr::{self, Lang, Msg};
 use crate::wallpaper::Wallpaper;
 use crate::watch::ConfigWatcher;
 use crate::widgets;
+use crate::{bubbles, notifications, tray, volume};
 
 /// Error shown when the compositor lacks something we cannot work without.
 #[derive(Debug)]
@@ -169,6 +170,19 @@ pub struct Shell {
     handle: LoopHandle<'static, Shell>,
     /// The widget timer; re-armed when panels or widgets change.
     timer: Option<RegistrationToken>,
+    /// Notifications on screen, the daemon (None: off or not started) and the expiry timer.
+    bubbles: bubbles::Bubbles,
+    notifier: Option<notifications::Daemon>,
+    notes_tx: channel::Sender<notifications::Event>,
+    bubbles_timer: Option<(RegistrationToken, Instant)>,
+    /// The tray thread (None: no "tray" widget), its events, and where the menu asked for
+    /// opens: the item's key, the output and the position on its panel.
+    tray: Option<tray::Tray>,
+    tray_tx: channel::Sender<tray::Event>,
+    tray_menu: Option<(String, u32, (f64, f64))>,
+    /// The volume threads (None: no "volume" widget) and their events.
+    volume: Option<volume::Backend>,
+    vol_tx: channel::Sender<volume::VolState>,
     config_path: Option<PathBuf>,
     watcher: Option<ConfigWatcher>,
     /// A reload is scheduled (editors write in several steps; wait for them to finish).
@@ -303,6 +317,36 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         Err(e) => log::warn!("network: no route change events ({e})"),
     }
 
+    let (notes_tx, notes_rx) = channel::channel::<notifications::Event>();
+    event_loop
+        .handle()
+        .insert_source(notes_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(event) = event {
+                shell.notification(event);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the notifications: {e}")))?;
+
+    let (tray_tx, tray_rx) = channel::channel::<tray::Event>();
+    event_loop
+        .handle()
+        .insert_source(tray_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(event) = event {
+                shell.tray_event(event);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the tray: {e}")))?;
+
+    let (vol_tx, vol_rx) = channel::channel::<volume::VolState>();
+    event_loop
+        .handle()
+        .insert_source(vol_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(state) = event {
+                shell.volume_changed(state);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the volume: {e}")))?;
+
     let (plugin_tx, plugin_rx) = channel::channel::<plugins::Event>();
     event_loop
         .handle()
@@ -323,6 +367,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     );
 
     let desktop = desktop::Desktop::new(&bound);
+    let shared = widgets::Shared::default();
+    let bubbles = bubbles::Bubbles::new(&bound, shared.icons.clone());
     let mut shell = Shell {
         registry_state: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),
@@ -353,16 +399,28 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         apps: Vec::new(),
         keyboard: None,
         toplevels: toplevels::Toplevels::bind(&globals, &qh),
-        shared: widgets::Shared::default(),
+        shared,
         task_apps: HashMap::new(),
         windows_dirty: false,
         nm_state: network::NetState::default(),
         editing: false,
+        bubbles,
+        notifier: None,
+        notes_tx,
+        bubbles_timer: None,
+        tray: None,
+        tray_tx,
+        tray_menu: None,
+        volume: None,
+        vol_tx,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
     };
     shell.shared.plugins.borrow_mut().set_sender(plugin_tx);
+    shell.sync_notifier();
+    shell.sync_tray();
+    shell.sync_volume();
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
     // the panel follows its main monitor.
@@ -908,6 +966,14 @@ impl Shell {
             self.desktop
                 .rebuild(&self.globals, &self.qh, &mut self.text, &self.config);
         }
+        self.sync_tray();
+        self.sync_volume();
+        if old.notifications != self.config.notifications {
+            self.sync_notifier();
+            // Corner and number shown apply to the notifications on screen too.
+            self.bubbles.closed();
+            self.reshow_notes();
+        }
         if old.wallpaper != self.config.wallpaper {
             // The transition's kind and length do not restart the countdown.
             let (o, n) = (&old.wallpaper.slideshow, &self.config.wallpaper.slideshow);
@@ -1135,6 +1201,137 @@ impl Shell {
             jantar_ui::Request::AppItemMenu { id, x, y } => {
                 self.open_app_item_menu(&id, ItemMenuOn::Panel(output, (f64::from(x), f64::from(y))));
             }
+            jantar_ui::Request::Tray { key, button, x, y } => {
+                self.close_app_menu();
+                let Some(t) = &self.tray else { return };
+                // Left: its action, or its menu when that is all it has (or it has no
+                // action); right: its menu. A menu that comes opens here.
+                let cmd = match button {
+                    jantar_ui::Button::Left => tray::Cmd::Activate(key.clone()),
+                    jantar_ui::Button::Middle => tray::Cmd::Secondary(key.clone()),
+                    jantar_ui::Button::Right => tray::Cmd::Menu(key.clone()),
+                };
+                t.send(cmd);
+                self.tray_menu = Some((key, output, (f64::from(x), f64::from(y))));
+            }
+            jantar_ui::Request::TrayScroll { key, steps } => {
+                if let Some(t) = &self.tray {
+                    t.send(tray::Cmd::Scroll(key, steps));
+                }
+            }
+        }
+    }
+
+    /// Start the volume threads when a panel shows the widget, stop them when none does.
+    fn sync_volume(&mut self) {
+        let wanted = self.config.panel.widgets.iter().any(|w| w == "volume");
+        match (wanted, self.volume.is_some()) {
+            (true, false) => {
+                if let Some((backend, control)) = volume::start(self.vol_tx.clone()) {
+                    self.volume = Some(backend);
+                    self.shared.volume.borrow_mut().control = Some(control);
+                }
+            }
+            (false, true) => {
+                self.volume = None;
+                *self.shared.volume.borrow_mut() = volume::Mixer::default();
+            }
+            _ => {}
+        }
+    }
+
+    /// Start the tray when a panel shows it, stop it when none does.
+    fn sync_tray(&mut self) {
+        let wanted = self.config.panel.widgets.iter().any(|w| w == "tray");
+        match (wanted, self.tray.is_some()) {
+            (true, false) => self.tray = tray::start(self.tray_tx.clone()),
+            (false, true) => {
+                self.tray = None;
+                self.tray_menu = None;
+                self.shared.tray.borrow_mut().clear();
+            }
+            _ => {}
+        }
+    }
+
+    fn tray_event(&mut self, event: tray::Event) {
+        match event {
+            tray::Event::Items(items) => {
+                log::debug!("tray: {} items shown", items.len());
+                *self.shared.tray.borrow_mut() = items;
+                self.refresh_panels();
+            }
+            tray::Event::Menu { key, rows } => {
+                // Only the menu last asked for, once.
+                if let Some((key, output, at)) = self.tray_menu.take_if(|(k, _, _)| *k == key) {
+                    self.open_tray_menu(output, at, &key, &rows);
+                }
+            }
+        }
+    }
+
+    /// A tray item's menu (submenus flattened and indented).
+    fn open_tray_menu(&mut self, output: u32, at: (f64, f64), key: &str, rows: &[tray::MenuRow]) {
+        let Some(seat) = self.seat.clone() else { return };
+        let mut entries = Vec::new();
+        for row in rows {
+            if row.separator {
+                // No separators at the top or two in a row.
+                if entries
+                    .last()
+                    .is_some_and(|(i, _): &(jantar_ui::Item, _)| *i != jantar_ui::Item::Separator)
+                {
+                    entries.push((jantar_ui::Item::Separator, None));
+                }
+                continue;
+            }
+            let mark = match row.checked {
+                Some(true) => "✓ ",
+                Some(false) => "    ",
+                None => "",
+            };
+            let label = format!("{}{mark}{}", "    ".repeat(row.depth as usize), row.label);
+            if row.header || !row.enabled {
+                entries.push((jantar_ui::Item::disabled(label), None));
+            } else {
+                entries.push((
+                    jantar_ui::Item::action(label),
+                    Some(Action::Tray(key.to_owned(), row.id)),
+                ));
+            }
+        }
+        while entries
+            .last()
+            .is_some_and(|(i, _)| *i == jantar_ui::Item::Separator)
+        {
+            entries.pop();
+        }
+        if entries.is_empty() {
+            log::debug!("tray: {key} has an empty menu");
+            return;
+        }
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at,
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        self.menu = ContextMenu::open(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            place,
+            entries,
+        );
+        if self.menu.is_some() {
+            log::debug!("tray menu of {key} opened ({} rows)", rows.len());
         }
     }
 
@@ -1484,6 +1681,132 @@ impl Shell {
         }
     }
 
+    /// Start or stop the notification daemon as `[notifications] enabled` says.
+    fn sync_notifier(&mut self) {
+        match (self.config.notifications.enabled, self.notifier.is_some()) {
+            (true, false) => self.notifier = notifications::start(self.notes_tx.clone()),
+            (false, true) => {
+                self.notifier = None;
+                self.close_all_notes();
+            }
+            _ => {}
+        }
+    }
+
+    fn close_all_notes(&mut self) {
+        while let Some(id) = self.bubbles.first_id() {
+            self.close_note(id, notifications::Reason::Closed);
+        }
+    }
+
+    /// From the daemon: show or close a notification.
+    fn notification(&mut self, event: notifications::Event) {
+        match event {
+            notifications::Event::Show(note) => {
+                let Some(entry) = self.primary_output().and_then(|id| self.outputs.get(&id)) else {
+                    log::debug!("notification {} not shown: no monitor", note.id);
+                    return;
+                };
+                let output = (entry.output.clone(), entry.wallpaper.scale120());
+                self.bubbles.show(
+                    &self.globals,
+                    &self.qh,
+                    &mut self.text,
+                    &self.config.theme,
+                    &self.config.notifications,
+                    (&output.0, output.1),
+                    note,
+                );
+            }
+            notifications::Event::Close(id) => self.close_note(id, notifications::Reason::Closed),
+        }
+        self.arm_bubbles_timer();
+    }
+
+    /// Lay the notifications out again on the main monitor (after their surface went).
+    fn reshow_notes(&mut self) {
+        let output = self
+            .primary_output()
+            .and_then(|id| self.outputs.get(&id))
+            .map(|e| (e.output.clone(), e.wallpaper.scale120()));
+        self.bubbles.refresh(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            &self.config.notifications,
+            output.as_ref().map(|(o, s)| (o, *s)),
+        );
+        self.arm_bubbles_timer();
+    }
+
+    /// Close notification `id` and tell its program why.
+    fn close_note(&mut self, id: u32, reason: notifications::Reason) {
+        let closed = self.bubbles.close(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            &self.config.notifications,
+            id,
+        );
+        if closed && let Some(d) = &self.notifier {
+            d.reply(notifications::Reply::Closed(id, reason));
+        }
+    }
+
+    /// Wake up at the next expiry.
+    fn arm_bubbles_timer(&mut self) {
+        let at = self.bubbles.next_deadline();
+        // Pointer motion asks often; the timer is only set again when the time changed.
+        if self.bubbles_timer.as_ref().map(|(_, t)| *t) == at {
+            return;
+        }
+        if let Some((token, _)) = self.bubbles_timer.take() {
+            self.handle.remove(token);
+        }
+        let Some(at) = at else {
+            return;
+        };
+        let inserted = self
+            .handle
+            .insert_source(Timer::from_deadline(at), |_, _, shell: &mut Shell| {
+                shell.bubbles_timer = None;
+                for id in shell.bubbles.expired(Instant::now()) {
+                    shell.close_note(id, notifications::Reason::Expired);
+                }
+                shell.arm_bubbles_timer();
+                TimeoutAction::Drop
+            });
+        match inserted {
+            Ok(token) => self.bubbles_timer = Some((token, at)),
+            Err(e) => log::error!("notifications: cannot create a timer: {e}"),
+        }
+    }
+
+    /// The pointer on the notifications.
+    fn bubbles_pointer(&mut self, ev: &PointerEvent) {
+        match ev.kind {
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                self.bubbles
+                    .motion(&mut self.text, &self.config.theme, Some(ev.position));
+            }
+            PointerEventKind::Leave { .. } => self.bubbles.motion(&mut self.text, &self.config.theme, None),
+            PointerEventKind::Press { button: 0x110, .. } => match self.bubbles.click(ev.position) {
+                Some(notifications::Reply::Action(id, key)) => {
+                    if let Some(d) = &self.notifier {
+                        d.reply(notifications::Reply::Action(id, key));
+                    }
+                    self.close_note(id, notifications::Reason::Dismissed);
+                }
+                Some(notifications::Reply::Closed(id, reason)) => self.close_note(id, reason),
+                None => {}
+            },
+            _ => {}
+        }
+        self.arm_bubbles_timer();
+    }
+
     /// A plugin's view changed (redraw every panel that may show it), or it starts a program.
     fn plugin_event(&mut self, event: plugins::Event) {
         match event {
@@ -1527,6 +1850,12 @@ impl Shell {
         for panel in self.outputs.values_mut().filter_map(|e| e.panel.as_mut()) {
             panel.refresh(&mut env);
         }
+    }
+
+    /// The sound server's volume changed (or it appeared or went away).
+    fn volume_changed(&mut self, state: volume::VolState) {
+        self.shared.volume.borrow_mut().state = state;
+        self.refresh_panels();
     }
 
     /// NetworkManager's state changed.
@@ -2306,6 +2635,11 @@ impl Shell {
                 }
             }
             Action::Window(key, action) => self.toplevels.act(key, action, self.seat.as_ref()),
+            Action::Tray(key, id) => {
+                if let Some(t) = &self.tray {
+                    t.send(tray::Cmd::Clicked(key, id));
+                }
+            }
             Action::Pin(id) => self.set_pinned(&id, true),
             Action::Unpin(id) => self.set_pinned(&id, false),
         }
@@ -2424,6 +2758,10 @@ impl OutputHandler for Shell {
         if let Some(info) = &info {
             self.close_menus_on(info.id);
         }
+        // Notifications on it move to the (new) main monitor.
+        if self.bubbles.is_on(&output) {
+            self.bubbles.closed();
+        }
         let removed = info.and_then(|info| self.outputs.remove(&info.id));
         match removed {
             Some(entry) => log::info!("output removed: {}", entry.name),
@@ -2431,6 +2769,7 @@ impl OutputHandler for Shell {
         }
         // The panel may have to move to another (new primary) output.
         self.sync_panels(qh);
+        self.reshow_notes();
         // The others may have been waiting for its image to start a crossfade.
         self.maybe_start_crossfade(self.crossfade());
         // The remaining monitors may have been shifted by the compositor.
@@ -2443,6 +2782,12 @@ impl LayerShellHandler for Shell {
         // Usually the output is going away (output_destroyed then drops the entry). If the
         // output is still there, recreate the surface so the desktop does not stay empty.
         let surface = layer.wl_surface();
+        if self.bubbles.owns(surface) {
+            log::debug!("notifications closed by the compositor, shown again");
+            self.bubbles.closed();
+            self.reshow_notes();
+            return;
+        }
         let color = self.config.wallpaper.color;
         // Menus go before their parent surface.
         let owner = self
@@ -2491,6 +2836,10 @@ impl LayerShellHandler for Shell {
             config: &self.config,
         };
         let surface = layer.wl_surface();
+        if self.bubbles.owns(surface) {
+            self.bubbles.configure(env.text, &self.config.theme, cfg.new_size);
+            return;
+        }
         for entry in self.outputs.values_mut() {
             if entry.wallpaper.layer.wl_surface() == surface {
                 if entry.wallpaper.configure(env.globals, qh, cfg.new_size) {
@@ -2694,6 +3043,10 @@ impl PointerHandler for Shell {
                 self.menu_pointer(ev);
                 continue;
             }
+            if self.bubbles.owns(&ev.surface) {
+                self.bubbles_pointer(ev);
+                continue;
+            }
             if self.app_menu.as_ref().is_some_and(|m| m.surface() == &ev.surface) {
                 self.app_menu_pointer(ev);
                 continue;
@@ -2776,7 +3129,7 @@ fn opener_of(id: u32, request: &jantar_ui::Request) -> Option<(u32, Opener)> {
 
 /// Whole wheel steps in `axis`; what is left counts towards the next event
 /// (high-resolution wheels send parts of a step, touchpads a few px).
-fn scroll_steps(rest: &mut (i32, f64), axis: &smithay_client_toolkit::seat::pointer::AxisScroll) -> i32 {
+pub fn scroll_steps(rest: &mut (i32, f64), axis: &smithay_client_toolkit::seat::pointer::AxisScroll) -> i32 {
     const PX_PER_STEP: f64 = 30.0;
     if axis.value120 != 0 {
         rest.0 += axis.value120;

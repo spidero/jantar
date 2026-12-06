@@ -1,6 +1,8 @@
 //! jantar-shell: wallpaper, panel and menus for Wayland (layer-shell client).
 
 mod appmenu;
+mod bubbles;
+mod bus;
 mod calendar;
 mod desktop;
 mod displays;
@@ -11,6 +13,7 @@ mod loader;
 mod logger;
 mod menu;
 mod network;
+mod notifications;
 mod panel;
 mod panel_edit;
 mod plugins;
@@ -22,6 +25,8 @@ mod spawn;
 mod timechange;
 mod toplevels;
 mod tr;
+mod tray;
+mod volume;
 mod wallpaper;
 mod watch;
 mod widgets;

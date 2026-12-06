@@ -90,6 +90,51 @@ impl Text {
         format!("{}…", s[..end].trim_end())
     }
 
+    /// `s` broken into lines of at most `max_w` physical px at spaces (a word longer than
+    /// a line is cut with "…"), at most `max_lines`; the last line ends with "…" when text
+    /// is left over. Line breaks in `s` are kept.
+    pub fn wrap(&mut self, s: &str, style: &Style, max_w: u32, max_lines: usize) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        let mut rest = false;
+        'paragraphs: for paragraph in s.lines() {
+            let mut line = String::new();
+            for word in paragraph.split_whitespace() {
+                let candidate = if line.is_empty() {
+                    word.to_string()
+                } else {
+                    format!("{line} {word}")
+                };
+                if self.measure(&candidate, style).0 <= max_w {
+                    line = candidate;
+                    continue;
+                }
+                if !line.is_empty() {
+                    if lines.len() + 1 == max_lines {
+                        lines.push(line);
+                        rest = true;
+                        break 'paragraphs;
+                    }
+                    lines.push(std::mem::take(&mut line));
+                }
+                line = self.ellipsize(word, style, max_w);
+            }
+            if lines.len() == max_lines {
+                rest = true;
+                break;
+            }
+            lines.push(line);
+        }
+        if rest && let Some(last) = lines.last_mut() {
+            let cut = format!("{} …", last.trim_end_matches('…'));
+            *last = self.ellipsize(&cut, style, max_w);
+        }
+        // Empty paragraphs at the end are not lines.
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        lines
+    }
+
     /// Draw `text` with its top-left corner at (`x`, `y`); nothing is drawn outside `clip`
     /// (the widget's rectangle), so partial damage of that rectangle is always enough.
     pub fn draw(&mut self, pixmap: &mut Pixmap, text: &str, style: &Style, x: i32, y: i32, clip: Rect) {
@@ -120,5 +165,27 @@ impl Text {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_wraps_at_spaces_and_ends_with_an_ellipsis() {
+        let mut text = Text::new();
+        let style = Style {
+            font: "sans-serif",
+            px: 14.0,
+            color: jantar_config::Color::rgb(0, 0, 0),
+        };
+        let (w, _) = text.measure("aaaa bbbb", &style);
+        let lines = text.wrap("aaaa bbbb cccc dddd eeee ffff", &style, w, 2);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], "aaaa bbbb");
+        assert!(lines[1].ends_with('…'), "{lines:?}");
+        assert_eq!(text.wrap("one\ntwo", &style, 1000, 5), ["one", "two"]);
+        assert_eq!(text.wrap("short", &style, 1000, 3), ["short"]);
     }
 }

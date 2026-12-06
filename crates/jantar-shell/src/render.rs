@@ -8,7 +8,7 @@ use smithay_client_toolkit::{
     },
     shm::{Shm, slot::SlotPool},
 };
-use tiny_skia::Pixmap;
+use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 /// Pick the shm format: tiny-skia stores premultiplied RGBA bytes, which is `Abgr8888`
 /// on little-endian, so no conversion is needed when the compositor supports it.
@@ -94,4 +94,63 @@ pub fn present(
             false
         }
     }
+}
+
+/// An RGBA picture (not premultiplied; a notification's or a tray item's), scaled into
+/// a `px` square, aspect kept.
+pub fn picture(w: u32, h: u32, rgba: &[u8], px: u32) -> Option<Pixmap> {
+    let mut src = Pixmap::new(w, h)?;
+    for (d, s) in src.pixels_mut().iter_mut().zip(rgba.as_chunks::<4>().0) {
+        *d = tiny_skia::ColorU8::from_rgba(s[0], s[1], s[2], s[3]).premultiply();
+    }
+    let mut out = Pixmap::new(px, px)?;
+    let k = px as f32 / w.max(h) as f32;
+    let (dx, dy) = ((px as f32 - w as f32 * k) / 2.0, (px as f32 - h as f32 * k) / 2.0);
+    let paint = PixmapPaint {
+        quality: tiny_skia::FilterQuality::Bilinear,
+        ..PixmapPaint::default()
+    };
+    out.draw_pixmap(
+        0,
+        0,
+        src.as_ref(),
+        &paint,
+        Transform::from_row(k, 0.0, 0.0, k, dx, dy),
+        None,
+    );
+    Some(out)
+}
+
+/// A rounded rectangle's outline (the corner radius is capped at half the shorter side).
+pub fn rounded_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {
+    let r = r.min(w / 2.0).min(h / 2.0);
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(x + r, y);
+    pb.line_to(x + w - r, y);
+    pb.quad_to(x + w, y, x + w, y + r);
+    pb.line_to(x + w, y + h - r);
+    pb.quad_to(x + w, y + h, x + w - r, y + h);
+    pb.line_to(x + r, y + h);
+    pb.quad_to(x, y + h, x, y + h - r);
+    pb.line_to(x, y + r);
+    pb.quad_to(x, y, x + r, y);
+    pb.close();
+    pb.finish()
+}
+
+/// Fill a rounded rectangle.
+pub fn fill_rounded(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, c: jantar_config::Color) {
+    let Some(path) = rounded_path(x, y, w, h, r) else {
+        return;
+    };
+    let mut paint = tiny_skia::Paint::default();
+    paint.set_color_rgba8(c.r, c.g, c.b, c.a);
+    paint.anti_alias = true;
+    pm.fill_path(
+        &path,
+        &paint,
+        tiny_skia::FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
 }
