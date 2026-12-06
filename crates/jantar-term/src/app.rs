@@ -92,6 +92,8 @@ const FLASH: Duration = Duration::from_millis(120);
 /// A closed tab's program gets this long after SIGHUP before SIGKILL.
 const HANGUP_GRACE: Duration = Duration::from_secs(3);
 const TITLE: &str = "jantar-term";
+/// Longest window or tab title, in bytes.
+const MAX_TITLE: usize = 1024;
 /// F12 held down repeats: toggles closer than this are one.
 const TOGGLE_DEBOUNCE: Duration = Duration::from_millis(250);
 /// Frame time of the quake slide.
@@ -991,7 +993,15 @@ impl App {
             let active = ti == win.active;
             match event {
                 Event::PtyWrite(text) => self.write_tab(wi, ti, text.as_bytes()),
-                Event::Title(title) => {
+                Event::Title(mut title) => {
+                    // A Wayland message is at most 4 KiB: a longer title would end the connection.
+                    if title.len() > MAX_TITLE {
+                        let end = (0..=MAX_TITLE)
+                            .rev()
+                            .find(|&i| title.is_char_boundary(i))
+                            .unwrap_or(0);
+                        title.truncate(end);
+                    }
                     win.tabs[ti].title = title;
                     win.bar_dirty = true;
                     win.dirty = true;
