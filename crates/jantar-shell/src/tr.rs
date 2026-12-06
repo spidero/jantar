@@ -145,6 +145,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
         "tasklist" => ("Lista okien", "Window list"),
         "spacer" => ("Odstęp", "Spacer"),
         "network" => ("Sieć", "Network"),
+        "volume" => ("Głośność", "Volume"),
         "clock" => ("Zegar", "Clock"),
         // Other names are plugins.
         _ => {

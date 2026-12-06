@@ -126,6 +126,8 @@ pub struct Panel {
     /// events until the release).
     hovered: Option<usize>,
     pressed: Option<usize>,
+    /// Parts of a wheel step carried to the next event.
+    scroll_rest: (i32, f64),
     /// The panel takes the keyboard while its application menu is open: labwc gives a
     /// layer surface's popup the keyboard only when the layer surface accepts it.
     keyboard: bool,
@@ -199,6 +201,7 @@ impl Panel {
             hit: Vec::new(),
             hovered: None,
             pressed: None,
+            scroll_rest: (0, 0.0),
             keyboard: false,
             edit: None,
             input: None,
@@ -462,7 +465,12 @@ impl Panel {
                     }
                 }
             }
-            _ => {}
+            PointerEventKind::Axis { vertical, .. } => {
+                let steps = crate::shell::scroll_steps(&mut self.scroll_rest, vertical);
+                if let (Some(i), true) = (under, steps != 0) {
+                    events.push((i, PointerEvent::Scroll { steps }));
+                }
+            }
         }
         if events.is_empty() {
             return None;

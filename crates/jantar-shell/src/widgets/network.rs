@@ -82,6 +82,7 @@ impl Widget for Network {
         let (hovered, pressed) = (self.hovered, self.pressed);
         let mut request = None;
         match ev {
+            PointerEvent::Scroll { .. } => {}
             PointerEvent::Enter | PointerEvent::Motion { .. } => self.hovered = true,
             PointerEvent::Leave => (self.hovered, self.pressed) = (false, false),
             PointerEvent::Press {

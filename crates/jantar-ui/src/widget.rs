@@ -80,9 +80,24 @@ pub struct Magnify {
 pub enum PointerEvent {
     Enter,
     Leave,
-    Motion { x: f32, y: f32 },
-    Press { button: Button, x: f32, y: f32 },
-    Release { button: Button, x: f32, y: f32 },
+    Motion {
+        x: f32,
+        y: f32,
+    },
+    Press {
+        button: Button,
+        x: f32,
+        y: f32,
+    },
+    Release {
+        button: Button,
+        x: f32,
+        y: f32,
+    },
+    /// Wheel steps (positive: down or towards the user).
+    Scroll {
+        steps: i32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

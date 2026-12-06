@@ -23,7 +23,9 @@ pub use values::{Bounded, Color, Interval, Length, Opacity, Scale, TimeFormat};
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// Widgets built into the shell. Other names are Lua plugins.
-pub const BUILTIN_WIDGETS: &[&str] = &["launcher", "pinned", "tasklist", "spacer", "network", "clock"];
+pub const BUILTIN_WIDGETS: &[&str] = &[
+    "launcher", "pinned", "tasklist", "spacer", "network", "volume", "clock",
+];
 
 /// A plugin name: 1-64 ASCII letters, digits, `-` and `_` (`<name>.lua`).
 pub fn is_plugin_name(name: &str) -> bool {

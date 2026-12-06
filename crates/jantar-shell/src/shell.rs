@@ -78,7 +78,7 @@ use crate::tr::{self, Lang, Msg};
 use crate::wallpaper::Wallpaper;
 use crate::watch::ConfigWatcher;
 use crate::widgets;
-use crate::{bubbles, notifications};
+use crate::{bubbles, notifications, volume};
 
 /// Error shown when the compositor lacks something we cannot work without.
 #[derive(Debug)]
@@ -319,6 +319,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the notifications: {e}")))?;
 
+    let (vol_tx, vol_rx) = channel::channel::<volume::VolState>();
+    event_loop
+        .handle()
+        .insert_source(vol_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(state) = event {
+                shell.volume_changed(state);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the volume: {e}")))?;
+
     let (plugin_tx, plugin_rx) = channel::channel::<plugins::Event>();
     event_loop
         .handle()
@@ -385,6 +395,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     };
     shell.shared.plugins.borrow_mut().set_sender(plugin_tx);
     shell.sync_notifier();
+    shell.shared.volume.borrow_mut().control = volume::start(vol_tx);
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
     // the panel follows its main monitor.
@@ -1658,6 +1669,19 @@ impl Shell {
         }
     }
 
+    /// The sound server's volume changed (or it appeared or went away).
+    fn volume_changed(&mut self, state: volume::VolState) {
+        self.shared.volume.borrow_mut().state = state;
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
+        for panel in self.outputs.values_mut().filter_map(|e| e.panel.as_mut()) {
+            panel.refresh(&mut env);
+        }
+    }
+
     /// NetworkManager's state changed.
     fn network_changed(&mut self, state: network::NetState) {
         self.nm_state = state;
@@ -2913,7 +2937,7 @@ fn opener_of(id: u32, request: &jantar_ui::Request) -> Option<(u32, Opener)> {
 
 /// Whole wheel steps in `axis`; what is left counts towards the next event
 /// (high-resolution wheels send parts of a step, touchpads a few px).
-fn scroll_steps(rest: &mut (i32, f64), axis: &smithay_client_toolkit::seat::pointer::AxisScroll) -> i32 {
+pub fn scroll_steps(rest: &mut (i32, f64), axis: &smithay_client_toolkit::seat::pointer::AxisScroll) -> i32 {
     const PX_PER_STEP: f64 = 30.0;
     if axis.value120 != 0 {
         rest.0 += axis.value120;

@@ -7,6 +7,7 @@
 //!   move X Y           absolute pointer position in the output layout (logical px)
 //!   click left|right|middle   press and release a button
 //!   press / release left|right|middle
+//!   scroll N           wheel steps (positive: down)
 //!   sleep MS           wait (events are flushed first)
 //!   type TEXT          type TEXT (one argument; US layout characters)
 //!   key NAME           press and release a key by its keysym name (Return, Escape, Down...)
@@ -24,7 +25,11 @@ use smithay_client_toolkit::reexports::{
     client::{
         Connection, Dispatch, QueueHandle, delegate_noop,
         globals::{GlobalListContents, registry_queue_init},
-        protocol::{wl_pointer::ButtonState, wl_registry::WlRegistry, wl_seat::WlSeat},
+        protocol::{
+            wl_pointer::{Axis, AxisSource, ButtonState},
+            wl_registry::WlRegistry,
+            wl_seat::WlSeat,
+        },
     },
     protocols_misc::zwp_virtual_keyboard_v1::client::{
         zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
@@ -64,6 +69,8 @@ enum Cmd {
     Move(f64, f64),
     Button(u32, Option<ButtonState>),
     Sleep(u64),
+    /// Wheel steps (positive: down).
+    Scroll(i32),
     Type(String),
     Key(String),
 }
@@ -90,6 +97,7 @@ fn parse(args: &[String]) -> Result<((u32, u32), Vec<Cmd>), String> {
             "click" => cmds.push(Cmd::Button(button(it.next())?, None)),
             "press" => cmds.push(Cmd::Button(button(it.next())?, Some(ButtonState::Pressed))),
             "release" => cmds.push(Cmd::Button(button(it.next())?, Some(ButtonState::Released))),
+            "scroll" => cmds.push(Cmd::Scroll(num(it.next(), "scroll")? as i32)),
             "sleep" => cmds.push(Cmd::Sleep(num(it.next(), "sleep")? as u64)),
             "type" => cmds.push(Cmd::Type(it.next().ok_or("type: missing text")?.to_string())),
             "key" => cmds.push(Cmd::Key(it.next().ok_or("key: missing name")?.to_string())),
@@ -105,7 +113,7 @@ fn main() -> ExitCode {
         Ok(p) if !p.1.is_empty() => p,
         Ok(_) => {
             eprintln!(
-                "usage: jantar-testinput [extent W H] (move X Y | click B | press B | release B | sleep MS)..."
+                "usage: jantar-testinput [extent W H] (move X Y | click B | press B | release B | scroll N | sleep MS)..."
             );
             return ExitCode::from(2);
         }
@@ -181,6 +189,11 @@ fn run(extent: (u32, u32), cmds: &[Cmd]) -> Result<(), String> {
                 sync(&mut queue, &mut state)?;
                 std::thread::sleep(Duration::from_millis(40));
                 pointer.button(now(), b, ButtonState::Released);
+                pointer.frame();
+            }
+            Cmd::Scroll(steps) => {
+                pointer.axis_source(AxisSource::Wheel);
+                pointer.axis_discrete(now(), Axis::VerticalScroll, 15.0 * f64::from(steps), steps);
                 pointer.frame();
             }
             Cmd::Sleep(ms) => {

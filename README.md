@@ -23,7 +23,7 @@ Goals: smooth and fast on low-end hardware, highly configurable through a single
 `~/.config/jantar/jantar.toml` file, extensible with plugins.
 
 Status: early development. Working: wallpaper (single image or slideshow), desktop icons, the panel with the
-application menu (search, categories), pinned programs, the window list, the network state and the clock with
+application menu (search, categories), pinned programs, the window list, the network state, the volume (wheel, click to mute), notifications, and the clock with
 a calendar, the panel's edit mode (drag widgets, thickness, screen edge), icon magnification and Lua plugins, the settings
 application (wallpaper, displays, panel, clock format).
 

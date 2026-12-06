@@ -24,6 +24,7 @@ mod spawn;
 mod timechange;
 mod toplevels;
 mod tr;
+mod volume;
 mod wallpaper;
 mod watch;
 mod widgets;

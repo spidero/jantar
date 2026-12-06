@@ -598,9 +598,11 @@ impl Default for Panel {
             opacity: Opacity::new_unchecked(0.9),
             outputs: Outputs::Primary,
             magnify: Magnify::default(),
-            widgets: ["launcher", "pinned", "tasklist", "spacer", "network", "clock"]
-                .map(String::from)
-                .to_vec(),
+            widgets: [
+                "launcher", "pinned", "tasklist", "spacer", "volume", "network", "clock",
+            ]
+            .map(String::from)
+            .to_vec(),
             widget: WidgetSettings::default(),
         }
     }
