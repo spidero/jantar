@@ -24,6 +24,10 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 [[ -n $KEY && -n $OUT ]] || { echo "--key and --out are required" >&2; exit 2; }
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# OUT is emptied first: it must not be (or hold) the website's sources.
+mkdir -p "$OUT"
+case "$ROOT/site/" in "$(cd "$OUT" && pwd)"/*) echo "--out must not be $ROOT/site or above it" >&2; exit 2 ;; esac
 
 rm -rf "$OUT"
 mkdir -p "$OUT/apt" "$OUT/rpm"
@@ -85,7 +89,6 @@ done
 
 # The website: site/ with the screenshots and the icon; @BASE_URL@ and @FINGERPRINT@ in
 # its pages are filled in here.
-ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cp -r "$ROOT/site/." "$OUT/"
 mkdir -p "$OUT/img"
 cp "$ROOT"/docs/screenshots/*.png "$ROOT/dist/icons/jantar.svg" "$OUT/img/"
