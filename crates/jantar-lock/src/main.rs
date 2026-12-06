@@ -1,7 +1,7 @@
 //! jantar-lock: Jantar's screen locker.
 //!
-//!   jantar-lock          lock now; returns when unlocked (exit 0), or with 1 when the
-//!                        session could not be locked
+//!   jantar-lock          lock now; returns when unlocked (exit 0); 2 when the session
+//!                        was never locked; 1 (or a signal) when it broke while locked
 //!
 //! jantar-shell starts it (Super+L, the menu, `jantar-shell msg lock`, idle time, before
 //! sleep) and starts it again if it ends while the session is still locked.
@@ -15,6 +15,10 @@ use std::process::ExitCode;
 
 use jantar_config::{Config, WallpaperMode};
 
+/// Exit status: the session was never locked (another locker, no protocol); jantar-shell
+/// does not start the locker again for it.
+const NOT_LOCKED: u8 = 2;
+
 fn main() -> ExitCode {
     if std::env::args()
         .nth(1)
@@ -27,13 +31,17 @@ fn main() -> ExitCode {
     let (config, dir) = load_config();
     let Some(user) = user_name() else {
         log::error!("cannot tell the user name (USER, LOGNAME)");
-        return ExitCode::FAILURE;
+        return ExitCode::from(NOT_LOCKED);
     };
     let picture = wallpaper(&config, dir.as_deref());
     match app::run(config, picture, user) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
+        Err(app::Failure::NotLocked(e)) => {
             log::error!("{e}");
+            ExitCode::from(NOT_LOCKED)
+        }
+        Err(app::Failure::Broken(e)) => {
+            log::error!("{e} (the session stays locked)");
             ExitCode::FAILURE
         }
     }

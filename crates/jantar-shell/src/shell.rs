@@ -64,6 +64,7 @@ use jantar_config::{Edge, Outputs, Seen, Transition, WallpaperMode};
 use crate::appmenu::{self, AppMenu};
 use crate::battery;
 use crate::desktop;
+use crate::idle;
 use crate::ipc;
 use crate::loader::{self, Loader};
 use crate::menu::Opener;
@@ -71,6 +72,7 @@ use crate::menu::{Action, ContextMenu, Parent, Placement};
 use crate::network;
 use crate::panel::{self, Env, Panel};
 use crate::plugins;
+use crate::sleep;
 use crate::slideshow::Slideshow;
 use crate::spawn;
 use crate::timechange::TimeChange;
@@ -152,6 +154,10 @@ struct OutputEntry {
 
 /// Ids of the shell's own battery warnings: from the top, far from the daemon's.
 const BATTERY_NOTE: u32 = u32::MAX;
+/// A failed locker is started again at most this many times in a row…
+const LOCK_RESTARTS: u32 = 5;
+/// …unless it had run this long (then the count starts over).
+const LOCK_STEADY: Duration = Duration::from_secs(30);
 
 pub struct Shell {
     registry_state: RegistryState,
@@ -226,6 +232,9 @@ pub struct Shell {
     battery_warned: Option<u8>,
     /// jantar-lock runs.
     locking: bool,
+    /// Lockers started again in a row after failing (see `lock_screen`).
+    lock_restarts: u32,
+    idle: idle::Idle,
     /// Key repeat: the compositor's delay and interval, and the timer of the held key
     /// (its raw code). Done here, not by smithay-client-toolkit: 0.21 panics when a
     /// keyboard with its repeat is released (the repeat data removes a calloop source
@@ -316,6 +325,20 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the battery thread: {e}")))?;
     battery::watch(bat_tx);
+    let (sleep_tx, sleep_rx) = channel::channel::<sleep::Asking>();
+    event_loop
+        .handle()
+        .insert_source(sleep_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(answer) = event {
+                let lock = shell.config.power.lock_before_sleep;
+                if lock {
+                    shell.lock_screen();
+                }
+                let _ = answer.send(lock);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the sleep thread: {e}")))?;
+    sleep::watch(sleep_tx);
     // The kernel's view too (NetworkManager may be off or not in charge).
     match network::route_socket() {
         Ok(fd) => {
@@ -423,6 +446,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         nm_state: network::NetState::default(),
         battery_warned: None,
         locking: false,
+        lock_restarts: 0,
+        idle: idle::Idle::bind(&globals, &qh),
         editing: false,
         bubbles,
         notifier: None,
@@ -978,6 +1003,7 @@ impl Shell {
         }
         let old = std::mem::replace(&mut self.config, new);
         let qh = self.qh.clone();
+        self.idle.arm(&self.config.power, self.seat.as_ref(), &qh);
         if old.displays != self.config.displays || old.profiles != self.config.profiles {
             crate::displays::restore(&self.config);
             // The primary monitor (where the panel stands) may have changed.
@@ -1274,19 +1300,53 @@ impl Shell {
 
     /// The terminal starts with the session, minimized (`[term] autostart`), so F12 and new
     /// windows open at once. jantar-term does nothing if it runs already (a shell restart).
+    /// No use for a while (see `idle`).
+    pub fn idled(&mut self, kind: idle::Kind) {
+        log::info!("idle: {kind:?}");
+        match kind {
+            idle::Kind::ScreenOff => {
+                let outputs: Vec<WlOutput> = self.output_state.outputs().collect();
+                self.idle.screens_off(outputs.into_iter(), &self.qh);
+            }
+            idle::Kind::Lock => self.lock_screen(),
+        }
+    }
+
+    /// In use again.
+    pub fn resumed(&mut self, kind: idle::Kind) {
+        if kind == idle::Kind::ScreenOff {
+            self.idle.screens_on();
+        }
+    }
+
     /// Start jantar-lock (once: a lock already running is enough). A locker that dies
-    /// (a signal) leaves the session locked: it is started again to take over the lock.
+    /// (a signal, or exit status 1) leaves the session locked: it is started again to take
+    /// over the lock, a few times in a row at most. Status 0 is an unlock, 2 a lock that
+    /// never was.
     pub fn lock_screen(&mut self) {
         if self.locking {
             return;
         }
         let lock = spawn::find_own("jantar-lock").unwrap_or_else(|| "jantar-lock".into());
-        let on_exit: spawn::OnExit = Box::new(|shell, status| {
+        let started = std::time::Instant::now();
+        let on_exit: spawn::OnExit = Box::new(move |shell, status| {
             shell.locking = false;
-            if status.is_some_and(|s| s.code().is_none()) {
-                log::warn!("jantar-lock was killed; starting it again");
-                shell.lock_screen();
+            let broken = status.is_some_and(|s| !s.success() && s.code() != Some(2));
+            if !broken {
+                shell.lock_restarts = 0;
+                return;
             }
+            // A locker that keeps failing at once would be started forever.
+            if started.elapsed() > LOCK_STEADY {
+                shell.lock_restarts = 0;
+            }
+            if shell.lock_restarts >= LOCK_RESTARTS {
+                log::error!("jantar-lock keeps failing; not starting it again");
+                return;
+            }
+            shell.lock_restarts += 1;
+            log::warn!("jantar-lock ended while locked ({status:?}); starting it again");
+            shell.lock_screen();
         });
         match spawn::spawn_then(&self.handle, &lock, &[] as &[&str], on_exit) {
             Ok(()) => self.locking = true,
@@ -1679,6 +1739,10 @@ impl Shell {
                 self.launch(&app);
             }
             appmenu::Event::ItemMenu(app, at) => self.open_app_item_menu(&app.id, ItemMenuOn::AppMenu(at)),
+            appmenu::Event::Lock => {
+                self.close_app_menu();
+                self.lock_screen();
+            }
             appmenu::Event::Close => self.close_app_menu(),
         }
     }
@@ -3091,6 +3155,7 @@ impl SeatHandler for Shell {
     }
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
     fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: WlSeat, cap: Capability) {
+        self.idle.arm(&self.config.power, Some(&seat), qh);
         if cap == Capability::Keyboard && self.keyboard.is_none() {
             // Only the application menu takes the keyboard (while open, through its grab).
             match self.seat_state.get_keyboard(qh, &seat, None) {
@@ -3135,7 +3200,9 @@ impl SeatHandler for Shell {
             p.release();
         }
     }
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {
+        self.idle.disarm();
+    }
 }
 
 /// Keys worth repeating in the menu: text, deleting and moving (not Enter or Esc).
