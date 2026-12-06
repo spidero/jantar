@@ -102,11 +102,14 @@ A running shell accepts commands on `$XDG_RUNTIME_DIR/jantar.$WAYLAND_DISPLAY.so
 jantar-shell msg reload      # re-read jantar.toml now
 jantar-shell msg quit
 jantar-shell msg version
-jantar-shell msg edit-panel  # panel edit mode (not implemented yet)
+jantar-shell msg edit-panel  # panel edit mode on/off
 jantar-shell msg wallpaper-next  # slideshow: next image now (also wallpaper-prev)
 ```
 
 The reply is `ok` or `error: ...`; the exit code is 0 only for `ok`.
+
+Panel widgets can be added as Lua plugins, or made from a command's output with no code.
+See [docs/plugins.md](docs/plugins.md).
 
 ## License
 

@@ -52,6 +52,12 @@ outputs = "all"            # "all" windows on every panel, or "current": those o
 max_width = 200            # widest button, px
 hide_pinned = false        # true: windows of pinned programs only at their pinned icon
 
-# Plugin settings live here too, one table per plugin:
-# [plugins.example]
-# key = "value"
+# Plugins (docs/plugins.md): a name in panel.widgets that is not built in is a Lua plugin,
+# <name>.lua in ~/.local/share/jantar/plugins or /usr/share/jantar/plugins; its settings
+# are a table here. Bundled: "cpu" and "battery".
+# [plugins.cpu]
+# interval = 2
+# A table with `command` alone makes a widget from the first line of its output:
+# [plugins.updates]
+# command = "apt list --upgradable 2>/dev/null | grep -c upgradable"
+# interval = 3600
