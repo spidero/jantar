@@ -345,7 +345,7 @@ impl Desktop {
             w: cw,
             h: ch,
         };
-        for (n, line) in wrap(text, &item.label, &style, max_w, 2).iter().enumerate() {
+        for (n, line) in text.wrap(&item.label, &style, max_w, 2).iter().enumerate() {
             let (w, _) = text.measure(line, &style);
             let x = (cw as i32 - w as i32) / 2;
             let y = top + n as i32 * line_h as i32;
@@ -597,57 +597,6 @@ impl Grid {
                     .unwrap_or((self.cols - 1, self.rows - 1))
             })
             .collect()
-    }
-}
-
-/// Break `label` into at most `max_lines` lines of at most `max_w` pixels, by words (a
-/// word too long is cut), the last line ending with "…" when text is left over.
-fn wrap(text: &mut Text, label: &str, style: &jantar_ui::Style, max_w: u32, max_lines: usize) -> Vec<String> {
-    let fits = |text: &mut Text, s: &str| text.measure(s, style).0 <= max_w;
-    let mut lines: Vec<String> = Vec::new();
-    let mut rest: &str = label.trim();
-    while !rest.is_empty() && lines.len() < max_lines {
-        let last = lines.len() + 1 == max_lines;
-        if fits(text, rest) {
-            lines.push(rest.to_string());
-            break;
-        }
-        if last {
-            lines.push(ellipsize(text, rest, style, max_w));
-            break;
-        }
-        // The longest run of whole words that fits; else as many characters as fit.
-        let mut cut = None;
-        for (i, _) in rest.match_indices(' ') {
-            if fits(text, &rest[..i]) {
-                cut = Some(i);
-            } else {
-                break;
-            }
-        }
-        let cut = cut.unwrap_or_else(|| {
-            let mut end = 0;
-            for (i, c) in rest.char_indices() {
-                if !fits(text, &rest[..i + c.len_utf8()]) {
-                    break;
-                }
-                end = i + c.len_utf8();
-            }
-            end.max(rest.chars().next().map_or(0, char::len_utf8))
-        });
-        lines.push(rest[..cut].trim_end().to_string());
-        rest = rest[cut..].trim_start();
-    }
-    lines
-}
-
-fn ellipsize(text: &mut Text, s: &str, style: &jantar_ui::Style, max_w: u32) -> String {
-    // Called with text that is left over: always cut, even when it would fit.
-    let cut = text.ellipsize(s, style, max_w);
-    if cut.ends_with('…') {
-        cut
-    } else {
-        text.ellipsize(&format!("{}…", s.trim_end()), style, max_w)
     }
 }
 

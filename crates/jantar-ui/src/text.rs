@@ -90,49 +90,67 @@ impl Text {
         format!("{}…", s[..end].trim_end())
     }
 
-    /// `s` broken into lines of at most `max_w` physical px at spaces (a word longer than
-    /// a line is cut with "…"), at most `max_lines`; the last line ends with "…" when text
-    /// is left over. Line breaks in `s` are kept.
+    /// Break `s` into at most `max_lines` lines of at most `max_w` pixels: by words, a
+    /// word too long cut by characters (file names), paragraphs (`\n`) kept; the last
+    /// line ends with "…" when text is left over.
     pub fn wrap(&mut self, s: &str, style: &Style, max_w: u32, max_lines: usize) -> Vec<String> {
+        let paragraphs: Vec<&str> = s.trim().lines().map(str::trim).collect();
         let mut lines: Vec<String> = Vec::new();
-        let mut rest = false;
-        'paragraphs: for paragraph in s.lines() {
-            let mut line = String::new();
-            for word in paragraph.split_whitespace() {
-                let candidate = if line.is_empty() {
-                    word.to_string()
-                } else {
-                    format!("{line} {word}")
-                };
-                if self.measure(&candidate, style).0 <= max_w {
-                    line = candidate;
-                    continue;
+        for (n, paragraph) in paragraphs.iter().enumerate() {
+            let mut rest = *paragraph;
+            if rest.is_empty() && lines.len() < max_lines {
+                lines.push(String::new());
+            }
+            while !rest.is_empty() {
+                let last = lines.len() + 1 >= max_lines;
+                let more = paragraphs[n + 1..].iter().any(|p| !p.is_empty());
+                if self.measure(rest, style).0 <= max_w && !(last && more) {
+                    lines.push(rest.to_string());
+                    break;
                 }
-                if !line.is_empty() {
-                    if lines.len() + 1 == max_lines {
-                        lines.push(line);
-                        rest = true;
-                        break 'paragraphs;
+                if last {
+                    lines.push(self.ellipsize_rest(rest, style, max_w));
+                    return lines;
+                }
+                // The longest run of whole words that fits; else as many characters as fit.
+                let mut cut = None;
+                for (i, _) in rest.match_indices(' ') {
+                    if self.measure(&rest[..i], style).0 <= max_w {
+                        cut = Some(i);
+                    } else {
+                        break;
                     }
-                    lines.push(std::mem::take(&mut line));
                 }
-                line = self.ellipsize(word, style, max_w);
+                let cut = cut.unwrap_or_else(|| {
+                    let mut end = 0;
+                    for (i, c) in rest.char_indices() {
+                        if self.measure(&rest[..i + c.len_utf8()], style).0 > max_w {
+                            break;
+                        }
+                        end = i + c.len_utf8();
+                    }
+                    end.max(rest.chars().next().map_or(0, char::len_utf8))
+                });
+                lines.push(rest[..cut].trim_end().to_string());
+                rest = rest[cut..].trim_start();
             }
-            if lines.len() == max_lines {
-                rest = true;
-                break;
-            }
-            lines.push(line);
-        }
-        if rest && let Some(last) = lines.last_mut() {
-            let cut = format!("{} …", last.trim_end_matches('…'));
-            *last = self.ellipsize(&cut, style, max_w);
         }
         // Empty paragraphs at the end are not lines.
         while lines.last().is_some_and(String::is_empty) {
             lines.pop();
         }
         lines
+    }
+
+    /// `s` ended with "…" in `max_w` (text that is left over: always cut, even when it
+    /// would fit).
+    fn ellipsize_rest(&mut self, s: &str, style: &Style, max_w: u32) -> String {
+        let cut = self.ellipsize(s, style, max_w);
+        if cut.ends_with('…') {
+            cut
+        } else {
+            self.ellipsize(&format!("{}…", s.trim_end()), style, max_w)
+        }
     }
 
     /// Draw `text` with its top-left corner at (`x`, `y`); nothing is drawn outside `clip`
@@ -187,5 +205,13 @@ mod tests {
         assert!(lines[1].ends_with('…'), "{lines:?}");
         assert_eq!(text.wrap("one\ntwo", &style, 1000, 5), ["one", "two"]);
         assert_eq!(text.wrap("short", &style, 1000, 3), ["short"]);
+        // A word too long is cut by characters onto the next line.
+        let (w, _) = text.measure("abcdef", &style);
+        let lines = text.wrap("abcdefghijkl", &style, w, 3);
+        assert_eq!(lines.concat(), "abcdefghijkl", "{lines:?}");
+        // Text left in a later paragraph: the last line shows "…".
+        let lines = text.wrap("one\ntwo\nthree", &style, 1000, 2);
+        assert_eq!(lines[0], "one");
+        assert!(lines[1].ends_with('…'), "{lines:?}");
     }
 }

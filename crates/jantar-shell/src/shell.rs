@@ -1270,7 +1270,7 @@ impl Shell {
         }
     }
 
-    /// A tray item's menu (submenus flattened and indented).
+    /// A tray item's menu (submenus flattened and indented, check marks in a column).
     fn open_tray_menu(&mut self, output: u32, at: (f64, f64), key: &str, rows: &[tray::MenuRow]) {
         let Some(seat) = self.seat.clone() else { return };
         let mut entries = Vec::new();
@@ -1285,17 +1285,14 @@ impl Shell {
                 }
                 continue;
             }
-            let mark = match row.checked {
-                Some(true) => "✓ ",
-                Some(false) => "    ",
-                None => "",
-            };
-            let label = format!("{}{mark}{}", "    ".repeat(row.depth as usize), row.label);
+            let label = row.label.clone();
+            let depth = u8::try_from(row.depth).unwrap_or(u8::MAX);
             if row.header || !row.enabled {
-                entries.push((jantar_ui::Item::disabled(label), None));
+                let item = jantar_ui::Item::disabled(label).nested(depth, row.checked);
+                entries.push((item, None));
             } else {
                 entries.push((
-                    jantar_ui::Item::action(label),
+                    jantar_ui::Item::action(label).nested(depth, row.checked),
                     Some(Action::Tray(key.to_owned(), row.id)),
                 ));
             }
