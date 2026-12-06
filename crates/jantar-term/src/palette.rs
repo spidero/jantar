@@ -72,6 +72,8 @@ const C64: [Rgb; 16] = [
     rgb(0x98c8d6), // cyan, lighter
     rgb(0xffffff), // white
 ];
+/// Brightness difference below which text on a monochrome monitor is redrawn readable.
+const MIN_MONO_CONTRAST: f32 = 0.3;
 const C64_SCREEN: Rgb = rgb(0x40318d);
 const C64_TEXT: Rgb = rgb(0x887ecb);
 
@@ -154,6 +156,21 @@ impl Palette {
         }
     }
 
+    /// Text color on `bg`: on a monochrome monitor colored text on a colored background
+    /// may end up as the same shade, so text too close to its background is drawn in
+    /// the background color (on a light shade) or the full phosphor color (on a dark one),
+    /// like inverse video.
+    pub fn readable(&self, fg: Rgb, bg: Rgb) -> Rgb {
+        if !self.scanlines || (luma(fg) - luma(bg)).abs() >= MIN_MONO_CONTRAST {
+            return fg;
+        }
+        if luma(bg) > 0.45 {
+            self.colors[NamedColor::Background as usize]
+        } else {
+            self.colors[NamedColor::Foreground as usize]
+        }
+    }
+
     pub fn get(&self, i: usize) -> Rgb {
         self.colors[i]
     }
@@ -220,6 +237,15 @@ mod tests {
             let c = green.get(i);
             assert!(c.g >= c.r && c.g >= c.b, "{i}: {c:?}");
         }
+        // Blue text on a green background: both green shades, so the text turns readable.
+        let (blue, bg) = (green.get(4), green.get(2));
+        let text = green.readable(blue, bg);
+        assert!(
+            (luma(text) - luma(bg)).abs() >= MIN_MONO_CONTRAST,
+            "{text:?} on {bg:?}"
+        );
+        // The color schemes keep the program's colors.
+        assert_eq!(p.readable(p.get(4), p.get(2)), p.get(4));
         let c64 = Palette::new(TermColors::C64, &theme);
         assert_eq!(c64.border, Some(C64_TEXT));
         assert_eq!(c64.get(NamedColor::Background as usize), C64_SCREEN);

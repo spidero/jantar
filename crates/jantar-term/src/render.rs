@@ -178,6 +178,9 @@ fn draw_row<T: EventListener>(
         }
         if bg_color != Color::Named(NamedColor::Background) {
             frame.fill(x, y, width, ch, argb(bg, 255));
+            if !block {
+                fg = pal.readable(fg, bg);
+            }
         }
         let shape = !cell.flags.contains(Flags::HIDDEN)
             && boxdraw::draw(

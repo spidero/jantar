@@ -11,9 +11,10 @@
     <cornerRadius>6</cornerRadius>
   </theme>
   <keyboard>
-    <!-- labwc defaults: Alt+Tab, Super+Return terminal, Alt+F4 close, Super+A maximize,
-         Super+arrows snap, media keys. -->
+    <!-- labwc defaults: Alt+Tab, Alt+F4 close, Super+A maximize, Super+arrows snap, media keys. -->
     <default />
+    <!-- A terminal window (opens at once: jantar-term runs from the session start). -->
+    <keybind key="W-Return"><action name="Execute" command="jantar-term" /></keybind>
     <!-- Application menu until the Jantar launcher exists. -->
     <keybind key="W-space"><action name="ShowMenu" menu="root-menu" atCursor="no" /></keybind>
     <keybind key="W-e"><action name="Execute" command="xdg-open ." /></keybind>
