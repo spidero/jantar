@@ -82,6 +82,8 @@ pub struct Palette {
     pub border: Option<Rgb>,
     /// Darker every other pixel row, like a phosphor monitor.
     pub scanlines: bool,
+    /// Background of selected text.
+    pub selection: Rgb,
 }
 
 impl Palette {
@@ -148,6 +150,7 @@ impl Palette {
             colors,
             border,
             scanlines,
+            selection: mix(cursor, bg, 0.35),
         }
     }
 

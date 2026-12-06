@@ -4,8 +4,13 @@
 //! program's end (pidfd) and the synchronized-update timer are all sources of the loop.
 //! Drawing happens only when something changed, at most once per frame callback.
 
+use std::time::{Duration, Instant};
+
 use alacritty_terminal::event::{Event, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::term::TermMode;
 use jantar_config::Config;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData},
@@ -26,13 +31,17 @@ use smithay_client_toolkit::{
                 wl_surface,
             },
         },
+        protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
         Capability, SeatHandler, SeatState,
-        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
-        pointer::{PointerEvent, PointerEventKind, PointerHandler},
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers, RepeatInfo},
+        pointer::{
+            BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, PointerEvent, PointerEventKind, PointerHandler,
+            cursor_shape::CursorShapeManager,
+        },
     },
     shell::{
         WaylandSurface,
@@ -44,8 +53,10 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler, slot::SlotPool},
 };
 
+use crate::clipboard::Clipboard;
 use crate::font::Font;
 use crate::keys;
+use crate::mouse::{self, Action, Button};
 use crate::palette::Palette;
 use crate::render::{self, Frame, Look};
 use crate::tab::{Input, Tab};
@@ -55,6 +66,10 @@ const START_COLS: u32 = 90;
 const START_ROWS: u32 = 26;
 /// PTY reads per wake-up before drawing (keeps the window responsive under `cat`).
 const READS_PER_WAKE: usize = 16;
+/// Clicks closer than this make a double (word) or triple (line) click.
+const MULTI_CLICK: Duration = Duration::from_millis(400);
+const BLINK: Duration = Duration::from_millis(530);
+const FLASH: Duration = Duration::from_millis(120);
 
 pub struct App {
     registry: RegistryState,
@@ -64,7 +79,7 @@ pub struct App {
     shm: Shm,
     window: Window,
     pool: Option<SlotPool>,
-    handle: LoopHandle<'static, App>,
+    pub(crate) handle: LoopHandle<'static, App>,
 
     config: Config,
     font: Font,
@@ -91,6 +106,33 @@ pub struct App {
     sync_timer: Option<RegistrationToken>,
     pub exit: bool,
     read_buf: Vec<u8>,
+
+    qh: QueueHandle<App>,
+    pub(crate) clip: Clipboard,
+    shapes: Option<CursorShapeManager>,
+    shape_device: Option<WpCursorShapeDeviceV1>,
+    /// Pointer position, surface coordinates.
+    pointer_at: (f64, f64),
+    /// The button held for mouse reports.
+    held: Option<Button>,
+    /// Selecting with the left button.
+    selecting: bool,
+    /// Last left click: time, cell and how many in a row.
+    last_click: Option<(Instant, Point, u8)>,
+    /// Serial of the last key or button press (needed to set a selection).
+    serial: u32,
+    /// Visual bell on screen.
+    flash: bool,
+    cursor_on: bool,
+    blink_timer: Option<RegistrationToken>,
+    /// Rows to draw again besides the terminal's own damage (the blinking cursor).
+    extra_rows: Vec<usize>,
+    /// Font zoom steps (Ctrl+plus / Ctrl+minus).
+    zoom: i32,
+    /// Key repeat from the compositor (delay, interval) and the key repeating now.
+    /// Our own timer: sctk's repeat breaks when the keyboard goes away during dispatch.
+    repeat_info: Option<(Duration, Duration)>,
+    repeating: Option<(u32, RegistrationToken)>,
 }
 
 pub fn run(config: Config, command: Vec<String>) -> Result<(), String> {
@@ -156,6 +198,22 @@ pub fn run(config: Config, command: Vec<String>) -> Result<(), String> {
         sync_timer: None,
         exit: false,
         read_buf: vec![0; 64 * 1024],
+        qh: qh.clone(),
+        clip: Clipboard::bind(&globals, &qh),
+        shapes: CursorShapeManager::bind(&globals, &qh).ok(),
+        shape_device: None,
+        pointer_at: (0.0, 0.0),
+        held: None,
+        selecting: false,
+        last_click: None,
+        serial: 0,
+        flash: false,
+        cursor_on: true,
+        blink_timer: None,
+        extra_rows: Vec::new(),
+        zoom: 0,
+        repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
+        repeating: None,
     };
     app.watch_tab()?;
     // xdg_wm_base is kept alive by the window.
@@ -243,6 +301,7 @@ impl App {
                     self.write(reply(size).as_bytes());
                 }
                 Event::CursorBlinkingChange | Event::MouseCursorDirty => self.dirty = true,
+                Event::Bell => self.bell(),
                 // Bell, clipboard (OSC 52 is off): later steps.
                 other => log::debug!("terminal event {other:?}"),
             }
@@ -291,6 +350,7 @@ impl App {
         if let Some(token) = self.sync_timer.take() {
             self.handle.remove(token);
         }
+        self.sync_blink();
         if self.dirty && !self.waiting_frame {
             self.draw(qh);
         }
@@ -327,7 +387,7 @@ impl App {
             alpha: (self.config.term.opacity.get() * 255.0).round() as u8,
             pad: self.pad(),
             focused: self.focused,
-            cursor_on: true,
+            cursor_on: self.cursor_on,
             scale: self.scale,
         };
         let rows = self.tab.term.screen_lines();
@@ -342,6 +402,8 @@ impl App {
             }
         }
         self.tab.term.reset_damage();
+        damaged.append(&mut self.extra_rows);
+        damaged.retain(|&r| r < rows);
         damaged.sort_unstable();
         damaged.dedup();
         render::draw_rows(
@@ -352,6 +414,13 @@ impl App {
             damaged.iter().copied(),
         );
 
+        if self.flash {
+            render::flash(
+                &mut self.frame,
+                self.palette
+                    .get(alacritty_terminal::vte::ansi::NamedColor::Foreground as usize),
+            );
+        }
         let (w, h) = (self.frame.width as i32, self.frame.height as i32);
         let len = (w * h * 4) as usize;
         let pool = match &mut self.pool {
@@ -399,17 +468,51 @@ impl App {
 
     fn key(&mut self, event: &KeyEvent) {
         let m = self.modifiers;
-        // Scrolling through the history.
+        // Our own shortcuts first.
+        if m.ctrl && m.shift && !m.alt {
+            match event.keysym {
+                Keysym::C | Keysym::c => {
+                    if let Some(text) = self.tab.term.selection_to_string().filter(|t| !t.is_empty()) {
+                        let qh = self.qh.clone();
+                        self.clip.copy(&qh, text, self.serial);
+                    }
+                    return;
+                }
+                Keysym::V | Keysym::v => {
+                    self.paste_from(false);
+                    return;
+                }
+                _ => {}
+            }
+        }
         if m.shift && !m.ctrl && !m.alt {
             let lines = self.tab.term.screen_lines() as i32 - 1;
             let scroll = match event.keysym {
                 Keysym::Page_Up => Some(Scroll::Delta(lines)),
                 Keysym::Page_Down => Some(Scroll::Delta(-lines)),
+                Keysym::Home => Some(Scroll::Top),
+                Keysym::End => Some(Scroll::Bottom),
                 _ => None,
             };
             if let Some(scroll) = scroll {
                 self.tab.term.scroll_display(scroll);
                 self.dirty = true;
+                return;
+            }
+            if event.keysym == Keysym::Insert {
+                self.paste_from(false);
+                return;
+            }
+        }
+        if m.ctrl && !m.alt {
+            let zoom = match event.keysym {
+                Keysym::plus | Keysym::equal | Keysym::KP_Add => Some(self.zoom + 1),
+                Keysym::minus | Keysym::KP_Subtract => Some(self.zoom - 1),
+                Keysym::_0 | Keysym::KP_0 => Some(0),
+                _ => None,
+            };
+            if let Some(zoom) = zoom {
+                self.set_zoom(zoom);
                 return;
             }
         }
@@ -419,7 +522,236 @@ impl App {
                 self.tab.term.scroll_display(Scroll::Bottom);
                 self.dirty = true;
             }
+            // Typing shows the cursor at once and starts the blink over.
+            if !self.cursor_on {
+                self.cursor_on = true;
+                self.dirty = true;
+                self.extra_rows.push(self.cursor_row());
+            }
+            if let Some(token) = self.blink_timer.take() {
+                self.handle.remove(token);
+            }
             self.write(&bytes);
+        }
+    }
+
+    fn stop_repeat(&mut self) {
+        if let Some((_, token)) = self.repeating.take() {
+            self.handle.remove(token);
+        }
+    }
+
+    /// Font size: the configured one plus one logical pixel per zoom step.
+    fn font_px(&self) -> f32 {
+        let base = self.config.term.font_size.get() as i32;
+        (base + self.zoom).clamp(6, 72) as f32 * self.scale as f32
+    }
+
+    fn set_zoom(&mut self, zoom: i32) {
+        let base = self.config.term.font_size.get() as i32;
+        let zoom = (base + zoom).clamp(6, 72) - base;
+        if zoom == self.zoom {
+            return;
+        }
+        self.zoom = zoom;
+        self.font.set_size(self.font_px());
+        let (w, h) = self.size;
+        self.resize(w, h);
+        self.full = true;
+    }
+
+    /// Viewport row of the cursor.
+    fn cursor_row(&self) -> usize {
+        let line = self.tab.term.grid().cursor.point.line.0 + self.tab.term.grid().display_offset() as i32;
+        line.max(0) as usize
+    }
+
+    /// Visual bell: the window flashes briefly.
+    fn bell(&mut self) {
+        if !self.config.term.visual_bell || self.flash {
+            return;
+        }
+        self.flash = true;
+        self.full = true;
+        self.dirty = true;
+        let _ = self
+            .handle
+            .insert_source(Timer::from_duration(FLASH), |_, _, app| {
+                app.flash = false;
+                app.full = true;
+                app.dirty = true;
+                TimeoutAction::Drop
+            });
+    }
+
+    /// A blinking cursor blinks only while the window has focus: no wake-ups otherwise.
+    fn sync_blink(&mut self) {
+        let want = self.focused && self.tab.term.cursor_style().blinking;
+        if want && self.blink_timer.is_none() {
+            self.blink_timer = self
+                .handle
+                .insert_source(Timer::from_duration(BLINK), |_, _, app| {
+                    app.cursor_on = !app.cursor_on;
+                    app.extra_rows.push(app.cursor_row());
+                    app.dirty = true;
+                    TimeoutAction::ToDuration(BLINK)
+                })
+                .ok();
+        } else if !want && let Some(token) = self.blink_timer.take() {
+            self.handle.remove(token);
+            if !self.cursor_on {
+                self.cursor_on = true;
+                self.extra_rows.push(self.cursor_row());
+                self.dirty = true;
+            }
+        }
+    }
+
+    pub(crate) fn paste_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let bytes = mouse::paste(text, *self.tab.term.mode());
+        if self.tab.term.grid().display_offset() != 0 {
+            self.tab.term.scroll_display(Scroll::Bottom);
+            self.dirty = true;
+        }
+        self.write(&bytes);
+    }
+
+    /// The cell under surface position (`x`, `y`), clamped to the grid, and the half of it.
+    fn cell_at(&self, x: f64, y: f64) -> (usize, usize, Side) {
+        let pad = f64::from(self.pad());
+        let (cw, ch) = (f64::from(self.font.cell_w), f64::from(self.font.cell_h));
+        let px = (x * f64::from(self.scale) - pad).max(0.0);
+        let py = (y * f64::from(self.scale) - pad).max(0.0);
+        let cols = self.tab.term.columns();
+        let rows = self.tab.term.screen_lines();
+        let col = ((px / cw) as usize).min(cols.saturating_sub(1));
+        let row = ((py / ch) as usize).min(rows.saturating_sub(1));
+        let side = if px % cw < cw / 2.0 {
+            Side::Left
+        } else {
+            Side::Right
+        };
+        (col, row, side)
+    }
+
+    fn point(&self, col: usize, row: usize) -> Point {
+        let offset = self.tab.term.grid().display_offset() as i32;
+        Point::new(Line(row as i32 - offset), Column(col))
+    }
+
+    /// Mouse reports go to the program unless Shift is held (Shift selects as usual).
+    fn reporting(&self) -> bool {
+        self.tab.term.mode().intersects(TermMode::MOUSE_MODE) && !self.modifiers.shift
+    }
+
+    fn report(&mut self, button: Option<Button>, action: Action) {
+        let (col, row, _) = self.cell_at(self.pointer_at.0, self.pointer_at.1);
+        let m = self.modifiers;
+        let bits = mouse::modifier_bits(m.shift, m.alt, m.ctrl);
+        if let Some(bytes) = mouse::report(*self.tab.term.mode(), button, action, col, row, bits) {
+            self.write(&bytes);
+        }
+    }
+
+    fn mouse_button(&mut self, code: u32, pressed: bool) {
+        let button = match code {
+            BTN_LEFT => Button::Left,
+            BTN_MIDDLE => Button::Middle,
+            BTN_RIGHT => Button::Right,
+            _ => return,
+        };
+        if self.reporting() {
+            self.held = pressed.then_some(button);
+            self.report(
+                Some(button),
+                if pressed { Action::Press } else { Action::Release },
+            );
+            return;
+        }
+        match (button, pressed) {
+            (Button::Left, true) => {
+                let (col, row, side) = self.cell_at(self.pointer_at.0, self.pointer_at.1);
+                let point = self.point(col, row);
+                let now = Instant::now();
+                let count = match self.last_click {
+                    Some((t, p, n)) if now - t < MULTI_CLICK && p == point => n % 3 + 1,
+                    _ => 1,
+                };
+                self.last_click = Some((now, point, count));
+                let ty = match count {
+                    1 => SelectionType::Simple,
+                    2 => SelectionType::Semantic,
+                    _ => SelectionType::Lines,
+                };
+                self.tab.term.selection = Some(Selection::new(ty, point, side));
+                self.selecting = true;
+                self.full = true;
+                self.dirty = true;
+            }
+            (Button::Left, false) => {
+                self.selecting = false;
+                let text = self.tab.term.selection_to_string().filter(|t| !t.is_empty());
+                match text {
+                    Some(text) => {
+                        let qh = self.qh.clone();
+                        self.clip.copy_primary(&qh, text, self.serial);
+                    }
+                    // A plain click: no selection left on screen.
+                    None if self.tab.term.selection.take().is_some() => {
+                        self.full = true;
+                        self.dirty = true;
+                    }
+                    None => {}
+                }
+            }
+            (Button::Middle, true) => self.paste_from(true),
+            _ => {}
+        }
+    }
+
+    fn mouse_motion(&mut self) {
+        if self.reporting() {
+            self.report(self.held, Action::Motion);
+            return;
+        }
+        if self.selecting {
+            let (col, row, side) = self.cell_at(self.pointer_at.0, self.pointer_at.1);
+            let point = self.point(col, row);
+            if let Some(selection) = &mut self.tab.term.selection {
+                selection.update(point, side);
+                self.full = true;
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn wheel(&mut self, steps: i32) {
+        if self.reporting() {
+            let button = if steps < 0 {
+                Button::WheelUp
+            } else {
+                Button::WheelDown
+            };
+            for _ in 0..steps.unsigned_abs() {
+                self.report(Some(button), Action::Press);
+            }
+            return;
+        }
+        let mode = *self.tab.term.mode();
+        if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
+            // Full-screen programs without mouse support get arrow keys.
+            let key = if steps < 0 { b'A' } else { b'B' };
+            let app = mode.contains(TermMode::APP_CURSOR);
+            let seq = [0x1b, if app { b'O' } else { b'[' }, key];
+            for _ in 0..steps.unsigned_abs() {
+                self.write(&seq);
+            }
+        } else {
+            self.tab.term.scroll_display(Scroll::Delta(-steps));
+            self.dirty = true;
         }
     }
 }
@@ -435,8 +767,7 @@ impl CompositorHandler for App {
         let scale = factor.max(1) as u32;
         if scale != self.scale {
             self.scale = scale;
-            self.font
-                .set_size(self.config.term.font_size.get() as f32 * scale as f32);
+            self.font.set_size(self.font_px());
             let (w, h) = self.size;
             self.resize(w, h);
             self.full = true;
@@ -526,12 +857,9 @@ impl SeatHandler for App {
         seat: WlSeat,
         capability: Capability,
     ) {
+        self.clip.add_seat(qh, &seat);
         if capability == Capability::Keyboard && self.keyboard.is_none() {
-            let repeat = Box::new(|app: &mut App, _: &WlKeyboard, event: KeyEvent| app.key(&event));
-            match self
-                .seat_state
-                .get_keyboard_with_repeat(qh, &seat, None, self.handle.clone(), repeat)
-            {
+            match self.seat_state.get_keyboard(qh, &seat, None) {
                 Ok(k) => self.keyboard = Some(k),
                 Err(e) => log::warn!("keyboard: {e}"),
             }
@@ -579,6 +907,9 @@ impl KeyboardHandler for App {
     ) {
         self.focused = true;
         self.tab.term.is_focused = true;
+        if self.tab.term.mode().contains(TermMode::FOCUS_IN_OUT) {
+            self.write(b"\x1b[I");
+        }
         self.full = true;
         self.dirty = true;
     }
@@ -593,19 +924,77 @@ impl KeyboardHandler for App {
     ) {
         self.focused = false;
         self.tab.term.is_focused = false;
+        self.stop_repeat();
+        if self.tab.term.mode().contains(TermMode::FOCUS_IN_OUT) {
+            self.write(b"\x1b[O");
+        }
         self.full = true;
         self.dirty = true;
     }
 
-    fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, event: KeyEvent) {
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        serial: u32,
+        event: KeyEvent,
+    ) {
+        self.serial = serial;
+        self.stop_repeat();
         self.key(&event);
+        if let Some((delay, interval)) = self.repeat_info
+            && !is_modifier(event.keysym)
+        {
+            let code = event.raw_code;
+            let token = self
+                .handle
+                .insert_source(Timer::from_duration(delay), move |_, _, app| {
+                    app.key(&event);
+                    TimeoutAction::ToDuration(interval)
+                });
+            if let Ok(token) = token {
+                self.repeating = Some((code, token));
+            }
+        }
+    }
+
+    fn update_repeat_info(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        info: RepeatInfo,
+    ) {
+        self.repeat_info = match info {
+            RepeatInfo::Repeat { rate, delay } => Some((
+                Duration::from_millis(u64::from(delay)),
+                Duration::from_micros(1_000_000 / u64::from(rate.get())),
+            )),
+            RepeatInfo::Disable => None,
+        };
     }
 
     fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, event: KeyEvent) {
         self.key(&event);
     }
 
-    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, _: KeyEvent) {}
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        if self
+            .repeating
+            .as_ref()
+            .is_some_and(|(code, _)| *code == event.raw_code)
+        {
+            self.stop_repeat();
+        }
+    }
 
     fn update_modifiers(
         &mut self,
@@ -626,32 +1015,37 @@ impl PointerHandler for App {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &WlPointer,
+        pointer: &WlPointer,
         events: &[PointerEvent],
     ) {
         for event in events {
-            if let PointerEventKind::Axis { vertical, .. } = &event.kind {
-                // Wheel: three lines a notch, through the history (the alternate screen
-                // of full-screen programs has none: arrows instead).
-                let steps = if vertical.discrete != 0 {
-                    vertical.discrete * 3
-                } else {
-                    (vertical.absolute / 10.0).round() as i32
-                };
-                if steps == 0 {
-                    continue;
-                }
-                let mode = *self.tab.term.mode();
-                if mode.contains(alacritty_terminal::term::TermMode::ALT_SCREEN) {
-                    let key = if steps < 0 { b'A' } else { b'B' };
-                    let app = mode.contains(alacritty_terminal::term::TermMode::APP_CURSOR);
-                    let seq = [0x1b, if app { b'O' } else { b'[' }, key];
-                    for _ in 0..steps.unsigned_abs() {
-                        self.write(&seq);
+            self.pointer_at = event.position;
+            match &event.kind {
+                PointerEventKind::Enter { serial } => {
+                    if let Some(shapes) = &self.shapes {
+                        let device = self
+                            .shape_device
+                            .get_or_insert_with(|| shapes.get_shape_device(pointer, &self.qh));
+                        device.set_shape(*serial, Shape::Text);
                     }
-                } else {
-                    self.tab.term.scroll_display(Scroll::Delta(-steps));
-                    self.dirty = true;
+                }
+                PointerEventKind::Leave { .. } => {}
+                PointerEventKind::Motion { .. } => self.mouse_motion(),
+                PointerEventKind::Press { button, serial, .. } => {
+                    self.serial = *serial;
+                    self.mouse_button(*button, true);
+                }
+                PointerEventKind::Release { button, .. } => self.mouse_button(*button, false),
+                PointerEventKind::Axis { vertical, .. } => {
+                    // Three lines a notch; touchpads by distance.
+                    let steps = if vertical.discrete != 0 {
+                        vertical.discrete * 3
+                    } else {
+                        (vertical.absolute / 10.0).round() as i32
+                    };
+                    if steps != 0 {
+                        self.wheel(steps);
+                    }
                 }
             }
         }
@@ -674,3 +1068,23 @@ impl ProvidesRegistryState for App {
 }
 
 smithay_client_toolkit::delegate_dispatch2!(App);
+
+/// Modifier keys alone do not repeat.
+fn is_modifier(sym: Keysym) -> bool {
+    matches!(
+        sym,
+        Keysym::Shift_L
+            | Keysym::Shift_R
+            | Keysym::Control_L
+            | Keysym::Control_R
+            | Keysym::Alt_L
+            | Keysym::Alt_R
+            | Keysym::Super_L
+            | Keysym::Super_R
+            | Keysym::Meta_L
+            | Keysym::Meta_R
+            | Keysym::ISO_Level3_Shift
+            | Keysym::Caps_Lock
+            | Keysym::Num_Lock
+    )
+}

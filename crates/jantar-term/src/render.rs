@@ -155,8 +155,13 @@ fn draw_row<T: EventListener>(
             fg = dim(cell.fg, fg, pal, overrides);
         }
         let selected = selection.is_some_and(|s| s.contains(Point::new(line, Column(col))));
-        if cell.flags.contains(Flags::INVERSE) ^ selected {
+        if cell.flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut fg, &mut bg);
+            bg_color = Color::Spec(bg);
+        }
+        if selected {
+            // A soft accent behind selected text, the text keeps its color.
+            bg = pal.selection;
             bg_color = Color::Spec(bg);
         }
         let block = cursor_here
@@ -238,6 +243,13 @@ fn dim(color: Color, rgb: Rgb, pal: &Palette, overrides: &Colors) -> Rgb {
             g: (u16::from(rgb.g) * 2 / 3) as u8,
             b: (u16::from(rgb.b) * 2 / 3) as u8,
         },
+    }
+}
+
+/// The visual bell: a light veil of `c` over the whole frame.
+pub fn flash(frame: &mut Frame, c: Rgb) {
+    for px in &mut frame.pixels {
+        *px = blend(*px, c, 40);
     }
 }
 

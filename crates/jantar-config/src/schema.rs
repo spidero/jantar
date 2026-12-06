@@ -645,6 +645,8 @@ pub struct Term {
     pub cursor: CursorShape,
     /// A blinking cursor wakes the terminal twice a second while it has focus.
     pub cursor_blink: bool,
+    /// The window flashes when a program rings the bell.
+    pub visual_bell: bool,
 }
 
 impl Default for Term {
@@ -659,6 +661,7 @@ impl Default for Term {
             colors: TermColors::Standard,
             cursor: CursorShape::Block,
             cursor_blink: false,
+            visual_bell: true,
         }
     }
 }

@@ -71,6 +71,7 @@ padding = 8                # space around the text, logical pixels (0-64)
 colors = "standard"        # "standard" (desktop scheme), "green", "amber" (phosphor monitors) or "c64"
 cursor = "block"           # "block", "beam" or "underline"
 cursor_blink = false
+visual_bell = true         # flash the window on the bell
 
 # Plugins (docs/plugins.md): a name in panel.widgets that is not built in is a Lua plugin,
 # <name>.lua in ~/.local/share/jantar/plugins or /usr/share/jantar/plugins; its settings

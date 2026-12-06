@@ -4,9 +4,11 @@
 //! Settings come from `[term]` in `jantar.toml`.
 
 mod app;
+mod clipboard;
 mod font;
 mod keys;
 mod logger;
+mod mouse;
 mod palette;
 mod render;
 mod tab;

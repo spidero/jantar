@@ -14,7 +14,7 @@ alacritty_terminal.workspace = true
 smithay-client-toolkit.workspace = true
 cosmic-text.workspace = true
 log.workspace = true
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["fs", "process"] }
 
 [lints]
 workspace = true
