@@ -51,11 +51,13 @@ if [[ $BUILD -eq 1 ]]; then
     cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-term
 fi
 
-# Package architecture names of this machine.
-case $(uname -m) in
-    x86_64) DEB_ARCH=amd64 RPM_ARCH=x86_64 ;;
-    aarch64) DEB_ARCH=arm64 RPM_ARCH=aarch64 ;;
-    *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+# Package architecture names of what cargo builds (the toolchain's host, not the kernel's:
+# a 64-bit kernel may run a 32-bit userland).
+host=$(rustc -vV | sed -n 's/^host: //p')
+case $host in
+    x86_64-*) DEB_ARCH=amd64 RPM_ARCH=x86_64 ;;
+    aarch64-*) DEB_ARCH=arm64 RPM_ARCH=aarch64 ;;
+    *) echo "unsupported architecture: $host" >&2; exit 1 ;;
 esac
 
 work=$(mktemp -d)

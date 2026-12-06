@@ -10,8 +10,15 @@ env:
 
 jobs:
   check:
-    # The system the packages are built on (packages.yml), so this also checks them.
-    runs-on: ubuntu-24.04
+    # The systems the packages are built on (packages.yml), so this also checks them.
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - name: System libraries
@@ -33,7 +40,7 @@ jobs:
         run: tools/package.sh --channel nightly --no-build --out dist-out
       - uses: actions/upload-artifact@v7
         with:
-          name: packages-unsigned
+          name: packages-unsigned-${{ matrix.arch }}
           path: dist-out/
           retention-days: 7
 

@@ -1218,7 +1218,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "inotify",
@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-displays"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jantar-config",
  "log",
@@ -1240,7 +1240,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-settings"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "futures-util",
@@ -1255,7 +1255,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-shell"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "fast_image_resize",
@@ -1278,7 +1278,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-term"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alacritty_terminal",
  "cosmic-text 0.19.0",
@@ -1290,7 +1290,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-testinput"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "smithay-client-toolkit 0.21.1",
  "xkbcommon",
@@ -1298,7 +1298,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cosmic-text 0.19.0",
  "jantar-config",
@@ -1307,7 +1307,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-xdg"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "image",
  "log",

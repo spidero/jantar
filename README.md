@@ -39,6 +39,31 @@ schemes (Jantar, light, dark, high contrast; an accent color of one's own or tak
 application (wallpaper, displays, panel, clock format, appearance, terminal), and jantar-term (tabs, windows,
 the drop-down terminal, color schemes from the desktop's to green / amber phosphor and an 8-bit home computer).
 
+## Performance
+
+Memory and CPU use of a whole session at idle, compared with other desktops. All of them ran in the same
+virtual machine (Ubuntu 26.04, 2 cores, 4 GB RAM, 1280x800, no GPU: software rendering) and were started the
+same way, from the console without a login manager. The values were measured after 90 s of idle; nothing else
+was running.
+
+| Desktop | Memory used | Session PSS | Processes | Idle CPU |
+|---|---|---|---|---|
+| console only (baseline) | 404 MB | 9 MB | 3 | 0.06% |
+| **Jantar 0.2** (labwc, pixman renderer) | 432 MB | 53 MB | 9 | 0.02% |
+| Fluxbox 1.3.7 (Xorg) | 440 MB | 122 MB | 6 | 0.09% |
+| **Jantar 0.2** (labwc, GLES on llvmpipe) | 472 MB | 155 MB | 9 | 0.01% |
+| Xfce 4.20 | 587 MB | 261 MB | 30 | 0.03% |
+| MATE 1.26 (core) | 581 MB | 275 MB | 32 | 0.11% |
+| LXQt (core, xfwm4) | 606 MB | 305 MB | 40 | 0.03% |
+| KDE Plasma 6 (Wayland) | 1079 MB | 832 MB | 38 | 0.03% |
+
+- **Jantar's session:** wallpaper, desktop icons, the panel and jantar-term (started minimized). jantar-shell
+  takes about 9 MB and jantar-term about 7 MB (PSS); the rest is the compositor.
+- **Fluxbox:** a window manager with its toolbar only.
+- **Memory used:** MemTotal − MemAvailable.
+- **Session PSS:** the sum over the session's processes, including Xorg.
+- **Measured on:** 2026-12-06. The other desktops' figures date from the same morning.
+
 ## Building
 
 Requires Rust (version pinned in `rust-toolchain.toml`) and `libwayland-dev`, `libxkbcommon-dev`, `pkg-config`.
