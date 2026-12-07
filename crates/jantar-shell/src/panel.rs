@@ -820,6 +820,11 @@ mod tests {
             edge,
             length,
             align,
+            // Without the headroom magnified icons need (tested on its own).
+            magnify: jantar_config::Magnify {
+                enabled: false,
+                ..jantar_config::Magnify::default()
+            },
             ..PanelConfig::default()
         }
     }
