@@ -14,6 +14,8 @@ URL:            https://github.com/spidero/jantar
 Packager:       Piotr Skwarna <piotr@skwarna.eu>
 Requires:       labwc
 Recommends:     xdg-utils
+Recommends:     xdg-desktop-portal-wlr
+Recommends:     xdg-desktop-portal-gtk
 
 %description
 Jantar is a lightweight graphical shell for Wayland written in Rust: wallpaper, panel,
@@ -36,3 +38,4 @@ cp -a %{staging}/. %{buildroot}/
 /usr/share/icons/hicolor/scalable/apps/jantar.svg
 /usr/share/jantar/
 /usr/share/wayland-sessions/jantar.desktop
+/usr/share/xdg-desktop-portal/jantar-portals.conf

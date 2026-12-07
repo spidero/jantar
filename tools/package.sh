@@ -91,7 +91,7 @@ Architecture: $DEB_ARCH
 Maintainer: Piotr Skwarna <piotr@skwarna.eu>
 Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
 Depends: labwc, libc6 (>= $glibc), libxkbcommon0, libpam0g
-Recommends: xdg-utils
+Recommends: xdg-utils, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk
 Section: x11
 Priority: optional
 Homepage: https://github.com/spidero/jantar

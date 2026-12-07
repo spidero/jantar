@@ -16,5 +16,6 @@
 644 dist/labwc/autostart              share/jantar/labwc/autostart
 644 dist/session/jantar.desktop       /usr/share/wayland-sessions/jantar.desktop
 644 dist/pam/jantar-lock              /etc/pam.d/jantar-lock
+644 dist/portals/jantar-portals.conf share/xdg-desktop-portal/jantar-portals.conf
 644 dist/plugins/cpu.lua              share/jantar/plugins/cpu.lua
 644 dist/plugins/battery.lua          share/jantar/plugins/battery.lua
