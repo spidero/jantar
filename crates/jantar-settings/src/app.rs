@@ -721,7 +721,15 @@ impl App {
             .height(Length::Fill)
             .into(),
         };
-        row![sidebar, rule::vertical(1), content].into()
+        // An explicit full-window background: iced_tiny_skia 0.14 remembers one background
+        // color per surface, not per buffer, so after a theme change the second buffer would
+        // repaint only the changed widgets and keep the old background around them. A quad
+        // in the theme's color changes with it and damages the whole window in every buffer.
+        container(row![sidebar, rule::vertical(1), content])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|theme: &Theme| container::Style::default().background(theme.palette().background))
+            .into()
     }
 
     fn wallpaper_page(&self) -> Element<'_, Message> {
