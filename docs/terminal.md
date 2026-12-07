@@ -37,3 +37,12 @@ The color schemes range from the desktop's own to green / amber phosphor and an 
 ![jantar-term's drop-down terminal (F12) over the desktop and a terminal window, with two tabs](screenshots/terminal-quake.png)
 
 ![Jantar settings: the Terminal page (start with the session, size, font, opacity, colors, drop-down terminal)](screenshots/settings-terminal.png)
+
+## Compatibility
+
+The terminal emulation comes from `alacritty_terminal`, and `TERM` is `xterm-256color`.
+Checked with vttest 2.7 at 80×24: cursor movements, screen features (wrap, tabs, scrolling
+regions, origin mode, attributes, save and restore cursor), the DEC line-drawing set, and
+the VT102 insert and delete tests look as vttest says they should. The 132-column mode
+(DECCOLM) is not supported, as in alacritty and foot, so vttest's 132-column screens come
+out wrong. Run vttest in an 80-column window: in a wider one its borders do not line up.
