@@ -1,5 +1,6 @@
 # The apt and dnf repositories on GitHub Pages, from the packages of the GitHub releases:
-# every stable release in "stable", the "nightly" prerelease in "nightly".
+# every stable release in "stable", the "nightly" prerelease in "nightly", and the latest
+# wallpaper sets (spidero/jantar-wallpapers) in both.
 # Started by release.yml and nightly.yml (or by hand).
 name: Package repositories
 
@@ -32,6 +33,11 @@ jobs:
             gh release download "$tag" -D pk/stable -p '*.deb' -p '*.rpm'
           done
           gh release download nightly -D pk/nightly -p '*.deb' -p '*.rpm' 2>/dev/null || echo "no nightly build"
+          # Wallpaper sets (spidero/jantar-wallpapers, architecture-independent): the latest
+          # release in both channels.
+          gh release download -R "$GITHUB_REPOSITORY_OWNER/jantar-wallpapers" -D pk/wallpapers -p '*.deb' -p '*.rpm' \
+            && cp pk/wallpapers/* pk/stable/ && cp pk/wallpapers/* pk/nightly/ \
+            || echo "no wallpaper packages"
           ls -l pk/*
       - name: Assemble and sign
         env:
