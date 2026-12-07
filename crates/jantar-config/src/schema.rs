@@ -804,7 +804,7 @@ pub struct Magnify {
 impl Default for Magnify {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             scale: Scale::new_unchecked(1.6),
             range: Bounded::new(3),
         }

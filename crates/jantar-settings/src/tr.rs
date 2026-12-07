@@ -140,6 +140,7 @@ pub enum Msg {
     Reverted,
     LastOn,
     Primary,
+    PrimaryAuto,
 }
 
 pub fn tr(lang: Lang, msg: Msg) -> &'static str {
@@ -338,6 +339,10 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Keep the new settings? Going back to the previous ones in {} s.",
         ),
         Primary => ("Główny (pasek)", "Main (panel)"),
+        PrimaryAuto => (
+            "automatycznie: ekran w lewym górnym rogu",
+            "automatic: the screen in the top left corner",
+        ),
         Reverted => (
             "Przywrócono poprzednie ustawienia.",
             "The previous settings are back.",
