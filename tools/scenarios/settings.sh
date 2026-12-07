@@ -25,7 +25,7 @@ def png(path, rgb, w=320, h=180):
 png(f"{sys.argv[1]}/a-red.png", (200, 30, 30))
 png(f"{sys.argv[1]}/b-green.png", (30, 200, 30))
 PY
-    printf 'version = 1\n[wallpaper]\ncolor = "#14243a"\n[wallpaper.slideshow]\ndir = "%s"\n' \
+    printf 'version = 1\n[wallpaper]\nmode = "single"\ncolor = "#14243a"\n[wallpaper.slideshow]\ndir = "%s"\n' \
         "$SCRATCH/pics" >"$SCRATCH/config/jantar/jantar.toml"
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" \

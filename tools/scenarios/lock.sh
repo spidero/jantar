@@ -26,6 +26,7 @@ if [[ -z ${RESULT:-} ]]; then
     cat >"$SCRATCH/config/jantar/jantar.toml" <<'TOML'
 version = 1
 [wallpaper]
+mode = "single"
 color = "#14243a"
 [term]
 autostart = false

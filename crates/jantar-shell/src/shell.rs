@@ -598,22 +598,32 @@ impl Shell {
         }
     }
 
-    /// Start, restart or stop the slideshow to match the configuration.
-    fn sync_slideshow(&mut self) {
+    /// The slideshow's directory for the current configuration; None when not a slideshow.
+    fn slideshow_dir(&self) -> Option<PathBuf> {
         let cfg = &self.config.wallpaper;
-        let dir = match cfg.mode {
+        match cfg.mode {
             WallpaperMode::Slideshow => self
                 .config_dir()
-                .and_then(|c| jantar_config::slideshow_dir(&cfg.slideshow.dir, &c)),
+                .and_then(|c| jantar_config::slideshow_source(&cfg.slideshow, &c))
+                .map(|s| s.dir().to_path_buf()),
             WallpaperMode::Single => None,
-        };
-        let Some(dir) = dir else {
+        }
+    }
+
+    /// Start, restart or stop the slideshow to match the configuration.
+    fn sync_slideshow(&mut self) {
+        self.rebuild_slideshow();
+        self.arm_slideshow_timer(); // removes the timer without a slideshow
+    }
+
+    /// Point the slideshow at its directory. A new directory or order starts over; other
+    /// changes (interval) keep the image.
+    fn rebuild_slideshow(&mut self) {
+        let Some(dir) = self.slideshow_dir() else {
             self.slideshow = None;
-            self.arm_slideshow_timer(); // removes the timer
             return;
         };
-        let shuffle = cfg.slideshow.shuffle;
-        // A new directory or order starts over; other changes (interval) keep the image.
+        let shuffle = self.config.wallpaper.slideshow.shuffle;
         if self
             .slideshow
             .as_ref()
@@ -626,7 +636,6 @@ impl Shell {
             }
             self.slideshow = Some(slideshow);
         }
-        self.arm_slideshow_timer();
     }
 
     /// (Re)start the slideshow timer: the next image comes one interval from now.
@@ -640,7 +649,15 @@ impl Shell {
         let interval = self.config.wallpaper.slideshow.interval.0;
         let timer = Timer::from_duration(interval);
         match self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
-            shell.slideshow_step(true);
+            // A wallpaper set installed or removed since (automatic choice, or the named
+            // set came or went) moves the slideshow to its new directory.
+            let before = shell.slideshow.as_ref().map(|s| s.dir().to_path_buf());
+            shell.rebuild_slideshow();
+            if shell.slideshow.as_ref().map(Slideshow::dir) == before.as_deref() {
+                shell.slideshow_step(true);
+            } else {
+                shell.update_wallpapers();
+            }
             TimeoutAction::ToDuration(shell.config.wallpaper.slideshow.interval.0)
         }) {
             Ok(token) => self.slideshow_timer = Some(token),
@@ -1039,6 +1056,7 @@ impl Shell {
             let (o, n) = (&old.wallpaper.slideshow, &self.config.wallpaper.slideshow);
             if old.wallpaper.mode != self.config.wallpaper.mode
                 || o.dir != n.dir
+                || o.set != n.set
                 || o.interval != n.interval
                 || o.shuffle != n.shuffle
             {

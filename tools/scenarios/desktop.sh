@@ -14,7 +14,7 @@ if [[ -z ${RESULT:-} ]]; then
     trap 'rm -rf "$SCRATCH"' EXIT
     mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/home/Desktop/Projekty" "$SCRATCH/data/Trash/files" \
         "$SCRATCH/data/Trash/info" "$SCRATCH/state" "$SCRATCH/cache"
-    printf 'version = 1\n[wallpaper]\ncolor = "#14243a"\n' >"$SCRATCH/config/jantar/jantar.toml"
+    printf 'version = 1\n[wallpaper]\nmode = "single"\ncolor = "#14243a"\n' >"$SCRATCH/config/jantar/jantar.toml"
     printf 'XDG_DESKTOP_DIR="%s/home/Desktop"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     printf '[Desktop Entry]\nType=Application\nName=Test\nIcon=utilities-terminal\nExec=touch %s/opened\n' \
         "$SCRATCH" >"$SCRATCH/home/Desktop/test.desktop"

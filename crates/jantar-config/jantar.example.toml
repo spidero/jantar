@@ -14,13 +14,15 @@ font = "sans-serif"
 font_size = 14             # logical pixels, 6-72
 
 [wallpaper]
-mode = "single"            # single | slideshow
+mode = "slideshow"         # single | slideshow
 color = "#3a2c1e"          # without an image, and around it with fit/center
 image = ""                 # JPEG, PNG or WebP: "~/..." or relative to this file; empty = plain color
 fit = "fill"               # fill (cover, crop) | fit (whole image) | center | tile (1:1 pixels)
 
 [wallpaper.slideshow]
-dir = ""                   # empty = $XDG_PICTURES_DIR/Tapety; jpg, png, webp, re-read at every change
+dir = ""                   # a folder of jpg, png, webp (re-read at every change); overrides set
+set = ""                   # wallpaper set (package jantar-wallpapers-<set>); empty = $XDG_PICTURES_DIR/Tapety
+                           # when it has images, else "amber", else any installed set
 interval = "10m"           # e.g. "30s", "10m", "1h"
 transition = "crossfade"   # crossfade | none
 transition_ms = 800

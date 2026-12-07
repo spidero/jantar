@@ -504,7 +504,7 @@ pub struct Wallpaper {
 impl Default for Wallpaper {
     fn default() -> Self {
         Self {
-            mode: WallpaperMode::Single,
+            mode: WallpaperMode::Slideshow,
             color: Color::rgb(0x3a, 0x2c, 0x1e),
             image: String::new(),
             fit: Fit::Fill,
@@ -516,8 +516,11 @@ impl Default for Wallpaper {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Slideshow {
-    /// Directory with images; empty = `$XDG_PICTURES_DIR/Tapety`.
+    /// Directory with images; overrides `set` when not empty.
     pub dir: String,
+    /// Installed wallpaper set (`jantar-wallpapers-<id>`); empty = automatic (see
+    /// [`crate::slideshow_source`]).
+    pub set: String,
     pub interval: Interval,
     pub transition: Transition,
     pub transition_ms: Bounded<0, 10_000>,
@@ -528,6 +531,7 @@ impl Default for Slideshow {
     fn default() -> Self {
         Self {
             dir: String::new(),
+            set: String::new(),
             interval: Interval(std::time::Duration::from_secs(600)),
             transition: Transition::Crossfade,
             transition_ms: Bounded::new(800),

@@ -81,8 +81,12 @@ pub struct App {
     /// Number of the last accent change: a slow "From the wallpaper" answer is dropped when
     /// the user chose something else meanwhile.
     accent_request: u64,
-    /// Placeholder of the directory field: the slideshow directory used when it is empty.
+    /// Placeholder of the directory field.
     dir_hint: String,
+    /// Installed wallpaper sets (read when the window opens).
+    sets: Vec<jantar_config::WallpaperSet>,
+    /// "Own folder" picked while no directory is set yet: the directory field shows.
+    own_folder: bool,
     status: Status,
     gallery: Gallery,
     /// Transition time while the slider is dragged; written when it is released.
@@ -157,6 +161,8 @@ pub enum Message {
     ColorText(String),
     Image(String),
     Dir(String),
+    /// The wallpaper set (or own folder) picked in the list.
+    Set(SetChoice),
     Interval(String),
     Transition(Choice<Transition>),
     TransitionMs(u32),
@@ -186,6 +192,29 @@ impl<T: PartialEq> PartialEq for Choice<T> {
 impl<T> fmt::Display for Choice<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.label)
+    }
+}
+
+/// Where the slideshow's images come from, as offered in the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetChoice {
+    /// `set` and `dir` empty; the label names what that resolves to.
+    Auto(String),
+    Set {
+        id: String,
+        name: String,
+        count: usize,
+    },
+    Folder(&'static str),
+}
+
+impl fmt::Display for SetChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SetChoice::Auto(label) => f.write_str(label),
+            SetChoice::Folder(label) => f.write_str(label),
+            SetChoice::Set { name, count, .. } => write!(f, "{name} ({count})"),
+        }
     }
 }
 
@@ -230,7 +259,9 @@ impl App {
             color: w.color.to_string(),
             accent: config.theme.accent.to_string(),
             accent_request: 0,
-            dir_hint: format!("{}{}", tr(lang, Msg::DirHint), default_slideshow_dir()),
+            dir_hint: default_slideshow_dir(),
+            sets: jantar_config::wallpaper_sets(),
+            own_folder: false,
             doc,
             config,
             lang,
@@ -243,7 +274,8 @@ impl App {
     /// The directory whose images the gallery shows: the slideshow directory.
     fn gallery_dir(&self) -> Option<PathBuf> {
         let config_dir = self.doc.path().parent()?;
-        jantar_config::slideshow_dir(&self.config.wallpaper.slideshow.dir, config_dir)
+        jantar_config::slideshow_source(&self.config.wallpaper.slideshow, config_dir)
+            .map(|s| s.dir().to_path_buf())
     }
 
     /// (Re)load the thumbnails when the directory changed.
@@ -519,6 +551,21 @@ impl App {
                 }
                 return self.load_gallery();
             }
+            Message::Set(choice) => {
+                self.own_folder = matches!(choice, SetChoice::Folder(_));
+                let set = match choice {
+                    SetChoice::Set { id, .. } => id,
+                    SetChoice::Auto(_) | SetChoice::Folder(_) => String::new(),
+                };
+                if !self.own_folder {
+                    self.dir.clear();
+                    self.write(|d| {
+                        d.set(&["wallpaper", "slideshow", "dir"], "");
+                        d.set(&["wallpaper", "slideshow", "set"], set);
+                    });
+                }
+                return self.load_gallery();
+            }
             Message::Interval(s) => {
                 self.interval = s.clone();
                 match jantar_config::Interval::try_from(s.trim().to_string()) {
@@ -719,16 +766,26 @@ impl App {
                     .copied()
                     .find(|c| c.value == w.slideshow.transition);
                 let ms = self.dragged_ms.unwrap_or(w.slideshow.transition_ms.get());
+                let (choices, chosen) = self.set_choices();
+                let folder = matches!(chosen, SetChoice::Folder(_));
                 column![
-                    self.field(
-                        t(Msg::Directory),
-                        row![
-                            text_input(&self.dir_hint, &self.dir).on_input(Message::Dir),
-                            button(text(t(Msg::Choose))).on_press(Message::Browse(Kind::Directory)),
-                        ]
-                        .spacing(8),
-                        Field::Dir,
+                    labeled(
+                        t(Msg::WallpaperSet),
+                        pick_list(choices, Some(chosen), Message::Set).into(),
                     ),
+                    if folder {
+                        self.field(
+                            t(Msg::Directory),
+                            row![
+                                text_input(&self.dir_hint, &self.dir).on_input(Message::Dir),
+                                button(text(t(Msg::Choose))).on_press(Message::Browse(Kind::Directory)),
+                            ]
+                            .spacing(8),
+                            Field::Dir,
+                        )
+                    } else {
+                        self.set_credit()
+                    },
                     self.field(
                         t(Msg::Interval),
                         text_input("10m", &self.interval)
@@ -1000,6 +1057,67 @@ impl App {
     }
 }
 
+impl App {
+    /// The list of image sources and the current one.
+    fn set_choices(&self) -> (Vec<SetChoice>, SetChoice) {
+        let t = |m| tr(self.lang, m);
+        let s = &self.config.wallpaper.slideshow;
+        let auto_name = self
+            .doc
+            .path()
+            .parent()
+            .and_then(|c| {
+                let auto = jantar_config::Slideshow {
+                    dir: String::new(),
+                    set: String::new(),
+                    ..s.clone()
+                };
+                jantar_config::slideshow_source(&auto, c)
+            })
+            .map(|src| match src {
+                jantar_config::SlideshowSource::Set(set) => set.name(self.lang).to_string(),
+                jantar_config::SlideshowSource::Dir(d) => jantar_config::portable_path(&d),
+            })
+            .unwrap_or_default();
+        let mut choices = vec![SetChoice::Auto(format!("{} ({auto_name})", t(Msg::SetAuto)))];
+        choices.extend(self.sets.iter().map(|set| SetChoice::Set {
+            id: set.id.clone(),
+            name: set.name(self.lang).to_string(),
+            count: jantar_config::wallpaper_files(&set.dir).len(),
+        }));
+        choices.push(SetChoice::Folder(t(Msg::OwnFolder)));
+        let chosen = if self.own_folder || !s.dir.is_empty() {
+            choices.last().cloned()
+        } else {
+            choices
+                .iter()
+                .find(|c| matches!(c, SetChoice::Set { id, .. } if *id == s.set))
+                .cloned()
+        };
+        let chosen = chosen.unwrap_or_else(|| choices[0].clone());
+        (choices, chosen)
+    }
+
+    /// Author and license of the set on screen, or a hint where to get sets.
+    fn set_credit(&self) -> Element<'_, Message> {
+        let t = |m| tr(self.lang, m);
+        let shown = self.gallery_dir();
+        let line = match self.sets.iter().find(|s| Some(&s.dir) == shown.as_ref()) {
+            Some(set) if !set.author.is_empty() || !set.license.is_empty() => {
+                [set.author.as_str(), set.license.as_str()]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            }
+            Some(_) => return space().height(0).into(),
+            None if self.sets.is_empty() => t(Msg::NoSets).to_string(),
+            None => return space().height(0).into(),
+        };
+        text(line).size(12).into()
+    }
+}
+
 /// `$XDG_PICTURES_DIR/Tapety`, with the home directory shown as `~`.
 fn default_slideshow_dir() -> String {
     let Some(dir) = jantar_config::pictures_dir().map(|d| d.join(jantar_config::SLIDESHOW_SUBDIR)) else {
@@ -1086,9 +1204,9 @@ mod tests {
         let config = doc.config().expect("valid");
         let mut app = App::new(doc, config, Lang::En);
         // Writing fails (no such directory), so the change is rolled back.
-        let _ = app.update(Message::Mode(WallpaperMode::Slideshow));
+        let _ = app.update(Message::Mode(WallpaperMode::Single));
         assert!(matches!(app.status, Status::Error(_)));
-        assert_eq!(app.config.wallpaper.mode, WallpaperMode::Single);
+        assert_eq!(app.config.wallpaper.mode, WallpaperMode::Slideshow);
         // Invalid text is kept in the field and not written.
         let _ = app.update(Message::Interval("10 minutes".into()));
         assert_eq!(app.interval, "10 minutes");

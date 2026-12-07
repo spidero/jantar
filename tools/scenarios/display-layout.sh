@@ -14,7 +14,7 @@ if [[ -z ${RESULT:-} ]]; then
     SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-layout.XXXXXX")
     trap 'rm -rf "$SCRATCH"' EXIT
     mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/cache"
-    printf 'version = 1\n[wallpaper]\ncolor = "#14243a"\n' >"$SCRATCH/config/jantar/jantar.toml"
+    printf 'version = 1\n[wallpaper]\nmode = "single"\ncolor = "#14243a"\n' >"$SCRATCH/config/jantar/jantar.toml"
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" \
             -p jantar-shell -p jantar-settings -p jantar-testinput || exit 1
