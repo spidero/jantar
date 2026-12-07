@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""A stand-in for systemd-logind's sleep announcements, for the sleep scenario (run it on
-a private bus given to the shell as the system bus).
+"""A stand-in for systemd-logind's sleep announcements, for the sleep and power scenarios
+(run it on a private bus given to the shell as the system bus).
 
     fake-logind.py LOG
 
@@ -24,6 +24,9 @@ XML = """<node><interface name="org.freedesktop.login1.Manager">
     <arg name="why" type="s" direction="in"/><arg name="mode" type="s" direction="in"/>
     <arg name="fd" type="h" direction="out"/>
   </method>
+  <method name="Suspend"><arg name="interactive" type="b" direction="in"/></method>
+  <method name="Reboot"><arg name="interactive" type="b" direction="in"/></method>
+  <method name="PowerOff"><arg name="interactive" type="b" direction="in"/></method>
   <signal name="PrepareForSleep"><arg name="start" type="b"/></signal>
 </interface></node>"""
 node = Gio.DBusNodeInfo.new_for_xml(XML)
@@ -36,6 +39,10 @@ def log(line):
 
 
 def call(conn, sender, path, iface, method, params, invocation):
+    if method != "Inhibit":
+        log("call %s %s" % (method, str(params.unpack()[0]).lower()))
+        invocation.return_value(None)
+        return
     what, _who, _why, mode = params.unpack()
     r, w = os.pipe()
     held.append(r)

@@ -20,6 +20,7 @@ mod panel_edit;
 mod plugins;
 mod render;
 mod scale;
+mod session;
 mod shell;
 mod sleep;
 mod slideshow;

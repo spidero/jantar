@@ -14,16 +14,24 @@ use jantar_ui::Text;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
     delegate_registry,
+    dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
+    reexports::protocols::wp::{
+        fractional_scale::v1::client::{
+            wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+            wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+        },
+        viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
+    },
     reexports::{
         calloop::{
-            EventLoop,
+            EventLoop, LoopHandle, RegistrationToken,
             channel::{self, Sender},
             timer::{TimeoutAction, Timer},
         },
         calloop_wayland_source::WaylandSource,
         client::{
-            Connection, QueueHandle,
+            Connection, Proxy, QueueHandle,
             globals::registry_queue_init,
             protocol::{
                 wl_keyboard::WlKeyboard, wl_output::WlOutput, wl_seat::WlSeat, wl_shm, wl_surface::WlSurface,
@@ -66,9 +74,24 @@ struct Screen {
     surface: SessionLockSurface,
     /// Logical size from the compositor (0 until configured).
     size: (u32, u32),
-    scale: u32,
+    /// Scale in 1/120 units (wp_fractional_scale_v1), else the integer scale * 120.
+    scale120: u32,
+    /// With both, buffers are drawn at the exact device size and mapped by the viewport.
+    fractional: Option<WpFractionalScaleV1>,
+    viewport: Option<WpViewport>,
     /// The blurred wallpaper at the current size and scale.
     backdrop: Option<tiny_skia::Pixmap>,
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        if let Some(v) = self.viewport.take() {
+            v.destroy();
+        }
+        if let Some(f) = self.fractional.take() {
+            f.destroy();
+        }
+    }
 }
 
 pub struct Lock {
@@ -77,11 +100,19 @@ pub struct Lock {
     seat_state: SeatState,
     compositor: CompositorState,
     shm: Shm,
+    viewporter: Option<WpViewporter>,
+    fractions: Option<WpFractionalScaleManagerV1>,
     pool: Option<SlotPool>,
     qh: QueueHandle<Lock>,
     session: Option<SessionLock>,
     screens: Vec<Screen>,
     keyboard: Option<WlKeyboard>,
+    /// For the key repeat timer.
+    loop_handle: LoopHandle<'static, Lock>,
+    /// Key repeat from the compositor (delay, interval); None: off.
+    repeat_info: Option<(Duration, Duration)>,
+    /// Held Backspace repeating (our own timer: sctk's breaks the event loop here).
+    repeating: Option<RegistrationToken>,
     config: Config,
     lang: Lang,
     user: String,
@@ -133,6 +164,8 @@ pub fn run(config: Config, picture: Option<Picture>, user: String) -> Result<(),
         .map_err(|e| setup("event loop", &e))?;
     let compositor = CompositorState::bind(&globals, &qh).map_err(|e| setup("wl_compositor", &e))?;
     let shm = Shm::bind(&globals, &qh).map_err(|e| setup("wl_shm", &e))?;
+    let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, Ignore).ok();
+    let fractions: Option<WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, Ignore).ok();
 
     let session = SessionLockState::new(&globals, &qh).lock(&qh).map_err(|e| {
         setup(
@@ -147,11 +180,16 @@ pub fn run(config: Config, picture: Option<Picture>, user: String) -> Result<(),
         seat_state: SeatState::new(&globals, &qh),
         compositor,
         shm,
+        viewporter,
+        fractions,
         pool: None,
         qh,
         session: Some(session),
         screens: Vec::new(),
         keyboard: None,
+        loop_handle: handle.clone(),
+        repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
+        repeating: None,
         lang: jantar_config::Lang::detect(),
         config,
         user,
@@ -200,12 +238,21 @@ impl Lock {
             return;
         }
         let surface = self.compositor.create_surface(&self.qh);
+        let (viewport, fractional) = match (&self.viewporter, &self.fractions) {
+            (Some(v), Some(f)) => (
+                Some(v.get_viewport(&surface, &self.qh, Ignore)),
+                Some(f.get_fractional_scale(&surface, &self.qh, FractionalScale)),
+            ),
+            _ => (None, None),
+        };
         let surface = session.create_lock_surface(surface, &output, &self.qh);
         self.screens.push(Screen {
             output,
             surface,
             size: (0, 0),
-            scale: 1,
+            scale120: 120,
+            fractional,
+            viewport,
             backdrop: None,
         });
     }
@@ -228,7 +275,8 @@ impl Lock {
         if lw == 0 || lh == 0 {
             return;
         }
-        let (w, h) = (lw * screen.scale, lh * screen.scale);
+        let device = |v: u32| ((v * screen.scale120 + 60) / 120).max(1);
+        let (w, h) = (device(lw), device(lh));
         if screen
             .backdrop
             .as_ref()
@@ -249,7 +297,7 @@ impl Lock {
             date: &date,
             user: &self.user,
             field: self.field,
-            scale: screen.scale as f32,
+            scale: screen.scale120 as f32 / 120.0,
         };
         draw::view(&mut pm, &mut self.text, &view);
 
@@ -274,7 +322,10 @@ impl Lock {
             };
         canvas[..len].copy_from_slice(pm.data());
         let surface = screen.surface.wl_surface();
-        surface.set_buffer_scale(screen.scale as i32);
+        match &screen.viewport {
+            Some(viewport) => viewport.set_destination(lw as i32, lh as i32),
+            None => surface.set_buffer_scale((screen.scale120 / 120) as i32),
+        }
         surface.damage_buffer(0, 0, w as i32, h as i32);
         if buffer.attach_to(surface).is_err() {
             return;
@@ -327,6 +378,12 @@ impl Lock {
             }
         }
         self.redraw_all();
+    }
+
+    fn stop_repeat(&mut self) {
+        if let Some(token) = self.repeating.take() {
+            self.loop_handle.remove(token);
+        }
     }
 
     fn typed(&self) -> Field {
@@ -394,8 +451,10 @@ impl CompositorHandler for Lock {
         surface: &WlSurface,
         factor: i32,
     ) {
-        if let Some(i) = self.screen_of(surface) {
-            self.screens[i].scale = factor.max(1) as u32;
+        if let Some(i) = self.screen_of(surface)
+            && self.screens[i].fractional.is_none()
+        {
+            self.screens[i].scale120 = factor.max(1) as u32 * 120;
             self.draw(i);
         }
     }
@@ -485,17 +544,36 @@ impl KeyboardHandler for Lock {
     ) {
     }
 
-    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: &WlSurface, _: u32) {}
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: &WlSurface, _: u32) {
+        self.stop_repeat();
+    }
 
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, event: KeyEvent) {
+        self.stop_repeat();
         self.key(&event);
+        // Only Backspace repeats: a held letter would type the password wrong unseen.
+        if event.keysym == Keysym::BackSpace
+            && let Some((delay, interval)) = self.repeat_info
+        {
+            let token = self
+                .loop_handle
+                .insert_source(Timer::from_duration(delay), move |_, _, lock| {
+                    lock.key(&event);
+                    TimeoutAction::ToDuration(interval)
+                });
+            self.repeating = token.map_err(|e| log::warn!("key repeat: {e}")).ok();
+        }
     }
 
     fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, event: KeyEvent) {
-        self.key(&event);
+        if event.keysym == Keysym::BackSpace {
+            self.key(&event);
+        }
     }
 
-    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, _: KeyEvent) {}
+    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, _: KeyEvent) {
+        self.stop_repeat();
+    }
 
     fn update_modifiers(
         &mut self,
@@ -509,7 +587,21 @@ impl KeyboardHandler for Lock {
     ) {
     }
 
-    fn update_repeat_info(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: RepeatInfo) {}
+    fn update_repeat_info(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        info: RepeatInfo,
+    ) {
+        self.repeat_info = match info {
+            RepeatInfo::Repeat { rate, delay } => Some((
+                Duration::from_millis(u64::from(delay)),
+                Duration::from_micros(1_000_000 / u64::from(rate.get())),
+            )),
+            RepeatInfo::Disable => None,
+        };
+    }
 }
 
 impl ShmHandler for Lock {
@@ -528,3 +620,35 @@ impl ProvidesRegistryState for Lock {
 }
 
 smithay_client_toolkit::delegate_dispatch2!(Lock);
+
+/// User data for objects whose events we do not need.
+pub struct Ignore;
+
+impl<I: Proxy> Dispatch2<I, Lock> for Ignore {
+    fn event(&self, _: &mut Lock, _: &I, _: I::Event, _: &Connection, _: &QueueHandle<Lock>) {}
+}
+
+/// User data for wp_fractional_scale_v1: a screen's preferred scale.
+pub struct FractionalScale;
+
+impl Dispatch2<WpFractionalScaleV1, Lock> for FractionalScale {
+    fn event(
+        &self,
+        lock: &mut Lock,
+        obj: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &Connection,
+        _: &QueueHandle<Lock>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event
+            && let Some(i) = lock
+                .screens
+                .iter()
+                .position(|s| s.fractional.as_ref() == Some(obj))
+            && lock.screens[i].scale120 != scale.max(1)
+        {
+            lock.screens[i].scale120 = scale.max(1);
+            lock.draw(i);
+        }
+    }
+}
