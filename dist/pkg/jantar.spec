@@ -16,6 +16,8 @@ Requires:       labwc
 Recommends:     xdg-utils
 Recommends:     xdg-desktop-portal-wlr
 Recommends:     xdg-desktop-portal-gtk
+Recommends:     jantar-wallpapers-amber
+Suggests:       jantar-wallpapers-resin
 
 %description
 Jantar is a lightweight graphical shell for Wayland written in Rust: wallpaper, panel,
