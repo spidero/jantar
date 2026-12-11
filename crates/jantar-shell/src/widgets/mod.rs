@@ -8,7 +8,7 @@ mod pinned;
 mod plugin;
 mod tasklist;
 mod tray;
-mod volume;
+pub(crate) mod volume;
 
 pub use basic::style;
 pub use battery::Bat;

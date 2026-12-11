@@ -5,6 +5,7 @@ pub use jantar_config::Lang;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Msg {
     DesktopSettings,
+    SoundMixer,
     ClockSettings,
     EditPanel,
     EditDone,
@@ -80,6 +81,8 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
         (Lang::En, Msg::PanelSettings) => "Panel settings…",
         (Lang::Pl, Msg::ClockSettings) => "Ustawienia zegara…",
         (Lang::En, Msg::ClockSettings) => "Clock settings…",
+        (Lang::Pl, Msg::SoundMixer) => "Mikser dźwięku…",
+        (Lang::En, Msg::SoundMixer) => "Sound mixer…",
         (Lang::Pl, Msg::DesktopSettings) => "Ustawienia pulpitu…",
         (Lang::En, Msg::DesktopSettings) => "Desktop settings…",
         (Lang::Pl, Msg::Computer) => "Komputer",

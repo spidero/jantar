@@ -1,6 +1,6 @@
 //! The volume widget: a speaker drawn in the theme's colours, with waves for the level
-//! (crossed out when muted). The wheel changes the volume, a left click mutes it, the
-//! middle button opens the mixer (pavucontrol, when installed).
+//! (crossed out when muted). The wheel changes the volume, a left click opens the volume
+//! popup (slider, mute, mixer), the middle button mutes it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,9 +12,6 @@ use super::basic::{paint, stroke};
 use crate::volume::{Cmd, Mixer};
 
 pub type Vol = Rc<RefCell<Mixer>>;
-
-/// The mixer the middle button opens.
-const MIXER: &str = "org.pulseaudio.pavucontrol.desktop";
 
 /// Percent per wheel step.
 const STEP: i32 = 5;
@@ -92,15 +89,14 @@ impl Widget for Volume {
                 button: Button::Left, ..
             } => {
                 self.pressed = true;
-                self.send(Cmd::ToggleMute);
+                request = Some(Request::Volume);
             }
             PointerEvent::Press {
                 button: Button::Middle,
                 ..
             } => {
                 self.pressed = true;
-                // Started like a menu entry (nothing happens when it is not installed).
-                request = Some(Request::Launch(MIXER.into()));
+                self.send(Cmd::ToggleMute);
             }
             // The right button opens the panel menu.
             PointerEvent::Press { .. } => {}
@@ -120,7 +116,7 @@ impl Widget for Volume {
 }
 
 /// A speaker facing right, its front edge at `x`.
-fn speaker(pm: &mut Pixmap, x: f32, cy: f32, u: f32, color: Color) {
+pub(crate) fn speaker(pm: &mut Pixmap, x: f32, cy: f32, u: f32, color: Color) {
     let mut pb = PathBuilder::new();
     pb.move_to(x - 6.0 * u, cy - 2.2 * u);
     pb.line_to(x - 3.5 * u, cy - 2.2 * u);
@@ -141,7 +137,7 @@ fn speaker(pm: &mut Pixmap, x: f32, cy: f32, u: f32, color: Color) {
 }
 
 /// An arc of radius `r` opening to the right of `x`.
-fn wave(pm: &mut Pixmap, x: f32, cy: f32, r: f32, u: f32, color: Color) {
+pub(crate) fn wave(pm: &mut Pixmap, x: f32, cy: f32, r: f32, u: f32, color: Color) {
     let (s, c) = std::f32::consts::FRAC_PI_4.sin_cos();
     let mut pb = PathBuilder::new();
     pb.move_to(x + r * c, cy - r * s);
@@ -158,7 +154,7 @@ fn wave(pm: &mut Pixmap, x: f32, cy: f32, r: f32, u: f32, color: Color) {
 }
 
 /// Muted: a small × right of the speaker.
-fn cross(pm: &mut Pixmap, cx: f32, cy: f32, u: f32, color: Color) {
+pub(crate) fn cross(pm: &mut Pixmap, cx: f32, cy: f32, u: f32, color: Color) {
     let r = 2.5 * u;
     let mut pb = PathBuilder::new();
     pb.move_to(cx - r, cy - r);

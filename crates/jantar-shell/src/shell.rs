@@ -79,10 +79,14 @@ use crate::spawn;
 use crate::timechange::TimeChange;
 use crate::toplevels;
 use crate::tr::{self, Lang, Msg};
+use crate::volume_popup::Press;
 use crate::wallpaper::Wallpaper;
 use crate::widgets;
 use crate::{bubbles, notifications, tray, volume};
 use jantar_config::watch::ConfigWatcher;
+
+/// The mixer the volume popup opens (when it is installed).
+const MIXER: &str = "org.pulseaudio.pavucontrol.desktop";
 
 /// Error shown when the compositor lacks something we cannot work without.
 #[derive(Debug)]
@@ -1270,6 +1274,7 @@ impl Shell {
                 self.open_battery_menu(output, (f64::from(x), f64::from(y)));
             }
             jantar_ui::Request::Calendar => self.open_calendar(output, r.widget),
+            jantar_ui::Request::Volume => self.open_volume(output, r.widget),
             jantar_ui::Request::PanelMenu { x, y } => {
                 self.open_panel_menu(output, (f64::from(x), f64::from(y)))
             }
@@ -2027,6 +2032,9 @@ impl Shell {
     fn volume_changed(&mut self, state: volume::VolState) {
         self.shared.volume.borrow_mut().state = state;
         self.refresh_panels();
+        if let Some(menu) = self.menu.as_mut() {
+            menu.set_volume_state(&self.globals, &mut self.text, &self.config.theme, state);
+        }
     }
 
     /// NetworkManager's state changed.
@@ -2226,6 +2234,40 @@ impl Shell {
         }
         if self.menu.is_some() {
             log::debug!("calendar opened beside {widget:?}");
+        }
+    }
+
+    /// The volume popup (slider, mute, mixer) beside the volume widget of the panel on `output`.
+    fn open_volume(&mut self, output: u32, widget: (f64, f64, f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at: (widget.0, widget.1),
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        let has_mixer = self.apps.iter().any(|a| a.id == MIXER);
+        let state = self.shared.volume.borrow().state;
+        let popup = crate::volume_popup::VolumePopup::new(self.lang, state, has_mixer);
+        let beside = (widget, self.config.panel.edge);
+        self.menu = ContextMenu::open_volume(&self.globals, &self.qh, place, beside, popup);
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Volume);
+            log::debug!("volume popup opened beside {widget:?}");
+        }
+    }
+
+    /// Send a command to the sound server (nothing when there is none).
+    fn volume_cmd(&self, cmd: volume::Cmd) {
+        if let Some(control) = &self.shared.volume.borrow().control {
+            control.send(cmd);
         }
     }
 
@@ -2887,10 +2929,35 @@ impl Shell {
         match ev.kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                 menu.hover(&self.globals, &mut self.text, theme, Some(ev.position));
+                if let Some(level) = menu.volume_drag(&self.globals, &mut self.text, theme, ev.position.0) {
+                    self.volume_cmd(volume::Cmd::Set(level));
+                }
             }
             PointerEventKind::Leave { .. } => menu.hover(&self.globals, &mut self.text, theme, None),
+            PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_volume() => {
+                match menu.volume_press(&self.globals, &mut self.text, theme, ev.position) {
+                    Some(Press::ToggleMute) => self.volume_cmd(volume::Cmd::ToggleMute),
+                    Some(Press::Set(level)) => self.volume_cmd(volume::Cmd::Set(level)),
+                    Some(Press::OpenMixer) => {
+                        self.menu = None;
+                        if let Some(app) = self.apps.iter().find(|a| a.id == MIXER).cloned() {
+                            self.launch(&app);
+                        }
+                    }
+                    None => {}
+                }
+            }
             PointerEventKind::Press { button: BTN_LEFT, .. } => {
                 menu.calendar_click(&self.globals, &mut self.text, theme, ev.position);
+            }
+            PointerEventKind::Release { button: BTN_LEFT, .. } if menu.is_volume() => {
+                menu.volume_release(&self.globals, &mut self.text, theme);
+            }
+            PointerEventKind::Axis { vertical, .. } if menu.is_volume() => {
+                let steps = scroll_steps(&mut self.scroll_rest, &vertical);
+                if steps != 0 {
+                    self.volume_cmd(volume::Cmd::Change(-steps * 5));
+                }
             }
             PointerEventKind::Axis { vertical, .. } if menu.is_calendar() => {
                 let steps = scroll_steps(&mut self.scroll_rest, &vertical);
@@ -3457,6 +3524,7 @@ impl PointerHandler for Shell {
 fn opener_of(id: u32, request: &jantar_ui::Request) -> Option<(u32, Opener)> {
     match request {
         jantar_ui::Request::Calendar => Some((id, Opener::Calendar)),
+        jantar_ui::Request::Volume => Some((id, Opener::Volume)),
         jantar_ui::Request::NetworkMenu { .. } => Some((id, Opener::Network)),
         jantar_ui::Request::BatteryMenu { .. } => Some((id, Opener::Battery)),
         jantar_ui::Request::ClockMenu { .. } => Some((id, Opener::Clock)),
@@ -3502,6 +3570,16 @@ impl PopupHandler for Shell {
                 let panel = self.outputs.get(&menu.output).and_then(|e| e.panel.as_ref());
                 log::debug!(
                     "calendar placed at {} {} {} {} on a panel {:?}, header at {header}",
+                    cfg.position.0,
+                    cfg.position.1,
+                    cfg.width,
+                    cfg.height,
+                    panel.map(|p| p.logical_size()),
+                );
+            } else if menu.is_volume() {
+                let panel = self.outputs.get(&menu.output).and_then(|e| e.panel.as_ref());
+                log::debug!(
+                    "volume popup placed at {} {} {} {} on a panel {:?}",
                     cfg.position.0,
                     cfg.position.1,
                     cfg.width,

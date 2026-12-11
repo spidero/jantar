@@ -115,6 +115,8 @@ pub enum Request {
     BatteryMenu { x: f32, y: f32 },
     /// The calendar next to the widget.
     Calendar,
+    /// The volume popup (slider, mute, mixer) next to the widget.
+    Volume,
     /// The panel's own menu (edit mode, settings) at this position (logical px).
     PanelMenu { x: f32, y: f32 },
     /// The clock's menu at this position of the panel (logical px).

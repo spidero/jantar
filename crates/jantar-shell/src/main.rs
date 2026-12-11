@@ -31,6 +31,7 @@ mod toplevels;
 mod tr;
 mod tray;
 mod volume;
+mod volume_popup;
 mod wallpaper;
 mod widgets;
 
