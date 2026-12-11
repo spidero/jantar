@@ -1260,6 +1260,7 @@ impl Shell {
                     if w.read() {
                         // The trash may have appeared: watch it too.
                         w.rearm();
+                        let editing = shell.desktop.editing();
                         shell.desktop.rescan(
                             &shell.globals,
                             &shell.qh,
@@ -1267,6 +1268,10 @@ impl Shell {
                             &shell.config,
                             shell.lang,
                         );
+                        // The edited file went away: the keyboard goes back.
+                        if editing && !shell.desktop.editing() {
+                            shell.desktop_keyboard(false);
+                        }
                     }
                     Ok(PostAction::Continue)
                 })

@@ -104,10 +104,14 @@ item "$X" "$Y" 2
 # and losing the keyboard ends the edit (as it should).
 keys type f sleep 1500 key Return sleep 600 &
 KEYS=$!
-sleep 1.4
+sleep 0.9
+# A file that sorts before it appears meanwhile: the edit stays on e.txt.
+touch "$DESK/aa.txt"
+sleep 0.5
 shot "$D/files-7-editing.png"
 wait "$KEYS"
 check "renamed in place, extension kept" '[[ -e $DESK/f.txt && ! -e $DESK/e.txt ]]'
+check "a file appearing meanwhile is left alone" '[[ -e $DESK/aa.txt ]]'
 # Esc cancels.
 $TI move "$X" "$Y" click right sleep 500
 item "$X" "$Y" 2

@@ -318,7 +318,21 @@ impl Desktop {
             .filter_map(|&i| self.items.get(i))
             .map(|i| i.id.clone())
             .collect();
+        let edited = self
+            .edit
+            .as_ref()
+            .and_then(|e| self.items.get(e.index))
+            .map(|i| i.id.clone());
         let old = std::mem::replace(&mut self.items, items);
+        // The name being edited follows its file; gone, the edit ends.
+        match edited.and_then(|id| self.items.iter().position(|i| i.id == id)) {
+            Some(i) => {
+                if let Some(e) = self.edit.as_mut() {
+                    e.index = i;
+                }
+            }
+            None => self.edit = None,
+        }
         self.selected = selected
             .iter()
             .filter_map(|id| self.items.iter().position(|i| i.id == *id))
