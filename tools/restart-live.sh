@@ -3,7 +3,7 @@
 #
 #   tools/restart-live.sh             build release from this checkout and run it
 #   tools/restart-live.sh --debug     same, with JANTAR_LOG=debug
-#   tools/restart-live.sh --installed go back to /usr/local/bin/jantar-shell
+#   tools/restart-live.sh --installed go back to the installed jantar-shell (package or install.sh)
 #
 # The running shell is stopped with `msg quit` (a clean exit, so the session's
 # autostart loop does not restart it). The new one is detached from this terminal;
@@ -21,14 +21,22 @@ mkdir -p "$state"
 
 bin=$ROOT/target/release/jantar-shell
 loglevel=${JANTAR_LOG:-info}
+installed=0
 case "${1:-}" in
-    --installed) bin=/usr/local/bin/jantar-shell ;;
+    --installed)
+        installed=1
+        # The package's copy (/usr/bin) or install.sh's (/usr/local/bin).
+        for b in /usr/bin/jantar-shell /usr/local/bin/jantar-shell; do
+            [ -x "$b" ] && { bin=$b; break; }
+        done
+        [ "$bin" != "$ROOT/target/release/jantar-shell" ] || { echo "jantar-shell is not installed" >&2; exit 1; }
+        ;;
     --debug) loglevel=debug ;;
     "") ;;
     *) sed -n '2,10p' "$0" >&2; exit 2 ;;
 esac
 
-if [ "$bin" != /usr/local/bin/jantar-shell ]; then
+if [ $installed -eq 0 ]; then
     # A failed build leaves the running shell alone.
     cargo build --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell
 fi
