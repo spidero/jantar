@@ -1,0 +1,67 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Security vulnerabilities must be reported privately**, see the security policy.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `jantar-shell --version`, or the commit
+      placeholder: jantar-shell 0.4.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installed from
+      options:
+        - Package repository, stable
+        - Package repository, nightly
+        - tools/install.sh (from source)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Distribution, labwc version (`labwc --version`), display manager, GPU or virtual machine
+      placeholder: Ubuntu 26.04, labwc 0.9.3, SDDM, Intel
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options:
+        - Panel or menus (jantar-shell)
+        - Wallpaper or desktop icons
+        - Settings (jantar-settings)
+        - Terminal (jantar-term)
+        - Screen lock (jantar-lock)
+        - Session start, autostart, packages
+        - Other
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behavior
+      description: A screenshot helps for anything visible.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The end of `~/.local/state/jantar/jantar-shell.log` (and `autostart.log` for session start problems).
+      render: text

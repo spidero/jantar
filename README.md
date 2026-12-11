@@ -133,7 +133,7 @@ Log out and choose **Jantar** in the session menu of GDM, SDDM or another displa
 | Super+Space | labwc's menu |
 | Alt+Tab, Alt+F4, Super+arrows | labwc's defaults: switch, close, snap windows |
 
-Right-clicking the wallpaper opens its settings; right-clicking the panel lets you edit it.
+Right-clicking the desktop opens the desktop settings; right-clicking the panel lets you edit it.
 
 Optional per-user files:
 
@@ -187,6 +187,17 @@ jantar-shell msg wallpaper-next  # slideshow: next image now (also wallpaper-pre
 jantar-shell msg version
 jantar-shell msg quit
 ```
+
+## Contributing and support
+
+Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING](.github/CONTRIBUTING.md) and the
+[issue forms](https://github.com/spidero/jantar/issues/new/choose). Security problems go privately through
+the [security policy](.github/SECURITY.md). Everyone taking part follows the
+[code of conduct](.github/CODE_OF_CONDUCT.md).
+
+If Jantar is useful to you, you can support its development through
+[GitHub Sponsors](https://github.com/sponsors/spidero) or [PayPal](https://paypal.me/spidero). Support is a voluntary
+donation and does not buy features or priority.
 
 ## License
 

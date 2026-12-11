@@ -32,5 +32,5 @@ lines and screenshots to `target/run-nested/`.
 
 - **Stable:** a tag `vX.Y.Z` on `main`, equal to the version in `Cargo.toml`, builds the packages
   (`.github/workflows/release.yml`).
-- **Nightly:** `nightly.yml` builds `dev` at 02:00 UTC when it has changed.
+- **Nightly:** `nightly.yml` builds `dev` at 23:37 UTC when it has changed.
 - `repo.yml` then publishes both channels to the signed apt and rpm repositories.
