@@ -92,7 +92,7 @@ Maintainer: Piotr Skwarna <piotr@skwarna.eu>
 Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
 Depends: labwc, libc6 (>= $glibc), libxkbcommon0, libpam0g
 Recommends: xdg-utils, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, mate-polkit | lxqt-policykit | polkit-kde-agent-1, jantar-wallpapers-amber
-Suggests: jantar-wallpapers-resin
+Suggests: jantar-wallpapers-all, jantar-wallpapers-resin, jantar-wallpapers-mountains, jantar-wallpapers-baltic, jantar-wallpapers-minimal
 Section: x11
 Priority: optional
 Homepage: https://github.com/spidero/jantar
