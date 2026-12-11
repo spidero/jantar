@@ -158,6 +158,13 @@ pub enum Msg {
     LastOn,
     Primary,
     PrimaryAuto,
+    Autostart,
+    AutostartHelp,
+    AutostartEmpty,
+    AutostartAdd,
+    AutostartReplaced,
+    Remove,
+    Loading,
 }
 
 pub fn tr(lang: Lang, msg: Msg) -> &'static str {
@@ -393,6 +400,21 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Ostatni włączony monitor — nie można go wyłączyć.",
             "The last monitor that is on cannot be turned off.",
         ),
+        Autostart => ("Autostart", "Autostart"),
+        AutostartHelp => (
+            "Programy uruchamiane po zalogowaniu (autostart XDG, ~/.config/autostart). \
+             Zmiany działają od następnego logowania.",
+            "Programs started at login (XDG autostart, ~/.config/autostart). \
+             Changes take effect at the next login.",
+        ),
+        AutostartEmpty => (
+            "Żaden program nie startuje po zalogowaniu.",
+            "No program starts at login.",
+        ),
+        AutostartAdd => ("Dodaj program…", "Add a program…"),
+        AutostartReplaced => ("Jantar robi to sam", "Jantar does this itself"),
+        Remove => ("Usuń", "Remove"),
+        Loading => ("Wczytywanie…", "Loading…"),
     };
     match lang {
         Lang::Pl => pl,

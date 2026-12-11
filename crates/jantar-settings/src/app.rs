@@ -16,6 +16,7 @@ use iced::{Background, Border, Color as IColor, Element, Length, Task, Theme, th
 use jantar_config::{Color, Config, Fit, Lang, Scheme, Transition, WallpaperMode};
 
 use crate::accent;
+use crate::autostart_page::{self, AutostartPage};
 use crate::displays_page::{self, DisplaysPage};
 use crate::panel_page::{self, PanelPage};
 use crate::portal::{self, Kind};
@@ -35,6 +36,7 @@ pub enum Page {
     Appearance,
     Terminal,
     Power,
+    Autostart,
 }
 
 /// Accent swatches on the appearance page.
@@ -64,6 +66,7 @@ pub struct App {
     panel: PanelPage,
     term: TermPage,
     power: PowerPage,
+    autostart: AutostartPage,
     doc: ConfigDoc,
     config: Config,
     lang: Lang,
@@ -163,6 +166,7 @@ pub enum Message {
     /// The "Saved" message of this save has been shown long enough.
     SavedShown(u64),
     Power(power_page::Message),
+    Autostart(autostart_page::Message),
     /// One of `CLOCK_PRESETS`.
     ClockPreset(usize),
     ClockText(String),
@@ -276,6 +280,7 @@ impl App {
             panel: PanelPage::default(),
             term: TermPage::default(),
             power: PowerPage::default(),
+            autostart: AutostartPage::default(),
             image: w.image.clone(),
             clock: config.panel.widget.clock.format.as_str().to_string(),
             ticking: false,
@@ -462,6 +467,9 @@ impl App {
                 if page == Page::Clock {
                     return self.tick();
                 }
+                if page == Page::Autostart {
+                    return self.autostart.ensure_loaded().map(Message::Autostart);
+                }
                 return Task::none();
             }
             Message::Displays(m) => {
@@ -534,6 +542,7 @@ impl App {
                     self.write(|d| w.apply(d));
                 }
             }
+            Message::Autostart(m) => self.autostart.update(m),
             Message::Power(m) => {
                 if let Some(w) = self.power.update(m) {
                     self.write(|d| w.apply(d));
@@ -767,6 +776,7 @@ impl App {
             entry(Page::Appearance, Msg::Appearance),
             entry(Page::Terminal, Msg::Terminal),
             entry(Page::Power, Msg::Power),
+            entry(Page::Autostart, Msg::Autostart),
         ]
         .spacing(4)
         .padding(12)
@@ -806,6 +816,13 @@ impl App {
                 .max_width(640);
                 container(scrollable(page)).height(Length::Fill).into()
             }
+            Page::Autostart => container(scrollable(
+                container(self.autostart.view(self.lang).map(Message::Autostart))
+                    .padding(24)
+                    .max_width(640),
+            ))
+            .height(Length::Fill)
+            .into(),
             Page::Displays => container(scrollable(
                 container(self.displays.view(self.lang).map(Message::Displays))
                     .padding(24)

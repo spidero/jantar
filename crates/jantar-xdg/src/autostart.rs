@@ -45,6 +45,8 @@ pub struct Autostart {
     pub terminal: bool,
     /// Why it is not started, if it is not.
     pub skip: Option<Skip>,
+    /// Why it would not start even when turned on (any reason but `Disabled`).
+    pub blocked: Option<Skip>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,59 +138,194 @@ pub fn classify(
         dir: None,
         terminal: false,
         skip: None,
+        blocked: None,
     };
     let keys = KeyFile::parse(text);
-    let Some(group) = keys.group("Desktop Entry") else {
-        a.skip = Some(Skip::Unusable);
-        return a;
-    };
     // `Hidden` alone: `NoDisplay` hides from menus, not from autostart.
-    let off = |k: &str| {
-        group
-            .get(k)
-            .is_some_and(|v| v.trim().eq_ignore_ascii_case("false"))
-    };
-    if group.bool("Hidden") || off("X-GNOME-Autostart-enabled") {
-        a.skip = Some(Skip::Disabled);
-        return a;
+    let disabled = keys.group("Desktop Entry").is_some_and(|group| {
+        let off = |k: &str| {
+            group
+                .get(k)
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("false"))
+        };
+        group.bool("Hidden") || off("X-GNOME-Autostart-enabled")
+    });
+    match runnable(&a.file, text, desktops, installed) {
+        Ok((command, dir, terminal)) if !disabled => {
+            a.command = command;
+            a.dir = dir;
+            a.terminal = terminal;
+        }
+        Ok(_) => a.skip = Some(Skip::Disabled),
+        Err(why) => {
+            a.blocked = Some(why);
+            a.skip = Some(if disabled { Skip::Disabled } else { why });
+        }
+    }
+    a
+}
+
+/// The command, working directory and terminal flag of an entry that would run here
+/// (on or off aside), or why it would not.
+fn runnable(
+    file: &Path,
+    text: &str,
+    desktops: &[&str],
+    installed: &dyn Fn(&str) -> bool,
+) -> Result<(Vec<String>, Option<PathBuf>, bool), Skip> {
+    if KeyFile::parse(text).group("Desktop Entry").is_none() {
+        return Err(Skip::Unusable);
     }
     // A name is required by DesktopEntry but not by the autostart spec.
     let entry = DesktopEntry::parse(text, "").or_else(|| {
         let named = text.replacen("[Desktop Entry]", "[Desktop Entry]\nName=autostart", 1);
         DesktopEntry::parse(&named, "")
     });
-    let Some(entry) = entry.filter(|e| e.kind == Kind::Application) else {
-        a.skip = Some(Skip::Unusable);
-        return a;
-    };
+    let entry = entry
+        .filter(|e| e.kind == Kind::Application)
+        .ok_or(Skip::Unusable)?;
     if !entry.shown_in(desktops) {
-        a.skip = Some(Skip::OtherDesktop);
-        return a;
+        return Err(Skip::OtherDesktop);
     }
     if !entry.try_exec.is_empty() && !installed(&entry.try_exec) {
-        a.skip = Some(Skip::NotInstalled);
-        return a;
+        return Err(Skip::NotInstalled);
     }
-    let Some(command) = entry.command(&a.file) else {
-        a.skip = Some(Skip::Unusable);
-        return a;
-    };
+    let command = entry.command(file).ok_or(Skip::Unusable)?;
     let program = Path::new(&command[0])
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     if REPLACED_BY_JANTAR.contains(&program.as_str()) {
-        a.skip = Some(Skip::Replaced);
-        return a;
+        return Err(Skip::Replaced);
     }
     if !installed(&command[0]) {
-        a.skip = Some(Skip::NotInstalled);
-        return a;
+        return Err(Skip::NotInstalled);
     }
-    a.command = command;
-    a.dir = (!entry.path.is_empty()).then(|| PathBuf::from(&entry.path));
-    a.terminal = entry.terminal;
-    a
+    let dir = (!entry.path.is_empty()).then(|| PathBuf::from(&entry.path));
+    Ok((command, dir, entry.terminal))
+}
+
+/// Turn the autostart entry `id` on or off for this user (the settings window does this).
+/// Off: the user's copy in `user_dir` (the first of [`dirs`]) gets `Hidden=true`, made from
+/// the system file `system` when there is no copy yet. On: the copy loses `Hidden` (and
+/// a `X-GNOME-Autostart-enabled=false`); a copy that then says nothing more than the
+/// system file, which runs by itself, is removed.
+pub fn set_enabled(user_dir: &Path, system: Option<&Path>, id: &str, on: bool) -> std::io::Result<()> {
+    let own = user_dir.join(id);
+    let system_text = system.map(std::fs::read_to_string).transpose()?;
+    let own_text = std::fs::read_to_string(&own).ok();
+    let Some(base) = own_text.or_else(|| system_text.clone()) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("{id}: no autostart file"),
+        ));
+    };
+    if !on {
+        return write_atomic(&own, &set_key(&base, "Hidden", Some("true")));
+    }
+    let neutral = |t: &str| set_key(&set_key(t, "Hidden", None), GNOME_SWITCH, None);
+    if let Some(sys) = system_text.as_deref().filter(|t| is_on(t)) {
+        // A copy that only said `Hidden=true` (as many tools write it), or a full copy of
+        // the system file: the system file alone is what the user wants.
+        if !has_exec(&base) || neutral(&base) == neutral(sys) {
+            return match std::fs::remove_file(&own) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+    }
+    // A bare `Hidden=true` copy over a file that is off by itself: start from that file.
+    let base = match system_text {
+        Some(sys) if !has_exec(&base) => sys,
+        _ => base,
+    };
+    let mut text = set_key(&base, "Hidden", None);
+    if desktop_key(&text, GNOME_SWITCH).is_some() {
+        text = set_key(&text, GNOME_SWITCH, Some("true"));
+    }
+    write_atomic(&own, &text)
+}
+
+const GNOME_SWITCH: &str = "X-GNOME-Autostart-enabled";
+
+/// The value of `key` in the `[Desktop Entry]` group of a key file.
+fn desktop_key(text: &str, key: &str) -> Option<String> {
+    KeyFile::parse(text)
+        .group("Desktop Entry")?
+        .get(key)
+        .map(str::to_string)
+}
+
+fn has_exec(text: &str) -> bool {
+    desktop_key(text, "Exec").is_some()
+}
+
+/// Whether an entry is on: no `Hidden=true`, no GNOME switch set to false.
+fn is_on(text: &str) -> bool {
+    KeyFile::parse(text).group("Desktop Entry").is_some_and(|g| {
+        !g.bool("Hidden")
+            && !g
+                .get(GNOME_SWITCH)
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("false"))
+    })
+}
+
+/// Start an installed application at login: a copy of its desktop file `app_file` in
+/// `user_dir` named `id` (an existing copy is turned on instead).
+pub fn add(user_dir: &Path, app_file: &Path, id: &str) -> std::io::Result<()> {
+    let own = user_dir.join(id);
+    if own.exists() {
+        return set_enabled(user_dir, None, id, true);
+    }
+    let text = std::fs::read_to_string(app_file)?;
+    // Menu-only keys do not stop an autostart copy, but a hidden app would never start.
+    write_atomic(&own, &set_key(&text, "Hidden", None))
+}
+
+/// Set (`Some`) or remove (`None`) `key` in the `[Desktop Entry]` group of a key file,
+/// keeping every other line as it is.
+pub fn set_key(text: &str, key: &str, value: Option<&str>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut in_group = false;
+    let mut header = None;
+    let mut done = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with('[') && t.ends_with(']') {
+            in_group = t == "[Desktop Entry]";
+            if in_group {
+                header = Some(out.len());
+            }
+        } else if in_group && t.split_once('=').is_some_and(|(k, _)| k.trim() == key) {
+            if let (Some(v), false) = (value, done) {
+                out.push(format!("{key}={v}"));
+                done = true;
+            }
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if let (Some(v), false) = (value, done) {
+        match header {
+            Some(i) => out.insert(i + 1, format!("{key}={v}")),
+            None => {
+                out.insert(0, format!("{key}={v}"));
+                out.insert(0, "[Desktop Entry]".into());
+            }
+        }
+    }
+    let mut s = out.join("\n");
+    s.push('\n');
+    s
+}
+
+fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("desktop.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
 }
 
 /// Polkit authentication agents, most fitting first: the one that asks for the
@@ -318,6 +455,88 @@ mod tests {
                 ("c.desktop", None)
             ]
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn what_would_block_a_disabled_entry() {
+        let app = "[Desktop Entry]\nType=Application\nName=A\nExec=a\nHidden=true\n";
+        let a = run(app);
+        assert_eq!((a.skip, a.blocked), (Some(Skip::Disabled), None));
+        assert!(a.command.is_empty());
+        let a = run(&format!("{app}OnlyShowIn=KDE;\n"));
+        assert_eq!(
+            (a.skip, a.blocked),
+            (Some(Skip::Disabled), Some(Skip::OtherDesktop))
+        );
+        let a = run("[Desktop Entry]\nType=Application\nExec=a\nOnlyShowIn=KDE;\n");
+        assert_eq!(
+            (a.skip, a.blocked),
+            (Some(Skip::OtherDesktop), Some(Skip::OtherDesktop))
+        );
+    }
+
+    #[test]
+    fn keys_are_set_in_place() {
+        let text = "# c\n[Desktop Entry]\nName=A\nHidden = false\nExec=a\n[Other]\nHidden=x\n";
+        assert_eq!(
+            set_key(text, "Hidden", Some("true")),
+            "# c\n[Desktop Entry]\nName=A\nHidden=true\nExec=a\n[Other]\nHidden=x\n"
+        );
+        assert_eq!(
+            set_key(text, "Hidden", None),
+            "# c\n[Desktop Entry]\nName=A\nExec=a\n[Other]\nHidden=x\n"
+        );
+        assert_eq!(
+            set_key("[Desktop Entry]\nExec=a\n", "Hidden", Some("true")),
+            "[Desktop Entry]\nHidden=true\nExec=a\n"
+        );
+    }
+
+    #[test]
+    fn turning_entries_on_and_off() {
+        let root = std::env::temp_dir().join(format!("jantar-autostart-set-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (user, system) = (root.join("user"), root.join("system"));
+        std::fs::create_dir_all(&system).expect("dir");
+        let read = |p: PathBuf| std::fs::read_to_string(p).ok();
+        let on = "[Desktop Entry]\nType=Application\nName=A\nExec=a\n";
+        std::fs::write(system.join("a.desktop"), on).expect("write");
+        let sys_a = system.join("a.desktop");
+
+        // Off: a copy with Hidden=true; on again: the copy goes away.
+        set_enabled(&user, Some(&sys_a), "a.desktop", false).expect("off");
+        let copy = read(user.join("a.desktop")).expect("copy");
+        assert!(copy.contains("Hidden=true") && copy.contains("Exec=a"));
+        set_enabled(&user, Some(&sys_a), "a.desktop", true).expect("on");
+        assert_eq!(read(user.join("a.desktop")), None);
+
+        // A bare Hidden=true copy written by another tool.
+        std::fs::write(user.join("a.desktop"), "[Desktop Entry]\nHidden=true\n").expect("write");
+        set_enabled(&user, Some(&sys_a), "a.desktop", true).expect("on");
+        assert_eq!(read(user.join("a.desktop")), None);
+
+        // Off in the system file (GNOME switch): turning on needs a copy.
+        let off = format!("{on}X-GNOME-Autostart-enabled=false\n");
+        std::fs::write(system.join("b.desktop"), &off).expect("write");
+        set_enabled(&user, Some(&system.join("b.desktop")), "b.desktop", true).expect("on");
+        let copy = read(user.join("b.desktop")).expect("copy");
+        assert!(copy.contains("X-GNOME-Autostart-enabled=true"), "{copy}");
+        let all = |_: &str| true;
+        let found = scan(&[user.clone(), system.clone()], &["jantar"], &all);
+        assert!(found.iter().all(|a| a.skip.is_none()), "{found:?}");
+
+        // The user's own entry keeps its file and its changes.
+        let apps = root.join("apps");
+        std::fs::create_dir_all(&apps).expect("dir");
+        std::fs::write(apps.join("c.desktop"), format!("{on}Hidden=true\n")).expect("write");
+        add(&user, &apps.join("c.desktop"), "c.desktop").expect("add");
+        let found = scan(&[user.clone(), system.clone()], &["jantar"], &all);
+        assert!(found.iter().any(|a| a.id == "c.desktop" && a.skip.is_none()));
+        set_enabled(&user, None, "c.desktop", false).expect("off");
+        set_enabled(&user, None, "c.desktop", true).expect("on");
+        let copy = read(user.join("c.desktop")).expect("copy");
+        assert!(!copy.contains("Hidden") && copy.contains("Exec=a"), "{copy}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
