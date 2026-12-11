@@ -2,7 +2,7 @@
 #
 #   tools/run-nested.sh --release --headless --script tools/scenarios/desktop-menu.sh
 #
-# Screenshots go to target/run-nested/menu-*.png. To check the "Wallpaper settings" action,
+# Screenshots go to target/run-nested/menu-*.png. To check the "Desktop settings" action,
 # put a fake `jantar-settings` first in PATH when starting run-nested.sh (the menu item is
 # disabled without it); the result lists the menu events and the started program.
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)

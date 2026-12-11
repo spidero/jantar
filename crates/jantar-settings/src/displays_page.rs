@@ -184,6 +184,17 @@ impl DisplaysPage {
         &self.displays
     }
 
+    /// Whether monitor `i` of the list carries the panel.
+    fn main_of(&self, i: usize) -> Main {
+        let name = self.list()[i].name.as_str();
+        match self.primary.as_deref() {
+            Some(p) if p == name => Main::Saved,
+            Some(_) => Main::No,
+            None if auto_primary(self.list()) == Some(i) => Main::Auto,
+            None => Main::No,
+        }
+    }
+
     fn selected_index(&self) -> Option<usize> {
         let list = self.list();
         list.iter()
@@ -495,7 +506,7 @@ impl DisplaysPage {
                     col = col.push(rule::horizontal(1)).push(details(
                         &self.list()[i],
                         &self.edits[i],
-                        self.primary.as_deref() == Some(self.list()[i].name.as_str()),
+                        self.main_of(i),
                         locked,
                         lang,
                     ));
@@ -595,6 +606,24 @@ fn merged_layout(active: &[DisplayLayout], list: &[Display], edits: &[Setting]) 
             ..saved::to_saved(d, s)
         })
         .collect()
+}
+
+/// Whether a monitor carries the panel: saved as the main one, chosen by the shell because
+/// none is saved, or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Main {
+    Saved,
+    Auto,
+    No,
+}
+
+/// The monitor the shell puts the panel on when none is saved as the main one: the first
+/// enabled monitor at (0, 0), else the first enabled one (as `primary_output` in the shell).
+fn auto_primary(list: &[Display]) -> Option<usize> {
+    let on = || list.iter().enumerate().filter(|(_, d)| d.enabled);
+    on().find(|(_, d)| d.position == (0, 0))
+        .or_else(|| on().next())
+        .map(|(i, _)| i)
 }
 
 /// Connector name of the connected monitor saved as the main one.
@@ -741,7 +770,7 @@ fn monitor_style(theme: &Theme, selected: bool) -> container::Style {
     }
 }
 
-fn details<'a>(d: &'a Display, s: &Setting, primary: bool, locked: bool, lang: Lang) -> Element<'a, Message> {
+fn details<'a>(d: &'a Display, s: &Setting, main: Main, locked: bool, lang: Lang) -> Element<'a, Message> {
     let t = |m| tr(lang, m);
     let line = |label: Msg, value: Element<'a, Message>| {
         row![text(t(label)).width(170), value]
@@ -800,8 +829,18 @@ fn details<'a>(d: &'a Display, s: &Setting, primary: bool, locked: bool, lang: L
                     pick_list(rotations, Some(rotation), Message::SetRotation).into()
                 },
             ));
-        let main = toggler(primary).on_toggle_maybe((!locked).then_some(Message::SetPrimary));
-        col = col.push(line(Msg::Primary, main.into()));
+        // The automatic one shows as on; clicking it saves it as the main one (it stays on).
+        let toggle = toggler(main != Main::No)
+            .on_toggle_maybe((!locked).then_some(move |on| Message::SetPrimary(on || main == Main::Auto)));
+        let value: Element<'a, Message> = if main == Main::Auto {
+            row![toggle, text(t(Msg::PrimaryAuto)).size(12).style(text::secondary)]
+                .spacing(12)
+                .align_y(iced::Center)
+                .into()
+        } else {
+            toggle.into()
+        };
+        col = col.push(line(Msg::Primary, value));
         if let Some((x, y)) = s.position {
             col = col.push(line(Msg::Position, text(format!("{x}, {y}")).into()));
         }
@@ -895,6 +934,35 @@ mod tests {
             primary_of(&both, active(&config, &both)).as_deref(),
             Some("DVI-D-1")
         );
+    }
+
+    #[test]
+    fn without_a_saved_main_monitor_the_one_at_the_origin_carries_the_panel() {
+        let d = |name: &str, position, enabled| Display {
+            name: name.into(),
+            description: String::new(),
+            make: String::new(),
+            model: String::new(),
+            serial: String::new(),
+            physical_mm: (0, 0),
+            enabled,
+            modes: Vec::new(),
+            current_mode: None,
+            position,
+            transform: jantar_displays::Transform::Normal,
+            scale: 1.0,
+            adaptive_sync: None,
+        };
+        assert_eq!(
+            auto_primary(&[d("HDMI-A-1", (2560, 0), true), d("DP-2", (0, 0), true)]),
+            Some(1)
+        );
+        // The one at the origin is off: the first enabled one.
+        assert_eq!(
+            auto_primary(&[d("DP-2", (0, 0), false), d("HDMI-A-1", (2560, 0), true)]),
+            Some(1)
+        );
+        assert_eq!(auto_primary(&[d("DP-2", (0, 0), false)]), None);
     }
 
     #[test]

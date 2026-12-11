@@ -19,7 +19,7 @@ a window, 22 MB with three tabs and a second window, no CPU use while idle.
 | Shift+PageUp / PageDown / Home / End | scroll the history |
 | Ctrl+plus / minus / 0 | font size |
 
-Tabs can be dragged and closed with the middle button. The wheel over the tab bar goes through them.
+Tabs can be dragged and closed with the middle button. The wheel over the tab bar goes through them. The drop-down terminal has its tab bar at the bottom, always shown, with **+** for a new tab.
 
 ## Command line
 
@@ -32,8 +32,21 @@ jantar-term --standalone   # a process of its own
 ## Settings
 
 `[term]` and `[term.quake]` in `jantar.toml`, or the Terminal page of the settings; changes apply at once.
-The color schemes range from the desktop's own to green / amber phosphor and an 8-bit home computer.
+The color schemes range from the desktop's own to green / amber phosphor and an 8-bit home computer, plus
+Solarized (dark and light), Gruvbox Dark, Nord and Dracula; choose one from the list in the settings. **New
+scheme** makes a copy of the chosen one that you can rename and recolor (text, background, cursor and the 16
+colors, as `#rrggbb`). Your schemes are kept in `jantar.toml`, in `[term.schemes.<id>]`, so they move with
+the file; `[term] colors = "<id>"` chooses one.
 
 ![jantar-term's drop-down terminal (F12) over the desktop and a terminal window, with two tabs](screenshots/terminal-quake.png)
 
 ![Jantar settings: the Terminal page (start with the session, size, font, opacity, colors, drop-down terminal)](screenshots/settings-terminal.png)
+
+## Compatibility
+
+The terminal emulation comes from `alacritty_terminal`, and `TERM` is `xterm-256color`.
+Checked with vttest 2.7 at 80×24: cursor movements, screen features (wrap, tabs, scrolling
+regions, origin mode, attributes, save and restore cursor), the DEC line-drawing set, and
+the VT102 insert and delete tests look as vttest says they should. The 132-column mode
+(DECCOLM) is not supported, as in alacritty and foot, so vttest's 132-column screens come
+out wrong. Run vttest in an 80-column window: in a wider one its borders do not line up.

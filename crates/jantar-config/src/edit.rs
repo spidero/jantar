@@ -104,6 +104,58 @@ impl ConfigDoc {
         table.remove(last);
     }
 
+    /// Write the user's own terminal scheme `[term.schemes.<id>]` (replacing one with
+    /// that id), or remove it with `None`.
+    pub fn set_term_scheme(&mut self, id: &str, scheme: Option<&crate::TermScheme>) {
+        let Some(scheme) = scheme else {
+            self.remove(&["term", "schemes", id]);
+            // No empty [term.schemes] left behind.
+            let empty = self
+                .doc
+                .get("term")
+                .and_then(|t| t.get("schemes"))
+                .and_then(Item::as_table)
+                .is_some_and(Table::is_empty);
+            if empty {
+                self.remove(&["term", "schemes"]);
+            }
+            return;
+        };
+        let mut t = Table::new();
+        t.insert("name", value(scheme.name.as_str()));
+        t.insert("foreground", value(scheme.foreground.to_string()));
+        t.insert("background", value(scheme.background.to_string()));
+        if let Some(c) = scheme.cursor {
+            t.insert("cursor", value(c.to_string()));
+        }
+        let mut palette: Array = scheme.palette.iter().map(|c| c.to_string()).collect();
+        // Eight colors a line: the normal and the bright ones.
+        for (i, v) in palette.iter_mut().enumerate() {
+            v.decor_mut().set_prefix(if i % 8 == 0 { "\n    " } else { " " });
+        }
+        palette.set_trailing("\n");
+        palette.set_trailing_comma(true);
+        t.insert("palette", value(palette));
+        if let Some(c) = scheme.border {
+            t.insert("border", value(c.to_string()));
+        }
+        if scheme.scanlines {
+            t.insert("scanlines", value(true));
+        }
+        // Into [term] (made a normal table, as `set` does), then its implicit `schemes`.
+        self.set(&["term", "schemes", id, "name"], scheme.name.as_str());
+        let Some(schemes) = self
+            .doc
+            .get_mut("term")
+            .and_then(|t| t.get_mut("schemes"))
+            .and_then(Item::as_table_mut)
+        else {
+            return;
+        };
+        schemes.set_implicit(true);
+        schemes.insert(id, Item::Table(t));
+    }
+
     /// Set `keys` to a list of strings.
     pub fn set_strings(&mut self, keys: &[&str], items: &[String]) {
         let array: Array = items.iter().map(String::as_str).collect();

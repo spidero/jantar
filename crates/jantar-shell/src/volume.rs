@@ -27,6 +27,8 @@ pub enum Cmd {
     Refresh,
     /// Change the volume by this many percent (capped at 100 % going up).
     Change(i32),
+    /// Set the volume to this percent (all channels), unmuting (the popup's slider).
+    Set(u32),
     ToggleMute,
 }
 
@@ -100,16 +102,24 @@ fn work(tx: &Sender<VolState>, rx: &mpsc::Receiver<Cmd>) {
     while let Ok(first) = rx.recv() {
         // Several waiting commands run together (a fast wheel): their steps add up, the
         // mute toggles cancel out in pairs; one read of the state after them.
-        let (mut delta, mut toggles) = (0, 0);
+        let (mut delta, mut toggles, mut set) = (0, 0, None);
         for cmd in std::iter::once(first).chain(rx.try_iter()) {
             match cmd {
                 Cmd::Refresh => {}
                 Cmd::Change(d) => delta += d,
+                // The last position of a dragged slider wins.
+                Cmd::Set(level) => set = Some(level.min(100)),
                 Cmd::ToggleMute => toggles += 1,
             }
         }
         if toggles % 2 == 1 {
             pactl(&["set-sink-mute", SINK, "toggle"]);
+        }
+        if let Some(level) = set {
+            if last.is_some_and(|s| s.muted) && toggles % 2 == 0 {
+                pactl(&["set-sink-mute", SINK, "0"]);
+            }
+            pactl(&["set-sink-volume", SINK, &format!("{level}%")]);
         }
         if let Some(arg) = step(delta, last.and_then(|s| s.level)) {
             pactl(&["set-sink-volume", SINK, &arg]);

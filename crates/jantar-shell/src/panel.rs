@@ -1,6 +1,6 @@
 //! The panel: a layer surface on one edge of an output.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use jantar_config::{Align, Config, Edge, Length, Panel as PanelConfig};
 use jantar_ui::{Button, Ctx, PointerEvent, Rect as UiRect, Size, Text, Widget, layout};
@@ -10,7 +10,10 @@ use smithay_client_toolkit::{
             QueueHandle,
             protocol::{wl_output::WlOutput, wl_shm::Format},
         },
-        protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
+        protocols::wp::{
+            alpha_modifier::v1::client::wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
+            fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
+        },
     },
     seat::pointer::PointerEventKind,
     shell::{
@@ -19,7 +22,9 @@ use smithay_client_toolkit::{
     },
     shm::slot::SlotPool,
 };
-use tiny_skia::{Paint, Pixmap, Rect, Transform};
+use tiny_skia::{FillRule, FilterQuality, Paint, Pattern, Pixmap, Rect, SpreadMode, Transform};
+
+use crate::loader::SharedBackdrop;
 
 use crate::panel_edit::{Edit, EditEvent};
 use crate::render::{self};
@@ -37,9 +42,18 @@ pub struct Geometry {
     pub exclusive_zone: i32,
     /// Margins (top, right, bottom, left) that place a shorter panel at the start or end.
     pub margin: (i32, i32, i32, i32),
-    /// Transparent room on the inner side for magnified icons (logical px); the surface
-    /// is that much thicker than the panel, the exclusive zone is not.
+    /// Transparent room on the inner side for magnified icons and the launcher's logo
+    /// (logical px); the surface is that much thicker than the panel, the exclusive zone
+    /// is not.
     pub room: u32,
+}
+
+/// How far the launcher's logo sticks out of the panel (logical px), 0 without it.
+fn launcher_room(cfg: &PanelConfig) -> u32 {
+    if !cfg.widgets.iter().any(|w| w == "launcher") {
+        return 0;
+    }
+    crate::widgets::launcher_overhang(cfg.widget.launcher.size.get(), cfg.size.get())
 }
 
 /// Room for magnified icons on a panel. Pinned icons are 0.6 of its thickness and grow
@@ -93,7 +107,7 @@ pub fn geometry(cfg: &PanelConfig, output: (u32, u32)) -> Geometry {
     } else {
         (before, 0, after, 0)
     };
-    let room = magnify_room(cfg);
+    let room = magnify_room(cfg).max(launcher_room(cfg));
     let (width, height) = if horizontal {
         (len, thickness + room)
     } else {
@@ -103,7 +117,8 @@ pub fn geometry(cfg: &PanelConfig, output: (u32, u32)) -> Geometry {
         anchor: edge_anchor | side,
         width,
         height,
-        exclusive_zone: thickness as i32,
+        // A panel that hides leaves the room to the windows.
+        exclusive_zone: if cfg.autohide { 0 } else { thickness as i32 },
         margin,
         room,
     }
@@ -133,9 +148,43 @@ pub struct Panel {
     keyboard: bool,
     /// Edit mode (outlines, dragging, end buttons) when on.
     edit: Option<Edit>,
-    /// The input region last set (logical bar), None = the whole surface.
-    input: Option<UiRect>,
+    /// The input region last set (logical rects), None = the whole surface.
+    input: Option<Vec<UiRect>>,
+    /// Where the launcher's logo reaches out of the bar (logical px of the surface).
+    reach: Option<UiRect>,
+    /// Fading the whole surface (autohide), when the compositor can.
+    alpha: Option<WpAlphaModifierSurfaceV1>,
+    /// How much of the panel shows (1 = all, 0 = hidden), and the fade in progress.
+    shown: f32,
+    fade: Option<Fade>,
+    /// When the panel starts to fade out (autohide, the pointer left it).
+    hide_at: Option<Instant>,
+    /// The pointer is over the panel.
+    inside: bool,
+    /// The wallpaper's small copy and the output's logical size, for `[panel] blur`; the
+    /// blurred copy is made on first use (radius in its px).
+    backdrop: Option<(SharedBackdrop, (u32, u32))>,
+    blurred: Option<(usize, Pixmap)>,
 }
+
+/// A fade of the panel from `from` to `to` (how much of it shows).
+#[derive(Debug, Clone, Copy)]
+struct Fade {
+    from: f32,
+    to: f32,
+    start: Instant,
+    last: Instant,
+}
+
+/// Autohide: the time after the pointer leaves, the fade, its frame interval.
+const HIDE_DELAY: Duration = Duration::from_millis(800);
+const FIRST_HIDE: Duration = Duration::from_millis(1500);
+const FADE_TIME: Duration = Duration::from_millis(200);
+const FADE_STEP: Duration = Duration::from_millis(16);
+/// How much of the panel's opacity its color keeps over a blurred wallpaper.
+const BLUR_TINT: f32 = 0.7;
+/// The strip at the screen edge that brings a hidden panel back (logical px).
+const REVEAL: u32 = 2;
 
 /// What a pointer event on the panel asks of the shell.
 pub enum PanelOut {
@@ -188,6 +237,10 @@ impl Panel {
             Some(output),
         );
         let scale = SurfaceScale::new(globals, qh, layer.wl_surface(), scale.max(1) as u32 * 120);
+        let alpha = globals
+            .alpha_modifier
+            .as_ref()
+            .map(|a| a.get_surface(layer.wl_surface(), qh, crate::shell::Ignore));
         let panel = Self {
             layer,
             geom,
@@ -205,6 +258,14 @@ impl Panel {
             keyboard: false,
             edit: None,
             input: None,
+            reach: None,
+            alpha,
+            shown: 1.0,
+            fade: None,
+            hide_at: None,
+            inside: false,
+            backdrop: None,
+            blurred: None,
         };
         panel.apply_geometry(geom);
         panel
@@ -279,7 +340,7 @@ impl Panel {
         }
         // The widget under the pointer hears that it left (e.g. magnified icons shrink).
         let cfg = &env.config.panel;
-        let (thickness, magnify) = (self.thickness(cfg.edge), self.magnify(cfg));
+        let (thickness, magnify, room) = (self.thickness(cfg.edge), self.magnify(cfg), self.room_px());
         if let Some(i) = self.hovered.take()
             && let (Some(w), Some(&rect)) = (self.widgets.get_mut(i), self.hit.get(i))
         {
@@ -291,11 +352,18 @@ impl Panel {
                 inner: inner_side(cfg.edge),
                 thickness,
                 magnify,
+                room,
             };
             w.pointer(&mut ctx, rect, PointerEvent::Leave);
         }
         self.edit = on.then(|| Edit::new(env.config.panel.edge));
         (self.hovered, self.pressed) = (None, None);
+        // Editing a panel that hides: it stays until the editing ends.
+        if on {
+            self.show_now();
+        } else if cfg.autohide && !self.inside {
+            self.hide_at = Some(Instant::now() + HIDE_DELAY);
+        }
         self.layer.set_keyboard_interactivity(self.interactivity());
         self.layer.commit();
         if self.configured {
@@ -329,6 +397,11 @@ impl Panel {
         }
         (self.hovered, self.pressed) = (None, None);
         self.hit.clear();
+        if !env.config.panel.autohide {
+            self.show_now();
+        } else if self.hide_at.is_none() && self.shown > 0.0 && !self.inside {
+            self.hide_at = Some(Instant::now() + HIDE_DELAY);
+        }
         // A new geometry is drawn on its configure: the size, the room for magnified
         // icons or the edge drawn now would not match the surface yet.
         if !self.set_geometry(geom) && self.configured {
@@ -364,14 +437,105 @@ impl Panel {
         if self.configured && size == self.size {
             return;
         }
+        let first = !self.configured;
         self.size = size;
         self.configured = true;
+        if first && env.config.panel.autohide && !self.inside {
+            self.hide_at = Some(Instant::now() + FIRST_HIDE);
+        }
         self.draw(env);
     }
 
-    /// Earliest time any widget wants to update.
+    /// Earliest time any widget wants to update, or the panel to fade.
     pub fn next_update(&self) -> Option<Instant> {
-        self.widgets.iter().filter_map(|w| w.next_update()).min()
+        let own = [self.hide_at, self.fade.map(|f| f.last + FADE_STEP)];
+        self.widgets
+            .iter()
+            .filter_map(|w| w.next_update())
+            .chain(own.into_iter().flatten())
+            .min()
+    }
+
+    /// Whether the panel waits to hide or fades (the shell's timer must run for it).
+    pub fn fading(&self) -> bool {
+        self.hide_at.is_some() || self.fade.is_some()
+    }
+
+    /// Hidden by autohide: only the strip at the screen edge takes the pointer.
+    fn hidden(&self) -> bool {
+        self.shown <= 0.0 && self.fade.is_none()
+    }
+
+    /// Show the panel at once (autohide off, editing).
+    fn show_now(&mut self) {
+        self.hide_at = None;
+        self.fade = None;
+        if self.shown < 1.0 {
+            self.shown = 1.0;
+            self.apply_alpha();
+        }
+    }
+
+    /// Start fading towards `to`, from where the panel is now.
+    fn fade_to(&mut self, to: f32, now: Instant) {
+        if self.fade.map_or(self.shown, |f| f.to) == to {
+            return;
+        }
+        self.fade = Some(Fade {
+            from: self.shown,
+            to,
+            start: now,
+            last: now,
+        });
+        log::debug!("panel fades {}", if to > 0.0 { "in" } else { "out" });
+    }
+
+    /// The surface's opacity for `self.shown` (committed with the next commit, made here).
+    fn apply_alpha(&self) {
+        if let Some(a) = &self.alpha {
+            a.set_multiplier((self.shown.clamp(0.0, 1.0) as f64 * f64::from(u32::MAX)) as u32);
+            self.layer.wl_surface().commit();
+        }
+    }
+
+    /// The autohide timers: start fading out when due (not while `busy`: a menu of the
+    /// panel is open), and step a fade. True when the panel must be drawn again.
+    fn autohide_step(&mut self, now: Instant, busy: bool) -> bool {
+        if let Some(at) = self.hide_at
+            && at <= now
+        {
+            if self.inside {
+                self.hide_at = None;
+            } else if busy || self.keyboard || self.pressed.is_some() || self.edit.is_some() {
+                self.hide_at = Some(now + HIDE_DELAY);
+            } else {
+                self.hide_at = None;
+                self.fade_to(0.0, now);
+            }
+        }
+        let Some(mut f) = self.fade else { return false };
+        if f.last + FADE_STEP > now && f.start != now {
+            return false;
+        }
+        let t = (now.duration_since(f.start).as_secs_f32() / FADE_TIME.as_secs_f32()).min(1.0);
+        // Ease out: quick at first, settling softly.
+        let eased = 1.0 - (1.0 - t) * (1.0 - t);
+        let before = self.shown;
+        self.shown = f.from + (f.to - f.from) * eased;
+        f.last = now;
+        self.fade = (t < 1.0).then_some(f);
+        if t >= 1.0 {
+            self.shown = f.to;
+            log::debug!("panel {}", if f.to > 0.0 { "shown" } else { "hidden" });
+        }
+        if self.alpha.is_some() {
+            self.apply_alpha();
+            // The input region changes only when hidden or shown again.
+            t >= 1.0 || before <= 0.0
+        } else {
+            // Without the alpha modifier: no fade, the panel is drawn or not.
+            (before > 0.0) != (self.shown > 0.0) || t >= 1.0
+        }
     }
 
     /// The wall clock jumped (resume, NTP, manual change): refresh every time-based widget
@@ -387,8 +551,13 @@ impl Panel {
         }
     }
 
-    /// Let due widgets update; redraw when any changed.
-    pub fn update(&mut self, env: &mut Env, now: Instant) {
+    /// Let due widgets update; redraw when any changed. `busy`: a menu of this panel is
+    /// open (it does not hide then).
+    pub fn update(&mut self, env: &mut Env, now: Instant, busy: bool) {
+        if self.autohide_step(now, busy) && self.configured {
+            self.draw(env);
+            return;
+        }
         let mut changed = Vec::new();
         for (i, w) in self.widgets.iter_mut().enumerate() {
             if w.next_update().is_some_and(|t| t <= now) && w.update(now) {
@@ -405,6 +574,22 @@ impl Panel {
     pub fn pointer(&mut self, env: &mut Env, kind: &PointerEventKind, pos: (f64, f64)) -> Option<PanelOut> {
         let f = self.scale.factor();
         let (x, y) = ((pos.0 * f64::from(f)) as f32, (pos.1 * f64::from(f)) as f32);
+        match kind {
+            PointerEventKind::Enter { .. } => {
+                self.inside = true;
+                self.hide_at = None;
+                if env.config.panel.autohide {
+                    self.fade_to(1.0, Instant::now());
+                }
+            }
+            PointerEventKind::Leave { .. } => {
+                self.inside = false;
+                if env.config.panel.autohide && self.edit.is_none() {
+                    self.hide_at = Some(Instant::now() + HIDE_DELAY);
+                }
+            }
+            _ => {}
+        }
         if self.edit.is_some() {
             return self.edit_pointer(env, kind, (x, y));
         }
@@ -485,6 +670,7 @@ impl Panel {
             inner: inner_side(cfg.edge),
             thickness: self.thickness(cfg.edge),
             magnify: self.magnify(cfg),
+            room: self.room_px(),
         };
         let mut changed = Vec::new();
         let mut out = None;
@@ -573,17 +759,39 @@ impl Panel {
         })
     }
 
-    /// Pointer input only on the bar: clicks in the transparent room go through.
+    /// Pointer input only on the bar and the launcher's logo: clicks in the transparent
+    /// room go through. A hidden panel takes the pointer only at the screen edge.
     fn set_input(&mut self, env: &Env, bar: UiRect) {
-        let want = (self.geom.room > 0).then_some(bar);
+        let want = if self.hidden() {
+            let b = bar;
+            let r = REVEAL.min(b.w).min(b.h);
+            Some(vec![match env.config.panel.edge {
+                Edge::Bottom => UiRect {
+                    y: b.y + b.h - r,
+                    h: r,
+                    ..b
+                },
+                Edge::Top => UiRect { h: r, ..b },
+                Edge::Left => UiRect { w: r, ..b },
+                Edge::Right => UiRect {
+                    x: b.x + b.w - r,
+                    w: r,
+                    ..b
+                },
+            }])
+        } else {
+            (self.geom.room > 0).then(|| std::iter::once(bar).chain(self.reach).collect())
+        };
         if want == self.input {
             return;
         }
         let surface = self.layer.wl_surface();
-        match want {
-            Some(b) => match Region::new(&env.globals.compositor) {
+        match &want {
+            Some(rects) => match Region::new(&env.globals.compositor) {
                 Ok(region) => {
-                    region.add(b.x as i32, b.y as i32, b.w as i32, b.h as i32);
+                    for b in rects {
+                        region.add(b.x as i32, b.y as i32, b.w as i32, b.h as i32);
+                    }
                     surface.set_input_region(Some(region.wl_region()));
                 }
                 Err(e) => log::warn!("panel: no input region: {e}"),
@@ -591,6 +799,81 @@ impl Panel {
             None => surface.set_input_region(None),
         }
         self.input = want;
+    }
+
+    /// The wallpaper behind the panel changed (None: a plain color, or blur is off);
+    /// `output` is the output's logical size.
+    pub fn set_backdrop(&mut self, env: &mut Env, backdrop: Option<SharedBackdrop>, output: (u32, u32)) {
+        let new = backdrop.map(|b| (b, output));
+        let same = match (&self.backdrop, &new) {
+            (Some((a, ao)), Some((b, bo))) => std::rc::Rc::ptr_eq(a, b) && ao == bo,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        if let Some((b, _)) = &new {
+            log::debug!(
+                "panel backdrop {}x{} of {}x{}",
+                b.size.0,
+                b.size.1,
+                b.full.0,
+                b.full.1
+            );
+        }
+        self.backdrop = new;
+        self.blurred = None;
+        if self.configured && env.config.panel.blur.get() > 0 {
+            self.draw(env);
+        }
+    }
+
+    /// Paint the blurred wallpaper under the bar (`path`, device px). False when there is
+    /// nothing to blur.
+    fn paint_backdrop(&mut self, pm: &mut Pixmap, path: &tiny_skia::Path, blur: u32) -> bool {
+        let Some((b, out)) = &self.backdrop else {
+            return false;
+        };
+        if out.0 == 0 || out.1 == 0 || b.size.0 == 0 || b.size.1 == 0 {
+            return false;
+        }
+        // Small-copy px per logical px of the output.
+        let (rx, ry) = (b.size.0 as f32 / out.0 as f32, b.size.1 as f32 / out.1 as f32);
+        let radius = ((blur as f32 * rx).round() as usize).max(1);
+        if self.blurred.as_ref().is_none_or(|(r, _)| *r != radius) {
+            let mut data = b.rgba.clone();
+            crate::render::box_blur(&mut data, b.size.0 as usize, b.size.1 as usize, radius);
+            self.blurred = tiny_skia::IntSize::from_wh(b.size.0, b.size.1)
+                .and_then(|size| Pixmap::from_vec(data, size))
+                .map(|p| (radius, p));
+        }
+        let Some((_, small)) = &self.blurred else {
+            return false;
+        };
+        let f = self.scale.factor();
+        let (ox, oy) = self.origin(*out);
+        // Small px -> panel device px: back to the output's logical px, then onto the panel.
+        let transform = Transform::from_row(f / rx, 0.0, 0.0, f / ry, -(ox as f32) * f, -(oy as f32) * f);
+        let shader = Pattern::new(
+            small.as_ref(),
+            SpreadMode::Pad,
+            FilterQuality::Bilinear,
+            1.0,
+            transform,
+        );
+        let paint = Paint {
+            shader,
+            anti_alias: true,
+            ..Paint::default()
+        };
+        pm.fill_path(path, &paint, FillRule::Winding, Transform::identity(), None);
+        true
+    }
+
+    /// The transparent room in physical px.
+    fn room_px(&self) -> u32 {
+        self.scale.to_device()(self.geom.room)
     }
 
     /// Pointer events in edit mode: they go to the edit state, not to the widgets.
@@ -650,25 +933,39 @@ impl Panel {
             w: px(lb.x + lb.w) - px(lb.x),
             h: px(lb.y + lb.h) - px(lb.y),
         };
-        self.set_input(env, lb);
         let bg = theme.background;
         let alpha = (f32::from(bg.a) * cfg.opacity.get()).round() as u8;
         let (bx, by, bw, bh) = (bar.x as f32, bar.y as f32, bar.w as f32, bar.h as f32);
-        if let Some(r) = Rect::from_xywh(bx, by, bw, bh) {
+        let radius = (cfg.radius.get() as f32 * f).min(bw.min(bh) / 2.0);
+        let path = if radius > 0.0 {
+            render::rounded_path(bx, by, bw, bh, radius)
+        } else {
+            Rect::from_xywh(bx, by, bw, bh).map(tiny_skia::PathBuilder::from_rect)
+        };
+        if let Some(path) = path {
+            // Blurred wallpaper under the panel's color, which then covers less of it:
+            // at full opacity nothing of the blur would show.
+            let blurred = cfg.blur.get() > 0 && self.paint_backdrop(&mut pm, &path, cfg.blur.get());
+            let alpha = if blurred {
+                (f32::from(alpha) * BLUR_TINT).round() as u8
+            } else {
+                alpha
+            };
             let mut paint = Paint::default();
             paint.set_color_rgba8(bg.r, bg.g, bg.b, alpha);
-            pm.fill_rect(r, &paint, Transform::identity(), None);
+            paint.anti_alias = true;
+            pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
         }
 
-        // Accent line on the side facing the screen center.
+        // Accent line on the side facing the screen center (inside the rounded corners).
         let line = (2.0 * f).round().max(1.0);
         let rect = match cfg.edge {
-            Edge::Bottom => Rect::from_xywh(bx, by, bw, line),
-            Edge::Top => Rect::from_xywh(bx, by + bh - line, bw, line),
-            Edge::Left => Rect::from_xywh(bx + bw - line, by, line, bh),
-            Edge::Right => Rect::from_xywh(bx, by, line, bh),
+            Edge::Bottom => Rect::from_xywh(bx + radius, by, bw - 2.0 * radius, line),
+            Edge::Top => Rect::from_xywh(bx + radius, by + bh - line, bw - 2.0 * radius, line),
+            Edge::Left => Rect::from_xywh(bx + bw - line, by + radius, line, bh - 2.0 * radius),
+            Edge::Right => Rect::from_xywh(bx, by + radius, line, bh - 2.0 * radius),
         };
-        if let Some(rect) = rect {
+        if let Some(rect) = rect.filter(|_| cfg.line) {
             let mut paint = Paint::default();
             let a = theme.accent;
             paint.set_color_rgba8(a.r, a.g, a.b, a.a);
@@ -686,6 +983,7 @@ impl Panel {
             thickness: cross,
             inner: inner_side(cfg.edge),
             magnify: self.magnify(cfg),
+            room: self.room_px(),
         };
         let mut sizes: Vec<Size> = self.widgets.iter_mut().map(|wd| wd.size(&mut ctx)).collect();
         let mut room = main;
@@ -762,6 +1060,52 @@ impl Panel {
             log::debug!("panel layout: {}", list.join(" "));
         }
         self.hit.clone_from(&rects);
+        // The launcher's logo reaching out of the bar takes clicks there too.
+        self.reach = None;
+        let reach = launcher_room(cfg).min(self.geom.room);
+        if self.edit.is_none()
+            && reach > 0
+            && let Some(i) = self.widgets.iter().position(|w| w.name() == "launcher")
+            && let Some(r) = self.hit.get_mut(i).filter(|r| r.w > 0)
+        {
+            let l = |v: u32| (v as f32 / f).round() as u32;
+            let (x, y, w, h) = (l(r.x), l(r.y), l(r.w), l(r.h));
+            let out = match cfg.edge {
+                Edge::Bottom => UiRect {
+                    x,
+                    y: lb.y - reach,
+                    w,
+                    h: reach,
+                },
+                Edge::Top => UiRect {
+                    x,
+                    y: lb.y + lb.h,
+                    w,
+                    h: reach,
+                },
+                Edge::Left => UiRect {
+                    x: lb.x + lb.w,
+                    y,
+                    w: reach,
+                    h,
+                },
+                Edge::Right => UiRect {
+                    x: lb.x - reach,
+                    y,
+                    w: reach,
+                    h,
+                },
+            };
+            let dev = UiRect {
+                x: px(out.x),
+                y: px(out.y),
+                w: px(out.x + out.w) - px(out.x),
+                h: px(out.y + out.h) - px(out.y),
+            };
+            *r = union(*r, dev);
+            self.reach = Some(out);
+        }
+        self.set_input(env, lb);
         let damage: Vec<UiRect> = match changed {
             // Magnified icons reach outside their widget's rect: damage everything.
             Some(idx) if rects == self.rects && self.geom.room == 0 => {
@@ -784,6 +1128,10 @@ impl Panel {
                 }
             },
         };
+        // Hidden by autohide where the surface cannot fade: nothing shows.
+        if self.alpha.is_none() && self.shown <= 0.0 {
+            pm.fill(tiny_skia::Color::TRANSPARENT);
+        }
         let target = self.scale.target((w, h));
         if !render::present(pool, self.format, self.layer.wl_surface(), &pm, target, &damage) {
             return;
@@ -811,6 +1159,17 @@ impl Panel {
     }
 }
 
+/// The smallest rect holding both.
+fn union(a: UiRect, b: UiRect) -> UiRect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    UiRect {
+        x,
+        y,
+        w: (a.x + a.w).max(b.x + b.w) - x,
+        h: (a.y + a.h).max(b.y + b.h) - y,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -820,8 +1179,60 @@ mod tests {
             edge,
             length,
             align,
+            // Without the headroom magnified icons and the launcher's logo need (tested
+            // on their own).
+            magnify: jantar_config::Magnify {
+                enabled: false,
+                ..jantar_config::Magnify::default()
+            },
+            widgets: vec!["clock".into()],
             ..PanelConfig::default()
         }
+    }
+
+    #[test]
+    fn launcher_logo_room() {
+        let mut c = cfg(Edge::Bottom, Length::Percent(100.0), Align::Center);
+        c.widgets = vec!["launcher".into()];
+        // 52 px logo, 4 px from the screen edge, on a 40 px panel: 16 px above it.
+        let g = geometry(&c, OUT);
+        assert_eq!((g.height, g.room, g.exclusive_zone), (56, 16, 40));
+        // A logo that fits needs no room.
+        c.widget.launcher.size = jantar_config::Bounded::new(30);
+        assert_eq!(geometry(&c, OUT).room, 0);
+    }
+
+    #[test]
+    fn autohide_leaves_the_room_to_windows() {
+        let mut c = cfg(Edge::Left, Length::Percent(100.0), Align::Center);
+        c.autohide = true;
+        let g = geometry(&c, OUT);
+        assert_eq!((g.width, g.exclusive_zone), (40, 0));
+    }
+
+    #[test]
+    fn union_of_rects() {
+        let a = UiRect {
+            x: 10,
+            y: 16,
+            w: 60,
+            h: 40,
+        };
+        let b = UiRect {
+            x: 10,
+            y: 0,
+            w: 60,
+            h: 16,
+        };
+        assert_eq!(
+            union(a, b),
+            UiRect {
+                x: 10,
+                y: 0,
+                w: 60,
+                h: 56
+            }
+        );
     }
 
     const OUT: (u32, u32) = (1920, 1080);

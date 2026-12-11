@@ -78,11 +78,14 @@ gpgcheck=1
 repo_gpgcheck=1
 gpgkey=$BASE_URL/jantar.asc
 REPO
+    # Architectures-Remove: apt skips the notice about foreign architectures (i386 on Ubuntu,
+    # armhf on Armbian) that the repository does not offer, and fetches only the native index.
     cat >"$OUT/apt/jantar-$channel.sources" <<SOURCES
 Types: deb
 URIs: $BASE_URL/apt
 Suites: $channel
 Components: main
+Architectures-Remove: i386 armhf
 Signed-By: /usr/share/keyrings/jantar.gpg
 SOURCES
 done

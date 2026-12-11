@@ -3,6 +3,9 @@
 # (including a quick next + prev), crossfade on and off. Each check compares one pixel
 # with the expected color and writes PASS/FAIL lines to target/run-nested/result.txt.
 #
+# Wallpaper sets: the automatic choice, a named set, a missing set, a folder over a set, and
+# a set installed while the slideshow runs.
+#
 #   tools/scenarios/wallpaper.sh [--no-build]
 #
 # Run directly: it makes a scratch XDG_CONFIG_HOME with solid-color PNGs, then starts
@@ -14,7 +17,8 @@ if [[ -z ${RESULT:-} ]]; then
     ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
     SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-wallpaper.XXXXXX")
     trap 'rm -rf "$SCRATCH"' EXIT
-    mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/pics" "$SCRATCH/bad"
+    mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/pics" "$SCRATCH/bad" "$SCRATCH/nopics" \
+        "$SCRATCH/data/jantar/wallpapers/amber" "$SCRATCH/data/jantar/wallpapers/other"
     python3 - "$SCRATCH/pics" <<'PY'
 import struct, sys, zlib
 def png(path, rgb, w=64, h=36):
@@ -29,9 +33,16 @@ png(f"{d}/a-red.png", (200, 30, 30))
 png(f"{d}/b-green.png", (30, 200, 30))
 png(f"{d}/c-blue.png", (30, 30, 200))
 open(f"{d}/../bad/broken.png", "w").write("not an image\n")
+sets = f"{d}/../data/jantar/wallpapers"
+png(f"{sets}/amber/1.png", (120, 30, 160))
+png(f"{sets}/other/1.png", (200, 200, 30))
+png(f"{d}/../cyan.png", (30, 200, 200))
+open(f"{sets}/other/set.toml", "w").write('name = "Other"\n[names]\npl = "Inny"\n')
 PY
-    printf 'version = 1\n[wallpaper]\ncolor = "#14243a"\n' >"$SCRATCH/config/jantar/jantar.toml"
-    export XDG_CONFIG_HOME=$SCRATCH/config JANTAR_TEST_PICS=$SCRATCH/pics
+    printf 'version = 1\n[term]\nautostart = false\n[desktop]\nicons = false\n[wallpaper]\nmode = "single"\ncolor = "#14243a"\n' >"$SCRATCH/config/jantar/jantar.toml"
+    # Sets only from the scratch data directory; an empty pictures folder (no Tapety).
+    export XDG_CONFIG_HOME=$SCRATCH/config JANTAR_TEST_PICS=$SCRATCH/pics \
+        XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=$SCRATCH/none:/usr/share XDG_PICTURES_DIR=$SCRATCH/nopics
     BUILD=(--release)
     [[ ${1:-} == --no-build ]] && BUILD+=(--no-build)
     "$ROOT/tools/run-nested.sh" "${BUILD[@]}" --headless --script "$ROOT/tools/scenarios/wallpaper.sh"
@@ -60,7 +71,8 @@ expect() {
 config() {
     local n
     n=$(grep -c 'reloading configuration' "$LOG")
-    printf 'version = 1\n%s\n' "$1" >"$CONF.tmp" && mv "$CONF.tmp" "$CONF"
+    # The terminal and the desktop icons stay off: they would cover the checked pixel.
+    printf 'version = 1\n[term]\nautostart = false\n[desktop]\nicons = false\n%s\n' "$1" >"$CONF.tmp" && mv "$CONF.tmp" "$CONF"
     for _ in $(seq 30); do
         (($(grep -c 'reloading configuration' "$LOG") > n)) && return
         sleep 0.1
@@ -73,11 +85,13 @@ RED="200 30 30" GREEN="30 200 30" BLUE="30 30 200" NAVY="20 36 58" AMBER="58 44 
 expect "color at start" "$NAVY"
 
 config "[wallpaper]
+mode = \"single\"
 color = \"#14243a\"
 image = \"$PICS/b-green.png\""
 expect "single image" "$GREEN"
 
 config "[wallpaper]
+mode = \"single\"
 color = \"#3a2c1e\"
 image = \"$PICS/../bad/broken.png\""
 expect "broken image shows the color" "$AMBER"
@@ -108,7 +122,34 @@ transition_ms = 300"
 "$BIN" msg wallpaper-next >/dev/null
 expect "next with crossfade" "$BLUE"
 
+PURPLE="120 30 160" YELLOW="200 200 30" CYAN="30 200 200"
+SETS=$XDG_DATA_HOME/jantar/wallpapers
+set_config() {
+    config "[wallpaper]
+mode = \"slideshow\"
+color = \"#14243a\"
+[wallpaper.slideshow]
+transition = \"none\"
+shuffle = false
+interval = \"${3:-1h}\"
+dir = \"$1\"
+set = \"$2\""
+}
+set_config "" ""
+expect "no set named: the default set (amber)" "$PURPLE"
+set_config "" "other"
+expect "a named set" "$YELLOW"
+set_config "" "missing"
+expect "a missing set falls back to the default" "$PURPLE"
+set_config "$PICS" "other"
+expect "a folder wins over the set" "$RED"
+set_config "" "later" "1s"
+expect "a set not installed yet: the default meanwhile" "$PURPLE"
+mkdir -p "$SETS/later" && cp "$PICS/../cyan.png" "$SETS/later/1.png"
+expect "a set installed while running is picked up" "$CYAN"
+
 config "[wallpaper]
+mode = \"single\"
 color = \"#14243a\""
 expect "back to the color" "$NAVY"
 

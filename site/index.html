@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Jantar: a light Wayland desktop</title>
-<meta name="description" content="Jantar is a lightweight graphical shell for Wayland, written in Rust: wallpaper, panel, application menu, terminal, settings and screen lock in about 53 MB for the whole session.">
-<meta property="og:title" content="Jantar: a light Wayland desktop">
-<meta property="og:description" content="A whole desktop session in about 53 MB. Panel, menu, terminal, settings and screen lock for Wayland, written in Rust.">
+<title>Jantar: a light, modern Wayland desktop</title>
+<meta name="description" content="Jantar is a light, modern desktop for Wayland, written in Rust: a clean panel and application menu, a drop-down terminal, settings that apply at once, sets of 4K wallpapers and a screen lock.">
+<meta property="og:title" content="Jantar: a light, modern Wayland desktop">
+<meta property="og:description" content="A calm, good-looking desktop for Linux that stays quick on any computer. Panel, menu, terminal, settings and screen lock for Wayland, written in Rust.">
 <meta property="og:image" content="@BASE_URL@/img/desktop.png">
-<meta name="theme-color" content="#1d140c">
+<meta name="theme-color" content="#f7f4ee">
 <link rel="icon" href="img/jantar.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
@@ -18,8 +18,9 @@
 <header class="wrap top">
   <a class="brand" href="./"><img src="img/jantar.svg" alt="" width="32" height="32">Jantar</a>
   <nav aria-label="Site">
-    <a href="#memory">Memory</a>
+    <a href="#look">The look</a>
     <a href="#parts">What's in it</a>
+    <a href="#memory">Performance</a>
     <a href="install.html">Install</a>
     <a href="https://github.com/spidero/jantar">Source code</a>
   </nav>
@@ -27,26 +28,120 @@
 
 <main>
   <section class="wrap hero">
-    <h1>A Wayland desktop light enough for an old laptop</h1>
-    <div class="side">
-      <p class="lede">Jantar gives you a wallpaper, a panel, an application menu, a terminal and a screen lock.
-        <strong>The whole session needs about 53&nbsp;MB of memory</strong> and sits at zero CPU while you
-        are not using it.</p>
-      <div class="actions">
-        <a class="button primary" href="install.html">Install Jantar</a>
-        <a class="button" href="https://github.com/spidero/jantar">Read the source</a>
-      </div>
+    <p class="eyebrow">A desktop for Wayland, written in Rust</p>
+    <h1>Light, modern, and a pleasure to look at</h1>
+    <p class="lede">Jantar is a calm desktop for Linux: a clean panel with an application menu you can type
+      into, a terminal that drops down with <kbd>F12</kbd>, settings that apply as you change them, and
+      wallpapers made for it. It feels quick on a new computer and stays quick on an old one.</p>
+    <div class="actions">
+      <a class="button primary" href="install.html">Install Jantar</a>
+      <a class="button" href="https://github.com/spidero/jantar">Read the source</a>
     </div>
-    <figure class="shot">
+    <ul class="facts" aria-label="In short">
+      <li><strong>Light or amber</strong> color schemes, your own accent</li>
+      <li><strong>4K wallpapers</strong> in five sets</li>
+      <li><strong>About 53&nbsp;MB</strong> for the whole session</li>
+      <li><strong>One file</strong> holds all your settings</li>
+    </ul>
+    <figure class="shot hero-shot">
       <img src="img/desktop.png" width="1280" height="720"
-        alt="The Jantar desktop: icons on a dark amber wallpaper, the panel with pinned programs, and the wallpaper's menu">
+        alt="The Jantar desktop in the light scheme: a misty mountain wallpaper, a terminal window, desktop icons and the panel with the amber logo rising above it">
     </figure>
+  </section>
+
+  <section class="wrap look" id="look" aria-labelledby="look-title">
+    <h2 id="look-title">Made to be looked at every day</h2>
+    <div class="cards">
+      <article class="card">
+        <h3>Quiet by default</h3>
+        <p>A light scheme with soft colors, or warm amber, dark and high contrast. Pick an accent of your
+          own or take it from the wallpaper.</p>
+      </article>
+      <article class="card">
+        <h3>A panel you shape</h3>
+        <p>Round its corners, shorten it, move it to any edge, let it fade away until the pointer reaches the
+          screen edge. The amber logo rises above it and opens the menu.</p>
+      </article>
+      <article class="card">
+        <h3>Smooth, not busy</h3>
+        <p>Wallpapers cross-fade, the drop-down terminal slides, pinned icons grow under the pointer.
+          Nothing moves unless you do something.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="wrap walls" aria-labelledby="walls-title">
+    <header>
+      <h2 id="walls-title">Wallpapers made for it</h2>
+      <p>Five sets of 4K wallpapers, each a package of its own: install one, or all of them, and let the
+        desktop change the picture every few minutes.</p>
+    </header>
+    <ul class="wall-list">
+      <li><img src="img/walls/mountains.webp" width="800" height="450" loading="lazy" alt="Hills in morning fog"><span>Mountains</span></li>
+      <li><img src="img/walls/baltic.webp" width="800" height="450" loading="lazy" alt="A calm sea in the fog, with an old breakwater"><span>Baltic</span></li>
+      <li><img src="img/walls/minimal.webp" width="800" height="450" loading="lazy" alt="Soft amber shapes on white"><span>Minimal</span></li>
+      <li><img src="img/walls/resin.webp" width="800" height="450" loading="lazy" alt="A wave of liquid amber on white"><span>Resin</span></li>
+      <li><img src="img/walls/amber.webp" width="800" height="450" loading="lazy" alt="Pieces of amber on a wet beach"><span>Amber</span></li>
+    </ul>
+  </section>
+
+  <section class="wrap parts" id="parts" aria-labelledby="parts-title">
+    <h2 id="parts-title">Everything a desktop needs, in one small program</h2>
+
+    <article class="part">
+      <figure class="shot"><img src="img/menu.png" width="1280" height="720" loading="lazy"
+        alt="The application menu in the light scheme: a search field, categories, installed programs and the power buttons"></figure>
+      <div>
+        <h3>The panel and the menu</h3>
+        <p>Start typing to find a program. Pin the ones you use to the panel. The window list, the tray,
+          volume, network, battery and a clock with a calendar sit next to them.</p>
+        <p>Right-click the panel to edit it: drag the widgets around, move it to another edge, make it
+          thicker or thinner. Click the speaker for a volume slider. Widgets of your own can be written as
+          small Lua plugins.</p>
+      </div>
+    </article>
+
+    <article class="part">
+      <figure class="shot"><img src="img/terminal-quake.png" width="1280" height="720" loading="lazy"
+        alt="jantar-term sliding down from the top of the screen over a terminal window, with two tabs"></figure>
+      <div>
+        <h3>A terminal that is already open</h3>
+        <p>jantar-term starts with the session. Press <kbd>F12</kbd> and it slides down from the top of the
+          screen; press it again and it is gone. Tabs, a see-through background, and colors from the desktop,
+          an old green or amber monitor, Solarized, Gruvbox, Nord, Dracula, or a scheme of your own.</p>
+      </div>
+    </article>
+
+    <article class="part">
+      <figure class="shot"><img src="img/appearance.png" width="1280" height="720" loading="lazy"
+        alt="The settings window in the light scheme, on the Appearance page"></figure>
+      <div>
+        <h3>Settings that apply as you change them</h3>
+        <p>Wallpaper or slideshow, with sets of 4K wallpapers to install as packages; displays, the panel,
+          the clock, colors, the terminal, power. There is no Apply button: every change shows at once.</p>
+        <p>Everything lives in one file, <code>~/.config/jantar/jantar.toml</code>. Copy it to another
+          computer and your desktop comes with it.</p>
+      </div>
+    </article>
+
+    <article class="part">
+      <figure class="shot"><img src="img/lock.png" width="1280" height="720" loading="lazy"
+        alt="The screen lock: the blurred wallpaper, a large clock, the date and the password field"></figure>
+      <div>
+        <h3>Locked when you walk away</h3>
+        <p>Press <kbd>Super</kbd>+<kbd>L</kbd>, or leave the computer: the screens go dark after five minutes
+          and lock after ten. Closing the lid locks it too. A playing video keeps the screen on.</p>
+        <p>The programs your system starts at login come along: network and Bluetooth applets, the
+          keyring, a password prompt for administrator tasks.</p>
+      </div>
+    </article>
   </section>
 
   <section class="wrap memory" id="memory" aria-labelledby="memory-title">
     <header>
-      <h2 id="memory-title">Memory of a whole desktop session, at rest</h2>
-      <p>Each desktop started in the same virtual machine with 4&nbsp;GB of memory and no graphics card,
+      <h2 id="memory-title">Light on your computer, too</h2>
+      <p>Jantar draws its panel, menu and wallpaper itself and sits at zero CPU while you are not using it.
+        For comparison, each desktop below started in the same virtual machine with 4&nbsp;GB of memory and no graphics card,
         then left alone for 90 seconds. The bar is everything the session's processes use, compositor included.</p>
     </header>
     <ul class="bars">
@@ -60,55 +155,6 @@
     <p class="note">Proportional set size (PSS) of the session's processes, measured on 2026-12-06 on Ubuntu 26.04.
       Fluxbox was measured with its toolbar only, MATE and LXQt with their core packages.
       Details are in the <a href="https://github.com/spidero/jantar#performance">README</a>.</p>
-  </section>
-
-  <section class="wrap parts" id="parts" aria-labelledby="parts-title">
-    <h2 id="parts-title">Everything a desktop needs, drawn by one small program</h2>
-
-    <article class="part">
-      <figure class="shot"><img src="img/menu.png" width="1280" height="720" loading="lazy"
-        alt="The application menu: a search field, categories and installed programs"></figure>
-      <div>
-        <h3>The panel and the menu</h3>
-        <p>Start typing to find a program. Pin the ones you use to the panel. The window list, the tray,
-          volume, network, battery and a clock with a calendar sit next to them.</p>
-        <p>Right-click the panel to edit it: drag the widgets around, move it to another edge, make it
-          thicker or thinner. Widgets of your own can be written as small Lua plugins.</p>
-      </div>
-    </article>
-
-    <article class="part">
-      <figure class="shot"><img src="img/terminal-quake.png" width="1280" height="720" loading="lazy"
-        alt="jantar-term sliding down from the top of the screen over a terminal window, with two tabs"></figure>
-      <div>
-        <h3>A terminal that is already open</h3>
-        <p>jantar-term starts with the session. Press <kbd>F12</kbd> and it slides down from the top of the
-          screen; press it again and it is gone. Tabs, a see-through background, and colors from the desktop
-          or from an old green or amber monitor.</p>
-      </div>
-    </article>
-
-    <article class="part">
-      <figure class="shot"><img src="img/settings.png" width="1280" height="720" loading="lazy"
-        alt="The settings window on the Wallpaper page"></figure>
-      <div>
-        <h3>Settings that apply as you change them</h3>
-        <p>Wallpaper or slideshow, displays, the panel, the clock, colors, the terminal, power.
-          There is no Apply button: every change shows at once.</p>
-        <p>Everything lives in one file, <code>~/.config/jantar/jantar.toml</code>. Copy it to another
-          computer and your desktop comes with it.</p>
-      </div>
-    </article>
-
-    <article class="part">
-      <figure class="shot"><img src="img/lock.png" width="1280" height="720" loading="lazy"
-        alt="The screen lock: the blurred wallpaper, a large clock, the date and the password field"></figure>
-      <div>
-        <h3>Locked when you walk away</h3>
-        <p>Press <kbd>Super</kbd>+<kbd>L</kbd>, or leave the computer: the screens go dark after five minutes
-          and lock after ten. Closing the lid locks it too. A playing video keeps the screen on.</p>
-      </div>
-    </article>
   </section>
 
   <section class="wrap install" id="install" aria-labelledby="install-title">

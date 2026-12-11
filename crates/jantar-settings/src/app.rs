@@ -81,9 +81,22 @@ pub struct App {
     /// Number of the last accent change: a slow "From the wallpaper" answer is dropped when
     /// the user chose something else meanwhile.
     accent_request: u64,
-    /// Placeholder of the directory field: the slideshow directory used when it is empty.
+    /// Placeholder of the directory field.
     dir_hint: String,
+    /// Installed wallpaper sets (read when the window opens).
+    sets: Vec<jantar_config::WallpaperSet>,
+    /// Images in each of `sets`, counted once.
+    set_counts: Vec<usize>,
+    /// The slideshow's source for the settings it was worked out for: (dir, set) →
+    /// (directory shown, name of the automatic choice). Views ask on every redraw.
+    sources: std::cell::RefCell<Option<(SourceKey, Sources)>>,
+    /// "Own folder" picked while no directory is set yet: the directory field shows.
+    own_folder: bool,
     status: Status,
+    /// Writes so far, to clear only the latest "Saved".
+    saves: u64,
+    /// A timer for "Saved" is running.
+    saved_timer: bool,
     gallery: Gallery,
     /// Transition time while the slider is dragged; written when it is released.
     dragged_ms: Option<u32>,
@@ -112,10 +125,19 @@ const GALLERY_MAX: usize = 120;
 /// decode buffers of large photos do not pile up in memory.
 const THUMBS_IN_FLIGHT: usize = 2;
 
+/// The slideshow's `dir` and `set`.
+type SourceKey = (String, String);
+/// The gallery's directory and the name of the automatic choice.
+type Sources = (Option<PathBuf>, String);
+
+/// How long "Saved" stays under the page after a change.
+const SAVED_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
     Idle,
-    Saved,
+    /// Shown for `SAVED_FOR`, then cleared; the number tells the saves apart.
+    Saved(u64),
     /// A field's value is not usable yet; shown under the field, nothing written.
     Field(Field, String),
     /// Writing or validating the file failed.
@@ -138,6 +160,8 @@ pub enum Message {
     Displays(displays_page::Message),
     Panel(panel_page::Message),
     Term(term_page::Message),
+    /// The "Saved" message of this save has been shown long enough.
+    SavedShown(u64),
     Power(power_page::Message),
     /// One of `CLOCK_PRESETS`.
     ClockPreset(usize),
@@ -157,6 +181,8 @@ pub enum Message {
     ColorText(String),
     Image(String),
     Dir(String),
+    /// The wallpaper set (or own folder) picked in the list.
+    Set(SetChoice),
     Interval(String),
     Transition(Choice<Transition>),
     TransitionMs(u32),
@@ -189,6 +215,29 @@ impl<T> fmt::Display for Choice<T> {
     }
 }
 
+/// Where the slideshow's images come from, as offered in the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetChoice {
+    /// `set` and `dir` empty; the label names what that resolves to.
+    Auto(String),
+    Set {
+        id: String,
+        name: String,
+        count: usize,
+    },
+    Folder(&'static str),
+}
+
+impl fmt::Display for SetChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SetChoice::Auto(label) => f.write_str(label),
+            SetChoice::Folder(label) => f.write_str(label),
+            SetChoice::Set { name, count, .. } => write!(f, "{name} ({count})"),
+        }
+    }
+}
+
 /// Wallpaper background colors offered as swatches (warm darks matching the theme first).
 const SWATCHES: [Color; 8] = [
     Color::rgb(0x3a, 0x2c, 0x1e),
@@ -216,6 +265,11 @@ impl App {
 
     pub fn new(doc: ConfigDoc, config: Config, lang: Lang) -> Self {
         let w = &config.wallpaper;
+        let sets = jantar_config::wallpaper_sets();
+        let set_counts = sets
+            .iter()
+            .map(|s| jantar_config::wallpaper_files(&s.dir).len())
+            .collect();
         Self {
             page: Page::Wallpaper,
             displays: DisplaysPage::default(),
@@ -230,11 +284,18 @@ impl App {
             color: w.color.to_string(),
             accent: config.theme.accent.to_string(),
             accent_request: 0,
-            dir_hint: format!("{}{}", tr(lang, Msg::DirHint), default_slideshow_dir()),
+            dir_hint: default_slideshow_dir(),
+            set_counts,
+            sources: Default::default(),
+            sets,
+            // A folder from the file keeps its field while it is cleared and retyped.
+            own_folder: !w.slideshow.dir.is_empty(),
             doc,
             config,
             lang,
             status: Status::Idle,
+            saves: 0,
+            saved_timer: false,
             gallery: Gallery::default(),
             dragged_ms: None,
         }
@@ -242,8 +303,38 @@ impl App {
 
     /// The directory whose images the gallery shows: the slideshow directory.
     fn gallery_dir(&self) -> Option<PathBuf> {
-        let config_dir = self.doc.path().parent()?;
-        jantar_config::slideshow_dir(&self.config.wallpaper.slideshow.dir, config_dir)
+        self.sources().0
+    }
+
+    /// The gallery's directory and the name of the automatic choice, worked out again
+    /// only when the slideshow's `dir` or `set` changed.
+    fn sources(&self) -> (Option<PathBuf>, String) {
+        let s = &self.config.wallpaper.slideshow;
+        let key = (s.dir.clone(), s.set.clone());
+        if let Some((k, v)) = self.sources.borrow().as_ref()
+            && *k == key
+        {
+            return v.clone();
+        }
+        let config_dir = self.doc.path().parent();
+        let source = |cfg: &jantar_config::Slideshow| {
+            config_dir.and_then(|c| jantar_config::slideshow_source_among(cfg, c, &self.sets))
+        };
+        let shown = source(s).map(|src| src.dir().to_path_buf());
+        let auto = jantar_config::Slideshow {
+            dir: String::new(),
+            set: String::new(),
+            ..s.clone()
+        };
+        let auto_name = source(&auto)
+            .map(|src| match src {
+                jantar_config::SlideshowSource::Set(set) => set.name(self.lang).to_string(),
+                jantar_config::SlideshowSource::Dir(d) => jantar_config::portable_path(&d),
+            })
+            .unwrap_or_default();
+        let value = (shown, auto_name);
+        *self.sources.borrow_mut() = Some((key, value.clone()));
+        value
     }
 
     /// (Re)load the thumbnails when the directory changed.
@@ -303,7 +394,8 @@ impl App {
         match self.doc.change(edit) {
             Ok(config) => {
                 self.config = config;
-                self.status = Status::Saved;
+                self.saves += 1;
+                self.status = Status::Saved(self.saves);
             }
             Err(e) => self.status = Status::Error(e),
         }
@@ -327,10 +419,43 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let saves = self.saves;
+        let task = self.handle(message);
+        if self.saves == saves || self.saved_timer {
+            return task;
+        }
+        // A new save and no timer yet: "Saved" goes away after a while. One timer at a time
+        // (a pool thread sleeps, as `tick`); typing saves on every key.
+        Task::batch([task, self.saved_timer()])
+    }
+
+    fn saved_timer(&mut self) -> Task<Message> {
+        self.saved_timer = true;
+        let n = self.saves;
+        Task::perform(async { std::thread::sleep(SAVED_FOR) }, move |()| {
+            Message::SavedShown(n)
+        })
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         let lang = self.lang;
         match message {
+            Message::SavedShown(n) => {
+                self.saved_timer = false;
+                match self.status {
+                    Status::Saved(now) if now == n => self.status = Status::Idle,
+                    // Saved again meanwhile: shown for the full time after the last save.
+                    Status::Saved(_) => return self.saved_timer(),
+                    _ => {}
+                }
+                return Task::none();
+            }
             Message::Page(page) => {
                 self.page = page;
+                // "Saved" belongs to the page it was made on.
+                if matches!(self.status, Status::Saved(_)) {
+                    self.status = Status::Idle;
+                }
                 if page == Page::Displays {
                     return self.displays.ensure_loaded().map(Message::Displays);
                 }
@@ -405,7 +530,7 @@ impl App {
                 self.write(|d| d.set(&["wallpaper", "color"], c.to_string()));
             }
             Message::Term(m) => {
-                if let Some(w) = self.term.update(m) {
+                if let Some(w) = self.term.update(m, &self.config, lang) {
                     self.write(|d| w.apply(d));
                 }
             }
@@ -516,6 +641,21 @@ impl App {
                     _ if value.is_empty() => self.write(|d| d.set(&["wallpaper", "slideshow", "dir"], "")),
                     Some(p) if p.is_dir() => self.write(|d| d.set(&["wallpaper", "slideshow", "dir"], value)),
                     _ => self.status = Status::Field(Field::Dir, tr(lang, Msg::NoDir).into()),
+                }
+                return self.load_gallery();
+            }
+            Message::Set(choice) => {
+                self.own_folder = matches!(choice, SetChoice::Folder(_));
+                let set = match choice {
+                    SetChoice::Set { id, .. } => id,
+                    SetChoice::Auto(_) | SetChoice::Folder(_) => String::new(),
+                };
+                if !self.own_folder {
+                    self.dir.clear();
+                    self.write(|d| {
+                        d.set(&["wallpaper", "slideshow", "dir"], "");
+                        d.set(&["wallpaper", "slideshow", "set"], set);
+                    });
                 }
                 return self.load_gallery();
             }
@@ -674,7 +814,15 @@ impl App {
             .height(Length::Fill)
             .into(),
         };
-        row![sidebar, rule::vertical(1), content].into()
+        // An explicit full-window background: iced_tiny_skia 0.14 remembers one background
+        // color per surface, not per buffer, so after a theme change the second buffer would
+        // repaint only the changed widgets and keep the old background around them. A quad
+        // in the theme's color changes with it and damages the whole window in every buffer.
+        container(row![sidebar, rule::vertical(1), content])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|theme: &Theme| container::Style::default().background(theme.palette().background))
+            .into()
     }
 
     fn wallpaper_page(&self) -> Element<'_, Message> {
@@ -719,16 +867,26 @@ impl App {
                     .copied()
                     .find(|c| c.value == w.slideshow.transition);
                 let ms = self.dragged_ms.unwrap_or(w.slideshow.transition_ms.get());
+                let (choices, chosen) = self.set_choices();
+                let folder = matches!(chosen, SetChoice::Folder(_));
                 column![
-                    self.field(
-                        t(Msg::Directory),
-                        row![
-                            text_input(&self.dir_hint, &self.dir).on_input(Message::Dir),
-                            button(text(t(Msg::Choose))).on_press(Message::Browse(Kind::Directory)),
-                        ]
-                        .spacing(8),
-                        Field::Dir,
+                    labeled(
+                        t(Msg::WallpaperSet),
+                        pick_list(choices, Some(chosen), Message::Set).into(),
                     ),
+                    if folder {
+                        self.field(
+                            t(Msg::Directory),
+                            row![
+                                text_input(&self.dir_hint, &self.dir).on_input(Message::Dir),
+                                button(text(t(Msg::Choose))).on_press(Message::Browse(Kind::Directory)),
+                            ]
+                            .spacing(8),
+                            Field::Dir,
+                        )
+                    } else {
+                        self.set_credit()
+                    },
                     self.field(
                         t(Msg::Interval),
                         text_input("10m", &self.interval)
@@ -834,7 +992,7 @@ impl App {
     /// Saved / the error of the last write.
     fn status_line(&self) -> Element<'_, Message> {
         match &self.status {
-            Status::Saved => text(tr(self.lang, Msg::Saved)).style(text::success),
+            Status::Saved(_) => text(tr(self.lang, Msg::Saved)).style(text::success),
             Status::Error(e) => text(e.clone()).style(text::danger),
             Status::Idle | Status::Field(..) => text(""),
         }
@@ -1000,6 +1158,56 @@ impl App {
     }
 }
 
+impl App {
+    /// The list of image sources and the current one.
+    fn set_choices(&self) -> (Vec<SetChoice>, SetChoice) {
+        let t = |m| tr(self.lang, m);
+        let s = &self.config.wallpaper.slideshow;
+        let auto_name = self.sources().1;
+        let mut choices = vec![SetChoice::Auto(format!("{} ({auto_name})", t(Msg::SetAuto)))];
+        choices.extend(
+            self.sets
+                .iter()
+                .zip(&self.set_counts)
+                .map(|(set, &count)| SetChoice::Set {
+                    id: set.id.clone(),
+                    name: set.name(self.lang).to_string(),
+                    count,
+                }),
+        );
+        choices.push(SetChoice::Folder(t(Msg::OwnFolder)));
+        let chosen = if self.own_folder || !s.dir.is_empty() {
+            choices.last().cloned()
+        } else {
+            choices
+                .iter()
+                .find(|c| matches!(c, SetChoice::Set { id, .. } if *id == s.set))
+                .cloned()
+        };
+        let chosen = chosen.unwrap_or_else(|| choices[0].clone());
+        (choices, chosen)
+    }
+
+    /// Author and license of the set on screen, or a hint where to get sets.
+    fn set_credit(&self) -> Element<'_, Message> {
+        let t = |m| tr(self.lang, m);
+        let shown = self.gallery_dir();
+        let line = match self.sets.iter().find(|s| Some(&s.dir) == shown.as_ref()) {
+            Some(set) if !set.author.is_empty() || !set.license.is_empty() => {
+                [set.author.as_str(), set.license.as_str()]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            }
+            Some(_) => return space().height(0).into(),
+            None if self.sets.is_empty() => t(Msg::NoSets).to_string(),
+            None => return space().height(0).into(),
+        };
+        text(line).size(12).into()
+    }
+}
+
 /// `$XDG_PICTURES_DIR/Tapety`, with the home directory shown as `~`.
 fn default_slideshow_dir() -> String {
     let Some(dir) = jantar_config::pictures_dir().map(|d| d.join(jantar_config::SLIDESHOW_SUBDIR)) else {
@@ -1086,13 +1294,35 @@ mod tests {
         let config = doc.config().expect("valid");
         let mut app = App::new(doc, config, Lang::En);
         // Writing fails (no such directory), so the change is rolled back.
-        let _ = app.update(Message::Mode(WallpaperMode::Slideshow));
+        let _ = app.update(Message::Mode(WallpaperMode::Single));
         assert!(matches!(app.status, Status::Error(_)));
-        assert_eq!(app.config.wallpaper.mode, WallpaperMode::Single);
+        assert_eq!(app.config.wallpaper.mode, WallpaperMode::Slideshow);
         // Invalid text is kept in the field and not written.
         let _ = app.update(Message::Interval("10 minutes".into()));
         assert_eq!(app.interval, "10 minutes");
         assert!(matches!(app.status, Status::Field(Field::Interval, _)));
+    }
+
+    #[test]
+    fn saved_goes_away() {
+        let dir = std::env::temp_dir().join(format!("jantar-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let doc = ConfigDoc::from_text(&dir.join("jantar.toml"), "version = 1\n").expect("parses");
+        let config = doc.config().expect("valid");
+        let mut app = App::new(doc, config, Lang::En);
+        let _ = app.update(Message::Mode(WallpaperMode::Single));
+        assert_eq!(app.status, Status::Saved(1));
+        let _ = app.update(Message::Mode(WallpaperMode::Slideshow));
+        // The first save's timer does not clear the second save's message.
+        let _ = app.update(Message::SavedShown(1));
+        assert_eq!(app.status, Status::Saved(2));
+        let _ = app.update(Message::SavedShown(2));
+        assert_eq!(app.status, Status::Idle);
+        // Another page does not show the last page's "Saved".
+        let _ = app.update(Message::Mode(WallpaperMode::Single));
+        let _ = app.update(Message::Page(Page::Clock));
+        assert_eq!(app.status, Status::Idle);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

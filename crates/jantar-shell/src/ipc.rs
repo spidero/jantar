@@ -28,10 +28,12 @@ pub enum Command {
     WallpaperPrev,
     /// Lock the screen (jantar-lock).
     Lock,
+    /// Sleep, log out, restart, power off: at once, without asking.
+    Session(crate::session::Action),
 }
 
 impl Command {
-    pub const ALL: [&str; 7] = [
+    pub const ALL: [&str; 11] = [
         "reload",
         "quit",
         "edit-panel",
@@ -39,6 +41,10 @@ impl Command {
         "wallpaper-next",
         "wallpaper-prev",
         "lock",
+        "sleep",
+        "logout",
+        "restart",
+        "poweroff",
     ];
 
     pub fn parse(line: &str) -> Result<Self, String> {
@@ -50,6 +56,10 @@ impl Command {
             "wallpaper-next" => Ok(Self::WallpaperNext),
             "wallpaper-prev" => Ok(Self::WallpaperPrev),
             "lock" => Ok(Self::Lock),
+            "sleep" => Ok(Self::Session(crate::session::Action::Sleep)),
+            "logout" => Ok(Self::Session(crate::session::Action::LogOut)),
+            "restart" => Ok(Self::Session(crate::session::Action::Restart)),
+            "poweroff" => Ok(Self::Session(crate::session::Action::PowerOff)),
             "" => Err("empty command".into()),
             other => Err(format!(
                 "unknown command \"{other}\" (known: {})",

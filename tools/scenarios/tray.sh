@@ -20,8 +20,11 @@ if [[ -z ${RESULT:-} ]]; then
     cat >"$SCRATCH/config/jantar/jantar.toml" <<'TOML'
 version = 1
 [wallpaper]
+mode = "single"
 color = "#14243a"
 [panel]
+# Clicks below assume a full-width panel.
+length = "100%"
 widgets = ["launcher", "spacer", "tray", "clock"]
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"

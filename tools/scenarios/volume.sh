@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The volume widget in headless labwc, with a stand-in pactl (its state in a file, the
 # real sound server untouched): it shows the level, the wheel changes it, stopping at
-# 100 %, a click mutes, a change made elsewhere shows, and without a sound server the
-# widget is hidden.
+# 100 %, a middle click mutes, a left click opens the popup (its slider sets and drags
+# the level, its button mutes), a change made elsewhere shows, and without a sound
+# server the widget is hidden.
 #
 #   tools/scenarios/volume.sh [--no-build]
 #
@@ -17,8 +18,11 @@ if [[ -z ${RESULT:-} ]]; then
     cat >"$SCRATCH/config/jantar/jantar.toml" <<'TOML'
 version = 1
 [wallpaper]
+mode = "single"
 color = "#14243a"
 [panel]
+# Clicks below assume a full-width panel.
+length = "100%"
 widgets = ["launcher", "spacer", "volume", "clock"]
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
@@ -87,10 +91,35 @@ check "wheel down lowers it ($(last))" "last | grep -q 'level: Some(45)'"
 $TI scroll -20 sleep 800 >>"$D/ti.log" 2>&1
 check "it stops at 100 % ($(cat "$VOL_STATE"))" "grep -q '^100 ' '$VOL_STATE'"
 
-$TI click left sleep 600 >>"$D/ti.log" 2>&1
-check "a click mutes ($(last))" "last | grep -q 'muted: true'"
-$TI move 600 300 sleep 300 >>"$D/ti.log" 2>&1
-shot "$D/volume-muted.png"
+$TI click middle sleep 600 >>"$D/ti.log" 2>&1
+check "a middle click mutes ($(last))" "last | grep -q 'muted: true'"
+$TI click middle sleep 600 >>"$D/ti.log" 2>&1
+check "a second one unmutes ($(last))" "last | grep -q 'muted: false'"
+
+# The popup: "volume popup placed at X Y W H on a panel Some((PW, PH))", X and Y
+# relative to the panel at the bottom of the 1280x720 output.
+$TI click left sleep 700 >>"$D/ti.log" 2>&1
+check "a left click opens the popup" "grep -q 'volume popup opened' '$LOG'"
+read -r X Y W H _ PH < <(grep -o 'volume popup placed at .*' "$LOG" | tail -1 | grep -oE -- '-?[0-9]+' | tr '\n' ' ')
+if [[ -n ${PH:-} ]]; then
+    Y=$((720 - PH + Y))
+    shot "$D/volume-popup.png"
+    # Slider row at y + 14 + 18; the track runs from x + 70 to x + 226 (0-100 %).
+    RY=$((Y + 32))
+    $TI move $((X + 148)) "$RY" sleep 200 click left sleep 700 >>"$D/ti.log" 2>&1
+    check "a click on the slider sets the level ($(cat "$VOL_STATE"))" "grep -qE '^(49|50|51) ' '$VOL_STATE'"
+    $TI move $((X + 100)) "$RY" sleep 200 press left sleep 200 move $((X + 180)) "$RY" sleep 200 \
+        move $((X + 226)) "$RY" sleep 300 release left sleep 700 >>"$D/ti.log" 2>&1
+    check "dragging the slider follows the pointer ($(cat "$VOL_STATE"))" "grep -q '^100 ' '$VOL_STATE'"
+    $TI move $((X + 32)) "$RY" sleep 200 click left sleep 700 >>"$D/ti.log" 2>&1
+    check "the popup's button mutes ($(last))" "last | grep -q 'muted: true'"
+    shot "$D/volume-popup-muted.png"
+    $TI move $((X + 120)) "$RY" sleep 200 click left sleep 700 >>"$D/ti.log" 2>&1
+    check "the slider unmutes ($(last))" "last | grep -q 'muted: false'"
+else
+    fail "the popup's place was not logged"
+fi
+$TI move 600 300 sleep 200 click left sleep 500 >>"$D/ti.log" 2>&1
 
 # Changed elsewhere (another program): the event brings the new state.
 echo "10 no" >"$VOL_STATE"; echo "Event 'change' on sink #0" >>"$VOL_EVENTS"

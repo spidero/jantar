@@ -11,11 +11,11 @@ publish.workspace = true
 [features]
 # What a running Jantar program needs around its configuration: watching jantar.toml
 # for changes and the JANTAR_LOG logger.
-runtime = ["dep:inotify", "dep:log"]
+runtime = ["dep:inotify"]
 
 [dependencies]
 inotify = { workspace = true, optional = true }
-log = { workspace = true, optional = true }
+log.workspace = true
 chrono.workspace = true
 serde.workspace = true
 toml.workspace = true

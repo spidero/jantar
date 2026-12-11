@@ -29,6 +29,8 @@ use crate::calendar::Calendar;
 use crate::render::{self};
 use crate::scale::SurfaceScale;
 use crate::shell::{Globals, Shell};
+use crate::volume::VolState;
+use crate::volume_popup::{Press, VolumePopup};
 
 /// What a menu item does.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +74,7 @@ pub enum Parent<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opener {
     Calendar,
+    Volume,
     Network,
     Battery,
     Clock,
@@ -85,6 +88,7 @@ enum Body {
         actions: Vec<Option<Action>>,
     },
     Calendar(Calendar),
+    Volume(VolumePopup),
 }
 
 pub struct ContextMenu {
@@ -144,6 +148,18 @@ impl ContextMenu {
         let mut calendar = calendar;
         let size = calendar.size(text, theme);
         Self::create(globals, qh, place, Some(beside), Body::Calendar(calendar), size)
+    }
+
+    /// The volume popup, placed like the calendar.
+    pub fn open_volume(
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        place: Placement,
+        beside: ((f64, f64, f64, f64), Edge),
+        popup: VolumePopup,
+    ) -> Option<Self> {
+        let size = popup.size();
+        Self::create(globals, qh, place, Some(beside), Body::Volume(popup), size)
     }
 
     fn create(
@@ -257,6 +273,10 @@ impl ContextMenu {
                 let spot = pos.and_then(|(x, y)| c.spot_at(theme, x, y));
                 c.hover(spot)
             }
+            Body::Volume(v) => {
+                let spot = pos.and_then(|(x, y)| v.spot_at(x, y));
+                v.hover(spot)
+            }
         };
         if changed && self.configured {
             self.draw(globals, text, theme);
@@ -270,6 +290,57 @@ impl ContextMenu {
         };
         let i = menu.item_at(theme, self.size.0, pos.0, pos.1)?;
         actions.get(i).cloned().flatten()
+    }
+
+    pub fn is_volume(&self) -> bool {
+        matches!(self.body, Body::Volume(_))
+    }
+
+    /// The pointer moved to logical `x` with the volume slider held: the new level, if
+    /// it changed (the popup shows it at once, the server follows).
+    pub fn volume_drag(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, x: f64) -> Option<u32> {
+        let Body::Volume(v) = &mut self.body else {
+            return None;
+        };
+        let level = v.drag(x)?;
+        if self.configured {
+            self.draw(globals, text, theme);
+        }
+        Some(level)
+    }
+
+    /// A press on the volume popup at `pos`.
+    pub fn volume_press(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        pos: (f64, f64),
+    ) -> Option<Press> {
+        let Body::Volume(v) = &mut self.body else {
+            return None;
+        };
+        let press = v.press(pos.0, pos.1);
+        if press.is_some() && self.configured {
+            self.draw(globals, text, theme);
+        }
+        press
+    }
+
+    /// The button was released over the volume popup: the slider stops following.
+    pub fn volume_release(&mut self, globals: &Globals, text: &mut Text, theme: &Theme) {
+        let Body::Volume(v) = &mut self.body else { return };
+        if v.release() && self.configured {
+            self.draw(globals, text, theme);
+        }
+    }
+
+    /// The sound server's state, for an open volume popup.
+    pub fn set_volume_state(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, state: VolState) {
+        let Body::Volume(v) = &mut self.body else { return };
+        if v.set_state(state) && self.configured {
+            self.draw(globals, text, theme);
+        }
     }
 
     /// A press on the calendar at `pos` (arrows, the month's name).
@@ -301,6 +372,7 @@ impl ContextMenu {
         match &self.body {
             Body::Menu { menu, .. } => menu.draw(text, theme, &mut pm, scale),
             Body::Calendar(c) => c.draw(text, theme, &mut pm, scale),
+            Body::Volume(v) => v.draw(text, theme, &mut pm, scale),
         }
 
         let len = pm.data().len();

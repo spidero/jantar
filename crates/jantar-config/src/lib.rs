@@ -10,7 +10,9 @@ pub mod edit;
 mod error;
 mod locale;
 mod schema;
+mod term_schemes;
 mod values;
+mod wallpapers;
 
 use std::path::{Path, PathBuf};
 
@@ -22,7 +24,14 @@ pub mod watch;
 pub use error::ConfigError;
 pub use locale::{Lang, full_date, month_name};
 pub use schema::*;
+pub use term_schemes::{
+    BUILTIN_TERM_SCHEMES, DEFAULT_TERM_SCHEME, TermScheme, builtin_term_scheme, luma, mix, shade,
+};
 pub use values::{Bounded, Color, Interval, Length, Opacity, Scale, TimeFormat};
+pub use wallpapers::{
+    DEFAULT_SET, SLIDESHOW_SUBDIR, SlideshowSource, WallpaperSet, slideshow_source, slideshow_source_among,
+    wallpaper_set_dirs, wallpaper_sets,
+};
 
 /// Schema version written by this build.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -133,18 +142,6 @@ pub fn resolve_path(value: &str, config_dir: &Path) -> Option<PathBuf> {
         return home_dir().map(|h| h.join(rest));
     }
     Some(config_dir.join(value))
-}
-
-/// Default slideshow directory name inside the XDG pictures directory.
-pub const SLIDESHOW_SUBDIR: &str = "Tapety";
-
-/// The slideshow directory: `wallpaper.slideshow.dir` resolved like other paths, or
-/// `$XDG_PICTURES_DIR/Tapety` when empty.
-pub fn slideshow_dir(value: &str, config_dir: &Path) -> Option<PathBuf> {
-    if value.is_empty() {
-        return pictures_dir().map(|d| d.join(SLIDESHOW_SUBDIR));
-    }
-    resolve_path(value, config_dir)
 }
 
 /// File extensions of wallpaper images (decoded by the shell: JPEG, PNG, WebP).

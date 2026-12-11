@@ -17,9 +17,14 @@ if [[ -z ${RESULT:-} ]]; then
     # The window list first (buttons from x = 4, 200 px each), then the pinned icons.
     cat >"$SCRATCH/config/jantar/jantar.toml" <<'TOML'
 version = 1
+[term]
+autostart = false
 [wallpaper]
+mode = "single"
 color = "#14243a"
 [panel]
+# Clicks below assume a full-width panel.
+length = "100%"
 widgets = ["tasklist", "pinned", "spacer", "clock"]
 [panel.widget.pinned]
 apps = ["foot.desktop"]

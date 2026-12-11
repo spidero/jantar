@@ -60,6 +60,9 @@ pub struct Ctx<'a> {
     pub inner: Side,
     /// Icon magnification under the pointer, when on.
     pub magnify: Option<Magnify>,
+    /// Transparent room beyond the widgets' rects on the inner side (physical px): for
+    /// magnified icons and the launcher's logo.
+    pub room: u32,
 }
 
 /// Icon magnification (like a macOS dock): icons near the pointer grow towards the
@@ -115,6 +118,8 @@ pub enum Request {
     BatteryMenu { x: f32, y: f32 },
     /// The calendar next to the widget.
     Calendar,
+    /// The volume popup (slider, mute, mixer) next to the widget.
+    Volume,
     /// The panel's own menu (edit mode, settings) at this position (logical px).
     PanelMenu { x: f32, y: f32 },
     /// The clock's menu at this position of the panel (logical px).

@@ -72,16 +72,21 @@ use crate::menu::{Action, ContextMenu, Parent, Placement};
 use crate::network;
 use crate::panel::{self, Env, Panel};
 use crate::plugins;
+use crate::session;
 use crate::sleep;
 use crate::slideshow::Slideshow;
 use crate::spawn;
 use crate::timechange::TimeChange;
 use crate::toplevels;
 use crate::tr::{self, Lang, Msg};
+use crate::volume_popup::Press;
 use crate::wallpaper::Wallpaper;
 use crate::widgets;
 use crate::{bubbles, notifications, tray, volume};
 use jantar_config::watch::ConfigWatcher;
+
+/// The mixer the volume popup opens (when it is installed).
+const MIXER: &str = "org.pulseaudio.pavucontrol.desktop";
 
 /// Error shown when the compositor lacks something we cannot work without.
 #[derive(Debug)]
@@ -150,6 +155,8 @@ struct OutputEntry {
     output: WlOutput,
     wallpaper: Wallpaper,
     panel: Option<Panel>,
+    /// The wallpaper's small copy for the panel's blur (an image is shown, blur is on).
+    backdrop: Option<loader::SharedBackdrop>,
 }
 
 /// Ids of the shell's own battery warnings: from the top, far from the daemon's.
@@ -597,22 +604,32 @@ impl Shell {
         }
     }
 
-    /// Start, restart or stop the slideshow to match the configuration.
-    fn sync_slideshow(&mut self) {
+    /// The slideshow's directory for the current configuration; None when not a slideshow.
+    fn slideshow_dir(&self) -> Option<PathBuf> {
         let cfg = &self.config.wallpaper;
-        let dir = match cfg.mode {
+        match cfg.mode {
             WallpaperMode::Slideshow => self
                 .config_dir()
-                .and_then(|c| jantar_config::slideshow_dir(&cfg.slideshow.dir, &c)),
+                .and_then(|c| jantar_config::slideshow_source(&cfg.slideshow, &c))
+                .map(|s| s.dir().to_path_buf()),
             WallpaperMode::Single => None,
-        };
-        let Some(dir) = dir else {
+        }
+    }
+
+    /// Start, restart or stop the slideshow to match the configuration.
+    fn sync_slideshow(&mut self) {
+        self.rebuild_slideshow();
+        self.arm_slideshow_timer(); // removes the timer without a slideshow
+    }
+
+    /// Point the slideshow at its directory. A new directory or order starts over; other
+    /// changes (interval) keep the image.
+    fn rebuild_slideshow(&mut self) {
+        let Some(dir) = self.slideshow_dir() else {
             self.slideshow = None;
-            self.arm_slideshow_timer(); // removes the timer
             return;
         };
-        let shuffle = cfg.slideshow.shuffle;
-        // A new directory or order starts over; other changes (interval) keep the image.
+        let shuffle = self.config.wallpaper.slideshow.shuffle;
         if self
             .slideshow
             .as_ref()
@@ -625,7 +642,6 @@ impl Shell {
             }
             self.slideshow = Some(slideshow);
         }
-        self.arm_slideshow_timer();
     }
 
     /// (Re)start the slideshow timer: the next image comes one interval from now.
@@ -639,7 +655,15 @@ impl Shell {
         let interval = self.config.wallpaper.slideshow.interval.0;
         let timer = Timer::from_duration(interval);
         match self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
-            shell.slideshow_step(true);
+            // A wallpaper set installed or removed since (automatic choice, or the named
+            // set came or went) moves the slideshow to its new directory.
+            let before = shell.slideshow.as_ref().map(|s| s.dir().to_path_buf());
+            shell.rebuild_slideshow();
+            if shell.slideshow.as_ref().map(Slideshow::dir) == before.as_deref() {
+                shell.slideshow_step(true);
+            } else {
+                shell.update_wallpapers();
+            }
             TimeoutAction::ToDuration(shell.config.wallpaper.slideshow.interval.0)
         }) {
             Ok(token) => self.slideshow_timer = Some(token),
@@ -684,9 +708,11 @@ impl Shell {
             wallpaper.note_color(cfg.color);
             if image.is_none() {
                 wallpaper.show_color(&self.globals, &self.qh);
+                entry.backdrop = None;
                 continue;
             }
-            let Some(key) = wallpaper.want(image.as_deref(), cfg.fit, cfg.color) else {
+            let blur = self.config.panel.blur.get() > 0;
+            let Some(key) = wallpaper.want(image.as_deref(), cfg.fit, cfg.color, blur) else {
                 continue;
             };
             let id = match jobs.iter().find(|(_, k)| *k == key) {
@@ -701,6 +727,21 @@ impl Shell {
         }
     }
 
+    /// Give each panel the blurred-wallpaper copy of its output.
+    fn update_backdrops(&mut self) {
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
+        for entry in self.outputs.values_mut() {
+            let size = entry.wallpaper.logical_size();
+            if let Some(panel) = entry.panel.as_mut() {
+                panel.set_backdrop(&mut env, entry.backdrop.clone(), size);
+            }
+        }
+    }
+
     /// Crossfade duration for slideshow changes; None for a plain switch.
     fn crossfade(&self) -> Option<Duration> {
         let cfg = &self.config.wallpaper;
@@ -711,6 +752,13 @@ impl Shell {
 
     fn on_image_done(&mut self, done: loader::Done) {
         let crossfade = self.crossfade();
+        // One small copy for every output that takes this image.
+        let backdrop = done
+            .result
+            .as_ref()
+            .ok()
+            .and_then(|f| f.backdrop.clone())
+            .map(std::rc::Rc::new);
         for entry in self.outputs.values_mut() {
             if entry.wallpaper.job_done(
                 &self.globals,
@@ -718,11 +766,14 @@ impl Shell {
                 done.id,
                 &done.result,
                 crossfade.is_some(),
-            ) && done.result.is_ok()
-            {
-                log::debug!("wallpaper image ready on {}", entry.name);
+            ) {
+                if done.result.is_ok() {
+                    log::debug!("wallpaper image ready on {}", entry.name);
+                }
+                entry.backdrop = backdrop.clone();
             }
         }
+        self.update_backdrops();
         self.maybe_start_crossfade(crossfade);
     }
 
@@ -979,6 +1030,10 @@ impl Shell {
                 self.lock_screen();
                 "ok".into()
             }
+            ipc::Command::Session(action) => {
+                self.session(action);
+                "ok".into()
+            }
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
             ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
                 if self.slideshow.is_none() {
@@ -1034,11 +1089,15 @@ impl Shell {
             let (o, n) = (&old.wallpaper.slideshow, &self.config.wallpaper.slideshow);
             if old.wallpaper.mode != self.config.wallpaper.mode
                 || o.dir != n.dir
+                || o.set != n.set
                 || o.interval != n.interval
                 || o.shuffle != n.shuffle
             {
                 self.sync_slideshow();
             }
+            self.update_wallpapers();
+        } else if (old.panel.blur.get() > 0) != (self.config.panel.blur.get() > 0) {
+            // The small copy for the blur is made (or no longer) with the wallpaper.
             self.update_wallpapers();
         }
         if old.panel != self.config.panel
@@ -1061,8 +1120,15 @@ impl Shell {
             config: &self.config,
         };
         let mut next: Option<Instant> = None;
-        for panel in self.outputs.values_mut().filter_map(|e| e.panel.as_mut()) {
-            panel.update(&mut env, now);
+        // A panel with a menu open does not hide.
+        let menu_on = self.menu.as_ref().map(|m| m.output);
+        let app_menu_on = self.app_menu.as_ref().map(|m| m.output);
+        for (id, entry) in &mut self.outputs {
+            let Some(panel) = entry.panel.as_mut() else {
+                continue;
+            };
+            let busy = menu_on == Some(*id) || app_menu_on == Some(*id);
+            panel.update(&mut env, now, busy);
             next = match (next, panel.next_update()) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
@@ -1094,6 +1160,7 @@ impl Shell {
                 output,
                 wallpaper,
                 panel: None,
+                backdrop: None,
             },
         );
         self.sync_panels(qh);
@@ -1247,6 +1314,7 @@ impl Shell {
                 self.open_battery_menu(output, (f64::from(x), f64::from(y)));
             }
             jantar_ui::Request::Calendar => self.open_calendar(output, r.widget),
+            jantar_ui::Request::Volume => self.open_volume(output, r.widget),
             jantar_ui::Request::PanelMenu { x, y } => {
                 self.open_panel_menu(output, (f64::from(x), f64::from(y)))
             }
@@ -1316,6 +1384,14 @@ impl Shell {
     pub fn resumed(&mut self, kind: idle::Kind) {
         if kind == idle::Kind::ScreenOff {
             self.idle.screens_on();
+        }
+    }
+
+    /// Lock, sleep, log out, restart or power off.
+    pub fn session(&mut self, action: session::Action) {
+        match action {
+            session::Action::Lock => self.lock_screen(),
+            other => session::run(other),
         }
     }
 
@@ -1739,9 +1815,9 @@ impl Shell {
                 self.launch(&app);
             }
             appmenu::Event::ItemMenu(app, at) => self.open_app_item_menu(&app.id, ItemMenuOn::AppMenu(at)),
-            appmenu::Event::Lock => {
+            appmenu::Event::Session(action) => {
                 self.close_app_menu();
-                self.lock_screen();
+                self.session(action);
             }
             appmenu::Event::Close => self.close_app_menu(),
         }
@@ -1996,6 +2072,9 @@ impl Shell {
     fn volume_changed(&mut self, state: volume::VolState) {
         self.shared.volume.borrow_mut().state = state;
         self.refresh_panels();
+        if let Some(menu) = self.menu.as_mut() {
+            menu.set_volume_state(&self.globals, &mut self.text, &self.config.theme, state);
+        }
     }
 
     /// NetworkManager's state changed.
@@ -2198,6 +2277,40 @@ impl Shell {
         }
     }
 
+    /// The volume popup (slider, mute, mixer) beside the volume widget of the panel on `output`.
+    fn open_volume(&mut self, output: u32, widget: (f64, f64, f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at: (widget.0, widget.1),
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        let has_mixer = self.apps.iter().any(|a| a.id == MIXER);
+        let state = self.shared.volume.borrow().state;
+        let popup = crate::volume_popup::VolumePopup::new(self.lang, state, has_mixer);
+        let beside = (widget, self.config.panel.edge);
+        self.menu = ContextMenu::open_volume(&self.globals, &self.qh, place, beside, popup);
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Volume);
+            log::debug!("volume popup opened beside {widget:?}");
+        }
+    }
+
+    /// Send a command to the sound server (nothing when there is none).
+    fn volume_cmd(&self, cmd: volume::Cmd) {
+        if let Some(control) = &self.shared.volume.borrow().control {
+            control.send(cmd);
+        }
+    }
+
     /// Every panel in or out of the edit mode.
     fn set_editing(&mut self, on: bool) {
         if on == self.editing {
@@ -2217,6 +2330,10 @@ impl Shell {
             if let Some(panel) = entry.panel.as_mut() {
                 panel.set_editing(&mut env, on);
             }
+        }
+        // A panel that hides waits again after the editing.
+        if !on && self.config.panel.autohide {
+            self.arm_timer();
         }
         log::info!("panel edit mode {}", if on { "on" } else { "off" });
     }
@@ -2767,6 +2884,7 @@ impl Shell {
         }
         let pinned = self.pinned_apps();
         let mut created = false;
+        let mut has_new = false;
         for (id, entry) in &mut self.outputs {
             let want = targets.contains(id);
             match (&entry.panel, want) {
@@ -2790,6 +2908,7 @@ impl Shell {
                     }
                     entry.panel = Some(panel);
                     created = true;
+                    has_new = true;
                 }
                 (Some(_), false) => {
                     log::info!("panel removed from {}", entry.name);
@@ -2800,6 +2919,9 @@ impl Shell {
         }
         if created {
             self.arm_timer();
+        }
+        if has_new {
+            self.update_backdrops();
         }
     }
 }
@@ -2816,10 +2938,11 @@ impl Shell {
         else {
             return;
         };
-        // Only the settings entry (owner's decision); the slideshow is controlled there and
+        // Only the settings entry (owner's decision), named for the whole desktop: the window
+        // opens on the wallpaper page and has the rest; the slideshow is controlled there and
         // through `jantar-shell msg wallpaper-next`. Disabled until jantar-settings is
         // installed (or built next to this binary).
-        let settings = tr::tr(self.lang, Msg::WallpaperSettings);
+        let settings = tr::tr(self.lang, Msg::DesktopSettings);
         let entries = vec![match spawn::find_own(SETTINGS) {
             Some(path) => (
                 jantar_ui::Item::action(settings),
@@ -2855,10 +2978,35 @@ impl Shell {
         match ev.kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                 menu.hover(&self.globals, &mut self.text, theme, Some(ev.position));
+                if let Some(level) = menu.volume_drag(&self.globals, &mut self.text, theme, ev.position.0) {
+                    self.volume_cmd(volume::Cmd::Set(level));
+                }
             }
             PointerEventKind::Leave { .. } => menu.hover(&self.globals, &mut self.text, theme, None),
+            PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_volume() => {
+                match menu.volume_press(&self.globals, &mut self.text, theme, ev.position) {
+                    Some(Press::ToggleMute) => self.volume_cmd(volume::Cmd::ToggleMute),
+                    Some(Press::Set(level)) => self.volume_cmd(volume::Cmd::Set(level)),
+                    Some(Press::OpenMixer) => {
+                        self.menu = None;
+                        if let Some(app) = self.apps.iter().find(|a| a.id == MIXER).cloned() {
+                            self.launch(&app);
+                        }
+                    }
+                    None => {}
+                }
+            }
             PointerEventKind::Press { button: BTN_LEFT, .. } => {
                 menu.calendar_click(&self.globals, &mut self.text, theme, ev.position);
+            }
+            PointerEventKind::Release { button: BTN_LEFT, .. } if menu.is_volume() => {
+                menu.volume_release(&self.globals, &mut self.text, theme);
+            }
+            PointerEventKind::Axis { vertical, .. } if menu.is_volume() => {
+                let steps = scroll_steps(&mut self.scroll_rest, &vertical);
+                if steps != 0 {
+                    self.volume_cmd(volume::Cmd::Change(-steps * 5));
+                }
             }
             PointerEventKind::Axis { vertical, .. } if menu.is_calendar() => {
                 let steps = scroll_steps(&mut self.scroll_rest, &vertical);
@@ -3143,6 +3291,9 @@ impl LayerShellHandler for Shell {
             }
             if let Some(panel) = entry.panel.as_mut().filter(|p| p.layer.wl_surface() == surface) {
                 panel.configure(&mut env, cfg.new_size);
+                if panel.fading() {
+                    self.arm_timer();
+                }
                 return;
             }
         }
@@ -3384,11 +3535,22 @@ impl PointerHandler for Shell {
                     text: &mut self.text,
                     config: &self.config,
                 };
-                let request = self
-                    .outputs
-                    .get_mut(&id)
-                    .and_then(|e| e.panel.as_mut())
-                    .and_then(|p| p.pointer(&mut env, &ev.kind, ev.position));
+                let panel = self.outputs.get_mut(&id).and_then(|e| e.panel.as_mut());
+                let fading = panel.as_ref().is_some_and(|p| p.fading());
+                let request = panel.and_then(|p| p.pointer(&mut env, &ev.kind, ev.position));
+                // Autohide: entering or leaving starts a fade or its delay.
+                if matches!(
+                    ev.kind,
+                    PointerEventKind::Enter { .. } | PointerEventKind::Leave { .. }
+                ) && !fading
+                    && self
+                        .outputs
+                        .get(&id)
+                        .and_then(|e| e.panel.as_ref())
+                        .is_some_and(|p| p.fading())
+                {
+                    self.arm_timer();
+                }
                 match request {
                     Some(panel::PanelOut::Widget(r))
                         if !closed.is_some_and(|c| Some(c) == opener_of(id, &r.request)) =>
@@ -3425,6 +3587,7 @@ impl PointerHandler for Shell {
 fn opener_of(id: u32, request: &jantar_ui::Request) -> Option<(u32, Opener)> {
     match request {
         jantar_ui::Request::Calendar => Some((id, Opener::Calendar)),
+        jantar_ui::Request::Volume => Some((id, Opener::Volume)),
         jantar_ui::Request::NetworkMenu { .. } => Some((id, Opener::Network)),
         jantar_ui::Request::BatteryMenu { .. } => Some((id, Opener::Battery)),
         jantar_ui::Request::ClockMenu { .. } => Some((id, Opener::Clock)),
@@ -3470,6 +3633,16 @@ impl PopupHandler for Shell {
                 let panel = self.outputs.get(&menu.output).and_then(|e| e.panel.as_ref());
                 log::debug!(
                     "calendar placed at {} {} {} {} on a panel {:?}, header at {header}",
+                    cfg.position.0,
+                    cfg.position.1,
+                    cfg.width,
+                    cfg.height,
+                    panel.map(|p| p.logical_size()),
+                );
+            } else if menu.is_volume() {
+                let panel = self.outputs.get(&menu.output).and_then(|e| e.panel.as_ref());
+                log::debug!(
+                    "volume popup placed at {} {} {} {} on a panel {:?}",
                     cfg.position.0,
                     cfg.position.1,
                     cfg.width,

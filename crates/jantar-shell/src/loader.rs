@@ -8,6 +8,7 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,8 @@ pub struct Key {
     pub size: (u32, u32),
     pub fit: Fit,
     pub color: Color,
+    /// Also make the small copy the panel blurs (`[panel] blur` is on).
+    pub backdrop: bool,
 }
 
 pub struct Job {
@@ -36,6 +39,80 @@ pub struct Job {
 pub struct Frame {
     pub file: File,
     pub size: (u32, u32),
+    /// The wallpaper at 1/`BACKDROP_SCALE` size, when asked for.
+    pub backdrop: Option<Backdrop>,
+}
+
+/// How much smaller the panel's backdrop copy is than the wallpaper buffer.
+pub const BACKDROP_SCALE: u32 = 4;
+
+/// A small copy of a wallpaper for the panel's blur: premultiplied RGBA (opaque), plus
+/// the size of the wallpaper buffer it was made from (device px).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Backdrop {
+    pub size: (u32, u32),
+    pub rgba: Vec<u8>,
+    pub full: (u32, u32),
+}
+
+/// Shared between an output and its panel.
+pub type SharedBackdrop = Rc<Backdrop>;
+
+/// Averages `BACKDROP_SCALE` x `BACKDROP_SCALE` blocks of `Xrgb8888` rows into a backdrop.
+struct Shrink {
+    width: u32,
+    sums: Vec<u32>,
+    rows: u32,
+    out: Vec<u8>,
+}
+
+impl Shrink {
+    fn new(full: (u32, u32)) -> Self {
+        let width = (full.0 / BACKDROP_SCALE).max(1);
+        let height = (full.1 / BACKDROP_SCALE).max(1);
+        Self {
+            width,
+            sums: vec![0; width as usize * 3],
+            rows: 0,
+            out: Vec::with_capacity((width * height * 4) as usize),
+        }
+    }
+
+    /// One row of the wallpaper (B, G, R, X per pixel).
+    fn row(&mut self, row: &[u8]) {
+        let k = BACKDROP_SCALE as usize;
+        for (x, px) in row
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .take(self.width as usize * k)
+        {
+            let s = &mut self.sums[x / k * 3..x / k * 3 + 3];
+            s[0] += u32::from(px[2]);
+            s[1] += u32::from(px[1]);
+            s[2] += u32::from(px[0]);
+        }
+        self.rows += 1;
+        if self.rows == BACKDROP_SCALE {
+            let n = BACKDROP_SCALE * BACKDROP_SCALE;
+            for s in self.sums.as_chunks::<3>().0 {
+                self.out
+                    .extend_from_slice(&[(s[0] / n) as u8, (s[1] / n) as u8, (s[2] / n) as u8, 255]);
+            }
+            self.sums.fill(0);
+            self.rows = 0;
+        }
+    }
+
+    fn finish(self, full: (u32, u32)) -> Backdrop {
+        let height = (self.out.len() / 4) as u32 / self.width;
+        Backdrop {
+            size: (self.width, height),
+            rgba: self.out,
+            full,
+        }
+    }
 }
 
 pub struct Done {
@@ -205,11 +282,21 @@ fn render(img: &image::RgbImage, key: &Key) -> Result<Frame, String> {
         data: img.as_raw(),
     };
     let mut out = BufWriter::with_capacity(1 << 16, &file);
-    fit::compose(&rgb, key.size, key.fit, key.color, |row| out.write_all(row))
-        .and_then(|()| out.flush())
-        .map_err(|e| format!("cannot write shared memory: {e}"))?;
+    let mut shrink = key.backdrop.then(|| Shrink::new(key.size));
+    fit::compose(&rgb, key.size, key.fit, key.color, |row| {
+        if let Some(s) = shrink.as_mut() {
+            s.row(row);
+        }
+        out.write_all(row)
+    })
+    .and_then(|()| out.flush())
+    .map_err(|e| format!("cannot write shared memory: {e}"))?;
     drop(out);
-    Ok(Frame { file, size: key.size })
+    Ok(Frame {
+        file,
+        size: key.size,
+        backdrop: shrink.map(|s| s.finish(key.size)),
+    })
 }
 
 /// RGB pixels of `img`; transparent parts are blended over the wallpaper color (the
@@ -257,5 +344,21 @@ mod tests {
         assert_eq!(out.get_pixel(0, 0).0, [0x3a, 0x2c, 0x1e]);
         assert_eq!(out.get_pixel(1, 0).0, [200, 100, 0]);
         assert_eq!(out.get_pixel(2, 0).0, [157, 150, 143]);
+    }
+
+    #[test]
+    fn backdrop_averages_blocks() {
+        let full = (8, 4);
+        let mut s = Shrink::new(full);
+        // Left half red, right half blue (B, G, R, X).
+        let row: Vec<u8> = (0..8)
+            .flat_map(|x| if x < 4 { [0, 0, 200, 255] } else { [100, 0, 0, 255] })
+            .collect();
+        for _ in 0..4 {
+            s.row(&row);
+        }
+        let b = s.finish(full);
+        assert_eq!(b.size, (2, 1));
+        assert_eq!(b.rgba, vec![200, 0, 0, 255, 0, 0, 100, 255]);
     }
 }

@@ -29,7 +29,9 @@ pub struct Layout {
     /// Left edge and width of each tab.
     pub tabs: Vec<(i32, u32)>,
     pub plus: (i32, u32),
-    /// Top of the tabs (they stand on the bottom of the bar).
+    /// Top edge of the bar in the frame (0, or above the quake terminal's lower edge).
+    pub y: i32,
+    /// Top of the tabs, from the bar's top (they stand on the bottom of the bar).
     top: i32,
     scale: u32,
     cell_w: u32,
@@ -40,7 +42,7 @@ pub fn height(font: &Font) -> u32 {
     (font.cell_h as f32 * 1.7).round() as u32
 }
 
-pub fn layout(width: u32, count: usize, font: &Font, scale: u32) -> Layout {
+pub fn layout(width: u32, count: usize, font: &Font, scale: u32, y: i32) -> Layout {
     let height = height(font);
     let margin = 6 * scale;
     let plus_w = height;
@@ -53,6 +55,7 @@ pub fn layout(width: u32, count: usize, font: &Font, scale: u32) -> Layout {
         height,
         tabs,
         plus,
+        y,
         top: (5 * scale) as i32,
         scale,
         cell_w: font.cell_w,
@@ -77,6 +80,7 @@ impl Layout {
     }
 
     pub fn hit(&self, x: i32, y: i32) -> Hit {
+        let y = y - self.y;
         if y < 0 || y >= self.height as i32 {
             return Hit::Empty;
         }
@@ -147,7 +151,7 @@ fn on_tab(hover: Option<Hit>, i: usize) -> bool {
     matches!(hover, Some(Hit::Tab(j) | Hit::Close(j)) if j == i)
 }
 
-/// Draw the bar into the top `layout.height` rows of `frame`.
+/// Draw the bar into `layout.height` rows of `frame` from `layout.y`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     frame: &mut Frame,
@@ -161,33 +165,35 @@ pub fn draw(
 ) {
     let s = layout.scale;
     let h = layout.height;
-    render::fill(frame, 0, 0, frame.width, h, colors.bar, alpha);
+    render::fill(frame, 0, layout.y, frame.width, h, colors.bar, alpha);
     let tab_h = h - layout.top as u32;
-    let text_y = layout.top + (tab_h as i32 - font.cell_h as i32) / 2;
+    // Tabs' top edge in the frame.
+    let top = layout.y + layout.top;
+    let text_y = top + (tab_h as i32 - font.cell_h as i32) / 2;
     let gap = 2 * s;
     for (i, (view, &(x, w))) in tabs.iter().zip(&layout.tabs).enumerate() {
         let hovered = on_tab(hover, i);
         let is_active = i == active;
         let (bx, bw) = (x + gap as i32 / 2, w.saturating_sub(gap));
         if is_active {
-            render::fill_rounded_top(frame, bx, layout.top, bw, tab_h, 7 * s, colors.active, alpha);
+            render::fill_rounded_top(frame, bx, top, bw, tab_h, 7 * s, colors.active, alpha);
             // Accent line along the top, inside the rounded corners.
             render::fill(
                 frame,
                 bx + (6 * s) as i32,
-                layout.top,
+                top,
                 bw.saturating_sub(12 * s),
                 2 * s,
                 colors.accent,
                 255,
             );
         } else if hovered {
-            render::fill_rounded_top(frame, bx, layout.top, bw, tab_h, 7 * s, colors.hover, alpha);
+            render::fill_rounded_top(frame, bx, top, bw, tab_h, 7 * s, colors.hover, alpha);
         } else {
             // A thin separator after an inactive tab, unless the next one stands out.
             let next_plain = i + 1 < tabs.len() && i + 1 != active && !on_tab(hover, i + 1);
             if next_plain {
-                let sy = layout.top + (tab_h / 4) as i32;
+                let sy = top + (tab_h / 4) as i32;
                 render::fill(
                     frame,
                     x + w as i32 - (s / 2) as i32,
@@ -241,7 +247,7 @@ pub fn draw(
         render::fill_rounded_top(
             frame,
             px + inset,
-            layout.top + inset / 2,
+            top + inset / 2,
             pw.saturating_sub(2 * inset as u32),
             tab_h.saturating_sub(inset as u32),
             6 * s,
@@ -272,6 +278,7 @@ mod tests {
             height: 30,
             tabs: (0..count as i32).map(|i| (6 + i * 100, 100)).collect(),
             plus: (6 + count as i32 * 100, 30),
+            y: 0,
             top: 5,
             scale: 1,
             cell_w: 8,

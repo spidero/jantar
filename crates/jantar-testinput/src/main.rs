@@ -12,6 +12,7 @@
 //!   type TEXT          type TEXT (one argument; US layout characters)
 //!   key NAME           press and release a key by its keysym name (Return, Escape, Down...),
 //!                      with modifiers before it: ctrl+shift+c, alt+Return, super+space
+//!   down / up NAME     press or release a key (no modifiers), e.g. to hold it for repeat
 //!
 //! `extent` is the size of the output layout (default 1280 720, one nested labwc output).
 //! Needs zwlr_virtual_pointer_manager_v1, and zwp_virtual_keyboard_manager_v1 for keys
@@ -73,6 +74,8 @@ enum Cmd {
     /// Wheel steps (positive: down).
     Scroll(i32),
     Type(String),
+    /// Press (true) or release a key without modifiers.
+    Hold(String, bool),
     Key(String),
 }
 
@@ -102,6 +105,10 @@ fn parse(args: &[String]) -> Result<((u32, u32), Vec<Cmd>), String> {
             "sleep" => cmds.push(Cmd::Sleep(num(it.next(), "sleep")? as u64)),
             "type" => cmds.push(Cmd::Type(it.next().ok_or("type: missing text")?.to_string())),
             "key" => cmds.push(Cmd::Key(it.next().ok_or("key: missing name")?.to_string())),
+            cmd @ ("down" | "up") => cmds.push(Cmd::Hold(
+                it.next().ok_or("down/up: missing name")?.to_string(),
+                cmd == "down",
+            )),
             other => return Err(format!("unknown command {other:?}")),
         }
     }
@@ -141,7 +148,9 @@ fn run(extent: (u32, u32), cmds: &[Cmd]) -> Result<(), String> {
         .bind(&qh, 1..=2, ())
         .map_err(|e| format!("no zwlr_virtual_pointer_manager_v1: {e}"))?;
     let pointer = manager.create_virtual_pointer(seat.as_ref(), &qh, ());
-    let needs_keys = cmds.iter().any(|c| matches!(c, Cmd::Type(_) | Cmd::Key(_)));
+    let needs_keys = cmds
+        .iter()
+        .any(|c| matches!(c, Cmd::Type(_) | Cmd::Key(_) | Cmd::Hold(..)));
     let keyboard = if needs_keys {
         let seat = seat.as_ref().ok_or("no seat for the virtual keyboard")?;
         let manager: ZwpVirtualKeyboardManagerV1 = globals
@@ -187,6 +196,14 @@ fn run(extent: (u32, u32), cmds: &[Cmd]) -> Result<(), String> {
                 k.tap_with(sym, mods, now())
                     .map_err(|e| format!("key {name}: {e}"))?;
             }
+            Cmd::Hold(name, down) => {
+                let k = keyboard.as_ref().ok_or("no keyboard")?;
+                let sym = xkb::keysym_from_name(name, xkb::KEYSYM_NO_FLAGS);
+                let (code, _) = k
+                    .find(sym)
+                    .ok_or(format!("{name}: no such key in the US layout"))?;
+                k.kbd.key(now(), code, u32::from(*down));
+            }
             _ => {}
         }
         match *cmd {
@@ -215,7 +232,7 @@ fn run(extent: (u32, u32), cmds: &[Cmd]) -> Result<(), String> {
                 sync(&mut queue, &mut state)?;
                 std::thread::sleep(Duration::from_millis(ms));
             }
-            Cmd::Type(_) | Cmd::Key(_) => {}
+            Cmd::Type(_) | Cmd::Key(_) | Cmd::Hold(..) => {}
         }
         sync(&mut queue, &mut state)?;
     }

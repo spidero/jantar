@@ -8,9 +8,9 @@ mod pinned;
 mod plugin;
 mod tasklist;
 mod tray;
-mod volume;
+pub(crate) mod volume;
 
-pub use basic::style;
+pub use basic::{launcher_overhang, style};
 pub use battery::Bat;
 pub use network::Net;
 pub use plugin::IconTheme;
@@ -73,7 +73,7 @@ pub fn build(
     for name in &config.panel.widgets {
         match name.as_str() {
             "spacer" => out.push(Box::new(basic::Spacer)),
-            "launcher" => out.push(Box::<basic::Launcher>::default()),
+            "launcher" => out.push(Box::new(basic::Launcher::new(&config.panel.widget.launcher))),
             "clock" => out.push(Box::new(clock::Clock::new(&config.panel.widget.clock))),
             "pinned" => out.push(Box::new(pinned::Pinned::new(pinned.to_vec(), tasks.clone()))),
             "tasklist" => out.push(Box::new(tasklist::Tasklist::new(

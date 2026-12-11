@@ -5,7 +5,7 @@
 version = 1
 
 [theme]
-scheme = "jantar"          # jantar | light | dark | contrast
+scheme = "light"           # light | jantar | dark | contrast
 # Colors of the scheme, each replaced when set here ("#rrggbb" or "#rrggbbaa"):
 # accent = "#e8a030"
 # background = "#1c1610"
@@ -14,13 +14,15 @@ font = "sans-serif"
 font_size = 14             # logical pixels, 6-72
 
 [wallpaper]
-mode = "single"            # single | slideshow
+mode = "slideshow"         # single | slideshow
 color = "#3a2c1e"          # without an image, and around it with fit/center
 image = ""                 # JPEG, PNG or WebP: "~/..." or relative to this file; empty = plain color
 fit = "fill"               # fill (cover, crop) | fit (whole image) | center | tile (1:1 pixels)
 
 [wallpaper.slideshow]
-dir = ""                   # empty = $XDG_PICTURES_DIR/Tapety; jpg, png, webp, re-read at every change
+dir = ""                   # a folder of jpg, png, webp (re-read at every change); overrides set
+set = ""                   # wallpaper set (package jantar-wallpapers-<set>); empty = $XDG_PICTURES_DIR/Tapety
+                           # when it has images, else "amber", else any installed set
 interval = "10m"           # e.g. "30s", "10m", "1h"
 transition = "crossfade"   # crossfade | none
 transition_ms = 800
@@ -34,12 +36,20 @@ icon_size = 48             # 16-256
 [panel]
 edge = "bottom"            # bottom | top | left | right
 size = 40                  # thickness, 16-200
-length = "100%"            # "100%", "800px" or 800
+length = "95%"             # "100%", "800px" or 800
 align = "center"           # start | center | end (when shorter than the edge)
-opacity = 0.9              # 0.0-1.0
+opacity = 0.7              # 0.0-1.0
+radius = 5                 # rounded corners, px (0-48)
+blur = 0                   # the wallpaper behind the panel blurred, px (0 = off, 1-40)
+line = false               # accent line on the side facing the screen
+autohide = false           # fade out when the pointer leaves, come back at the screen edge
 outputs = "primary"        # "primary", "all" or a list of names, e.g. ["DP-1", "HDMI-A-1"]
-magnify = { enabled = false, scale = 1.6, range = 3 }
+magnify = { enabled = true, scale = 1.6, range = 3 }
 widgets = ["launcher", "pinned", "tasklist", "spacer", "tray", "volume", "network", "battery", "clock"]
+
+[panel.widget.launcher]
+size = 52                  # logo, px (16-128); bigger than the panel, it sticks out above it
+label = false              # "Jantar" next to the logo
 
 [panel.widget.clock]
 format = "%H:%M"           # strftime
@@ -79,7 +89,9 @@ opacity = 0.9              # background opacity, 0.0-1.0 (text stays opaque)
 scrollback = 3000          # lines kept above the screen (0-100000)
 shell = ""                 # program for a new tab; empty = your login shell
 padding = 8                # space around the text, logical pixels (0-64)
-colors = "standard"        # "standard" (desktop scheme), "green", "amber" (phosphor monitors) or "c64"
+colors = "standard"        # color scheme: "standard" (desktop scheme), "green", "amber" (phosphor
+                           # monitors), "c64", "solarized-dark", "solarized-light", "gruvbox-dark",
+                           # "nord", "dracula", or the id of your own scheme from [term.schemes.<id>]
 cursor = "block"           # "block", "beam" or "underline"
 cursor_blink = false
 visual_bell = true         # flash the window on the bell
@@ -94,6 +106,18 @@ width = 100                # percent of the monitor (20-100)
 output = ""                # monitor name, e.g. "DP-1"; empty = where the focus is
 animation_ms = 160         # slide in/out time; 0 = appear at once
 hide_on_focus_loss = false # hide when another window takes the keyboard
+
+# Your own terminal color scheme (the settings' "New scheme" writes one); choose it with
+# [term] colors = "mine". palette: black, red, green, yellow, blue, magenta, cyan, white,
+# then the same eight bright. cursor (default: foreground), border and scanlines are optional.
+# [term.schemes.mine]
+# name = "Mine"
+# foreground = "#d8dee9"
+# background = "#2e3440"
+# palette = [
+#     "#3b4252", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0",
+#     "#4c566a", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4",
+# ]
 
 # Plugins (docs/plugins.md): a name in panel.widgets that is not built in is a Lua plugin,
 # <name>.lua in ~/.local/share/jantar/plugins or /usr/share/jantar/plugins; its settings

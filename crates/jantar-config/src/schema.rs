@@ -293,6 +293,7 @@ impl Config {
                 ));
             }
         }
+        self.term_warnings(&mut out);
         out
     }
 }
@@ -305,9 +306,9 @@ impl Config {
 #[serde(rename_all = "lowercase")]
 pub enum Scheme {
     /// Warm amber on dark brown.
-    #[default]
     Jantar,
-    /// Dark text on light grey.
+    /// Dark text on light grey: the default (owner's decision 2026-12-11).
+    #[default]
     Light,
     /// Neutral grey, dark.
     Dark,
@@ -316,7 +317,7 @@ pub enum Scheme {
 }
 
 impl Scheme {
-    pub const ALL: [Scheme; 4] = [Scheme::Jantar, Scheme::Light, Scheme::Dark, Scheme::Contrast];
+    pub const ALL: [Scheme; 4] = [Scheme::Light, Scheme::Jantar, Scheme::Dark, Scheme::Contrast];
 
     /// The name in `jantar.toml`.
     pub fn name(self) -> &'static str {
@@ -490,7 +491,7 @@ impl Transition {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(from = "RawWallpaper")]
 pub struct Wallpaper {
     pub mode: WallpaperMode,
     /// Color shown when there is no image (and behind letterboxed images).
@@ -501,10 +502,53 @@ pub struct Wallpaper {
     pub slideshow: Slideshow,
 }
 
+/// `[wallpaper]` as written: without `mode`, a file that names an image keeps showing it
+/// (the default was a single image before 0.4, and the settings wrote `mode` only when
+/// it changed); otherwise the slideshow.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawWallpaper {
+    mode: Option<WallpaperMode>,
+    color: Color,
+    image: String,
+    fit: Fit,
+    slideshow: Slideshow,
+}
+
+impl Default for RawWallpaper {
+    fn default() -> Self {
+        let w = Wallpaper::default();
+        Self {
+            mode: None,
+            color: w.color,
+            image: w.image,
+            fit: w.fit,
+            slideshow: w.slideshow,
+        }
+    }
+}
+
+impl From<RawWallpaper> for Wallpaper {
+    fn from(raw: RawWallpaper) -> Self {
+        let mode = raw.mode.unwrap_or(if raw.image.trim().is_empty() {
+            WallpaperMode::Slideshow
+        } else {
+            WallpaperMode::Single
+        });
+        Self {
+            mode,
+            color: raw.color,
+            image: raw.image,
+            fit: raw.fit,
+            slideshow: raw.slideshow,
+        }
+    }
+}
+
 impl Default for Wallpaper {
     fn default() -> Self {
         Self {
-            mode: WallpaperMode::Single,
+            mode: WallpaperMode::Slideshow,
             color: Color::rgb(0x3a, 0x2c, 0x1e),
             image: String::new(),
             fit: Fit::Fill,
@@ -516,8 +560,11 @@ impl Default for Wallpaper {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Slideshow {
-    /// Directory with images; empty = `$XDG_PICTURES_DIR/Tapety`.
+    /// Directory with images; overrides `set` when not empty.
     pub dir: String,
+    /// Installed wallpaper set (`jantar-wallpapers-<id>`); empty = automatic (see
+    /// [`crate::slideshow_source`]).
+    pub set: String,
     pub interval: Interval,
     pub transition: Transition,
     pub transition_ms: Bounded<0, 10_000>,
@@ -528,6 +575,7 @@ impl Default for Slideshow {
     fn default() -> Self {
         Self {
             dir: String::new(),
+            set: String::new(),
             interval: Interval(std::time::Duration::from_secs(600)),
             transition: Transition::Crossfade,
             transition_ms: Bounded::new(800),
@@ -635,21 +683,6 @@ pub enum CursorShape {
     Underline,
 }
 
-/// Colors of jantar-term.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TermColors {
-    /// The desktop color scheme (`[theme]`).
-    #[default]
-    Standard,
-    /// Green phosphor monitor, with scanlines.
-    Green,
-    /// Amber phosphor monitor, with scanlines.
-    Amber,
-    /// Blue screen with a light blue border, like an 8-bit home computer.
-    C64,
-}
-
 /// `[term]`: jantar-term, the terminal.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -666,7 +699,10 @@ pub struct Term {
     pub shell: String,
     /// Space around the text, logical pixels.
     pub padding: Bounded<0, 64>,
-    pub colors: TermColors,
+    /// The color scheme: a built-in one (`BUILTIN_TERM_SCHEMES`) or one of `schemes`.
+    pub colors: String,
+    /// The user's own color schemes, by id: `[term.schemes.<id>]`.
+    pub schemes: std::collections::BTreeMap<String, crate::TermScheme>,
     pub cursor: CursorShape,
     /// A blinking cursor wakes the terminal twice a second while it has focus.
     pub cursor_blink: bool,
@@ -716,7 +752,8 @@ impl Default for Term {
             scrollback: Bounded::new(3000),
             shell: String::new(),
             padding: Bounded::new(8),
-            colors: TermColors::Standard,
+            colors: crate::DEFAULT_TERM_SCHEME.into(),
+            schemes: Default::default(),
             cursor: CursorShape::Block,
             cursor_blink: false,
             visual_bell: true,
@@ -800,7 +837,7 @@ pub struct Magnify {
 impl Default for Magnify {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             scale: Scale::new_unchecked(1.6),
             range: Bounded::new(3),
         }
@@ -817,6 +854,17 @@ pub struct Panel {
     /// Position along the edge when `length` is shorter than the edge.
     pub align: Align,
     pub opacity: Opacity,
+    /// Rounded corners of the bar (logical px; 0 = square).
+    pub radius: Bounded<0, 48>,
+    /// The wallpaper behind the bar, blurred (radius in logical px; 0 = off). The
+    /// compositor cannot blur, so it is the shell's own wallpaper: windows under a hidden
+    /// panel are not blurred.
+    pub blur: Bounded<0, 40>,
+    /// The accent line on the bar's side facing the screen.
+    pub line: bool,
+    /// The panel fades out when the pointer leaves it (windows get its room) and comes
+    /// back when the pointer reaches the screen edge.
+    pub autohide: bool,
     pub outputs: Outputs,
     pub magnify: Magnify,
     /// Widget names in order.
@@ -829,9 +877,14 @@ impl Default for Panel {
         Self {
             edge: Edge::Bottom,
             size: Bounded::new(40),
-            length: Length::Percent(100.0),
+            // A floating look by default (owner's decision 2026-12-11).
+            length: Length::Percent(95.0),
             align: Align::Center,
-            opacity: Opacity::new_unchecked(0.9),
+            opacity: Opacity::new_unchecked(0.7),
+            radius: Bounded::new(5),
+            blur: Bounded::new(0),
+            line: false,
+            autohide: false,
             outputs: Outputs::Primary,
             magnify: Magnify::default(),
             widgets: [
@@ -848,10 +901,31 @@ impl Default for Panel {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WidgetSettings {
+    pub launcher: LauncherSettings,
     pub clock: ClockSettings,
     pub pinned: PinnedSettings,
     pub tasklist: TasklistSettings,
     pub battery: BatterySettings,
+}
+
+/// `[panel.widget.launcher]`: the application menu button.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LauncherSettings {
+    /// The logo's size (logical px). Bigger than the panel's thickness, it sticks out
+    /// towards the screen.
+    pub size: Bounded<16, 128>,
+    /// "Jantar" next to the logo (horizontal panels).
+    pub label: bool,
+}
+
+impl Default for LauncherSettings {
+    fn default() -> Self {
+        Self {
+            size: Bounded::new(52),
+            label: false,
+        }
+    }
 }
 
 /// `[panel.widget.battery]`: the battery (hidden on computers without one).

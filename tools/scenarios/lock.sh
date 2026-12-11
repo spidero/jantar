@@ -26,9 +26,15 @@ if [[ -z ${RESULT:-} ]]; then
     cat >"$SCRATCH/config/jantar/jantar.toml" <<'TOML'
 version = 1
 [wallpaper]
+mode = "single"
 color = "#14243a"
 [term]
 autostart = false
+[panel]
+# Clicks below assume a full-width panel and a logo inside it.
+length = "100%"
+[panel.widget.launcher]
+size = 32
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     if [[ ${1:-} != --no-build ]]; then
@@ -69,11 +75,13 @@ sleep 0.5
 check "a wrong password is refused" "grep -q 'authentication failed' '$LLOG' && kill -0 $lock_pid"
 shot "$D/lock-wrong.png"
 
-$TI key Shift_L sleep 400 type jantar-test-pass sleep 200 key Return sleep 300 >>"$D/ti.log" 2>&1
+# Held Backspace repeats: ten letters go before the right password (else it is wrong).
+$TI key Shift_L sleep 400 type abcdefghij sleep 200 down BackSpace sleep 1500 up BackSpace sleep 200 \
+    type jantar-test-pass sleep 200 key Return sleep 300 >>"$D/ti.log" 2>&1
 wait_for 'unlocked' "$LLOG"
 for _ in $(seq 30); do kill -0 $lock_pid 2>/dev/null || break; sleep 0.1; done
 wait $lock_pid; status=$?
-check "the right password unlocks (exit $status)" "grep -q unlocked '$LLOG' && [[ $status -eq 0 ]]"
+check "held Backspace clears the field; the right password unlocks (exit $status)" "grep -q unlocked '$LLOG' && [[ $status -eq 0 ]]"
 shot "$D/lock-after.png"
 check "no panics" "! grep -q panicked '$LLOG'"
 
@@ -81,7 +89,7 @@ check "no panics" "! grep -q panicked '$LLOG'"
 # (the session stays locked). The release locker uses the real PAM service; the test ends
 # with it locked.
 # The application menu's lock button.
-$TI move 600 400 key Shift_L sleep 400 move 40 700 click left sleep 900 move 80 651 click left sleep 1200 >>"$D/ti.log" 2>&1
+$TI move 600 400 key Shift_L sleep 400 move 40 700 click left sleep 900 move 33 651 click left sleep 1200 >>"$D/ti.log" 2>&1
 check "the menu's lock button locks" "pgrep -x jantar-lock >/dev/null"
 "$BIN" msg lock >>"$D/ti.log" 2>&1
 "$BIN" msg lock >>"$D/ti.log" 2>&1
