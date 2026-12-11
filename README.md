@@ -28,10 +28,11 @@ What works:
 - **Desktop:** a single wallpaper or a slideshow, desktop icons (Computer, Trash, the Desktop folder).
 - **Panel:** the application menu with search and categories, pinned programs, the window list, the system
   tray, volume (a slider popup on click, mute with the middle button), network, battery with power profiles, and a clock with a calendar.
-- **Editing the panel:** drag widgets around, change the thickness and the screen edge, magnify icons under
-  the pointer. Widgets can also be [Lua plugins](docs/plugins.md).
+- **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,
+  let it hide until the pointer reaches the screen edge, size the application menu's logo (it rises above the
+  panel), magnify icons under the pointer. Widgets can also be [Lua plugins](docs/plugins.md).
 - **Notifications** in the top right corner.
-- **Look:** color schemes (Jantar, light, dark, high contrast); an accent color of your own or taken from the
+- **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
   wallpaper.
 - **Settings:** wallpaper, displays, panel, clock, appearance, terminal and power.
 - **Screen lock** with the session password (Super+L, the application menu).

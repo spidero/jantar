@@ -306,9 +306,9 @@ impl Config {
 #[serde(rename_all = "lowercase")]
 pub enum Scheme {
     /// Warm amber on dark brown.
-    #[default]
     Jantar,
-    /// Dark text on light grey.
+    /// Dark text on light grey: the default (owner's decision 2026-12-11).
+    #[default]
     Light,
     /// Neutral grey, dark.
     Dark,
@@ -317,7 +317,7 @@ pub enum Scheme {
 }
 
 impl Scheme {
-    pub const ALL: [Scheme; 4] = [Scheme::Jantar, Scheme::Light, Scheme::Dark, Scheme::Contrast];
+    pub const ALL: [Scheme; 4] = [Scheme::Light, Scheme::Jantar, Scheme::Dark, Scheme::Contrast];
 
     /// The name in `jantar.toml`.
     pub fn name(self) -> &'static str {
@@ -854,6 +854,13 @@ pub struct Panel {
     /// Position along the edge when `length` is shorter than the edge.
     pub align: Align,
     pub opacity: Opacity,
+    /// Rounded corners of the bar (logical px; 0 = square).
+    pub radius: Bounded<0, 48>,
+    /// The accent line on the bar's side facing the screen.
+    pub line: bool,
+    /// The panel fades out when the pointer leaves it (windows get its room) and comes
+    /// back when the pointer reaches the screen edge.
+    pub autohide: bool,
     pub outputs: Outputs,
     pub magnify: Magnify,
     /// Widget names in order.
@@ -869,6 +876,9 @@ impl Default for Panel {
             length: Length::Percent(100.0),
             align: Align::Center,
             opacity: Opacity::new_unchecked(0.9),
+            radius: Bounded::new(0),
+            line: false,
+            autohide: false,
             outputs: Outputs::Primary,
             magnify: Magnify::default(),
             widgets: [
@@ -885,10 +895,31 @@ impl Default for Panel {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WidgetSettings {
+    pub launcher: LauncherSettings,
     pub clock: ClockSettings,
     pub pinned: PinnedSettings,
     pub tasklist: TasklistSettings,
     pub battery: BatterySettings,
+}
+
+/// `[panel.widget.launcher]`: the application menu button.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LauncherSettings {
+    /// The logo's size (logical px). Bigger than the panel's thickness, it sticks out
+    /// towards the screen.
+    pub size: Bounded<16, 128>,
+    /// "Jantar" next to the logo (horizontal panels).
+    pub label: bool,
+}
+
+impl Default for LauncherSettings {
+    fn default() -> Self {
+        Self {
+            size: Bounded::new(52),
+            label: false,
+        }
+    }
 }
 
 /// `[panel.widget.battery]`: the battery (hidden on computers without one).

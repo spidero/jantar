@@ -5,7 +5,7 @@
 version = 1
 
 [theme]
-scheme = "jantar"          # jantar | light | dark | contrast
+scheme = "light"           # light | jantar | dark | contrast
 # Colors of the scheme, each replaced when set here ("#rrggbb" or "#rrggbbaa"):
 # accent = "#e8a030"
 # background = "#1c1610"
@@ -39,9 +39,16 @@ size = 40                  # thickness, 16-200
 length = "100%"            # "100%", "800px" or 800
 align = "center"           # start | center | end (when shorter than the edge)
 opacity = 0.9              # 0.0-1.0
+radius = 0                 # rounded corners, px (0-48)
+line = false               # accent line on the side facing the screen
+autohide = false           # fade out when the pointer leaves, come back at the screen edge
 outputs = "primary"        # "primary", "all" or a list of names, e.g. ["DP-1", "HDMI-A-1"]
 magnify = { enabled = true, scale = 1.6, range = 3 }
 widgets = ["launcher", "pinned", "tasklist", "spacer", "tray", "volume", "network", "battery", "clock"]
+
+[panel.widget.launcher]
+size = 52                  # logo, px (16-128); bigger than the panel, it sticks out above it
+label = false              # "Jantar" next to the logo
 
 [panel.widget.clock]
 format = "%H:%M"           # strftime

@@ -60,6 +60,9 @@ pub struct Ctx<'a> {
     pub inner: Side,
     /// Icon magnification under the pointer, when on.
     pub magnify: Option<Magnify>,
+    /// Transparent room beyond the widgets' rects on the inner side (physical px): for
+    /// magnified icons and the launcher's logo.
+    pub room: u32,
 }
 
 /// Icon magnification (like a macOS dock): icons near the pointer grow towards the

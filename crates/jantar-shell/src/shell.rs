@@ -1088,8 +1088,15 @@ impl Shell {
             config: &self.config,
         };
         let mut next: Option<Instant> = None;
-        for panel in self.outputs.values_mut().filter_map(|e| e.panel.as_mut()) {
-            panel.update(&mut env, now);
+        // A panel with a menu open does not hide.
+        let menu_on = self.menu.as_ref().map(|m| m.output);
+        let app_menu_on = self.app_menu.as_ref().map(|m| m.output);
+        for (id, entry) in &mut self.outputs {
+            let Some(panel) = entry.panel.as_mut() else {
+                continue;
+            };
+            let busy = menu_on == Some(*id) || app_menu_on == Some(*id);
+            panel.update(&mut env, now, busy);
             next = match (next, panel.next_update()) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
@@ -2291,6 +2298,10 @@ impl Shell {
                 panel.set_editing(&mut env, on);
             }
         }
+        // A panel that hides waits again after the editing.
+        if !on && self.config.panel.autohide {
+            self.arm_timer();
+        }
         log::info!("panel edit mode {}", if on { "on" } else { "off" });
     }
 
@@ -3242,6 +3253,9 @@ impl LayerShellHandler for Shell {
             }
             if let Some(panel) = entry.panel.as_mut().filter(|p| p.layer.wl_surface() == surface) {
                 panel.configure(&mut env, cfg.new_size);
+                if panel.fading() {
+                    self.arm_timer();
+                }
                 return;
             }
         }
@@ -3483,11 +3497,22 @@ impl PointerHandler for Shell {
                     text: &mut self.text,
                     config: &self.config,
                 };
-                let request = self
-                    .outputs
-                    .get_mut(&id)
-                    .and_then(|e| e.panel.as_mut())
-                    .and_then(|p| p.pointer(&mut env, &ev.kind, ev.position));
+                let panel = self.outputs.get_mut(&id).and_then(|e| e.panel.as_mut());
+                let fading = panel.as_ref().is_some_and(|p| p.fading());
+                let request = panel.and_then(|p| p.pointer(&mut env, &ev.kind, ev.position));
+                // Autohide: entering or leaving starts a fade or its delay.
+                if matches!(
+                    ev.kind,
+                    PointerEventKind::Enter { .. } | PointerEventKind::Leave { .. }
+                ) && !fading
+                    && self
+                        .outputs
+                        .get(&id)
+                        .and_then(|e| e.panel.as_ref())
+                        .is_some_and(|p| p.fading())
+                {
+                    self.arm_timer();
+                }
                 match request {
                     Some(panel::PanelOut::Widget(r))
                         if !closed.is_some_and(|c| Some(c) == opener_of(id, &r.request)) =>

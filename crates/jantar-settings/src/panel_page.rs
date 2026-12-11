@@ -19,6 +19,8 @@ pub enum Slider {
     Opacity,
     TaskWidth,
     MagnifyScale,
+    Radius,
+    LogoSize,
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +39,9 @@ pub enum Message {
     TasksHere(bool),
     HidePinned(bool),
     Magnify(bool),
+    Line(bool),
+    Autohide(bool),
+    LauncherLabel(bool),
 }
 
 /// A value for `jantar.toml`.
@@ -121,6 +126,10 @@ impl PanelPage {
                     Slider::TaskWidth => {
                         Write::Int(&["panel", "widget", "tasklist", "max_width"], v.round() as i64)
                     }
+                    Slider::Radius => Write::Int(&["panel", "radius"], v.round() as i64),
+                    Slider::LogoSize => {
+                        Write::Int(&["panel", "widget", "launcher", "size"], v.round() as i64)
+                    }
                     Slider::MagnifyScale => Write::Float(
                         &["panel", "magnify", "scale"],
                         f64::from((v * 10.0).round() / 10.0),
@@ -156,6 +165,9 @@ impl PanelPage {
             )),
             Message::HidePinned(on) => Some(Write::Bool(&["panel", "widget", "tasklist", "hide_pinned"], on)),
             Message::Magnify(on) => Some(Write::Bool(&["panel", "magnify", "enabled"], on)),
+            Message::Line(on) => Some(Write::Bool(&["panel", "line"], on)),
+            Message::Autohide(on) => Some(Write::Bool(&["panel", "autohide"], on)),
+            Message::LauncherLabel(on) => Some(Write::Bool(&["panel", "widget", "launcher", "label"], on)),
             Message::Up(_) | Message::Down(_) | Message::Remove(_) => None,
         }
     }
@@ -241,6 +253,43 @@ impl PanelPage {
             p.opacity.get(),
             format!("{:.0}%", opacity * 100.0),
         );
+        let radius = self.value(Slider::Radius, p.radius.get() as f32);
+        let corners = with_value(
+            Slider::Radius,
+            0.0..=24.0,
+            1.0,
+            p.radius.get() as f32,
+            format!("{radius:.0} px"),
+        );
+        let look = column![
+            checkbox(p.line)
+                .label(t(Msg::AccentLine))
+                .on_toggle(Message::Line),
+            checkbox(p.autohide)
+                .label(t(Msg::Autohide))
+                .on_toggle(Message::Autohide),
+        ]
+        .spacing(8);
+        let l = &p.widget.launcher;
+        let logo = self.value(Slider::LogoSize, l.size.get() as f32);
+        let launcher = column![
+            row![
+                text(t(Msg::LogoSize)),
+                with_value(
+                    Slider::LogoSize,
+                    16.0..=96.0,
+                    2.0,
+                    l.size.get() as f32,
+                    format!("{logo:.0} px")
+                ),
+            ]
+            .spacing(12)
+            .align_y(iced::Center),
+            checkbox(l.label)
+                .label(t(Msg::LauncherLabel))
+                .on_toggle(Message::LauncherLabel),
+        ]
+        .spacing(8);
         let outputs = checkbox(p.outputs == Outputs::All)
             .label(t(Msg::AllDisplays))
             .on_toggle(Message::AllOutputs);
@@ -339,8 +388,11 @@ impl PanelPage {
             labeled(t(Msg::Thickness), size.into()),
             labeled(t(Msg::PanelLength), length.into()),
             labeled(t(Msg::Opacity), opacity.into()),
+            labeled(t(Msg::Corners), corners.into()),
+            labeled("", look.into()),
             labeled(t(Msg::Displays), outputs.into()),
             labeled(t(Msg::Widgets), widgets.into()),
+            labeled(t(Msg::LauncherButton), launcher.into()),
             labeled(t(Msg::WindowList), tasklist.into()),
             labeled(t(Msg::Magnify), magnify.into()),
         ]
