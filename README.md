@@ -25,7 +25,9 @@ Jantar runs on the [labwc](https://labwc.github.io/) compositor and is made of:
 
 What works:
 
-- **Desktop:** a single wallpaper or a slideshow, desktop icons (Computer, Trash, the Desktop folder).
+- **Desktop:** a single wallpaper or a slideshow, desktop icons (Computer, Trash, the Desktop folder):
+  select several with a rectangle and drag them together, drop files on the Trash or a folder, rename in
+  place, "New folder" and "Move to the trash…" from the right-click menu (the trash always asks first).
 - **Panel:** the application menu with search and categories, pinned programs, the window list, the system
   tray, volume (a slider popup on click, mute with the middle button), network, battery with power profiles, and a clock with a calendar.
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,
@@ -34,7 +36,7 @@ What works:
 - **Notifications** in the top right corner.
 - **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
   wallpaper.
-- **Settings:** wallpaper, displays, panel, clock, appearance, terminal and power.
+- **Settings:** wallpaper, displays, panel, clock, appearance, terminal, power and autostart.
 - **Screen lock** with the session password (Super+L, the application menu).
 - **Programs at login:** the system's autostart programs (network and Bluetooth applets, KWallet or
   GNOME Keyring unlocking, your own from `~/.config/autostart`) and a polkit agent, so programs can ask for
@@ -148,7 +150,8 @@ Optional per-user files:
 
 The session starts the XDG autostart programs, as other desktops do: the entries in
 `~/.config/autostart` and `/etc/xdg/autostart`. A file in `~/.config/autostart` replaces the system one with
-the same name, and `Hidden=true` in it turns that program off. Entries meant only for other desktops
+the same name, and `Hidden=true` in it turns that program off. The settings' "Autostart" page does this
+for you: it turns programs on and off, adds installed applications and removes your own entries. Entries meant only for other desktops
 (`OnlyShowIn=KDE`, ...) are skipped, and so are programs that do what Jantar does itself (tray watchers,
 notification daemons, screen lockers, other panels). When no polkit agent is among them, the session starts
 one that is installed (KDE, GNOME, MATE or LXQt); the packages recommend one. See the choice and the reasons:

@@ -617,12 +617,15 @@ enum Main {
     No,
 }
 
-/// The monitor the shell puts the panel on when none is saved as the main one: the first
-/// enabled monitor at (0, 0), else the first enabled one (as `primary_output` in the shell).
+/// The monitor the shell puts the panel on when none is saved as the main one: the enabled
+/// monitor at (0, 0), else any enabled one; ties go to the lowest connector name (as
+/// `primary_output` in the shell, which numbers outputs differently from this list).
 fn auto_primary(list: &[Display]) -> Option<usize> {
     let on = || list.iter().enumerate().filter(|(_, d)| d.enabled);
-    on().find(|(_, d)| d.position == (0, 0))
-        .or_else(|| on().next())
+    let lowest = |(_, d): &(usize, &Display)| d.name.clone();
+    on().filter(|(_, d)| d.position == (0, 0))
+        .min_by_key(lowest)
+        .or_else(|| on().min_by_key(lowest))
         .map(|(i, _)| i)
 }
 
@@ -963,6 +966,15 @@ mod tests {
             Some(1)
         );
         assert_eq!(auto_primary(&[d("DP-2", (0, 0), false)]), None);
+        // Ties go to the lowest connector name, whatever the list order.
+        assert_eq!(
+            auto_primary(&[d("HDMI-A-1", (0, 0), true), d("DP-2", (0, 0), true)]),
+            Some(1)
+        );
+        assert_eq!(
+            auto_primary(&[d("HDMI-A-1", (10, 0), true), d("DP-2", (1930, 0), true)]),
+            Some(1)
+        );
     }
 
     #[test]

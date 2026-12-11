@@ -161,6 +161,8 @@ struct OutputEntry {
 
 /// Ids of the shell's own battery warnings: from the top, far from the daemon's.
 const BATTERY_NOTE: u32 = u32::MAX;
+/// Notification id of the desktop's file errors (the battery takes MAX and MAX - 1).
+const DESKTOP_NOTE: u32 = u32::MAX - 2;
 /// A failed locker is started again at most this many times in a row…
 const LOCK_RESTARTS: u32 = 5;
 /// …unless it had run this long (then the count starts over).
@@ -619,7 +621,7 @@ impl Shell {
     /// Start, restart or stop the slideshow to match the configuration.
     fn sync_slideshow(&mut self) {
         self.rebuild_slideshow();
-        self.arm_slideshow_timer(); // removes the timer without a slideshow
+        self.arm_slideshow_timer(); // removes the timer outside slideshow mode
     }
 
     /// Point the slideshow at its directory. A new directory or order starts over; other
@@ -649,7 +651,9 @@ impl Shell {
         if let Some(token) = self.slideshow_timer.take() {
             self.handle.remove(token);
         }
-        if self.slideshow.is_none() {
+        // Armed in slideshow mode even with no source yet: each tick looks again, so a
+        // wallpaper set or picture folder that appears later is picked up.
+        if self.config.wallpaper.mode != WallpaperMode::Slideshow {
             return;
         }
         let interval = self.config.wallpaper.slideshow.interval.0;
@@ -1185,9 +1189,10 @@ impl Shell {
     }
 
     /// Wayland has no "primary" output: the one saved as primary (`[[display]]`), else the
-    /// one at (0, 0), else the oldest. During a layout change two outputs may briefly share
-    /// (0, 0); the lowest id keeps the choice deterministic, and `update_output` re-checks
-    /// it. The panel (`"primary"`) and the desktop icons stand there.
+    /// one at (0, 0), else any. Ties (two outputs briefly sharing (0, 0) during a layout
+    /// change, or none there) go to the lowest connector name, as in jantar-settings'
+    /// `auto_primary`; `update_output` re-checks it. The panel (`"primary"`) and the desktop
+    /// icons stand there.
     fn primary_output(&self) -> Option<u32> {
         let infos: Vec<OutputInfo> = self
             .outputs
@@ -1209,9 +1214,9 @@ impl Shell {
                 infos
                     .iter()
                     .filter(|i| i.logical_position == Some((0, 0)))
-                    .min_by_key(|i| i.id)
+                    .min_by_key(|i| (&i.name, i.id))
             })
-            .or_else(|| infos.iter().min_by_key(|i| i.id))
+            .or_else(|| infos.iter().min_by_key(|i| (&i.name, i.id)))
             .map(|i| i.id)
     }
 
@@ -1255,6 +1260,7 @@ impl Shell {
                     if w.read() {
                         // The trash may have appeared: watch it too.
                         w.rearm();
+                        let editing = shell.desktop.editing();
                         shell.desktop.rescan(
                             &shell.globals,
                             &shell.qh,
@@ -1262,6 +1268,10 @@ impl Shell {
                             &shell.config,
                             shell.lang,
                         );
+                        // The edited file went away: the keyboard goes back.
+                        if editing && !shell.desktop.editing() {
+                            shell.desktop_keyboard(false);
+                        }
                     }
                     Ok(PostAction::Continue)
                 })
@@ -2807,6 +2817,121 @@ impl Shell {
         }
     }
 
+    /// "name: why" for a desktop file operation that failed.
+    fn file_error(&self, path: &Path, e: &io::Error) -> String {
+        let why = match e.kind() {
+            io::ErrorKind::CrossesDevices => tr::tr(self.lang, Msg::OtherDisk).to_string(),
+            io::ErrorKind::AlreadyExists => tr::tr(self.lang, Msg::NameTaken).to_string(),
+            _ => e.to_string(),
+        };
+        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+        log::warn!("desktop: {}: {e}", path.display());
+        format!("{name}: {why}")
+    }
+
+    /// Tell the user that a desktop file operation failed (one line per file).
+    fn desktop_error(&mut self, summary: Msg, details: Vec<String>) {
+        if details.is_empty() {
+            return;
+        }
+        self.notification(notifications::Event::Show(notifications::Note {
+            id: DESKTOP_NOTE,
+            app: "Jantar".into(),
+            summary: tr::tr(self.lang, summary).into(),
+            body: details.join("\n"),
+            icon: Some("dialog-warning".into()),
+            image: None,
+            actions: Vec::new(),
+            timeout: None,
+            critical: false,
+        }));
+    }
+
+    /// Desktop files dropped on icon `target`: the trash asks first, a folder takes them.
+    fn drop_on_icon(&mut self, target: usize, files: Vec<PathBuf>, at: (f64, f64)) {
+        let Some((_, open, is_trash)) = self.desktop.item(target) else {
+            return;
+        };
+        if is_trash {
+            self.run_action(Action::TrashAsk(files, at));
+            return;
+        }
+        let desktop::Open::Path(dir) = open.clone() else {
+            return;
+        };
+        let mut failed = Vec::new();
+        for f in &files {
+            match jantar_xdg::files::move_into(f, &dir) {
+                Ok(to) => log::info!("desktop: {} moved to {}", f.display(), to.display()),
+                Err(e) => failed.push(self.file_error(f, &e)),
+            }
+        }
+        self.desktop_error(Msg::NotMoved, failed);
+    }
+
+    /// Start renaming desktop icon `index` in place.
+    fn start_rename(&mut self, index: usize) {
+        if self
+            .desktop
+            .start_edit(&self.globals, &mut self.text, &self.config, index)
+        {
+            self.desktop_keyboard(true);
+        }
+    }
+
+    /// The wallpaper with the icons takes the keyboard while a name is edited, and only then.
+    fn desktop_keyboard(&self, on: bool) {
+        use smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity;
+        let Some(entry) = self.desktop.host_output().and_then(|id| self.outputs.get(&id)) else {
+            return;
+        };
+        let layer = &entry.wallpaper.layer;
+        layer.set_keyboard_interactivity(if on {
+            KeyboardInteractivity::Exclusive
+        } else {
+            KeyboardInteractivity::None
+        });
+        layer.commit();
+    }
+
+    /// A key while an icon's name is edited.
+    fn desktop_key(&mut self, ev: &KeyEvent) {
+        let Some(end) = self
+            .desktop
+            .edit_key(&self.globals, &mut self.text, &self.config, ev)
+        else {
+            return;
+        };
+        self.desktop_keyboard(false);
+        if let desktop::EditEnd::Save { path, name } = end {
+            match jantar_xdg::files::rename(&path, &name) {
+                Ok(to) => {
+                    let old = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    let new = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    log::info!("desktop: {old} renamed to {new}");
+                    self.desktop.renamed(&self.config, &old, &new);
+                }
+                Err(e) => {
+                    let detail = self.file_error(&path, &e);
+                    self.desktop_error(Msg::NotRenamed, vec![detail]);
+                }
+            }
+        }
+    }
+
+    /// A click anywhere but on the field ends editing a name, without renaming.
+    fn cancel_desktop_edit(&mut self) {
+        if self.desktop.editing() {
+            self.desktop
+                .cancel_edit(&self.globals, &mut self.text, &self.config);
+            self.desktop_keyboard(false);
+        }
+    }
+
     /// The menu of desktop icon `index`.
     fn open_icon_menu(&mut self, index: usize, at: (f64, f64), serial: u32) {
         let Some(seat) = self.seat.clone() else { return };
@@ -2817,11 +2942,34 @@ impl Shell {
         let Some(id) = self.desktop.host_output() else {
             return;
         };
-        let mut entries = vec![(
-            jantar_ui::Item::action(tr::tr(self.lang, Msg::Open)),
-            Some(Action::Open(open)),
-        )];
-        if is_trash {
+        let lang = self.lang;
+        let files: Vec<PathBuf> = self
+            .desktop
+            .selection()
+            .iter()
+            .filter_map(|&i| self.desktop.file(i))
+            .collect();
+        let single = self.desktop.selection().len() <= 1;
+        let mut entries = Vec::new();
+        if single {
+            entries.push((
+                jantar_ui::Item::action(tr::tr(lang, Msg::Open)),
+                Some(Action::Open(open)),
+            ));
+            if self.desktop.file(index).is_some() {
+                entries.push((
+                    jantar_ui::Item::action(tr::tr(lang, Msg::Rename)),
+                    Some(Action::Rename(index)),
+                ));
+            }
+        }
+        if !files.is_empty() {
+            entries.push((
+                jantar_ui::Item::action(tr::tr(lang, Msg::MoveToTrash)),
+                Some(Action::TrashAsk(files, at)),
+            ));
+        }
+        if is_trash && single {
             let label = tr::tr(self.lang, Msg::EmptyTrash);
             entries.push(if jantar_xdg::trash::is_empty() {
                 (jantar_ui::Item::disabled(label), None)
@@ -2943,13 +3091,21 @@ impl Shell {
         // through `jantar-shell msg wallpaper-next`. Disabled until jantar-settings is
         // installed (or built next to this binary).
         let settings = tr::tr(self.lang, Msg::DesktopSettings);
-        let entries = vec![match spawn::find_own(SETTINGS) {
+        let mut entries = Vec::new();
+        // On the monitor with the icons: a new folder where the menu opened.
+        if self.desktop.is_host(surface) && self.desktop.dir().is_some() {
+            entries.push((
+                jantar_ui::Item::action(tr::tr(self.lang, Msg::NewFolder)),
+                Some(Action::NewFolder(at)),
+            ));
+        }
+        entries.push(match spawn::find_own(SETTINGS) {
             Some(path) => (
                 jantar_ui::Item::action(settings),
                 Some(Action::Settings(path, "wallpaper")),
             ),
             None => (jantar_ui::Item::disabled(settings), None),
-        }];
+        });
         let place = Placement {
             parent: Parent::Layer(&entry.wallpaper.layer),
             output: id,
@@ -3046,6 +3202,55 @@ impl Shell {
                     Some(Action::EmptyTrash),
                 )];
                 self.open_menu_on(id, at, &seat, self.last_press, entries);
+            }
+            Action::TrashAsk(files, at) => {
+                let (Some(seat), Some(id)) = (self.seat.clone(), self.desktop.host_output()) else {
+                    return;
+                };
+                let label = match files.as_slice() {
+                    [one] => tr::tr(self.lang, Msg::MoveToTrashOne)
+                        .replace("{}", &one.file_name().unwrap_or_default().to_string_lossy()),
+                    many => tr::tr(self.lang, Msg::MoveToTrashMany).replace("{}", &many.len().to_string()),
+                };
+                let entries = vec![(jantar_ui::Item::action(label), Some(Action::Trash(files)))];
+                self.open_menu_on(id, at, &seat, self.last_press, entries);
+            }
+            Action::Trash(files) => {
+                let mut failed = Vec::new();
+                for f in &files {
+                    match jantar_xdg::trash::put(f) {
+                        Ok(name) => log::info!("desktop: {} moved to the trash as {name}", f.display()),
+                        Err(e) => failed.push(self.file_error(f, &e)),
+                    }
+                }
+                self.desktop_error(Msg::NotTrashed, failed);
+            }
+            Action::Rename(index) => self.start_rename(index),
+            Action::NewFolder(at) => {
+                let Some(dir) = self.desktop.dir().map(Path::to_path_buf) else {
+                    return;
+                };
+                match jantar_xdg::files::new_folder(&dir, tr::tr(self.lang, Msg::NewFolder)) {
+                    Ok(path) => {
+                        let name = path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned();
+                        log::info!("desktop: new folder {name}");
+                        self.desktop.place_new(&self.config, &name, at);
+                        // Show it now (not at the watcher's next event) to rename it.
+                        self.desktop
+                            .rescan(&self.globals, &self.qh, &mut self.text, &self.config, self.lang);
+                        if let Some(index) = self.desktop.index_of(&name) {
+                            self.start_rename(index);
+                        }
+                    }
+                    Err(e) => {
+                        let detail = self.file_error(&dir, &e);
+                        self.desktop_error(Msg::FolderNotMade, vec![detail]);
+                    }
+                }
             }
             Action::EmptyTrash => match jantar_xdg::trash::empty() {
                 Ok(()) => log::info!("trash emptied"),
@@ -3383,6 +3588,10 @@ impl Shell {
 
     /// A key pressed (or repeated) while one of our surfaces has the keyboard.
     fn key(&mut self, ev: KeyEvent) {
+        if self.desktop.editing() {
+            self.desktop_key(&ev);
+            return;
+        }
         let Some(menu) = self.app_menu.as_mut() else {
             if ev.keysym == Keysym::Escape {
                 self.set_editing(false);
@@ -3412,6 +3621,7 @@ impl KeyboardHandler for Shell {
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: &WlSurface, _: u32) {
         log::debug!("keyboard focus out");
         self.stop_repeat();
+        self.cancel_desktop_edit();
     }
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, ev: KeyEvent) {
         self.stop_repeat();
@@ -3486,6 +3696,9 @@ impl PointerHandler for Shell {
             // Every press, menus included: a menu opened from a menu item grabs with it.
             if let PointerEventKind::Press { serial, .. } = ev.kind {
                 self.last_press = serial;
+                if !self.desktop.is_edited(&ev.surface) {
+                    self.cancel_desktop_edit();
+                }
             }
             if self.menu.as_ref().is_some_and(|m| m.surface() == &ev.surface) {
                 self.menu_pointer(ev);
@@ -3514,6 +3727,7 @@ impl PointerHandler for Shell {
                     Some(desktop::Event::Menu { index, at, serial }) => {
                         self.open_icon_menu(index, at, serial)
                     }
+                    Some(desktop::Event::Drop { target, files, at }) => self.drop_on_icon(target, files, at),
                     None => {}
                 }
                 continue;
@@ -3562,9 +3776,13 @@ impl PointerHandler for Shell {
                 }
                 continue;
             }
+            // Between the icons: a click deselects them, a drag selects with a rectangle.
+            if self.desktop.is_host(&ev.surface) {
+                self.desktop
+                    .wallpaper_pointer(&self.globals, &self.qh, &mut self.text, &self.config, ev);
+            }
             if let PointerEventKind::Press { button, serial, .. } = ev.kind {
-                // A click on the wallpaper deselects the icons.
-                if button == BTN_LEFT {
+                if button == BTN_LEFT && !self.desktop.is_host(&ev.surface) {
                     self.desktop
                         .select(&self.globals, &mut self.text, &self.config, None);
                 }

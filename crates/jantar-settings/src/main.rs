@@ -7,6 +7,7 @@
 
 mod accent;
 mod app;
+mod autostart_page;
 mod displays_page;
 mod heap;
 mod panel_page;
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
                 Some("appearance") => page = Page::Appearance,
                 Some("terminal") => page = Page::Terminal,
                 Some("power") => page = Page::Power,
+                Some("autostart") => page = Page::Autostart,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
             "--version" => {
@@ -46,7 +48,7 @@ fn main() -> ExitCode {
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|power|autostart] [--version]"
                 );
                 return ExitCode::from(2);
             }

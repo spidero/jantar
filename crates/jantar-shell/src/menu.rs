@@ -42,6 +42,13 @@ pub enum Action {
     /// Ask before emptying the trash (a second menu at this place).
     EmptyTrashAsk((f64, f64)),
     EmptyTrash,
+    /// Ask before moving these desktop files to the trash (a second menu at this place).
+    TrashAsk(Vec<std::path::PathBuf>, (f64, f64)),
+    Trash(Vec<std::path::PathBuf>),
+    /// Rename desktop icon .0 in place.
+    Rename(usize),
+    /// A new folder on the desktop, at this place on the wallpaper.
+    NewFolder((f64, f64)),
     /// Start the application with this desktop file ID.
     Launch(String),
     /// Add it to / remove it from `[panel.widget.pinned] apps`.

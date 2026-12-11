@@ -1324,9 +1324,11 @@ dependencies = [
 name = "jantar-xdg"
 version = "0.4.0"
 dependencies = [
+ "chrono",
  "image",
  "log",
  "resvg",
+ "rustix 1.1.6",
  "tiny-skia 0.12.0",
 ]
 

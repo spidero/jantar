@@ -90,6 +90,23 @@ touch "$DESK/nowy.txt"
 sleep 0.5
 [[ $(icons) == 7 ]] && pass "new file shows up" || fail "icons after a new file: $(icons)"
 
+# Rectangle from the empty cell (1,2) over Projekty (0,2) and nowy.txt (0,3), shot while
+# held; then drag the two together five columns right.
+$TI move 150 228 press left sleep 100 move 120 260 sleep 50 move 40 368 sleep 1500 release left sleep 300 &
+BAND=$!
+sleep 1.2
+shot "$D/desktop-band.png"
+wait "$BAND"
+PX=$(ix 0 2); PY=$((8 + 2 * ROW + 30))
+$TI move "$PX" "$PY" press left sleep 100 move $((PX + 50)) "$PY" sleep 50 \
+    move $((PX + 5 * CELL_W)) "$PY" sleep 100 release left sleep 400
+shot "$D/desktop-group.png"
+cells=$(awk -F'\t' '$3 == "Projekty" || $3 == "nowy.txt" { print $3 "=" $1 "," $2 }' "$STATE" | sort | xargs)
+[[ $cells == "Projekty=5,2 nowy.txt=5,3" ]] && pass "rectangle selects two icons, dragged together" \
+    || fail "after the group drag: $cells (want Projekty=5,2 nowy.txt=5,3)"
+cell=$(awk -F'\t' '$3 == "notatki.txt" { print $1 "," $2 }' "$STATE")
+[[ $cell == 3,1 ]] && pass "other icons stay" || fail "notatki.txt at $cell"
+
 # Trash (0,1): right click -> "Empty trash…" (2nd item) -> confirm (1st item).
 RX=$(ix 0 1); RY=$((8 + 1 * ROW + 30))
 $TI move "$RX" "$RY" click right sleep 400
