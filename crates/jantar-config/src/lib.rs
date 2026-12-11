@@ -10,6 +10,7 @@ pub mod edit;
 mod error;
 mod locale;
 mod schema;
+mod term_schemes;
 mod values;
 mod wallpapers;
 
@@ -23,6 +24,9 @@ pub mod watch;
 pub use error::ConfigError;
 pub use locale::{Lang, full_date, month_name};
 pub use schema::*;
+pub use term_schemes::{
+    BUILTIN_TERM_SCHEMES, DEFAULT_TERM_SCHEME, TermScheme, builtin_term_scheme, luma, mix, shade,
+};
 pub use values::{Bounded, Color, Interval, Length, Opacity, Scale, TimeFormat};
 pub use wallpapers::{
     DEFAULT_SET, SLIDESHOW_SUBDIR, SlideshowSource, WallpaperSet, slideshow_source, wallpaper_set_dirs,

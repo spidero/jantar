@@ -407,3 +407,71 @@ fn text_on_the_accent_stays_readable() {
     assert_eq!(theme.on_accent(), theme.background);
     assert!(Color::rgb(0, 0, 0).contrast(Color::rgb(255, 255, 255)) > 20.9);
 }
+
+#[test]
+fn term_schemes() {
+    // The default and the built-in ones.
+    let d = ok("");
+    assert_eq!(d.config.term.colors, "standard");
+    assert_eq!(d.config.term_scheme().background, d.config.theme.background);
+    let n = ok("[term]\ncolors = \"nord\"\n");
+    assert_eq!(n.config.term_scheme().name, "Nord");
+    assert!(n.warnings.is_empty(), "{:?}", n.warnings);
+    // One's own scheme, chosen by its id.
+    let own = "[term]\ncolors = \"mine\"\n[term.schemes.mine]\nname = \"Mine\"\n\
+               foreground = \"#ffffff\"\nbackground = \"#101010\"\n\
+               palette = [\"#000000\", \"#aa0000\", \"#00aa00\", \"#aaaa00\", \"#0000aa\", \"#aa00aa\", \
+               \"#00aaaa\", \"#aaaaaa\", \"#555555\", \"#ff5555\", \"#55ff55\", \"#ffff55\", \"#5555ff\", \
+               \"#ff55ff\", \"#55ffff\", \"#ffffff\"]\n";
+    let l = ok(own);
+    let s = l.config.term_scheme();
+    assert_eq!(
+        (s.name.as_str(), s.background),
+        ("Mine", Color::rgb(0x10, 0x10, 0x10))
+    );
+    assert_eq!(s.cursor(), s.foreground);
+    assert_eq!(
+        l.config.term_scheme_ids().last().map(String::as_str),
+        Some("mine")
+    );
+    // An unknown name: a warning and the default scheme.
+    let u = ok("[term]\ncolors = \"pink\"\n");
+    assert!(u.warnings.iter().any(|w| w.contains("pink")), "{:?}", u.warnings);
+    assert_eq!(u.config.term_scheme().name, "Desktop scheme");
+    // A palette must have all 16 colors.
+    let short = own.replace(", \"#ffffff\"]", "]");
+    err(&short);
+    // An own scheme cannot take a built-in name.
+    let shadow = own.replace("mine", "nord");
+    let w = ok(&shadow);
+    assert!(
+        w.warnings.iter().any(|w| w.contains("built-in")),
+        "{:?}",
+        w.warnings
+    );
+    assert_eq!(w.config.term_scheme().name, "Nord");
+}
+
+#[test]
+fn own_term_scheme_is_written_and_removed() {
+    let path = std::path::Path::new("/nonexistent/jantar.toml");
+    let mut doc =
+        edit::ConfigDoc::from_text(path, "version = 1\n\n[term]\nfont_size = 15\n").expect("parses");
+    let theme = Theme::default();
+    let mut mine = builtin_term_scheme("dracula", &theme).expect("built in");
+    mine.name = "Mój \"ciemny\"".into();
+    mine.border = Some(Color::rgb(1, 2, 3));
+    doc.set_term_scheme("moj-1", Some(&mine));
+    doc.set(&["term", "colors"], "moj-1");
+    let config = doc.config().expect("valid");
+    assert_eq!(config.term_scheme(), mine);
+    assert_eq!(config.term.font_size.get(), 15);
+    let text = doc.text();
+    assert!(text.contains("[term.schemes.moj-1]"), "{text}");
+    assert!(!text.contains("[term.schemes]\n"), "{text}");
+    doc.set_term_scheme("moj-1", None);
+    doc.set(&["term", "colors"], "standard");
+    let text = doc.text();
+    assert!(!text.contains("schemes"), "{text}");
+    assert_eq!(doc.config().expect("valid").term.schemes.len(), 0);
+}

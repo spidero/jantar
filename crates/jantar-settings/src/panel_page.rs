@@ -47,6 +47,13 @@ pub enum Write {
     Float(&'static [&'static str], f64),
     Bool(&'static [&'static str], bool),
     List(&'static [&'static str], Vec<String>),
+    /// The user's own terminal scheme `[term.schemes.<id>]` (None removes it), and the
+    /// scheme to use afterwards.
+    TermScheme {
+        id: String,
+        scheme: Option<jantar_config::TermScheme>,
+        select: Option<String>,
+    },
 }
 
 impl Write {
@@ -57,6 +64,12 @@ impl Write {
             Write::Float(k, v) => d.set(k, v),
             Write::Bool(k, v) => d.set(k, v),
             Write::List(k, v) => d.set_strings(k, &v),
+            Write::TermScheme { id, scheme, select } => {
+                d.set_term_scheme(&id, scheme.as_ref());
+                if let Some(select) = select {
+                    d.set(&["term", "colors"], select);
+                }
+            }
         }
     }
 }
