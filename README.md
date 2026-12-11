@@ -25,7 +25,9 @@ Jantar runs on the [labwc](https://labwc.github.io/) compositor and is made of:
 
 What works:
 
-- **Desktop:** a single wallpaper or a slideshow, desktop icons (Computer, Trash, the Desktop folder).
+- **Desktop:** a single wallpaper or a slideshow, desktop icons (Computer, Trash, the Desktop folder):
+  select several with a rectangle and drag them together, drop files on the Trash or a folder, rename in
+  place, "New folder" and "Move to the trash…" from the right-click menu (the trash always asks first).
 - **Panel:** the application menu with search and categories, pinned programs, the window list, the system
   tray, volume (a slider popup on click, mute with the middle button), network, battery with power profiles, and a clock with a calendar.
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,

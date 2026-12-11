@@ -100,9 +100,13 @@ read -r EC ER <<<"${E:-0 3}"
 X=$(ix "$EC"); Y=$(iy "$ER")
 $TI move "$X" "$Y" click right sleep 500
 item "$X" "$Y" 2
-keys type f sleep 200
+# One input program for the whole edit: its virtual keyboard goes away when it ends,
+# and losing the keyboard ends the edit (as it should).
+keys type f sleep 1500 key Return sleep 600 &
+KEYS=$!
+sleep 1.4
 shot "$D/files-7-editing.png"
-keys key Return sleep 600
+wait "$KEYS"
 check "renamed in place, extension kept" '[[ -e $DESK/f.txt && ! -e $DESK/e.txt ]]'
 # Esc cancels.
 $TI move "$X" "$Y" click right sleep 500
