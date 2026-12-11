@@ -45,6 +45,22 @@ layout | while read -r mode from to; do
     sudo install -Dm"$mode" "$ROOT/$from" "$(dest "$to")"
 done
 
+# What the packages recommend, which an install from source does not bring.
+missing=()
+[[ -e /usr/share/xdg-desktop-portal/portals/wlr.portal ]] ||
+    missing+=("xdg-desktop-portal-wlr (screenshots and screen sharing: Flameshot, ksnip, browsers)")
+agent=0
+for p in /usr/lib/*/libexec/polkit-*-agent-1 /usr/libexec/polkit-*-agent-1 /usr/lib/polkit-gnome/*agent-1; do
+    [[ -x $p ]] && agent=1
+done
+command -v lxqt-policykit-agent >/dev/null && agent=1
+[[ $agent -eq 1 ]] || missing+=("a polkit agent, e.g. mate-polkit (programs asking for the administrator password)")
+if [[ ${#missing[@]} -gt 0 ]]; then
+    echo
+    echo "Recommended, not installed:"
+    printf '  - %s\n' "${missing[@]}"
+fi
+
 echo
 echo "Installed. Log out and choose \"Jantar\" in the session menu of the login screen."
 echo "jantar-shell log: ~/.local/state/jantar/jantar-shell.log"
