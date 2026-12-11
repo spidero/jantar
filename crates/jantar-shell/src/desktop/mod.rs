@@ -26,6 +26,7 @@ use smithay_client_toolkit::{
         },
         protocols::wp::viewporter::client::wp_viewport::WpViewport,
     },
+    seat::keyboard::{KeyEvent, Keysym},
     seat::pointer::{PointerEvent, PointerEventKind},
     shm::slot::SlotPool,
 };
@@ -65,6 +66,13 @@ pub struct Host {
 /// What the shell should do after a pointer event on an icon.
 pub enum Event {
     Open(Open),
+    /// Selected icons dropped on icon `target` (the trash or a folder): `files` are their
+    /// files; the icons are back in their cells. `at`: the pointer on the wallpaper.
+    Drop {
+        target: usize,
+        files: Vec<std::path::PathBuf>,
+        at: (f64, f64),
+    },
     /// Right button on icon `index` at `at` (wallpaper coordinates).
     Menu {
         index: usize,
@@ -81,6 +89,8 @@ struct View {
     pos: (i32, i32),
     /// The icon image at the current device size, drawn once.
     image: Option<Pixmap>,
+    /// Drawn wider than its cell (its name is being edited).
+    wide: bool,
 }
 
 impl View {
@@ -98,6 +108,10 @@ struct Press {
     /// Pointer position on the icon at the press.
     grab: (f64, f64),
     dragging: bool,
+    /// Where the dragged icons stood, to put them back after a drop on an icon.
+    starts: Vec<(usize, (i32, i32))>,
+    /// The icon under the pointer that takes the dragged files (trash, folder).
+    target: Option<usize>,
 }
 
 /// The selection rectangle: from where the button went down on the wallpaper to the
@@ -137,6 +151,92 @@ pub struct Desktop {
     mime: MimeDb,
     pool: Option<SlotPool>,
     format: Format,
+    /// The desktop directory shown (None: icons off or no such directory).
+    dir: Option<std::path::PathBuf>,
+    /// The name being edited in place.
+    edit: Option<Edit>,
+}
+
+/// A name edited under its icon: the text, the cursor and the other end of the
+/// selection (byte offsets at char boundaries).
+struct Edit {
+    index: usize,
+    text: String,
+    cursor: usize,
+    anchor: usize,
+}
+
+impl Edit {
+    fn selection(&self) -> (usize, usize) {
+        (self.cursor.min(self.anchor), self.cursor.max(self.anchor))
+    }
+
+    /// Replace the selection with `s`.
+    fn insert(&mut self, s: &str) {
+        let (a, b) = self.selection();
+        self.text.replace_range(a..b, s);
+        self.cursor = a + s.len();
+        self.anchor = self.cursor;
+    }
+
+    fn prev(&self, i: usize) -> usize {
+        self.text[..i].char_indices().next_back().map_or(0, |(p, _)| p)
+    }
+
+    fn next(&self, i: usize) -> usize {
+        self.text[i..].chars().next().map_or(i, |c| i + c.len_utf8())
+    }
+
+    /// A key; Some(true) to save, Some(false) to cancel.
+    fn key(&mut self, ev: &KeyEvent) -> Option<bool> {
+        let (a, b) = self.selection();
+        match ev.keysym {
+            Keysym::Return | Keysym::KP_Enter => return Some(true),
+            Keysym::Escape => return Some(false),
+            Keysym::BackSpace if a == b => {
+                self.anchor = self.prev(a);
+                self.insert("");
+            }
+            Keysym::Delete | Keysym::KP_Delete if a == b => {
+                self.anchor = self.next(a);
+                self.insert("");
+            }
+            Keysym::BackSpace | Keysym::Delete | Keysym::KP_Delete => self.insert(""),
+            Keysym::Left | Keysym::KP_Left => {
+                self.cursor = if a == b { self.prev(a) } else { a };
+                self.anchor = self.cursor;
+            }
+            Keysym::Right | Keysym::KP_Right => {
+                self.cursor = if a == b { self.next(b) } else { b };
+                self.anchor = self.cursor;
+            }
+            Keysym::Home | Keysym::KP_Home => (self.cursor, self.anchor) = (0, 0),
+            Keysym::End | Keysym::KP_End => (self.cursor, self.anchor) = (self.text.len(), self.text.len()),
+            _ => {
+                let typed: String = ev
+                    .utf8
+                    .as_deref()
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| !c.is_control() && *c != '/')
+                    .collect();
+                if !typed.is_empty() {
+                    self.insert(&typed);
+                }
+            }
+        }
+        None
+    }
+}
+
+/// How editing a name ended.
+pub enum EditEnd {
+    /// Rename `path` to `name` (it differs).
+    Save {
+        path: std::path::PathBuf,
+        name: String,
+    },
+    Cancel,
 }
 
 impl Desktop {
@@ -163,6 +263,8 @@ impl Desktop {
             mime,
             pool: None,
             format: render::pick_format(&globals.shm),
+            dir: None,
+            edit: None,
         }
     }
 
@@ -205,6 +307,7 @@ impl Desktop {
             &[]
         };
         let items = items::scan(dir.as_deref(), system, lang, &self.mime);
+        self.dir = dir;
         if items == self.items {
             return false;
         }
@@ -323,6 +426,7 @@ impl Desktop {
             viewport,
             pos,
             image: None,
+            wide: false,
         })
     }
 
@@ -371,7 +475,7 @@ impl Desktop {
         parent.commit();
     }
 
-    /// Draw icon `index` (selection, hover) and commit it.
+    /// Draw icon `index` (selection, hover, the name being edited) and commit it.
     fn draw(&mut self, globals: &Globals, text: &mut Text, config: &Config, index: usize) {
         let (Some(host), Some(item)) = (&self.host, self.items.get(index)) else {
             return;
@@ -380,18 +484,34 @@ impl Desktop {
         let factor = host.scale120 as f32 / 120.0;
         let fractional = host.scale120 % 120 != 0;
         let dev = |v: u32| (v as f32 * factor).round() as u32;
-        let (cw, ch) = (dev(grid.cell.0 as u32), dev(grid.cell.1 as u32));
+        let font_px = config.theme.font_size.get() as f32 * factor;
+        let style = jantar_ui::Style {
+            font: &config.theme.font,
+            px: font_px,
+            color: Color::rgb(0xff, 0xff, 0xff),
+        };
+        let edit = self.edit.as_ref().filter(|e| e.index == index);
+        // While its name is edited the icon grows wider (up to three cells) for the field.
+        let width = match edit {
+            Some(e) => {
+                let (w, _) = text.measure(&e.text, &style);
+                ((w as f32 / factor).ceil() as i32 + 16).clamp(grid.cell.0, grid.cell.0 * 3)
+            }
+            None => grid.cell.0,
+        };
+        let (cw, ch) = (dev(width as u32), dev(grid.cell.1 as u32));
         let Some(mut pixmap) = Pixmap::new(cw.max(1), ch.max(1)) else {
             return;
         };
-        let state = if self.selected.contains(&index) {
+        let target = self.press.as_ref().and_then(|p| p.target) == Some(index);
+        let state = if self.selected.contains(&index) || target {
             Some(true)
         } else if self.hovered == Some(index) {
             Some(false)
         } else {
             None
         };
-        if let Some(selected) = state {
+        if let Some(selected) = state.filter(|_| edit.is_none()) {
             let theme = &config.theme;
             let fill = if selected {
                 Color {
@@ -437,34 +557,49 @@ impl Desktop {
                 None,
             );
         }
-        let font_px = config.theme.font_size.get() as f32 * factor;
-        let style = jantar_ui::Style {
-            font: &config.theme.font,
-            px: font_px,
-            color: Color::rgb(0xff, 0xff, 0xff),
-        };
-        let shadow = jantar_ui::Style {
-            color: Color {
-                a: 0xd0,
-                ..Color::rgb(0, 0, 0)
-            },
-            ..style
-        };
         let line_h = line_height(font_px);
         let top = dev(6 + grid.icon + 4) as i32;
-        let max_w = cw.saturating_sub(dev(6));
         let clip = Rect {
             x: 0,
             y: 0,
             w: cw,
             h: ch,
         };
-        for (n, line) in text.wrap(&item.label, &style, max_w, 2).iter().enumerate() {
-            let (w, _) = text.measure(line, &style);
-            let x = (cw as i32 - w as i32) / 2;
-            let y = top + n as i32 * line_h as i32;
-            text.draw(&mut pixmap, line, &shadow, x + 1, y + 1, clip);
-            text.draw(&mut pixmap, line, &style, x, y, clip);
+        match edit {
+            Some(e) => draw_field(
+                &mut pixmap,
+                text,
+                &style,
+                config.theme.accent,
+                e,
+                top,
+                line_h,
+                factor,
+            ),
+            None => {
+                let shadow = jantar_ui::Style {
+                    color: Color {
+                        a: 0xd0,
+                        ..Color::rgb(0, 0, 0)
+                    },
+                    ..style
+                };
+                let max_w = cw.saturating_sub(dev(6));
+                for (n, line) in text.wrap(&item.label, &style, max_w, 2).iter().enumerate() {
+                    let (w, _) = text.measure(line, &style);
+                    let x = (cw as i32 - w as i32) / 2;
+                    let y = top + n as i32 * line_h as i32;
+                    text.draw(&mut pixmap, line, &shadow, x + 1, y + 1, clip);
+                    text.draw(&mut pixmap, line, &style, x, y, clip);
+                }
+            }
+        }
+        // Centred on its cell while wider (and back after).
+        let moved = edit.is_some() || view.wide;
+        view.wide = edit.is_some();
+        if moved {
+            view.subsurface
+                .set_position(view.pos.0 - (width - grid.cell.0) / 2, view.pos.1);
         }
         let pool = match &mut self.pool {
             Some(p) => p,
@@ -477,7 +612,7 @@ impl Desktop {
             },
         };
         let target = match (&view.viewport, fractional) {
-            (Some(v), true) => Target::Viewport(v, (grid.cell.0 as u32, grid.cell.1 as u32)),
+            (Some(v), true) => Target::Viewport(v, (width as u32, grid.cell.1 as u32)),
             _ => Target::BufferScale(host.scale120.div_ceil(120) as i32),
         };
         if !fractional && let Some(v) = &view.viewport {
@@ -485,6 +620,9 @@ impl Desktop {
             v.set_destination(-1, -1);
         }
         render::present(pool, self.format, &view.surface, &pixmap, target, &[]);
+        if moved {
+            host.parent.commit();
+        }
     }
 
     /// A pointer event on one of the icons.
@@ -512,6 +650,8 @@ impl Desktop {
                     index,
                     grab: ev.position,
                     dragging: false,
+                    starts: Vec::new(),
+                    target: None,
                 });
             }
             PointerEventKind::Press {
@@ -535,6 +675,9 @@ impl Desktop {
                 if !press.dragging && dx.hypot(dy) < DRAG_START {
                     return None;
                 }
+                if !press.dragging {
+                    press.starts = self.selected.iter().map(|&i| (i, self.views[i].pos)).collect();
+                }
                 press.dragging = true;
                 // Events keep coming from the pressed icon's surface (implicit grab), in
                 // its coordinates: move it (and the rest of the selection) by the
@@ -548,12 +691,35 @@ impl Desktop {
                 if let Some(host) = &self.host {
                     host.parent.commit();
                 }
+                // The pointer on the wallpaper: over a trash or folder icon?
+                let p = self.views[press.index].pos;
+                let at = (f64::from(p.0) + ev.position.0, f64::from(p.1) + ev.position.1);
+                let target = self.drop_target(config, at);
+                self.set_target(globals, text, config, target);
             }
             PointerEventKind::Release { button: BTN_LEFT, .. } => {
                 let press = self.press.take()?;
                 if press.dragging {
-                    self.drop_icons(config, press.index);
                     self.last_click = None;
+                    if let Some(target) = press.target {
+                        // Where it was let go, before the icons go back.
+                        let p = self.views[press.index].pos;
+                        let at = (f64::from(p.0) + ev.position.0, f64::from(p.1) + ev.position.1);
+                        self.draw(globals, text, config, target); // no longer highlighted
+                        // Back to their cells: the files go, and their icons with them,
+                        // only when that works (and the trash asks first).
+                        for &(i, pos) in &press.starts {
+                            let v = &mut self.views[i];
+                            v.pos = pos;
+                            v.subsurface.set_position(pos.0, pos.1);
+                        }
+                        if let Some(host) = &self.host {
+                            host.parent.commit();
+                        }
+                        let files: Vec<_> = self.selected.iter().filter_map(|&i| self.file(i)).collect();
+                        return (!files.is_empty()).then_some(Event::Drop { target, files, at });
+                    }
+                    self.drop_icons(config, press.index);
                     return None;
                 }
                 // A click (no drag) in a group selects that one icon.
@@ -610,6 +776,43 @@ impl Desktop {
             self.items[pressed].id,
             grid.cell_at(self.views[pressed].pos)
         );
+    }
+
+    /// The icon at `at` (wallpaper coordinates) that can take the dragged icons: the trash
+    /// or a folder, not one of the dragged ones.
+    fn drop_target(&self, config: &Config, at: (f64, f64)) -> Option<usize> {
+        let host = self.host.as_ref()?;
+        let grid = Grid::new(config, host.area);
+        let (x, y) = (at.0 as i32, at.1 as i32);
+        self.views
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !self.selected.contains(i))
+            .find(|(_, v)| overlaps((x, y, 1, 1), (v.pos.0, v.pos.1, grid.cell.0, grid.cell.1)))
+            .map(|(i, _)| i)
+            .filter(|&i| self.takes_drops(i))
+    }
+
+    /// Whether icon `index` is the trash or a folder.
+    pub fn takes_drops(&self, index: usize) -> bool {
+        self.items.get(index).is_some_and(|item| match &item.open {
+            Open::Trash => true,
+            Open::Path(p) => p.is_dir(),
+            _ => false,
+        })
+    }
+
+    fn set_target(&mut self, globals: &Globals, text: &mut Text, config: &Config, target: Option<usize>) {
+        let Some(press) = self.press.as_mut() else {
+            return;
+        };
+        if press.target == target {
+            return;
+        }
+        let old = std::mem::replace(&mut press.target, target);
+        for i in [old, target].into_iter().flatten() {
+            self.draw(globals, text, config, i);
+        }
     }
 
     /// Whether `surface` is the wallpaper the icons stand on.
@@ -757,6 +960,124 @@ impl Desktop {
         self.set_selection(globals, text, config, index.into_iter().collect());
     }
 
+    /// The desktop directory, when icons show it.
+    pub fn dir(&self) -> Option<&std::path::Path> {
+        self.dir.as_deref()
+    }
+
+    /// The file of icon `index` (None for "Computer" and "Trash").
+    pub fn file(&self, index: usize) -> Option<std::path::PathBuf> {
+        let item = self.items.get(index)?;
+        (!item.id.starts_with('/')).then(|| self.dir.as_ref().map(|d| d.join(&item.id)))?
+    }
+
+    pub fn editing(&self) -> bool {
+        self.edit.is_some()
+    }
+
+    /// Edit the name of icon `index` (a file) in place: all of it selected but the
+    /// extension. The caller gives the wallpaper the keyboard.
+    pub fn start_edit(&mut self, globals: &Globals, text: &mut Text, config: &Config, index: usize) -> bool {
+        if self.file(index).is_none() {
+            return false;
+        }
+        self.cancel_edit(globals, text, config);
+        let name = self.items[index].id.clone();
+        let is_dir = self.file(index).is_some_and(|p| p.is_dir());
+        let stem = match name.rfind('.') {
+            Some(dot) if dot > 0 && !is_dir => dot,
+            _ => name.len(),
+        };
+        self.edit = Some(Edit {
+            index,
+            text: name,
+            cursor: stem,
+            anchor: 0,
+        });
+        self.select(globals, text, config, Some(index));
+        self.draw(globals, text, config, index);
+        true
+    }
+
+    /// A key while a name is edited; Some when the edit ends.
+    pub fn edit_key(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        config: &Config,
+        ev: &KeyEvent,
+    ) -> Option<EditEnd> {
+        let edit = self.edit.as_mut()?;
+        let index = edit.index;
+        match edit.key(ev) {
+            None => {
+                self.draw(globals, text, config, index);
+                None
+            }
+            Some(save) => {
+                let edit = self.edit.take()?;
+                self.draw(globals, text, config, index);
+                let path = self.file(index)?;
+                let name = edit.text.trim().to_string();
+                Some(if save && name != self.items[index].id {
+                    EditEnd::Save { path, name }
+                } else {
+                    EditEnd::Cancel
+                })
+            }
+        }
+    }
+
+    /// Stop editing without renaming.
+    pub fn cancel_edit(&mut self, globals: &Globals, text: &mut Text, config: &Config) {
+        if let Some(edit) = self.edit.take() {
+            self.draw(globals, text, config, edit.index);
+        }
+    }
+
+    /// Whether `surface` is the icon whose name is edited.
+    pub fn is_edited(&self, surface: &WlSurface) -> bool {
+        self.edit
+            .as_ref()
+            .and_then(|e| self.views.get(e.index))
+            .is_some_and(|v| v.surface == *surface)
+    }
+
+    /// A file was renamed from `old` to `new`: its icon keeps its cell.
+    pub fn renamed(&mut self, config: &Config, old: &str, new: &str) {
+        // Its current cell, saved or not.
+        let shown = self.index_of(old).zip(self.host.as_ref()).map(|(i, host)| {
+            let (c, r) = Grid::new(config, host.area).cell_at(self.views[i].pos);
+            (c as u32, r as u32)
+        });
+        if let Some(cell) = shown.or_else(|| self.positions.get(old)) {
+            self.positions.set(new, cell);
+            self.positions.save();
+        }
+    }
+
+    /// The icon of the item with this id (file name).
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.items.iter().position(|i| i.id == id)
+    }
+
+    /// The selected icons.
+    pub fn selection(&self) -> &[usize] {
+        &self.selected
+    }
+
+    /// Put the item with file name `id` (made just now) in the cell at `at` on the
+    /// wallpaper, before the rescan that shows it.
+    pub fn place_new(&mut self, config: &Config, id: &str, at: (f64, f64)) {
+        let Some(host) = &self.host else { return };
+        let grid = Grid::new(config, host.area);
+        let (x, y) = (at.0 as i32 - grid.cell.0 / 2, at.1 as i32 - grid.cell.1 / 2);
+        let taken: Vec<(i32, i32)> = self.views.iter().map(|v| grid.cell_at(v.pos)).collect();
+        let (c, r) = grid.nearest_free((x, y), &taken);
+        self.positions.set(id, (c as u32, r as u32));
+        self.positions.save();
+    }
+
     pub fn item(&self, index: usize) -> Option<(&str, &Open, bool)> {
         self.items
             .get(index)
@@ -773,6 +1094,79 @@ impl Drop for Desktop {
             v.destroy();
         }
     }
+}
+
+/// The name field under an icon: a light box, the selection in the accent color, the
+/// cursor; the text scrolls to keep the cursor in view.
+#[allow(clippy::too_many_arguments)]
+fn draw_field(
+    pixmap: &mut Pixmap,
+    text: &mut Text,
+    style: &jantar_ui::Style,
+    accent: Color,
+    edit: &Edit,
+    top: i32,
+    line_h: u32,
+    factor: f32,
+) {
+    let pad = (4.0 * factor).round() as i32;
+    let (w, h) = (pixmap.width() as i32, pixmap.height() as i32);
+    let (fx, fy) = (pad / 2, (top - pad / 2).max(0));
+    let (fw, fh) = (w - pad, (line_h as i32 + pad).min(h - fy));
+    render::fill_rounded(
+        pixmap,
+        fx as f32,
+        fy as f32,
+        fw as f32,
+        fh as f32,
+        3.0 * factor,
+        Color::rgb(0xfa, 0xfa, 0xfa),
+    );
+    let dark = jantar_ui::Style {
+        color: Color::rgb(0x1a, 0x1a, 0x1a),
+        ..*style
+    };
+    let at = |text: &mut Text, i: usize| text.measure(&edit.text[..i], &dark).0 as i32;
+    let (a, b) = edit.selection();
+    let (xa, xb, xc) = (at(text, a), at(text, b), at(text, edit.cursor));
+    let full = text.measure(&edit.text, &dark).0 as i32;
+    let room = fw - 2 * pad;
+    // Centred when it fits, else scrolled so the cursor shows.
+    let x0 = if full <= room {
+        fx + (fw - full) / 2
+    } else {
+        fx + pad - (xc - room + pad).clamp(0, full - room)
+    };
+    if a != b {
+        let sel = Color { a: 0x90, ..accent };
+        render::fill_rounded(
+            pixmap,
+            (x0 + xa) as f32,
+            top as f32,
+            (xb - xa) as f32,
+            line_h as f32,
+            0.0,
+            sel,
+        );
+    } else {
+        let caret = Color::rgb(0x1a, 0x1a, 0x1a);
+        render::fill_rounded(
+            pixmap,
+            (x0 + xc) as f32,
+            top as f32,
+            factor.max(1.0),
+            line_h as f32,
+            0.0,
+            caret,
+        );
+    }
+    let field = Rect {
+        x: fx.max(0) as u32,
+        y: fy as u32,
+        w: fw.max(0) as u32,
+        h: fh.max(0) as u32,
+    };
+    text.draw(pixmap, &edit.text, &dark, x0, top, field);
 }
 
 /// The rectangle between two points (x, y, w, h), at least 1x1.
