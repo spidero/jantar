@@ -619,7 +619,7 @@ impl Shell {
     /// Start, restart or stop the slideshow to match the configuration.
     fn sync_slideshow(&mut self) {
         self.rebuild_slideshow();
-        self.arm_slideshow_timer(); // removes the timer without a slideshow
+        self.arm_slideshow_timer(); // removes the timer outside slideshow mode
     }
 
     /// Point the slideshow at its directory. A new directory or order starts over; other
@@ -649,7 +649,9 @@ impl Shell {
         if let Some(token) = self.slideshow_timer.take() {
             self.handle.remove(token);
         }
-        if self.slideshow.is_none() {
+        // Armed in slideshow mode even with no source yet: each tick looks again, so a
+        // wallpaper set or picture folder that appears later is picked up.
+        if self.config.wallpaper.mode != WallpaperMode::Slideshow {
             return;
         }
         let interval = self.config.wallpaper.slideshow.interval.0;
@@ -1185,9 +1187,10 @@ impl Shell {
     }
 
     /// Wayland has no "primary" output: the one saved as primary (`[[display]]`), else the
-    /// one at (0, 0), else the oldest. During a layout change two outputs may briefly share
-    /// (0, 0); the lowest id keeps the choice deterministic, and `update_output` re-checks
-    /// it. The panel (`"primary"`) and the desktop icons stand there.
+    /// one at (0, 0), else any. Ties (two outputs briefly sharing (0, 0) during a layout
+    /// change, or none there) go to the lowest connector name, as in jantar-settings'
+    /// `auto_primary`; `update_output` re-checks it. The panel (`"primary"`) and the desktop
+    /// icons stand there.
     fn primary_output(&self) -> Option<u32> {
         let infos: Vec<OutputInfo> = self
             .outputs
@@ -1209,9 +1212,9 @@ impl Shell {
                 infos
                     .iter()
                     .filter(|i| i.logical_position == Some((0, 0)))
-                    .min_by_key(|i| i.id)
+                    .min_by_key(|i| (&i.name, i.id))
             })
-            .or_else(|| infos.iter().min_by_key(|i| i.id))
+            .or_else(|| infos.iter().min_by_key(|i| (&i.name, i.id)))
             .map(|i| i.id)
     }
 
