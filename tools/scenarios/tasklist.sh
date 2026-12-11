@@ -23,6 +23,8 @@ autostart = false
 mode = "single"
 color = "#14243a"
 [panel]
+# Clicks below assume a full-width panel.
+length = "100%"
 widgets = ["tasklist", "pinned", "spacer", "clock"]
 [panel.widget.pinned]
 apps = ["foot.desktop"]

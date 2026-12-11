@@ -21,6 +21,8 @@ version = 1
 mode = "single"
 color = "#14243a"
 [panel]
+# Clicks below assume a full-width panel.
+length = "100%"
 widgets = ["pinned", "spacer", "clock"]
 [panel.magnify]
 enabled = true

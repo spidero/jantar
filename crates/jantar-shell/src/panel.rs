@@ -22,7 +22,9 @@ use smithay_client_toolkit::{
     },
     shm::slot::SlotPool,
 };
-use tiny_skia::{FillRule, Paint, Pixmap, Rect, Transform};
+use tiny_skia::{FillRule, FilterQuality, Paint, Pattern, Pixmap, Rect, SpreadMode, Transform};
+
+use crate::loader::SharedBackdrop;
 
 use crate::panel_edit::{Edit, EditEvent};
 use crate::render::{self};
@@ -159,6 +161,10 @@ pub struct Panel {
     hide_at: Option<Instant>,
     /// The pointer is over the panel.
     inside: bool,
+    /// The wallpaper's small copy and the output's logical size, for `[panel] blur`; the
+    /// blurred copy is made on first use (radius in its px).
+    backdrop: Option<(SharedBackdrop, (u32, u32))>,
+    blurred: Option<(usize, Pixmap)>,
 }
 
 /// A fade of the panel from `from` to `to` (how much of it shows).
@@ -175,6 +181,8 @@ const HIDE_DELAY: Duration = Duration::from_millis(800);
 const FIRST_HIDE: Duration = Duration::from_millis(1500);
 const FADE_TIME: Duration = Duration::from_millis(200);
 const FADE_STEP: Duration = Duration::from_millis(16);
+/// How much of the panel's opacity its color keeps over a blurred wallpaper.
+const BLUR_TINT: f32 = 0.7;
 /// The strip at the screen edge that brings a hidden panel back (logical px).
 const REVEAL: u32 = 2;
 
@@ -256,6 +264,8 @@ impl Panel {
             fade: None,
             hide_at: None,
             inside: false,
+            backdrop: None,
+            blurred: None,
         };
         panel.apply_geometry(geom);
         panel
@@ -791,6 +801,76 @@ impl Panel {
         self.input = want;
     }
 
+    /// The wallpaper behind the panel changed (None: a plain color, or blur is off);
+    /// `output` is the output's logical size.
+    pub fn set_backdrop(&mut self, env: &mut Env, backdrop: Option<SharedBackdrop>, output: (u32, u32)) {
+        let new = backdrop.map(|b| (b, output));
+        let same = match (&self.backdrop, &new) {
+            (Some((a, ao)), Some((b, bo))) => std::rc::Rc::ptr_eq(a, b) && ao == bo,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        if let Some((b, _)) = &new {
+            log::debug!(
+                "panel backdrop {}x{} of {}x{}",
+                b.size.0,
+                b.size.1,
+                b.full.0,
+                b.full.1
+            );
+        }
+        self.backdrop = new;
+        self.blurred = None;
+        if self.configured && env.config.panel.blur.get() > 0 {
+            self.draw(env);
+        }
+    }
+
+    /// Paint the blurred wallpaper under the bar (`path`, device px). False when there is
+    /// nothing to blur.
+    fn paint_backdrop(&mut self, pm: &mut Pixmap, path: &tiny_skia::Path, blur: u32) -> bool {
+        let Some((b, out)) = &self.backdrop else {
+            return false;
+        };
+        if out.0 == 0 || out.1 == 0 || b.size.0 == 0 || b.size.1 == 0 {
+            return false;
+        }
+        // Small-copy px per logical px of the output.
+        let (rx, ry) = (b.size.0 as f32 / out.0 as f32, b.size.1 as f32 / out.1 as f32);
+        let radius = ((blur as f32 * rx).round() as usize).max(1);
+        if self.blurred.as_ref().is_none_or(|(r, _)| *r != radius) {
+            let mut data = b.rgba.clone();
+            crate::render::box_blur(&mut data, b.size.0 as usize, b.size.1 as usize, radius);
+            self.blurred = tiny_skia::IntSize::from_wh(b.size.0, b.size.1)
+                .and_then(|size| Pixmap::from_vec(data, size))
+                .map(|p| (radius, p));
+        }
+        let Some((_, small)) = &self.blurred else {
+            return false;
+        };
+        let f = self.scale.factor();
+        let (ox, oy) = self.origin(*out);
+        // Small px -> panel device px: back to the output's logical px, then onto the panel.
+        let transform = Transform::from_row(f / rx, 0.0, 0.0, f / ry, -(ox as f32) * f, -(oy as f32) * f);
+        let shader = Pattern::new(
+            small.as_ref(),
+            SpreadMode::Pad,
+            FilterQuality::Bilinear,
+            1.0,
+            transform,
+        );
+        let paint = Paint {
+            shader,
+            anti_alias: true,
+            ..Paint::default()
+        };
+        pm.fill_path(path, &paint, FillRule::Winding, Transform::identity(), None);
+        true
+    }
+
     /// The transparent room in physical px.
     fn room_px(&self) -> u32 {
         self.scale.to_device()(self.geom.room)
@@ -857,15 +937,24 @@ impl Panel {
         let alpha = (f32::from(bg.a) * cfg.opacity.get()).round() as u8;
         let (bx, by, bw, bh) = (bar.x as f32, bar.y as f32, bar.w as f32, bar.h as f32);
         let radius = (cfg.radius.get() as f32 * f).min(bw.min(bh) / 2.0);
-        let mut paint = Paint::default();
-        paint.set_color_rgba8(bg.r, bg.g, bg.b, alpha);
-        paint.anti_alias = true;
-        if radius > 0.0 {
-            if let Some(path) = render::rounded_path(bx, by, bw, bh, radius) {
-                pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
-            }
-        } else if let Some(r) = Rect::from_xywh(bx, by, bw, bh) {
-            pm.fill_rect(r, &paint, Transform::identity(), None);
+        let path = if radius > 0.0 {
+            render::rounded_path(bx, by, bw, bh, radius)
+        } else {
+            Rect::from_xywh(bx, by, bw, bh).map(tiny_skia::PathBuilder::from_rect)
+        };
+        if let Some(path) = path {
+            // Blurred wallpaper under the panel's color, which then covers less of it:
+            // at full opacity nothing of the blur would show.
+            let blurred = cfg.blur.get() > 0 && self.paint_backdrop(&mut pm, &path, cfg.blur.get());
+            let alpha = if blurred {
+                (f32::from(alpha) * BLUR_TINT).round() as u8
+            } else {
+                alpha
+            };
+            let mut paint = Paint::default();
+            paint.set_color_rgba8(bg.r, bg.g, bg.b, alpha);
+            paint.anti_alias = true;
+            pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
         }
 
         // Accent line on the side facing the screen center (inside the rounded corners).

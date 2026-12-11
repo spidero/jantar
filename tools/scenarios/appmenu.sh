@@ -14,7 +14,7 @@ if [[ -z ${RESULT:-} ]]; then
     SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-appmenu.XXXXXX")
     trap 'rm -rf "$SCRATCH"' EXIT
     mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/data/applications/sub" "$SCRATCH/state" "$SCRATCH/cache" "$SCRATCH/desk"
-    printf 'version = 1\n[wallpaper]\nmode = "single"\ncolor = "#14243a"\n[panel.widget.pinned]\napps = []\n' >"$SCRATCH/config/jantar/jantar.toml"
+    printf 'version = 1\n[wallpaper]\nmode = "single"\ncolor = "#14243a"\n[panel]\nlength = "100%%"\n[panel.widget.launcher]\nsize = 32\n[panel.widget.pinned]\napps = []\n' >"$SCRATCH/config/jantar/jantar.toml"
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     # Only our applications: no system directories.
     printf '[Desktop Entry]\nType=Application\nName=Zeta Launch Test\nGenericName=Test program\nExec=touch %s/launched\nCategories=Utility;\n' \

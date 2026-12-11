@@ -30,6 +30,11 @@ mode = "single"
 color = "#14243a"
 [term]
 autostart = false
+[panel]
+# Clicks below assume a full-width panel and a logo inside it.
+length = "100%"
+[panel.widget.launcher]
+size = 32
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     if [[ ${1:-} != --no-build ]]; then

@@ -109,6 +109,7 @@ pub enum Msg {
     Magnify,
     MagnifyOn,
     Corners,
+    Blur,
     AccentLine,
     Autohide,
     LauncherButton,
@@ -297,6 +298,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
         AlignEnd => ("Do końca", "At the end"),
         Opacity => ("Krycie", "Opacity"),
         Corners => ("Zaokrąglenie rogów", "Rounded corners"),
+        Blur => ("Rozmycie tapety pod paskiem", "Blur the wallpaper behind it"),
         AccentLine => ("Linia w kolorze akcentu", "Accent line"),
         Autohide => (
             "Ukrywaj pasek, gdy kursor go opuści (wraca przy krawędzi ekranu)",

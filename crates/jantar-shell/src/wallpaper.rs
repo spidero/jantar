@@ -284,6 +284,11 @@ impl Wallpaper {
         self.scale.set(scale120)
     }
 
+    /// The output's size in logical px (as configured).
+    pub fn logical_size(&self) -> (u32, u32) {
+        self.size
+    }
+
     /// Size of an image buffer in device pixels; None before the first configure.
     fn device_size(&self) -> Option<(u32, u32)> {
         let (w, h) = self.size;
@@ -297,12 +302,13 @@ impl Wallpaper {
     /// as well when that image is already shown, failed or being loaded. Going back to the
     /// image on screen drops work for another one (a pending job, a ready image or a
     /// running crossfade), so that late result does not replace it.
-    pub fn want(&mut self, image: Option<&Path>, fit: Fit, color: Color) -> Option<Key> {
+    pub fn want(&mut self, image: Option<&Path>, fit: Fit, color: Color, backdrop: bool) -> Option<Key> {
         let key = Key {
             path: image?.to_path_buf(),
             size: self.device_size()?,
             fit,
             color,
+            backdrop,
         };
         if self.screen.key() == Some(&key) {
             self.pending = None;
@@ -672,6 +678,7 @@ mod tests {
             size: (10, 10),
             fit: Fit::Fill,
             color: Color::rgb(0, 0, 0),
+            backdrop: false,
         }
     }
 

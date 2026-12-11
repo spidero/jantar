@@ -155,6 +155,8 @@ struct OutputEntry {
     output: WlOutput,
     wallpaper: Wallpaper,
     panel: Option<Panel>,
+    /// The wallpaper's small copy for the panel's blur (an image is shown, blur is on).
+    backdrop: Option<loader::SharedBackdrop>,
 }
 
 /// Ids of the shell's own battery warnings: from the top, far from the daemon's.
@@ -706,9 +708,11 @@ impl Shell {
             wallpaper.note_color(cfg.color);
             if image.is_none() {
                 wallpaper.show_color(&self.globals, &self.qh);
+                entry.backdrop = None;
                 continue;
             }
-            let Some(key) = wallpaper.want(image.as_deref(), cfg.fit, cfg.color) else {
+            let blur = self.config.panel.blur.get() > 0;
+            let Some(key) = wallpaper.want(image.as_deref(), cfg.fit, cfg.color, blur) else {
                 continue;
             };
             let id = match jobs.iter().find(|(_, k)| *k == key) {
@@ -723,6 +727,21 @@ impl Shell {
         }
     }
 
+    /// Give each panel the blurred-wallpaper copy of its output.
+    fn update_backdrops(&mut self) {
+        let mut env = Env {
+            globals: &self.globals,
+            text: &mut self.text,
+            config: &self.config,
+        };
+        for entry in self.outputs.values_mut() {
+            let size = entry.wallpaper.logical_size();
+            if let Some(panel) = entry.panel.as_mut() {
+                panel.set_backdrop(&mut env, entry.backdrop.clone(), size);
+            }
+        }
+    }
+
     /// Crossfade duration for slideshow changes; None for a plain switch.
     fn crossfade(&self) -> Option<Duration> {
         let cfg = &self.config.wallpaper;
@@ -733,6 +752,13 @@ impl Shell {
 
     fn on_image_done(&mut self, done: loader::Done) {
         let crossfade = self.crossfade();
+        // One small copy for every output that takes this image.
+        let backdrop = done
+            .result
+            .as_ref()
+            .ok()
+            .and_then(|f| f.backdrop.clone())
+            .map(std::rc::Rc::new);
         for entry in self.outputs.values_mut() {
             if entry.wallpaper.job_done(
                 &self.globals,
@@ -740,11 +766,14 @@ impl Shell {
                 done.id,
                 &done.result,
                 crossfade.is_some(),
-            ) && done.result.is_ok()
-            {
-                log::debug!("wallpaper image ready on {}", entry.name);
+            ) {
+                if done.result.is_ok() {
+                    log::debug!("wallpaper image ready on {}", entry.name);
+                }
+                entry.backdrop = backdrop.clone();
             }
         }
+        self.update_backdrops();
         self.maybe_start_crossfade(crossfade);
     }
 
@@ -1067,6 +1096,9 @@ impl Shell {
                 self.sync_slideshow();
             }
             self.update_wallpapers();
+        } else if (old.panel.blur.get() > 0) != (self.config.panel.blur.get() > 0) {
+            // The small copy for the blur is made (or no longer) with the wallpaper.
+            self.update_wallpapers();
         }
         if old.panel != self.config.panel
             || old.theme != self.config.theme
@@ -1128,6 +1160,7 @@ impl Shell {
                 output,
                 wallpaper,
                 panel: None,
+                backdrop: None,
             },
         );
         self.sync_panels(qh);
@@ -2851,6 +2884,7 @@ impl Shell {
         }
         let pinned = self.pinned_apps();
         let mut created = false;
+        let mut has_new = false;
         for (id, entry) in &mut self.outputs {
             let want = targets.contains(id);
             match (&entry.panel, want) {
@@ -2874,6 +2908,7 @@ impl Shell {
                     }
                     entry.panel = Some(panel);
                     created = true;
+                    has_new = true;
                 }
                 (Some(_), false) => {
                     log::info!("panel removed from {}", entry.name);
@@ -2884,6 +2919,9 @@ impl Shell {
         }
         if created {
             self.arm_timer();
+        }
+        if has_new {
+            self.update_backdrops();
         }
     }
 }

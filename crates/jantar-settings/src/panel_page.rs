@@ -20,6 +20,7 @@ pub enum Slider {
     TaskWidth,
     MagnifyScale,
     Radius,
+    Blur,
     LogoSize,
 }
 
@@ -127,6 +128,7 @@ impl PanelPage {
                         Write::Int(&["panel", "widget", "tasklist", "max_width"], v.round() as i64)
                     }
                     Slider::Radius => Write::Int(&["panel", "radius"], v.round() as i64),
+                    Slider::Blur => Write::Int(&["panel", "blur"], v.round() as i64),
                     Slider::LogoSize => {
                         Write::Int(&["panel", "widget", "launcher", "size"], v.round() as i64)
                     }
@@ -261,6 +263,18 @@ impl PanelPage {
             p.radius.get() as f32,
             format!("{radius:.0} px"),
         );
+        let blur = self.value(Slider::Blur, p.blur.get() as f32);
+        let blur = with_value(
+            Slider::Blur,
+            0.0..=24.0,
+            1.0,
+            p.blur.get() as f32,
+            if blur < 0.5 {
+                "—".to_owned()
+            } else {
+                format!("{blur:.0} px")
+            },
+        );
         let look = column![
             checkbox(p.line)
                 .label(t(Msg::AccentLine))
@@ -389,6 +403,7 @@ impl PanelPage {
             labeled(t(Msg::PanelLength), length.into()),
             labeled(t(Msg::Opacity), opacity.into()),
             labeled(t(Msg::Corners), corners.into()),
+            labeled(t(Msg::Blur), blur.into()),
             labeled("", look.into()),
             labeled(t(Msg::Displays), outputs.into()),
             labeled(t(Msg::Widgets), widgets.into()),

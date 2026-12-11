@@ -121,6 +121,51 @@ pub fn picture(w: u32, h: u32, rgba: &[u8], px: u32) -> Option<Pixmap> {
     Some(out)
 }
 
+/// Blur premultiplied RGBA pixels in place: three box passes each way (close to a
+/// gaussian), `r` px wide, edges repeated.
+pub fn box_blur(data: &mut [u8], w: usize, h: usize, r: usize) {
+    if r == 0 || w == 0 || h == 0 || data.len() < w * h * 4 {
+        return;
+    }
+    let mut line = Vec::new();
+    for _ in 0..3 {
+        for y in 0..h {
+            blur_line(data, y * w * 4, 4, w, r, &mut line);
+        }
+        for x in 0..w {
+            blur_line(data, x * 4, w * 4, h, r, &mut line);
+        }
+    }
+}
+
+/// One box pass over `n` pixels starting at byte `start`, `step` bytes apart.
+fn blur_line(data: &mut [u8], start: usize, step: usize, n: usize, r: usize, line: &mut Vec<[u8; 4]>) {
+    line.clear();
+    line.extend((0..n).map(|i| {
+        let o = start + i * step;
+        [data[o], data[o + 1], data[o + 2], data[o + 3]]
+    }));
+    let at = |i: isize| line[i.clamp(0, n as isize - 1) as usize];
+    let width = (2 * r + 1) as u32;
+    let mut sum = [0u32; 4];
+    for i in -(r as isize)..=(r as isize) {
+        let p = at(i);
+        for c in 0..4 {
+            sum[c] += u32::from(p[c]);
+        }
+    }
+    for i in 0..n {
+        let o = start + i * step;
+        for c in 0..4 {
+            data[o + c] = ((sum[c] + width / 2) / width) as u8;
+        }
+        let (add, sub) = (at(i as isize + r as isize + 1), at(i as isize - r as isize));
+        for c in 0..4 {
+            sum[c] = sum[c] + u32::from(add[c]) - u32::from(sub[c]);
+        }
+    }
+}
+
 /// A rounded rectangle's outline (the corner radius is capped at half the shorter side).
 pub fn rounded_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {
     let r = r.min(w / 2.0).min(h / 2.0);
@@ -153,4 +198,24 @@ pub fn fill_rounded(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, c: 
         Transform::identity(),
         None,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::box_blur;
+
+    #[test]
+    fn blur_spreads_and_keeps_flat_areas() {
+        // A white pixel in the middle of black: it spreads, the total stays about the same.
+        let (w, h) = (9, 9);
+        let mut px = vec![0u8; w * h * 4];
+        let mid = (4 * w + 4) * 4;
+        px[mid..mid + 4].copy_from_slice(&[255, 255, 255, 255]);
+        let mut flat = vec![120u8; w * h * 4];
+        box_blur(&mut px, w, h, 1);
+        box_blur(&mut flat, w, h, 2);
+        assert!(px[mid] < 255 && px[mid] > 0);
+        assert!(px[(4 * w + 6) * 4] > 0);
+        assert!(flat.iter().all(|&v| v == 120));
+    }
 }

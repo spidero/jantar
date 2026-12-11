@@ -856,6 +856,10 @@ pub struct Panel {
     pub opacity: Opacity,
     /// Rounded corners of the bar (logical px; 0 = square).
     pub radius: Bounded<0, 48>,
+    /// The wallpaper behind the bar, blurred (radius in logical px; 0 = off). The
+    /// compositor cannot blur, so it is the shell's own wallpaper: windows under a hidden
+    /// panel are not blurred.
+    pub blur: Bounded<0, 40>,
     /// The accent line on the bar's side facing the screen.
     pub line: bool,
     /// The panel fades out when the pointer leaves it (windows get its room) and comes
@@ -873,10 +877,12 @@ impl Default for Panel {
         Self {
             edge: Edge::Bottom,
             size: Bounded::new(40),
-            length: Length::Percent(100.0),
+            // A floating look by default (owner's decision 2026-12-11).
+            length: Length::Percent(95.0),
             align: Align::Center,
-            opacity: Opacity::new_unchecked(0.9),
-            radius: Bounded::new(0),
+            opacity: Opacity::new_unchecked(0.7),
+            radius: Bounded::new(5),
+            blur: Bounded::new(0),
             line: false,
             autohide: false,
             outputs: Outputs::Primary,

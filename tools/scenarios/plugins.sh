@@ -20,6 +20,8 @@ version = 1
 mode = "single"
 color = "#14243a"
 [panel]
+# Clicks below assume a full-width panel.
+length = "100%"
 widgets = ["counter", "stuck", "cmd", "ticker", "missing", "slow", "spacer", "clock"]
 [plugins.counter]
 start = 5
