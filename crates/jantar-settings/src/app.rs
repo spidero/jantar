@@ -88,6 +88,8 @@ pub struct App {
     /// "Own folder" picked while no directory is set yet: the directory field shows.
     own_folder: bool,
     status: Status,
+    /// Writes so far, to clear only the latest "Saved".
+    saves: u64,
     gallery: Gallery,
     /// Transition time while the slider is dragged; written when it is released.
     dragged_ms: Option<u32>,
@@ -116,10 +118,14 @@ const GALLERY_MAX: usize = 120;
 /// decode buffers of large photos do not pile up in memory.
 const THUMBS_IN_FLIGHT: usize = 2;
 
+/// How long "Saved" stays under the page after a change.
+const SAVED_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
     Idle,
-    Saved,
+    /// Shown for `SAVED_FOR`, then cleared; the number tells the saves apart.
+    Saved(u64),
     /// A field's value is not usable yet; shown under the field, nothing written.
     Field(Field, String),
     /// Writing or validating the file failed.
@@ -142,6 +148,8 @@ pub enum Message {
     Displays(displays_page::Message),
     Panel(panel_page::Message),
     Term(term_page::Message),
+    /// The "Saved" message of this save has been shown long enough.
+    SavedShown(u64),
     Power(power_page::Message),
     /// One of `CLOCK_PRESETS`.
     ClockPreset(usize),
@@ -266,6 +274,7 @@ impl App {
             config,
             lang,
             status: Status::Idle,
+            saves: 0,
             gallery: Gallery::default(),
             dragged_ms: None,
         }
@@ -335,7 +344,8 @@ impl App {
         match self.doc.change(edit) {
             Ok(config) => {
                 self.config = config;
-                self.status = Status::Saved;
+                self.saves += 1;
+                self.status = Status::Saved(self.saves);
             }
             Err(e) => self.status = Status::Error(e),
         }
@@ -359,10 +369,36 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let saves = self.saves;
+        let task = self.handle(message);
+        if self.saves == saves {
+            return task;
+        }
+        // A new save: its message goes away after a while (a pool thread sleeps, as `tick`).
+        let n = self.saves;
+        Task::batch([
+            task,
+            Task::perform(async { std::thread::sleep(SAVED_FOR) }, move |()| {
+                Message::SavedShown(n)
+            }),
+        ])
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         let lang = self.lang;
         match message {
+            Message::SavedShown(n) => {
+                if self.status == Status::Saved(n) {
+                    self.status = Status::Idle;
+                }
+                return Task::none();
+            }
             Message::Page(page) => {
                 self.page = page;
+                // "Saved" belongs to the page it was made on.
+                if matches!(self.status, Status::Saved(_)) {
+                    self.status = Status::Idle;
+                }
                 if page == Page::Displays {
                     return self.displays.ensure_loaded().map(Message::Displays);
                 }
@@ -899,7 +935,7 @@ impl App {
     /// Saved / the error of the last write.
     fn status_line(&self) -> Element<'_, Message> {
         match &self.status {
-            Status::Saved => text(tr(self.lang, Msg::Saved)).style(text::success),
+            Status::Saved(_) => text(tr(self.lang, Msg::Saved)).style(text::success),
             Status::Error(e) => text(e.clone()).style(text::danger),
             Status::Idle | Status::Field(..) => text(""),
         }
@@ -1219,6 +1255,28 @@ mod tests {
         let _ = app.update(Message::Interval("10 minutes".into()));
         assert_eq!(app.interval, "10 minutes");
         assert!(matches!(app.status, Status::Field(Field::Interval, _)));
+    }
+
+    #[test]
+    fn saved_goes_away() {
+        let dir = std::env::temp_dir().join(format!("jantar-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let doc = ConfigDoc::from_text(&dir.join("jantar.toml"), "version = 1\n").expect("parses");
+        let config = doc.config().expect("valid");
+        let mut app = App::new(doc, config, Lang::En);
+        let _ = app.update(Message::Mode(WallpaperMode::Single));
+        assert_eq!(app.status, Status::Saved(1));
+        let _ = app.update(Message::Mode(WallpaperMode::Slideshow));
+        // The first save's timer does not clear the second save's message.
+        let _ = app.update(Message::SavedShown(1));
+        assert_eq!(app.status, Status::Saved(2));
+        let _ = app.update(Message::SavedShown(2));
+        assert_eq!(app.status, Status::Idle);
+        // Another page does not show the last page's "Saved".
+        let _ = app.update(Message::Mode(WallpaperMode::Single));
+        let _ = app.update(Message::Page(Page::Clock));
+        assert_eq!(app.status, Status::Idle);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
