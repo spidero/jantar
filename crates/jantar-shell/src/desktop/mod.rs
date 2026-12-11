@@ -187,13 +187,112 @@ impl Desktop {
             .selected
             .and_then(|i| self.items.get(i))
             .map(|i| i.id.clone());
-        self.items = items;
+        let old = std::mem::replace(&mut self.items, items);
         self.selected = selected.and_then(|id| self.items.iter().position(|i| i.id == id));
         self.hovered = None;
         self.press = None;
         self.last_click = None;
-        self.rebuild(globals, qh, text, config);
+        self.update_views(globals, qh, text, config, old);
         true
+    }
+
+    /// After a rescan: keep the surfaces of items still there (redrawing the changed
+    /// ones), make surfaces for new items and drop the rest. Icons that stay keep their
+    /// cells, saved or not, so a new file does not shuffle the desktop.
+    fn update_views(
+        &mut self,
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        text: &mut Text,
+        config: &Config,
+        old_items: Vec<Item>,
+    ) {
+        let Some(host) = &self.host else { return };
+        if self.views.len() != old_items.len() {
+            self.rebuild(globals, qh, text, config);
+            return;
+        }
+        let grid = Grid::new(config, host.area);
+        let mut old: Vec<Option<(Item, View)>> = old_items
+            .into_iter()
+            .zip(self.views.drain(..))
+            .map(Some)
+            .collect();
+        let current = |id: &str| {
+            old.iter()
+                .flatten()
+                .find(|(item, _)| item.id == id)
+                .map(|(_, v)| {
+                    let (c, r) = grid.cell_at(v.pos);
+                    (c as u32, r as u32)
+                })
+        };
+        let cells = grid.assign_with(&self.items, |id| current(id).or_else(|| self.positions.get(id)));
+        let mut redraw = Vec::new();
+        for (i, (item, cell)) in self.items.iter().zip(cells).enumerate() {
+            let pos = grid.origin(cell);
+            let reused = old
+                .iter_mut()
+                .find(|o| o.as_ref().is_some_and(|(it, _)| it.id == item.id))
+                .and_then(Option::take);
+            let view = match reused {
+                Some((before, mut view)) => {
+                    if before != *item {
+                        view.image = None;
+                        redraw.push(i);
+                    }
+                    if view.pos != pos {
+                        view.pos = pos;
+                        view.subsurface.set_position(pos.0, pos.1);
+                    }
+                    view
+                }
+                None => {
+                    redraw.push(i);
+                    match self.new_view(globals, qh, &host.parent, pos) {
+                        Some(v) => v,
+                        None => return,
+                    }
+                }
+            };
+            self.views.push(view);
+        }
+        for (_, view) in old.into_iter().flatten() {
+            view.destroy();
+        }
+        let parent = host.parent.clone();
+        for i in redraw {
+            self.draw(globals, text, config, i);
+        }
+        parent.commit();
+    }
+
+    fn new_view(
+        &self,
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        parent: &WlSurface,
+        pos: (i32, i32),
+    ) -> Option<View> {
+        let Some(subcompositor) = &globals.subcompositor else {
+            log::warn!("desktop icons need wl_subcompositor");
+            return None;
+        };
+        let surface = globals.compositor.create_surface(qh);
+        let subsurface = subcompositor.get_subsurface(&surface, parent, qh, Ignore);
+        subsurface.set_desync();
+        subsurface.set_position(pos.0, pos.1);
+        let viewport = globals
+            .viewporter
+            .as_ref()
+            .map(|v| v.get_viewport(&surface, qh, Ignore));
+        Some(View {
+            surface,
+            subsurface,
+            viewport,
+            pos,
+            image: None,
+        })
     }
 
     /// Show the icons on `host` (None: nowhere).
@@ -225,31 +324,15 @@ impl Desktop {
             v.destroy();
         }
         let Some(host) = &self.host else { return };
-        let Some(subcompositor) = &globals.subcompositor else {
-            log::warn!("desktop icons need wl_subcompositor");
-            return;
-        };
         let grid = Grid::new(config, host.area);
         let cells = grid.assign(&self.items, &self.positions);
-        for cell in cells {
-            let surface = globals.compositor.create_surface(qh);
-            let subsurface = subcompositor.get_subsurface(&surface, &host.parent, qh, Ignore);
-            subsurface.set_desync();
-            let pos = grid.origin(cell);
-            subsurface.set_position(pos.0, pos.1);
-            let viewport = globals
-                .viewporter
-                .as_ref()
-                .map(|v| v.get_viewport(&surface, qh, Ignore));
-            self.views.push(View {
-                surface,
-                subsurface,
-                viewport,
-                pos,
-                image: None,
-            });
-        }
         let parent = host.parent.clone();
+        for cell in cells {
+            let Some(view) = self.new_view(globals, qh, &parent, grid.origin(cell)) else {
+                return;
+            };
+            self.views.push(view);
+        }
         for i in 0..self.views.len() {
             self.draw(globals, text, config, i);
         }
@@ -574,10 +657,15 @@ impl Grid {
     /// A cell for every item: its saved one when inside the grid and free, else the
     /// first free cell, column by column.
     fn assign(&self, items: &[Item], positions: &Positions) -> Vec<(i32, i32)> {
+        self.assign_with(items, |id| positions.get(id))
+    }
+
+    /// [`Grid::assign`] with the wanted cells from `wanted`.
+    fn assign_with(&self, items: &[Item], wanted: impl Fn(&str) -> Option<(u32, u32)>) -> Vec<(i32, i32)> {
         let mut out: Vec<Option<(i32, i32)>> = vec![None; items.len()];
         let mut taken: Vec<(i32, i32)> = Vec::new();
         for (i, item) in items.iter().enumerate() {
-            if let Some((c, r)) = positions.get(&item.id) {
+            if let Some((c, r)) = wanted(&item.id) {
                 let cell = (c as i32, r as i32);
                 if cell.0 < self.cols && cell.1 < self.rows && !taken.contains(&cell) {
                     out[i] = Some(cell);
@@ -628,5 +716,20 @@ mod tests {
         // Dropped on a taken cell: a neighbour.
         let (c, r) = grid.nearest_free(grid.origin((3, 2)), &[(3, 2)]);
         assert_eq!((c - 3).abs() + (r - 2).abs(), 1, "{c},{r}");
+    }
+
+    #[test]
+    fn a_new_item_does_not_move_the_others() {
+        let grid = Grid::new(&Config::default(), (0, 0, 1920, 1040));
+        let before = grid.assign(&[item("a"), item("c")], &Positions::default());
+        // "b" sorts between them; the icons there keep their current cells.
+        let now = |id: &str| match id {
+            "a" => Some((before[0].0 as u32, before[0].1 as u32)),
+            "c" => Some((before[1].0 as u32, before[1].1 as u32)),
+            _ => None,
+        };
+        let cells = grid.assign_with(&[item("a"), item("b"), item("c")], now);
+        assert_eq!((cells[0], cells[2]), (before[0], before[1]));
+        assert!(cells[1] != cells[0] && cells[1] != cells[2]);
     }
 }
