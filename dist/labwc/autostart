@@ -34,6 +34,10 @@ log=$state/jantar-shell.log
     done
 ) &
 
+# XDG autostart programs (~/.config/autostart, /etc/xdg/autostart) and a polkit agent, once
+# per session, after jantar-shell is up. `jantar-shell autostart --list` shows the choice.
+jantar-shell autostart >"$state/autostart.log" 2>&1 &
+
 # Per-user additions (monitor layout with wlr-randr or kanshi, notifications, ...).
 user_autostart=${XDG_CONFIG_HOME:-$HOME/.config}/jantar/autostart
 [ -r "$user_autostart" ] && sh "$user_autostart" &

@@ -194,7 +194,7 @@ fn collect(root: &Path, dir: &Path, seen: &mut HashSet<PathBuf>, out: &mut Vec<(
 }
 
 /// `TryExec`: an absolute path that is executable, or a name found in `PATH`.
-fn program_exists(program: &str) -> bool {
+pub fn program_exists(program: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
     let executable =
         |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);

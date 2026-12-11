@@ -32,7 +32,11 @@ jantar-term --standalone   # a process of its own
 ## Settings
 
 `[term]` and `[term.quake]` in `jantar.toml`, or the Terminal page of the settings; changes apply at once.
-The color schemes range from the desktop's own to green / amber phosphor and an 8-bit home computer.
+The color schemes range from the desktop's own to green / amber phosphor and an 8-bit home computer, plus
+Solarized (dark and light), Gruvbox Dark, Nord and Dracula; choose one from the list in the settings. **New
+scheme** makes a copy of the chosen one that you can rename and recolor (text, background, cursor and the 16
+colors, as `#rrggbb`). Your schemes are kept in `jantar.toml`, in `[term.schemes.<id>]`, so they move with
+the file; `[term] colors = "<id>"` chooses one.
 
 ![jantar-term's drop-down terminal (F12) over the desktop and a terminal window, with two tabs](screenshots/terminal-quake.png)
 

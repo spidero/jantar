@@ -1,6 +1,7 @@
 //! jantar-shell: wallpaper, panel and menus for Wayland (layer-shell client).
 
 mod appmenu;
+mod autostart;
 mod battery;
 mod bubbles;
 mod bus;
@@ -41,6 +42,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("--check-config") => check_config(args.get(1).map(PathBuf::from)),
         Some("msg") => msg(&args[1..]),
+        Some("autostart") => autostart::main(&args[1..]),
         Some("--version") => {
             println!("jantar-shell {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -48,7 +50,7 @@ fn main() -> ExitCode {
         None => run(),
         Some(other) => {
             eprintln!(
-                "unknown argument: {other}\nusage: jantar-shell [--check-config [PATH] | msg COMMAND | --version]"
+                "unknown argument: {other}\nusage: jantar-shell [--check-config [PATH] | msg COMMAND | autostart [--list] | --version]"
             );
             ExitCode::from(2)
         }

@@ -3,6 +3,7 @@
 //! (`.desktop` files), installed applications, terminals and the trash.
 
 pub mod apps;
+pub mod autostart;
 pub mod dirs;
 pub mod entry;
 pub mod icons;

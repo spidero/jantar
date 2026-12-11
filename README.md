@@ -19,7 +19,8 @@ Jantar runs on the [labwc](https://labwc.github.io/) compositor and is made of:
 
 - **jantar-shell:** the wallpaper, desktop icons, the panel and its menus.
 - **jantar-settings:** the settings application.
-- **jantar-term:** a terminal with tabs and a drop-down mode ([more](docs/terminal.md)).
+- **jantar-term:** a terminal with tabs, a drop-down mode and color schemes, your own too
+  ([more](docs/terminal.md)).
 - **jantar-lock:** the screen locker.
 
 What works:
@@ -34,6 +35,9 @@ What works:
   wallpaper.
 - **Settings:** wallpaper, displays, panel, clock, appearance, terminal and power.
 - **Screen lock** with the session password (Super+L, the application menu).
+- **Programs at login:** the system's autostart programs (network and Bluetooth applets, KWallet or
+  GNOME Keyring unlocking, your own from `~/.config/autostart`) and a polkit agent, so programs can ask for
+  the administrator password.
 - **Power:** the screens go off and the screen locks after a while without use (a playing video holds it
   back); the screen locks before the computer sleeps.
 
@@ -138,6 +142,27 @@ Optional per-user files:
 | `~/.config/jantar/session.env` | `KEY=VALUE` lines for the session, e.g. `XKB_DEFAULT_LAYOUT=pl` |
 | `~/.config/jantar/autostart` | shell script run at login, e.g. `wlr-randr --output eDP-1 --scale 1.25` |
 | `~/.config/jantar/labwc/` | your own labwc configuration (start from a copy of `/usr/share/jantar/labwc`) |
+
+### Programs started at login
+
+The session starts the XDG autostart programs, as other desktops do: the entries in
+`~/.config/autostart` and `/etc/xdg/autostart`. A file in `~/.config/autostart` replaces the system one with
+the same name, and `Hidden=true` in it turns that program off. Entries meant only for other desktops
+(`OnlyShowIn=KDE`, ...) are skipped, and so are programs that do what Jantar does itself (tray watchers,
+notification daemons, screen lockers, other panels). When no polkit agent is among them, the session starts
+one that is installed (KDE, GNOME, MATE or LXQt); the packages recommend one. See the choice and the reasons:
+
+```
+jantar-shell autostart --list
+```
+
+What was started is logged in `~/.local/state/jantar/autostart.log`.
+
+Passwords saved by Chrome, Chromium, VS Code and other Electron programs: they know the desktops they
+can store them for, and on an unknown one, like Jantar, they keep them only lightly obscured. Tell them the
+store, e.g. `--password-store=gnome-libsecret` (GNOME Keyring) or `--password-store=kwallet6` (KWallet); for
+VS Code put `"password-store": "gnome-libsecret"` in `~/.vscode/argv.json`. The keyring opens with the
+login password when the display manager unlocks it (PAM, as GDM and SDDM set it up).
 
 The shell log is in `~/.local/state/jantar/jantar-shell.log`. After a crash the shell is restarted, up to
 5 times in a row.
