@@ -85,11 +85,18 @@ pub struct App {
     dir_hint: String,
     /// Installed wallpaper sets (read when the window opens).
     sets: Vec<jantar_config::WallpaperSet>,
+    /// Images in each of `sets`, counted once.
+    set_counts: Vec<usize>,
+    /// The slideshow's source for the settings it was worked out for: (dir, set) →
+    /// (directory shown, name of the automatic choice). Views ask on every redraw.
+    sources: std::cell::RefCell<Option<(SourceKey, Sources)>>,
     /// "Own folder" picked while no directory is set yet: the directory field shows.
     own_folder: bool,
     status: Status,
     /// Writes so far, to clear only the latest "Saved".
     saves: u64,
+    /// A timer for "Saved" is running.
+    saved_timer: bool,
     gallery: Gallery,
     /// Transition time while the slider is dragged; written when it is released.
     dragged_ms: Option<u32>,
@@ -117,6 +124,11 @@ const GALLERY_MAX: usize = 120;
 /// Thumbnails decoded at once: enough to fill the gallery quickly, few enough that the
 /// decode buffers of large photos do not pile up in memory.
 const THUMBS_IN_FLIGHT: usize = 2;
+
+/// The slideshow's `dir` and `set`.
+type SourceKey = (String, String);
+/// The gallery's directory and the name of the automatic choice.
+type Sources = (Option<PathBuf>, String);
 
 /// How long "Saved" stays under the page after a change.
 const SAVED_FOR: std::time::Duration = std::time::Duration::from_secs(3);
@@ -253,6 +265,11 @@ impl App {
 
     pub fn new(doc: ConfigDoc, config: Config, lang: Lang) -> Self {
         let w = &config.wallpaper;
+        let sets = jantar_config::wallpaper_sets();
+        let set_counts = sets
+            .iter()
+            .map(|s| jantar_config::wallpaper_files(&s.dir).len())
+            .collect();
         Self {
             page: Page::Wallpaper,
             displays: DisplaysPage::default(),
@@ -268,13 +285,17 @@ impl App {
             accent: config.theme.accent.to_string(),
             accent_request: 0,
             dir_hint: default_slideshow_dir(),
-            sets: jantar_config::wallpaper_sets(),
-            own_folder: false,
+            set_counts,
+            sources: Default::default(),
+            sets,
+            // A folder from the file keeps its field while it is cleared and retyped.
+            own_folder: !w.slideshow.dir.is_empty(),
             doc,
             config,
             lang,
             status: Status::Idle,
             saves: 0,
+            saved_timer: false,
             gallery: Gallery::default(),
             dragged_ms: None,
         }
@@ -282,9 +303,38 @@ impl App {
 
     /// The directory whose images the gallery shows: the slideshow directory.
     fn gallery_dir(&self) -> Option<PathBuf> {
-        let config_dir = self.doc.path().parent()?;
-        jantar_config::slideshow_source(&self.config.wallpaper.slideshow, config_dir)
-            .map(|s| s.dir().to_path_buf())
+        self.sources().0
+    }
+
+    /// The gallery's directory and the name of the automatic choice, worked out again
+    /// only when the slideshow's `dir` or `set` changed.
+    fn sources(&self) -> (Option<PathBuf>, String) {
+        let s = &self.config.wallpaper.slideshow;
+        let key = (s.dir.clone(), s.set.clone());
+        if let Some((k, v)) = self.sources.borrow().as_ref()
+            && *k == key
+        {
+            return v.clone();
+        }
+        let config_dir = self.doc.path().parent();
+        let source = |cfg: &jantar_config::Slideshow| {
+            config_dir.and_then(|c| jantar_config::slideshow_source_among(cfg, c, &self.sets))
+        };
+        let shown = source(s).map(|src| src.dir().to_path_buf());
+        let auto = jantar_config::Slideshow {
+            dir: String::new(),
+            set: String::new(),
+            ..s.clone()
+        };
+        let auto_name = source(&auto)
+            .map(|src| match src {
+                jantar_config::SlideshowSource::Set(set) => set.name(self.lang).to_string(),
+                jantar_config::SlideshowSource::Dir(d) => jantar_config::portable_path(&d),
+            })
+            .unwrap_or_default();
+        let value = (shown, auto_name);
+        *self.sources.borrow_mut() = Some((key, value.clone()));
+        value
     }
 
     /// (Re)load the thumbnails when the directory changed.
@@ -371,25 +421,32 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let saves = self.saves;
         let task = self.handle(message);
-        if self.saves == saves {
+        if self.saves == saves || self.saved_timer {
             return task;
         }
-        // A new save: its message goes away after a while (a pool thread sleeps, as `tick`).
+        // A new save and no timer yet: "Saved" goes away after a while. One timer at a time
+        // (a pool thread sleeps, as `tick`); typing saves on every key.
+        Task::batch([task, self.saved_timer()])
+    }
+
+    fn saved_timer(&mut self) -> Task<Message> {
+        self.saved_timer = true;
         let n = self.saves;
-        Task::batch([
-            task,
-            Task::perform(async { std::thread::sleep(SAVED_FOR) }, move |()| {
-                Message::SavedShown(n)
-            }),
-        ])
+        Task::perform(async { std::thread::sleep(SAVED_FOR) }, move |()| {
+            Message::SavedShown(n)
+        })
     }
 
     fn handle(&mut self, message: Message) -> Task<Message> {
         let lang = self.lang;
         match message {
             Message::SavedShown(n) => {
-                if self.status == Status::Saved(n) {
-                    self.status = Status::Idle;
+                self.saved_timer = false;
+                match self.status {
+                    Status::Saved(now) if now == n => self.status = Status::Idle,
+                    // Saved again meanwhile: shown for the full time after the last save.
+                    Status::Saved(_) => return self.saved_timer(),
+                    _ => {}
                 }
                 return Task::none();
             }
@@ -1106,29 +1163,18 @@ impl App {
     fn set_choices(&self) -> (Vec<SetChoice>, SetChoice) {
         let t = |m| tr(self.lang, m);
         let s = &self.config.wallpaper.slideshow;
-        let auto_name = self
-            .doc
-            .path()
-            .parent()
-            .and_then(|c| {
-                let auto = jantar_config::Slideshow {
-                    dir: String::new(),
-                    set: String::new(),
-                    ..s.clone()
-                };
-                jantar_config::slideshow_source(&auto, c)
-            })
-            .map(|src| match src {
-                jantar_config::SlideshowSource::Set(set) => set.name(self.lang).to_string(),
-                jantar_config::SlideshowSource::Dir(d) => jantar_config::portable_path(&d),
-            })
-            .unwrap_or_default();
+        let auto_name = self.sources().1;
         let mut choices = vec![SetChoice::Auto(format!("{} ({auto_name})", t(Msg::SetAuto)))];
-        choices.extend(self.sets.iter().map(|set| SetChoice::Set {
-            id: set.id.clone(),
-            name: set.name(self.lang).to_string(),
-            count: jantar_config::wallpaper_files(&set.dir).len(),
-        }));
+        choices.extend(
+            self.sets
+                .iter()
+                .zip(&self.set_counts)
+                .map(|(set, &count)| SetChoice::Set {
+                    id: set.id.clone(),
+                    name: set.name(self.lang).to_string(),
+                    count,
+                }),
+        );
         choices.push(SetChoice::Folder(t(Msg::OwnFolder)));
         let chosen = if self.own_folder || !s.dir.is_empty() {
             choices.last().cloned()

@@ -458,8 +458,14 @@ impl AppMenu {
                     self.draw(globals, text, theme, icons);
                     return None;
                 }
-                // Anything else goes back to the applications.
-                _ => self.confirm = None,
+                // Shift, Ctrl and the like alone keep the question.
+                k if k.is_modifier_key() => return None,
+                // Anything else goes back to the applications, shown at once: the key
+                // itself may change nothing else and return early.
+                _ => {
+                    self.confirm = None;
+                    self.draw(globals, text, theme, icons);
+                }
             }
         }
         let rows = self.visible_rows();

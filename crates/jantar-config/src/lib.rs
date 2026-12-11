@@ -29,8 +29,8 @@ pub use term_schemes::{
 };
 pub use values::{Bounded, Color, Interval, Length, Opacity, Scale, TimeFormat};
 pub use wallpapers::{
-    DEFAULT_SET, SLIDESHOW_SUBDIR, SlideshowSource, WallpaperSet, slideshow_source, wallpaper_set_dirs,
-    wallpaper_sets,
+    DEFAULT_SET, SLIDESHOW_SUBDIR, SlideshowSource, WallpaperSet, slideshow_source, slideshow_source_among,
+    wallpaper_set_dirs, wallpaper_sets,
 };
 
 /// Schema version written by this build.

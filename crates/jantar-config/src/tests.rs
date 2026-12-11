@@ -475,3 +475,16 @@ fn own_term_scheme_is_written_and_removed() {
     assert!(!text.contains("schemes"), "{text}");
     assert_eq!(doc.config().expect("valid").term.schemes.len(), 0);
 }
+
+#[test]
+fn wallpaper_mode_of_older_files() {
+    // A 0.3 file that names an image but no mode keeps its picture.
+    let old = ok("[wallpaper]\nimage = \"~/Obrazy/x.jpg\"\n");
+    assert_eq!(old.config.wallpaper.mode, WallpaperMode::Single);
+    // Without an image the slideshow is the default; a written mode always wins.
+    assert_eq!(ok("").config.wallpaper.mode, WallpaperMode::Slideshow);
+    let set = ok("[wallpaper]\nmode = \"slideshow\"\nimage = \"~/x.jpg\"\n");
+    assert_eq!(set.config.wallpaper.mode, WallpaperMode::Slideshow);
+    // Unknown keys are still errors.
+    err("[wallpaper]\nmodes = \"single\"\n");
+}

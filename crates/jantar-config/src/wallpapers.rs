@@ -157,8 +157,17 @@ impl SlideshowSource {
 /// 4. the default set, else the first installed one;
 /// 5. `$XDG_PICTURES_DIR/Tapety` (empty: the plain color shows).
 pub fn slideshow_source(cfg: &Slideshow, config_dir: &Path) -> Option<SlideshowSource> {
+    slideshow_source_among(cfg, config_dir, &wallpaper_sets())
+}
+
+/// [`slideshow_source`] among sets already listed by [`wallpaper_sets`].
+pub fn slideshow_source_among(
+    cfg: &Slideshow,
+    config_dir: &Path,
+    sets: &[WallpaperSet],
+) -> Option<SlideshowSource> {
     let tapety = pictures_dir().map(|d| d.join(SLIDESHOW_SUBDIR));
-    choose_source(cfg, config_dir, tapety, &wallpaper_sets())
+    choose_source(cfg, config_dir, tapety, sets)
 }
 
 fn choose_source(

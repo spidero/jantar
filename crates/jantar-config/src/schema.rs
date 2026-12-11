@@ -491,7 +491,7 @@ impl Transition {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(from = "RawWallpaper")]
 pub struct Wallpaper {
     pub mode: WallpaperMode,
     /// Color shown when there is no image (and behind letterboxed images).
@@ -500,6 +500,49 @@ pub struct Wallpaper {
     pub image: String,
     pub fit: Fit,
     pub slideshow: Slideshow,
+}
+
+/// `[wallpaper]` as written: without `mode`, a file that names an image keeps showing it
+/// (the default was a single image before 0.4, and the settings wrote `mode` only when
+/// it changed); otherwise the slideshow.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawWallpaper {
+    mode: Option<WallpaperMode>,
+    color: Color,
+    image: String,
+    fit: Fit,
+    slideshow: Slideshow,
+}
+
+impl Default for RawWallpaper {
+    fn default() -> Self {
+        let w = Wallpaper::default();
+        Self {
+            mode: None,
+            color: w.color,
+            image: w.image,
+            fit: w.fit,
+            slideshow: w.slideshow,
+        }
+    }
+}
+
+impl From<RawWallpaper> for Wallpaper {
+    fn from(raw: RawWallpaper) -> Self {
+        let mode = raw.mode.unwrap_or(if raw.image.trim().is_empty() {
+            WallpaperMode::Slideshow
+        } else {
+            WallpaperMode::Single
+        });
+        Self {
+            mode,
+            color: raw.color,
+            image: raw.image,
+            fit: raw.fit,
+            slideshow: raw.slideshow,
+        }
+    }
 }
 
 impl Default for Wallpaper {

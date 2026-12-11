@@ -1342,10 +1342,6 @@ impl Shell {
         }
     }
 
-    /// Start jantar-lock (once: a lock already running is enough). A locker that dies
-    /// (a signal, or exit status 1) leaves the session locked: it is started again to take
-    /// over the lock, a few times in a row at most. Status 0 is an unlock, 2 a lock that
-    /// never was.
     /// Lock, sleep, log out, restart or power off.
     pub fn session(&mut self, action: session::Action) {
         match action {
@@ -1354,6 +1350,10 @@ impl Shell {
         }
     }
 
+    /// Start jantar-lock (once: a lock already running is enough). A locker that dies
+    /// (a signal, or exit status 1) leaves the session locked: it is started again to take
+    /// over the lock, a few times in a row at most. Status 0 is an unlock, 2 a lock that
+    /// never was.
     pub fn lock_screen(&mut self) {
         if self.locking {
             return;
@@ -2847,10 +2847,11 @@ impl Shell {
         else {
             return;
         };
-        // Only the settings entry (owner's decision); the slideshow is controlled there and
+        // Only the settings entry (owner's decision), named for the whole desktop: the window
+        // opens on the wallpaper page and has the rest; the slideshow is controlled there and
         // through `jantar-shell msg wallpaper-next`. Disabled until jantar-settings is
         // installed (or built next to this binary).
-        let settings = tr::tr(self.lang, Msg::WallpaperSettings);
+        let settings = tr::tr(self.lang, Msg::DesktopSettings);
         let entries = vec![match spawn::find_own(SETTINGS) {
             Some(path) => (
                 jantar_ui::Item::action(settings),

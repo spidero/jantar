@@ -50,7 +50,8 @@ missing=()
 [[ -e /usr/share/xdg-desktop-portal/portals/wlr.portal ]] ||
     missing+=("xdg-desktop-portal-wlr (screenshots and screen sharing: Flameshot, ksnip, browsers)")
 agent=0
-for p in /usr/lib/*/libexec/polkit-*-agent-1 /usr/libexec/polkit-*-agent-1 /usr/lib/polkit-gnome/*agent-1; do
+for p in /usr/lib/*/libexec/polkit-*-agent-1 /usr/libexec/polkit-*-agent-1 /usr/lib/polkit-gnome/*agent-1 \
+    /usr/lib/policykit-1-gnome/*agent-1; do
     [[ -x $p ]] && agent=1
 done
 command -v lxqt-policykit-agent >/dev/null && agent=1
