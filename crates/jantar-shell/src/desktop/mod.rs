@@ -20,7 +20,9 @@ use smithay_client_toolkit::{
     reexports::{
         client::{
             QueueHandle,
-            protocol::{wl_shm::Format, wl_subsurface::WlSubsurface, wl_surface::WlSurface},
+            protocol::{
+                wl_buffer::WlBuffer, wl_shm::Format, wl_subsurface::WlSubsurface, wl_surface::WlSurface,
+            },
         },
         protocols::wp::viewporter::client::wp_viewport::WpViewport,
     },
@@ -98,13 +100,36 @@ struct Press {
     dragging: bool,
 }
 
+/// The selection rectangle: from where the button went down on the wallpaper to the
+/// pointer. Drawn with 1x1 buffers stretched by viewports (a fill and four edges), so
+/// moving it redraws nothing.
+struct Band {
+    start: (f64, f64),
+    parts: Vec<View>,
+    buffers: Vec<WlBuffer>,
+}
+
+impl Band {
+    fn destroy(self) {
+        for p in self.parts {
+            p.destroy();
+        }
+        for b in self.buffers {
+            b.destroy();
+        }
+    }
+}
+
 pub struct Desktop {
     items: Vec<Item>,
     /// Parallel to `items` while a host is set.
     views: Vec<View>,
     host: Option<Host>,
     positions: Positions,
-    selected: Option<usize>,
+    /// Selected icons, in selection order.
+    selected: Vec<usize>,
+    /// The selection rectangle being dragged on the wallpaper.
+    band: Option<Band>,
     hovered: Option<usize>,
     press: Option<Press>,
     last_click: Option<(usize, Instant)>,
@@ -129,7 +154,8 @@ impl Desktop {
             views: Vec::new(),
             host: None,
             positions: Positions::load(),
-            selected: None,
+            selected: Vec::new(),
+            band: None,
             hovered: None,
             press: None,
             last_click: None,
@@ -183,12 +209,17 @@ impl Desktop {
             return false;
         }
         log::debug!("desktop: {} icons", items.len());
-        let selected = self
+        let selected: Vec<String> = self
             .selected
-            .and_then(|i| self.items.get(i))
-            .map(|i| i.id.clone());
+            .iter()
+            .filter_map(|&i| self.items.get(i))
+            .map(|i| i.id.clone())
+            .collect();
         let old = std::mem::replace(&mut self.items, items);
-        self.selected = selected.and_then(|id| self.items.iter().position(|i| i.id == id));
+        self.selected = selected
+            .iter()
+            .filter_map(|id| self.items.iter().position(|i| i.id == *id))
+            .collect();
         self.hovered = None;
         self.press = None;
         self.last_click = None;
@@ -353,7 +384,7 @@ impl Desktop {
         let Some(mut pixmap) = Pixmap::new(cw.max(1), ch.max(1)) else {
             return;
         };
-        let state = if self.selected == Some(index) {
+        let state = if self.selected.contains(&index) {
             Some(true)
         } else if self.hovered == Some(index) {
             Some(false)
@@ -473,7 +504,10 @@ impl Desktop {
                 }
             }
             PointerEventKind::Press { button: BTN_LEFT, .. } => {
-                self.select(globals, text, config, Some(index));
+                // A press on a selected icon keeps the group (to drag it).
+                if !self.selected.contains(&index) {
+                    self.select(globals, text, config, Some(index));
+                }
                 self.press = Some(Press {
                     index,
                     grab: ev.position,
@@ -485,7 +519,9 @@ impl Desktop {
                 serial,
                 ..
             } => {
-                self.select(globals, text, config, Some(index));
+                if !self.selected.contains(&index) {
+                    self.select(globals, text, config, Some(index));
+                }
                 let pos = self.views[index].pos;
                 return Some(Event::Menu {
                     index,
@@ -501,10 +537,14 @@ impl Desktop {
                 }
                 press.dragging = true;
                 // Events keep coming from the pressed icon's surface (implicit grab), in
-                // its coordinates: move it by the pointer's offset from the grab point.
-                let v = &mut self.views[press.index];
-                v.pos = (v.pos.0 + dx.round() as i32, v.pos.1 + dy.round() as i32);
-                v.subsurface.set_position(v.pos.0, v.pos.1);
+                // its coordinates: move it (and the rest of the selection) by the
+                // pointer's offset from the grab point.
+                let (dx, dy) = (dx.round() as i32, dy.round() as i32);
+                for &i in &self.selected {
+                    let v = &mut self.views[i];
+                    v.pos = (v.pos.0 + dx, v.pos.1 + dy);
+                    v.subsurface.set_position(v.pos.0, v.pos.1);
+                }
                 if let Some(host) = &self.host {
                     host.parent.commit();
                 }
@@ -512,9 +552,13 @@ impl Desktop {
             PointerEventKind::Release { button: BTN_LEFT, .. } => {
                 let press = self.press.take()?;
                 if press.dragging {
-                    self.drop_icon(config, press.index);
+                    self.drop_icons(config, press.index);
                     self.last_click = None;
                     return None;
+                }
+                // A click (no drag) in a group selects that one icon.
+                if self.selected.len() > 1 {
+                    self.select(globals, text, config, Some(index));
                 }
                 let now = Instant::now();
                 let double = self
@@ -531,22 +575,28 @@ impl Desktop {
         None
     }
 
-    /// A dragged icon was let go: snap it to the nearest free cell and remember it.
-    fn drop_icon(&mut self, config: &Config, index: usize) {
+    /// Dragged icons were let go: snap each to the nearest free cell (the pressed one
+    /// first, so it lands where it was dropped) and remember the places.
+    fn drop_icons(&mut self, config: &Config, pressed: usize) {
         let Some(host) = &self.host else { return };
         let grid = Grid::new(config, host.area);
-        let taken: Vec<(i32, i32)> = self
+        let mut moving: Vec<usize> = vec![pressed];
+        moving.extend(self.selected.iter().copied().filter(|&i| i != pressed));
+        let mut taken: Vec<(i32, i32)> = self
             .views
             .iter()
             .enumerate()
-            .filter(|(i, _)| *i != index)
+            .filter(|(i, _)| !moving.contains(i))
             .map(|(_, v)| grid.cell_at(v.pos))
             .collect();
-        let cell = grid.nearest_free(self.views[index].pos, &taken);
-        let pos = grid.origin(cell);
-        let v = &mut self.views[index];
-        v.pos = pos;
-        v.subsurface.set_position(pos.0, pos.1);
+        for &i in &moving {
+            let cell = grid.nearest_free(self.views[i].pos, &taken);
+            taken.push(cell);
+            let pos = grid.origin(cell);
+            let v = &mut self.views[i];
+            v.pos = pos;
+            v.subsurface.set_position(pos.0, pos.1);
+        }
         host.parent.commit();
         // Saved positions of all icons: the ones never moved keep their current cells, so
         // a later change of the item list does not shuffle them.
@@ -555,7 +605,141 @@ impl Desktop {
             self.positions.set(&item.id, (c as u32, r as u32));
         }
         self.positions.save();
-        log::debug!("desktop: {} moved to cell {cell:?}", self.items[index].id);
+        log::debug!(
+            "desktop: {} moved to cell {:?}",
+            self.items[pressed].id,
+            grid.cell_at(self.views[pressed].pos)
+        );
+    }
+
+    /// Whether `surface` is the wallpaper the icons stand on.
+    pub fn is_host(&self, surface: &WlSurface) -> bool {
+        self.host.as_ref().is_some_and(|h| h.parent == *surface)
+    }
+
+    /// A pointer event on the host's wallpaper (between icons): the left button drags
+    /// a selection rectangle; a click without dragging clears the selection.
+    pub fn wallpaper_pointer(
+        &mut self,
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        text: &mut Text,
+        config: &Config,
+        ev: &PointerEvent,
+    ) {
+        match ev.kind {
+            PointerEventKind::Press { button: BTN_LEFT, .. } => {
+                self.select(globals, text, config, None);
+                if let Some(old) = self.band.take() {
+                    old.destroy();
+                }
+                self.band = self.new_band(globals, qh, config, ev.position);
+            }
+            PointerEventKind::Motion { .. } => {
+                let Some(band) = &self.band else { return };
+                let rect = band_rect(band.start, ev.position);
+                self.place_band(rect);
+                let grid = self.host.as_ref().map(|h| Grid::new(config, h.area));
+                let Some(grid) = grid else { return };
+                let hit: Vec<usize> = self
+                    .views
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| overlaps(rect, (v.pos.0, v.pos.1, grid.cell.0, grid.cell.1)))
+                    .map(|(i, _)| i)
+                    .collect();
+                self.set_selection(globals, text, config, hit);
+            }
+            PointerEventKind::Release { button: BTN_LEFT, .. } => {
+                if let Some(band) = self.band.take() {
+                    band.destroy();
+                    if let Some(host) = &self.host {
+                        host.parent.commit();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The rectangle's surfaces, not shown until the pointer moves.
+    fn new_band(
+        &self,
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        config: &Config,
+        start: (f64, f64),
+    ) -> Option<Band> {
+        let host = self.host.as_ref()?;
+        let spb = globals.single_pixel.as_ref()?;
+        globals.viewporter.as_ref()?;
+        let accent = config.theme.accent;
+        let pixel = |a: u8| {
+            // Premultiplied, each channel over the full u32 range.
+            let ch = |c: u8| (u32::from(c) * u32::from(a) / 255) * 0x0101_0101;
+            spb.create_u32_rgba_buffer(
+                ch(accent.r),
+                ch(accent.g),
+                ch(accent.b),
+                u32::from(a) * 0x0101_0101,
+                qh,
+                Ignore,
+            )
+        };
+        let buffers = vec![pixel(0x40), pixel(0xd0)];
+        let mut parts = Vec::new();
+        for _ in 0..5 {
+            let view = self.new_view(globals, qh, &host.parent, (start.0 as i32, start.1 as i32))?;
+            parts.push(view);
+        }
+        Some(Band {
+            start,
+            parts,
+            buffers,
+        })
+    }
+
+    /// Show the rectangle at `rect` (x, y, w, h).
+    fn place_band(&self, (x, y, w, h): (i32, i32, i32, i32)) {
+        let (Some(band), Some(host)) = (&self.band, &self.host) else {
+            return;
+        };
+        let edges = [
+            (x, y, w, h),         // fill
+            (x, y, w, 1),         // top
+            (x, y + h - 1, w, 1), // bottom
+            (x, y, 1, h),         // left
+            (x + w - 1, y, 1, h), // right
+        ];
+        for (i, (part, (px, py, pw, ph))) in band.parts.iter().zip(edges).enumerate() {
+            let buffer = &band.buffers[usize::from(i > 0)];
+            part.subsurface.set_position(px, py);
+            if let Some(v) = &part.viewport {
+                v.set_destination(pw.max(1), ph.max(1));
+            }
+            part.surface.set_buffer_scale(1);
+            part.surface.attach(Some(buffer), 0, 0);
+            part.surface.damage_buffer(0, 0, 1, 1);
+            part.surface.commit();
+        }
+        host.parent.commit();
+    }
+
+    /// Make `indices` the selection, redrawing the icons that changed.
+    fn set_selection(&mut self, globals: &Globals, text: &mut Text, config: &Config, indices: Vec<usize>) {
+        if indices == self.selected {
+            return;
+        }
+        let old = std::mem::replace(&mut self.selected, indices);
+        let changed: Vec<usize> = old
+            .iter()
+            .filter(|i| !self.selected.contains(i))
+            .chain(self.selected.iter().filter(|i| !old.contains(i)))
+            .copied()
+            .collect();
+        for i in changed {
+            self.draw(globals, text, config, i);
+        }
     }
 
     fn set_hovered(&mut self, globals: &Globals, text: &mut Text, config: &Config, index: Option<usize>) {
@@ -570,13 +754,7 @@ impl Desktop {
 
     /// Select icon `index` (None: nothing); used when the wallpaper is clicked too.
     pub fn select(&mut self, globals: &Globals, text: &mut Text, config: &Config, index: Option<usize>) {
-        if self.selected == index {
-            return;
-        }
-        let old = std::mem::replace(&mut self.selected, index);
-        for i in [old, index].into_iter().flatten() {
-            self.draw(globals, text, config, i);
-        }
+        self.set_selection(globals, text, config, index.into_iter().collect());
     }
 
     pub fn item(&self, index: usize) -> Option<(&str, &Open, bool)> {
@@ -588,10 +766,24 @@ impl Desktop {
 
 impl Drop for Desktop {
     fn drop(&mut self) {
+        if let Some(band) = self.band.take() {
+            band.destroy();
+        }
         for v in self.views.drain(..) {
             v.destroy();
         }
     }
+}
+
+/// The rectangle between two points (x, y, w, h), at least 1x1.
+fn band_rect(a: (f64, f64), b: (f64, f64)) -> (i32, i32, i32, i32) {
+    let (x0, x1) = (a.0.min(b.0).round() as i32, a.0.max(b.0).round() as i32);
+    let (y0, y1) = (a.1.min(b.1).round() as i32, a.1.max(b.1).round() as i32);
+    (x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))
+}
+
+fn overlaps(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
 }
 
 /// The icon grid on the host's area (logical px).

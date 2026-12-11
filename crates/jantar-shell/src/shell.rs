@@ -3565,9 +3565,13 @@ impl PointerHandler for Shell {
                 }
                 continue;
             }
+            // Between the icons: a click deselects them, a drag selects with a rectangle.
+            if self.desktop.is_host(&ev.surface) {
+                self.desktop
+                    .wallpaper_pointer(&self.globals, &self.qh, &mut self.text, &self.config, ev);
+            }
             if let PointerEventKind::Press { button, serial, .. } = ev.kind {
-                // A click on the wallpaper deselects the icons.
-                if button == BTN_LEFT {
+                if button == BTN_LEFT && !self.desktop.is_host(&ev.surface) {
                     self.desktop
                         .select(&self.globals, &mut self.text, &self.config, None);
                 }
