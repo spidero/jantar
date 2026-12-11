@@ -2,7 +2,7 @@
 # The README's and the website's main screenshots, in headless labwc with a clean demo
 # setup (the default look, a wallpaper from jantar-wallpapers, no personal files):
 # docs/screenshots/desktop.png (the pointer on the pinned programs: they grow),
-# panel.png (a close-up of the panel) and menu.png.
+# panel.png (a close-up of the panel), menu.png and terminal-quake.png.
 #
 #   tools/screenshots.sh [--no-build] [WALLPAPER]
 #
@@ -51,26 +51,37 @@ D=$(dirname "$LOG")
 OUT=${OUT_DIR:-$(cd "$D/../../docs/screenshots" && pwd)}
 
 # A terminal with a neutral prompt.
-"$REL/jantar-term" --standalone \
+"$REL/jantar-term" \
     >>"$D/term.log" 2>&1 &
 sleep 1.5
 $TI move 900 200 sleep 200 type 'uname -sr; echo $XDG_SESSION_DESKTOP' key Return sleep 600 >>"$D/ti.log" 2>&1
 # A second tab, so the tab bar shows.
-$TI key ctrl+shift+t sleep 800 type 'ls /usr/share/jantar/wallpapers' key Return sleep 600 >>"$D/ti.log" 2>&1
+$TI key Shift_L sleep 400 key ctrl+shift+t sleep 800 type 'ls /usr/share/jantar/wallpapers' key Return sleep 600 >>"$D/ti.log" 2>&1
 # The pointer on the middle pinned icon: the icons around it grow (the panel is 95 %
 # wide, centred, so its surface starts 32 px from the left).
 read -r px pw < <(grep 'panel layout:' "$LOG" | tail -1 | tr ' ' '\n' | grep '^pinned:' | awk -F'[:,]' '{print $2, $4}')
 if [[ -n ${pw:-} ]]; then
-    $TI move $((32 + px + pw / 2 - 30)) 700 sleep 150 move $((32 + px + pw / 2)) 700 sleep 500 >>"$D/ti.log" 2>&1
+    x=$((32 + px + pw / 2))
+    $TI move $((x - 20)) 700 sleep 200 move $((x - 8)) 701 sleep 200 move "$x" 700 sleep 600 >>"$D/ti.log" 2>&1
 else
     echo "FAIL no pinned icons in the panel layout" >>"$RESULT"
 fi
 shot "$OUT/desktop.png"
-grim -g "0,560 1280x160" "$OUT/panel.png"
+grim -s 2 -g "0,610 520x110" "$OUT/panel.png"
 $TI move 1100 300 sleep 400 >>"$D/ti.log" 2>&1
 
 # The application menu, opened from the logo.
 $TI move 30 700 sleep 200 click left sleep 900 >>"$D/ti.log" 2>&1
 shot "$OUT/menu.png"
 $TI key Escape sleep 400 >>"$D/ti.log" 2>&1
+
+# The drop-down terminal: its tabs and "+" along its lower edge.
+"$REL/jantar-term" --toggle >>"$D/term.log" 2>&1 &
+sleep 1.5
+$TI type 'ls /usr/share/jantar/wallpapers' key Return sleep 400 key ctrl+shift+t sleep 800 \
+    type 'uname -sr' key Return sleep 400 key ctrl+shift+t sleep 800 type 'echo $XDG_SESSION_DESKTOP' \
+    key Return sleep 600 >>"$D/ti.log" 2>&1
+shot "$OUT/terminal-quake.png"
+"$REL/jantar-term" --toggle >>"$D/term.log" 2>&1
+sleep 0.6
 echo "PASS screenshots in $OUT" >>"$RESULT"

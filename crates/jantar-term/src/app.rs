@@ -115,6 +115,9 @@ impl Shell {
     }
 }
 
+/// The quake terminal's accent line along its lower edge (logical px).
+const QUAKE_LINE: u32 = 2;
+
 /// State of the quake terminal. Hidden, it has no surface (its tabs live on); shown,
 /// a new layer surface is made on the monitor of the moment.
 struct Quake {
@@ -154,9 +157,12 @@ struct Win {
     fractional: Option<WpFractionalScaleV1>,
     viewport: Option<WpViewport>,
     font: Font,
-    /// Space around the grid and the height of the tab bar, physical pixels.
+    /// Space around the grid, the grid's top (below a tab bar at the top) and the tab
+    /// bar's height (0 = none), physical pixels. The quake terminal has its bar at the
+    /// bottom, always shown, so its "+" is there with one tab too.
     pad: u32,
     top: u32,
+    bar_h: u32,
     tabs: Vec<Tab>,
     active: usize,
     configured: bool,
@@ -239,7 +245,31 @@ impl Win {
     }
 
     fn bar(&self) -> tabbar::Layout {
-        tabbar::layout(self.frame.width, self.tabs.len(), &self.font, self.device(1))
+        tabbar::layout(
+            self.frame.width,
+            self.tabs.len(),
+            &self.font,
+            self.device(1),
+            self.bar_y(),
+        )
+    }
+
+    /// The tab bar's top edge in the frame: at the top, or just above the quake
+    /// terminal's accent line.
+    fn bar_y(&self) -> i32 {
+        if self.quake.is_some() {
+            self.frame
+                .height
+                .saturating_sub(self.bar_h + self.device(QUAKE_LINE)) as i32
+        } else {
+            0
+        }
+    }
+
+    /// Whether device row `y` is on the tab bar.
+    fn on_bar_row(&self, y: i32) -> bool {
+        let y0 = self.bar_y();
+        self.bar_h > 0 && y >= y0 && y < y0 + self.bar_h as i32
     }
 
     /// Viewport row of the cursor.
@@ -579,6 +609,7 @@ impl App {
             font,
             pad,
             top: 0,
+            bar_h: 0,
             tabs: vec![tab],
             active: 0,
             configured: false,
@@ -969,12 +1000,16 @@ impl App {
         } else {
             pad
         };
-        win.top = if win.tabs.len() > 1 {
+        let quake = win.quake.is_some();
+        win.bar_h = if quake || win.tabs.len() > 1 {
             tabbar::height(&win.font)
         } else {
             0
         };
-        let size = window_size(&win.font, bw, bh.saturating_sub(win.top), win.pad);
+        // The quake terminal's bar sits at the bottom, above its accent line.
+        let reserved = win.bar_h + if quake { win.device(QUAKE_LINE) } else { 0 };
+        win.top = if quake { 0 } else { win.bar_h };
+        let size = window_size(&win.font, bw, bh.saturating_sub(reserved), win.pad);
         for tab in &mut win.tabs {
             tab.resize(size);
         }
@@ -983,7 +1018,7 @@ impl App {
             let s = win.scale_factor();
             let logical = |px: u32| (f64::from(px) / s).ceil() as u32;
             let min_w = logical(win.font.cell_w * 10 + 2 * win.pad);
-            let min_h = logical(win.font.cell_h * 3 + 2 * win.pad + win.top);
+            let min_h = logical(win.font.cell_h * 3 + 2 * win.pad + reserved);
             w.set_min_size(Some((min_w, min_h)));
         }
         win.bar_dirty = true;
@@ -1297,7 +1332,7 @@ impl App {
             &look,
             damaged.iter().copied(),
         );
-        let bar = win.top > 0 && (full || win.bar_dirty);
+        let bar = win.bar_h > 0 && (full || win.bar_dirty);
         if bar {
             let layout = win.bar();
             let views: Vec<tabbar::TabView> = win
@@ -1322,7 +1357,7 @@ impl App {
         win.bar_dirty = false;
         if full && win.quake.is_some() {
             // The quake terminal's lower edge: an accent line.
-            let t = win.device(2);
+            let t = win.device(QUAKE_LINE);
             let (fw, fh) = (win.frame.width, win.frame.height);
             render::fill(
                 &mut win.frame,
@@ -1374,7 +1409,7 @@ impl App {
             surface.damage_buffer(0, 0, w, h);
         } else {
             if bar {
-                surface.damage_buffer(0, 0, w, win.top as i32);
+                surface.damage_buffer(0, win.bar_y(), w, win.bar_h as i32);
             }
             let (y0, ch) = ((win.top + win.pad) as i32, win.font.cell_h as i32);
             for row in &damaged {
@@ -1642,7 +1677,7 @@ impl App {
     fn on_bar(&self, wi: usize) -> bool {
         let win = &self.wins[wi];
         let (_, y) = win.to_device(self.pointer_at);
-        win.top > 0 && y < win.top as i32 && !self.selecting && self.held.is_none()
+        win.on_bar_row(y) && !self.selecting && self.held.is_none()
     }
 
     fn set_shape(&mut self, shape: Shape) {
@@ -1686,7 +1721,7 @@ impl App {
         let win = &self.wins[wi];
         let (x, y) = win.to_device(self.pointer_at);
         let layout = win.bar();
-        let hover = (y < win.top as i32).then(|| layout.hit(x, y));
+        let hover = win.on_bar_row(y).then(|| layout.hit(x, y));
         if let Some((id, at)) = self.dragging
             && id == win.id
         {
@@ -2193,7 +2228,7 @@ impl PointerHandler for App {
                     }
                 }
                 PointerEventKind::Motion { .. } => {
-                    if self.wins[wi].top > 0 {
+                    if self.wins[wi].bar_h > 0 {
                         self.bar_motion(wi);
                     }
                     let on_bar = self.on_bar(wi);
