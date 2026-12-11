@@ -50,25 +50,35 @@ Status: early development. A compositor of our own (**jantar-wm**, on Smithay) i
 
 <table>
 <tr>
-<td><img src="docs/screenshots/menu.png" alt="The application menu: search, categories and installed programs"></td>
-<td><img src="docs/screenshots/panel-edit.png" alt="The panel in edit mode: outlines, a remove button, add / settings / done"></td>
+<td><img src="docs/screenshots/menu.png" alt="The application menu: search, categories, installed programs and the power buttons"></td>
+<td><img src="docs/screenshots/panel-edit.png" alt="The panel in edit mode: add / settings / done buttons at its end"></td>
 </tr>
 <tr><td align="center">Application menu</td><td align="center">Panel edit mode</td></tr>
 <tr>
-<td><img src="docs/screenshots/calendar.png" alt="A click on the panel clock shows the month"></td>
-<td><img src="docs/screenshots/tray-notifications.png" alt="Notifications in the top right corner, the system tray with an application menu, the volume"></td>
+<td><img src="docs/screenshots/desktop-select.png" alt="Two desktop folders selected with a rectangle"></td>
+<td><img src="docs/screenshots/desktop-rename.png" alt="A desktop file renamed in place, under its icon"></td>
 </tr>
-<tr><td align="center">Calendar</td><td align="center">Notifications and the system tray</td></tr>
+<tr><td align="center">Desktop: selecting with a rectangle</td><td align="center">Desktop: renaming in place</td></tr>
+<tr>
+<td><img src="docs/screenshots/calendar.png" alt="A click on the panel clock shows the month"></td>
+<td><img src="docs/screenshots/tray-notifications.png" alt="Two notifications in the top right corner"></td>
+</tr>
+<tr><td align="center">Calendar</td><td align="center">Notifications</td></tr>
 <tr>
 <td><img src="docs/screenshots/settings.png" alt="Settings: choosing a wallpaper"></td>
-<td><img src="docs/screenshots/appearance.png" alt="Settings: the light color scheme on the Appearance page"></td>
+<td><img src="docs/screenshots/appearance.png" alt="Settings: color schemes and the accent color on the Appearance page"></td>
 </tr>
-<tr><td align="center">Settings: wallpaper</td><td align="center">Settings: light color scheme</td></tr>
+<tr><td align="center">Settings: wallpaper</td><td align="center">Settings: appearance</td></tr>
 <tr>
-<td><img src="docs/screenshots/terminal.png" alt="jantar-term: a translucent window with three tabs"></td>
+<td><img src="docs/screenshots/settings-terminal.png" alt="Settings: the terminal's size, font, opacity and color scheme"></td>
+<td><img src="docs/screenshots/settings-autostart.png" alt="Settings: programs started at login, each with a switch"></td>
+</tr>
+<tr><td align="center">Settings: terminal</td><td align="center">Settings: autostart</td></tr>
+<tr>
+<td><img src="docs/screenshots/terminal-quake.png" alt="jantar-term as a drop-down terminal with three tabs"></td>
 <td><img src="docs/screenshots/lock.png" alt="The screen lock: the blurred wallpaper, the time and the password field"></td>
 </tr>
-<tr><td align="center">jantar-term</td><td align="center">Screen lock</td></tr>
+<tr><td align="center">Drop-down terminal (F12)</td><td align="center">Screen lock</td></tr>
 </table>
 
 ## Performance

@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# The README's and the website's main screenshots, in headless labwc with a clean demo
-# setup (the default look, a wallpaper from jantar-wallpapers, no personal files):
+# The README's and the website's screenshots, in headless labwc with a clean demo setup
+# (the default look, a wallpaper from jantar-wallpapers, no personal files, a D-Bus
+# session of its own so the tray and the notifications show only the demo's):
 # docs/screenshots/desktop.png (the pointer on the pinned programs: they grow),
-# panel.png (a close-up of the panel), menu.png and terminal-quake.png.
+# panel.png (a close-up of the panel), terminal.png, menu.png, calendar.png,
+# tray-notifications.png (notifications), panel-edit.png, desktop-select.png, desktop-rename.png,
+# terminal-quake.png, settings.png, appearance.png, settings-terminal.png,
+# settings-autostart.png and lock.png. Needs dbus-run-session and notify-send.
 #
 #   tools/screenshots.sh [--no-build] [WALLPAPER]
 #
@@ -18,6 +22,16 @@ if [[ -z ${RESULT:-} ]]; then
     trap 'rm -rf "$SCRATCH"' EXIT
     mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/data" "$SCRATCH/state" "$SCRATCH/desk/Projects" \
         "$SCRATCH/desk/Photos"
+    touch "$SCRATCH/desk/notes.txt" "$SCRATCH/desk/Quarterly report.pdf"
+    # The wallpaper under a neutral path (the settings show it).
+    cp "$WALL" "$SCRATCH/wallpaper.${WALL##*.}"
+    WALL=$SCRATCH/wallpaper.${WALL##*.}
+    # A few of this system's autostart entries for the Autostart page, not all of them.
+    mkdir -p "$SCRATCH/xdg/autostart"
+    for f in nm-applet blueman org.gnome.DejaDup.Monitor notify-osd polkit-mate-authentication-agent-1 \
+        polkit-kde-authentication-agent-1 lxqt-policykit-agent; do
+        [[ -e /etc/xdg/autostart/$f.desktop ]] && cp "/etc/xdg/autostart/$f.desktop" "$SCRATCH/xdg/autostart/"
+    done
     cat >"$SCRATCH/config/jantar/jantar.toml" <<TOML
 version = 1
 [wallpaper]
@@ -34,12 +48,13 @@ TOML
     chmod +x "$SCRATCH/demo-shell"
     if ((build)); then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-term \
-            -p jantar-testinput || exit 1
+            -p jantar-testinput -p jantar-settings -p jantar-lock || exit 1
     fi
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=/usr/share \
         XDG_STATE_HOME=$SCRATCH/state JANTAR_LOG=debug LANG=en_US.UTF-8 OUT=$ROOT/docs/screenshots \
-        SHELL=$SCRATCH/demo-shell
-    "$ROOT/tools/run-nested.sh" --release --no-build --headless --wait 3 --timeout 40 \
+        SHELL=$SCRATCH/demo-shell XDG_CURRENT_DESKTOP=jantar:wlroots \
+        XDG_CONFIG_DIRS=$SCRATCH/xdg
+    dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --wait 3 --timeout 120 \
         --script "$ROOT/tools/screenshots.sh"
     exit
 fi
@@ -53,6 +68,7 @@ OUT=${OUT_DIR:-$(cd "$D/../../docs/screenshots" && pwd)}
 # A terminal with a neutral prompt.
 "$REL/jantar-term" \
     >>"$D/term.log" 2>&1 &
+TERMPID=$!
 sleep 1.5
 $TI move 900 200 sleep 200 type 'uname -sr; echo $XDG_SESSION_DESKTOP' key Return sleep 600 >>"$D/ti.log" 2>&1
 # A second tab, so the tab bar shows.
@@ -69,11 +85,54 @@ fi
 shot "$OUT/desktop.png"
 grim -s 2 -g "0,610 520x110" "$OUT/panel.png"
 $TI move 1100 300 sleep 400 >>"$D/ti.log" 2>&1
+shot "$OUT/terminal.png"
+# Where a panel widget is (its middle on the screen): "panel layout: name:x,y,w,h ...".
+widget_x() {
+    grep 'panel layout:' "$LOG" | tail -1 | tr ' ' '\n' | grep "^$1:" | awk -F'[:,]' '{print 32 + $2 + int($4 / 2)}'
+}
 
 # The application menu, opened from the logo.
 $TI move 30 700 sleep 200 click left sleep 900 >>"$D/ti.log" 2>&1
 shot "$OUT/menu.png"
 $TI key Escape sleep 400 >>"$D/ti.log" 2>&1
+
+# The calendar under the clock.
+cx=$(widget_x clock)
+$TI move "${cx:-1200}" 700 sleep 200 click left sleep 800 >>"$D/ti.log" 2>&1
+shot "$OUT/calendar.png"
+$TI move 1100 300 sleep 100 click left sleep 400 >>"$D/ti.log" 2>&1
+
+# Notifications (demo ones, on this run's own D-Bus session).
+notify-send -a Firefox -i firefox "Download finished" "jantar-0.5.0.tar.gz (2.4 MB) was saved to Downloads."
+sleep 0.3
+notify-send -a Updates -i system-software-update "Updates available" "12 packages can be updated."
+sleep 1
+shot "$OUT/tray-notifications.png"
+
+# The panel's edit mode.
+"$BIN" msg edit-panel >>"$D/msg.log" 2>&1
+sleep 0.8
+shot "$OUT/panel-edit.png"
+"$BIN" msg edit-panel >>"$D/msg.log" 2>&1
+sleep 0.5
+
+# Desktop icons: the terminal window closed, a selection rectangle over the
+# two folders (shot while held), then renaming notes.txt in place.
+kill "$TERMPID" 2>/dev/null
+sleep 0.5
+# Computer (0,0), Trash (0,1), Photos (0,2), Projects (0,3), notes.txt (0,4), Quarterly report.pdf (0,5).
+$TI move 160 220 press left sleep 100 move 130 260 sleep 50 move 40 380 sleep 1600 release left sleep 300 \
+    >>"$D/ti.log" 2>&1 &
+SEL=$!
+sleep 1.2
+shot "$OUT/desktop-select.png"
+wait "$SEL"
+$TI move 56 438 click right sleep 600 move 96 482 sleep 200 click left sleep 600 \
+    key Shift_L sleep 300 type 'Shopping list' sleep 1500 key Escape sleep 300 >>"$D/ti.log" 2>&1 &
+REN=$!
+sleep 2.8
+shot "$OUT/desktop-rename.png"
+wait "$REN"
 
 # The drop-down terminal: its tabs and "+" along its lower edge.
 "$REL/jantar-term" --toggle >>"$D/term.log" 2>&1 &
@@ -84,4 +143,25 @@ $TI type 'ls /usr/share/jantar/wallpapers' key Return sleep 400 key ctrl+shift+t
 shot "$OUT/terminal-quake.png"
 "$REL/jantar-term" --toggle >>"$D/term.log" 2>&1
 sleep 0.6
+
+# Settings pages.
+for page in wallpaper appearance terminal autostart; do
+    "$REL/jantar-settings" --page "$page" >>"$D/settings.log" 2>&1 &
+    SP=$!
+    sleep 2.5
+    case $page in
+        wallpaper) name=settings ;;
+        appearance) name=appearance ;;
+        *) name=settings-$page ;;
+    esac
+    shot "$OUT/$name.png"
+    kill "$SP" 2>/dev/null
+    wait "$SP" 2>/dev/null
+    sleep 0.5
+done
+
+# The screen lock, last (it stays locked).
+USER=demo LOGNAME=demo "$REL/jantar-lock" >>"$D/lock.log" 2>&1 &
+sleep 2
+shot "$OUT/lock.png"
 echo "PASS screenshots in $OUT" >>"$RESULT"

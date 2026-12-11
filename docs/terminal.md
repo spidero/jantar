@@ -1,6 +1,6 @@
 # jantar-term
 
-![jantar-term: a translucent window with three tabs, the active one showing a git log](screenshots/terminal.png)
+![jantar-term: a translucent window with two tabs over the desktop](screenshots/terminal.png)
 
 A terminal with tabs, a translucent background and a drop-down (quake) mode toggled with F12.
 
