@@ -514,6 +514,13 @@ impl Desktop {
             None => grid.cell.0,
         };
         let (cw, ch) = (dev(width as u32), dev(grid.cell.1 as u32));
+        // Where the surface stands: centred on its cell while wider, but not past the edges
+        // of the icons' area; the icon itself stays above its cell.
+        let pos = self.views.get(index).map_or((0, 0), |v| v.pos);
+        let surface_x = (pos.0 - (width - grid.cell.0) / 2)
+            .min(host.area.0 + host.area.2 - width)
+            .max(host.area.0);
+        let icon_mid = dev((pos.0 + grid.cell.0 / 2 - surface_x).max(0) as u32) as i32;
         let Some(mut pixmap) = Pixmap::new(cw.max(1), ch.max(1)) else {
             return;
         };
@@ -561,7 +568,7 @@ impl Desktop {
                 .and_then(|path| jantar_xdg::icons::render(&path, icon_px));
         }
         if let Some(img) = &view.image {
-            let x = (cw as i32 - img.width() as i32) / 2;
+            let x = icon_mid - img.width() as i32 / 2;
             pixmap.draw_pixmap(
                 x,
                 dev(6) as i32,
@@ -612,8 +619,7 @@ impl Desktop {
         let moved = edit.is_some() || view.wide;
         view.wide = edit.is_some();
         if moved {
-            view.subsurface
-                .set_position(view.pos.0 - (width - grid.cell.0) / 2, view.pos.1);
+            view.subsurface.set_position(surface_x, view.pos.1);
         }
         let pool = match &mut self.pool {
             Some(p) => p,
