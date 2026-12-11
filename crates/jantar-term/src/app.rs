@@ -370,7 +370,7 @@ pub fn run(
     let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, Ignore).ok();
     let fractions: Option<WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, Ignore).ok();
 
-    let palette = Palette::new(config.term.colors, &config.theme);
+    let palette = Palette::new(&config.term_scheme());
     let mut app = App {
         registry: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
@@ -672,7 +672,7 @@ impl App {
             || old.cursor != new.cursor
             || old.cursor_blink != new.cursor_blink;
         let quake_changed = old.quake != new.quake;
-        self.palette = Palette::new(config.term.colors, &config.theme);
+        self.palette = Palette::new(&config.term_scheme());
         self.config = config;
         // A shown quake terminal takes its new size and place at once.
         if quake_changed

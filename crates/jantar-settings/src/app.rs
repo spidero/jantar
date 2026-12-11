@@ -473,7 +473,7 @@ impl App {
                 self.write(|d| d.set(&["wallpaper", "color"], c.to_string()));
             }
             Message::Term(m) => {
-                if let Some(w) = self.term.update(m) {
+                if let Some(w) = self.term.update(m, &self.config, lang) {
                     self.write(|d| w.apply(d));
                 }
             }

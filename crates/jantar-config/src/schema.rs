@@ -293,6 +293,7 @@ impl Config {
                 ));
             }
         }
+        self.term_warnings(&mut out);
         out
     }
 }
@@ -639,21 +640,6 @@ pub enum CursorShape {
     Underline,
 }
 
-/// Colors of jantar-term.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TermColors {
-    /// The desktop color scheme (`[theme]`).
-    #[default]
-    Standard,
-    /// Green phosphor monitor, with scanlines.
-    Green,
-    /// Amber phosphor monitor, with scanlines.
-    Amber,
-    /// Blue screen with a light blue border, like an 8-bit home computer.
-    C64,
-}
-
 /// `[term]`: jantar-term, the terminal.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -670,7 +656,10 @@ pub struct Term {
     pub shell: String,
     /// Space around the text, logical pixels.
     pub padding: Bounded<0, 64>,
-    pub colors: TermColors,
+    /// The color scheme: a built-in one (`BUILTIN_TERM_SCHEMES`) or one of `schemes`.
+    pub colors: String,
+    /// The user's own color schemes, by id: `[term.schemes.<id>]`.
+    pub schemes: std::collections::BTreeMap<String, crate::TermScheme>,
     pub cursor: CursorShape,
     /// A blinking cursor wakes the terminal twice a second while it has focus.
     pub cursor_blink: bool,
@@ -720,7 +709,8 @@ impl Default for Term {
             scrollback: Bounded::new(3000),
             shell: String::new(),
             padding: Bounded::new(8),
-            colors: TermColors::Standard,
+            colors: crate::DEFAULT_TERM_SCHEME.into(),
+            schemes: Default::default(),
             cursor: CursorShape::Block,
             cursor_blink: false,
             visual_bell: true,
