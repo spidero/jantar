@@ -3,6 +3,7 @@
 # (the default look, a wallpaper from jantar-wallpapers, no personal files, a D-Bus
 # session of its own so the tray and the notifications show only the demo's):
 # docs/screenshots/desktop.png (the pointer on the pinned programs: they grow),
+# plugins.png (the panel's right end with a command's output and the cpu plugin),
 # panel.png (a close-up of the panel), terminal.png, menu.png, calendar.png,
 # tray-notifications.png (notifications), panel-edit.png, desktop-select.png, desktop-rename.png,
 # terminal-quake.png, settings.png, appearance.png, settings-terminal.png,
@@ -159,6 +160,19 @@ for page in wallpaper appearance terminal autostart; do
     wait "$SP" 2>/dev/null
     sleep 0.5
 done
+
+# Plugins: a command's output ("up …") and the bundled cpu plugin; the config reloads live.
+cat >>"$XDG_CONFIG_HOME/jantar/jantar.toml" <<'TOML'
+[panel]
+widgets = ["launcher", "pinned", "tasklist", "spacer", "uptime", "cpu", "tray", "volume", "network", "battery", "clock"]
+[plugins.uptime]
+command = "uptime -p | sed 's/^up //; s/ hours\\?/h/; s/ minutes\\?/m/; s/,//; s/^/up /'"
+interval = 60
+[plugins.cpu]
+interval = 1
+TOML
+sleep 3
+grim -s 2 -g "640,610 640x110" "$OUT/plugins.png"
 
 # The screen lock, last (it stays locked).
 USER=demo LOGNAME=demo "$REL/jantar-lock" >>"$D/lock.log" 2>&1 &
