@@ -82,10 +82,37 @@ stop() {
 }
 
 shot() {
+    # HMP in QEMU 11 rejects "screendump -f png", so dump PPM and convert it with the standard library
     local file=$1 ppm
-    ppm=$(mktemp "$DIR/shot.XXXXXX.png")
-    monitor "screendump -f png $ppm"
-    mv "$ppm" "$file"
+    ppm=$(mktemp "$DIR/shot.XXXXXX.ppm")
+    monitor "screendump $ppm"
+    sleep 1
+    python3 -I - "$ppm" "$file" <<'PY' || log "screenshot failed: $file"
+import struct, sys, zlib
+data = open(sys.argv[1], "rb").read()
+fields, pos = [], 0
+while len(fields) < 4:
+    while data[pos:pos + 1].isspace():
+        pos += 1
+    if data[pos:pos + 1] == b"#":
+        pos = data.index(b"\n", pos)
+        continue
+    end = pos
+    while not data[end:end + 1].isspace():
+        end += 1
+    fields.append(data[pos:end])
+    pos = end
+if fields[0] != b"P6" or fields[3] != b"255":
+    sys.exit("not an 8-bit PPM")
+w, h, pos = int(fields[1]), int(fields[2]), pos + 1
+rows = b"".join(b"\0" + data[pos + y * w * 3:pos + (y + 1) * w * 3] for y in range(h))
+def chunk(kind, body):
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+with open(sys.argv[2], "wb") as out:
+    out.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+              + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
+PY
+    rm -f "$ppm"
     log "screenshot: $file"
 }
 
