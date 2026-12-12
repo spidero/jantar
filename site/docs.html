@@ -18,6 +18,7 @@
     <a href="./#memory">Performance</a>
     <a href="install.html">Install</a>
     <a href="docs.html" aria-current="page">Docs</a>
+    <a href="plugins.html">Plugins</a>
     <a href="changelog.html">Changes</a>
     <a href="https://github.com/spidero/jantar">Source code</a>
   </nav>
@@ -83,37 +84,14 @@
         (a click shows the calendar).</li>
       <li><strong>Editing</strong>: right-click the panel, <em>Edit the panel</em>. Drag widgets, add or remove
         them, choose the edge, thickness, length, corners, transparency, hiding and the magnifier. Widgets can
-        also be <a href="#plugins">Lua plugins</a>.</li>
+        also be <a href="plugins.html">Lua plugins</a>.</li>
     </ul>
   </section>
 
   <section id="plugins" aria-labelledby="h-plugins">
     <h2 id="h-plugins">Plugins</h2>
-    <p>A plugin is a widget for the panel. Jantar comes with two, <strong>cpu</strong> and
-      <strong>battery</strong>; add them like any other widget (the <em>+</em> button in the panel's edit mode,
-      or <em>Add a widget…</em> on the <em>Panel</em> settings page). The simplest one needs no code at all: a
-      <code>[plugins.&lt;name&gt;]</code> section with a <code>command</code> shows the first line of its output.</p>
-    <div class="code">
-      <div class="code-bar">~/.config/jantar/jantar.toml</div>
-      <pre><code>[plugins.updates]
-command = "apt list --upgradable 2&gt;/dev/null | grep -c upgradable"
-interval = 3600</code></pre>
-    </div>
-    <p>A plugin of your own is a small Lua script saved as <code>~/.local/share/jantar/plugins/&lt;name&gt;.lua</code>
-      (for all users: <code>/usr/local/share/jantar/plugins/</code>). It returns a table of functions:
-      <code>view()</code> says what the widget shows (text, an icon), <code>click()</code> handles a click, and
-      <code>jantar.timer</code>, <code>jantar.run</code> and <code>jantar.read</code> fetch data without ever making
-      the panel wait. Jantar draws the widget in the panel's style and reloads the plugin whenever you save it;
-      the API, the limits and a full example are in the
-      <a href="https://github.com/spidero/jantar/blob/main/docs/plugins.md">plugin guide</a>.</p>
-    <div class="code">
-      <div class="code-bar">~/.local/share/jantar/plugins/hello.lua</div>
-      <pre><code>local p = {}
-local clicks = 0
-function p.view() return { text = "hello " .. clicks, icon = "face-smile" } end
-function p.click(button) clicks = clicks + 1 end
-return p</code></pre>
-    </div>
+    <p>Panel widgets of your own: a command's output or a small Lua script in
+      <code>~/.local/share/jantar/plugins/</code>. See <a href="plugins.html">Plugins</a>.</p>
   </section>
 
   <section id="terminal" aria-labelledby="h-terminal">
