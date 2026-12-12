@@ -31,6 +31,11 @@ pub const REPLACED_BY_JANTAR: [&str; 16] = [
     "waybar",
 ];
 
+/// Programs that only work inside their own desktop but whose autostart entries do not say so
+/// with `OnlyShowIn`: outside it they do nothing useful, and some leave an empty window behind
+/// (KDE's xwaylandvideobridge shows one over the desktop icons). Skipped as another desktop's.
+pub const OTHER_DESKTOP_ONLY: [&str; 1] = ["xwaylandvideobridge"];
+
 /// An autostart entry and what to do with it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Autostart {
@@ -197,6 +202,9 @@ fn runnable(
         .unwrap_or_default();
     if REPLACED_BY_JANTAR.contains(&program.as_str()) {
         return Err(Skip::Replaced);
+    }
+    if OTHER_DESKTOP_ONLY.contains(&program.as_str()) {
+        return Err(Skip::OtherDesktop);
     }
     if !installed(&command[0]) {
         return Err(Skip::NotInstalled);
@@ -421,6 +429,9 @@ mod tests {
         let tray =
             "[Desktop Entry]\nType=Application\nExec=/usr/lib/x86_64-linux-gnu/xapps/xapp-sn-watcher\n";
         assert_eq!(run(tray).skip, Some(Skip::Replaced));
+        // Another desktop's helper that does not say so itself.
+        let bridge = "[Desktop Entry]\nType=Application\nExec=/usr/bin/xwaylandvideobridge\n";
+        assert_eq!(run(bridge).skip, Some(Skip::OtherDesktop));
         assert_eq!(
             run("[Desktop Entry]\nType=Link\nURL=x\n").skip,
             Some(Skip::Unusable)
