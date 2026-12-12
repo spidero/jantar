@@ -511,7 +511,7 @@ impl App {
                     return self.plugins.ensure_loaded().map(Message::Plugins);
                 }
                 if page == Page::Keys {
-                    self.keys.load(&self.config);
+                    self.keys.load(&self.config, self.lang);
                 }
                 return Task::none();
             }

@@ -106,6 +106,7 @@ wheel = true               # scrolling over the wallpaper switches desktops
 [keys]
 terminal = "W-Return"      # a new terminal window
 menu = "W-space"           # labwc's menu
+run = "A-F2"               # the run dialog: type a program's name or a command
 files = "W-e"              # the file manager (home folder)
 lock = "W-l"               # lock the screen
 reload = "W-S-r"           # reload jantar.toml and labwc's configuration
@@ -119,7 +120,8 @@ snap-right = "W-Right"
 snap-up = "W-Up"
 snap-down = "W-Down"
 
-# Own shortcuts: a key that runs a command (without a shell: "sh -c '…'" for pipes).
+# Own shortcuts: a key that runs a command (without a shell: "sh -c '…'" for pipes). The
+# settings page offers Jantar's actions (e.g. "jantar-shell msg run") and the installed programs.
 # [[keys.custom]]
 # key = "W-f"
 # command = "firefox"

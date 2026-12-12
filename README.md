@@ -176,10 +176,11 @@ Log out and choose **Jantar** in the session menu of GDM, SDDM or another displa
 | Ctrl+F1…F4 | switch desktops; with Shift take the window along (Super+1… in the settings) |
 | Ctrl+Alt+←/→ | the previous / next desktop; with Shift take the window along |
 | Super+Space | labwc's menu |
+| Alt+F2 | run a program: type its name or a command |
 | Alt+Tab, Alt+F4, Super+A, Super+arrows | switch, close, maximize and snap windows |
 
-Every shortcut can be changed, turned off or added (a key that runs a command) on the
-settings' **Keyboard shortcuts** page, or in `[keys]` of `jantar.toml`.
+Every shortcut can be changed, turned off or added (a key that runs a command, one of Jantar's
+actions or an installed program, chosen from a list) on the settings' **Keyboard shortcuts** page, or in `[keys]` of `jantar.toml`.
 
 Right-clicking the desktop opens the desktop settings; right-clicking the panel lets you edit it.
 
@@ -232,6 +233,7 @@ A running shell takes commands; the reply is `ok` or `error: ...`, and the exit 
 jantar-shell msg reload          # re-read jantar.toml now
 jantar-shell msg lock            # lock the screen
 jantar-shell msg edit-panel      # panel edit mode on/off
+jantar-shell msg run             # the run dialog (Alt+F2) on/off
 jantar-shell msg wallpaper-next  # slideshow: next image now (also wallpaper-prev)
 jantar-shell msg version
 jantar-shell msg quit

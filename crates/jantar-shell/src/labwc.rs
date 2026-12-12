@@ -146,6 +146,7 @@ fn action_xml(id: &str) -> Option<&'static str> {
     Some(match id {
         "terminal" => r#"<action name="Execute" command="jantar-term" />"#,
         "menu" => r#"<action name="ShowMenu" menu="root-menu" atCursor="no" />"#,
+        "run" => r#"<action name="Execute" command="jantar-shell msg run" />"#,
         "files" => r#"<action name="Execute" command="xdg-open ." />"#,
         "lock" => r#"<action name="Execute" command="jantar-shell msg lock" />"#,
         "reload" => {

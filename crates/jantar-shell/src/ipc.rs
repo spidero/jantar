@@ -28,6 +28,8 @@ pub enum Command {
     WallpaperPrev,
     /// Lock the screen (jantar-lock).
     Lock,
+    /// Open the run dialog (Alt+F2).
+    Run,
     /// Plugins were installed, updated or removed: load them again.
     Plugins,
     /// Sleep, log out, restart, power off: at once, without asking.
@@ -35,8 +37,9 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [&str; 12] = [
+    pub const ALL: [&str; 13] = [
         "reload",
+        "run",
         "plugins",
         "quit",
         "edit-panel",
@@ -55,6 +58,7 @@ impl Command {
             "reload" => Ok(Self::Reload),
             "quit" => Ok(Self::Quit),
             "plugins" => Ok(Self::Plugins),
+            "run" => Ok(Self::Run),
             "edit-panel" => Ok(Self::EditPanel),
             "version" => Ok(Self::Version),
             "wallpaper-next" => Ok(Self::WallpaperNext),

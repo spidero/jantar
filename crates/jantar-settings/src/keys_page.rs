@@ -7,7 +7,7 @@
 //! labwc's configuration again at once.
 
 use iced::keyboard::{Key, Modifiers, key::Named};
-use iced::widget::{button, column, container, radio, row, rule, text, text_input};
+use iced::widget::{button, column, container, pick_list, radio, row, rule, text, text_input};
 use iced::{Element, Length as ILength};
 use jantar_config::edit::ConfigDoc;
 use jantar_config::{Config, CustomKey, DesktopKeys, KeyCombo, Lang, default_key};
@@ -38,6 +38,8 @@ pub enum Message {
     DesktopKeys(DesktopKeys),
     CustomName(usize, String),
     CustomCommand(usize, String),
+    /// An action or a program chosen from the list for an own shortcut.
+    CustomPick(usize, Pick),
     AddCustom,
     RemoveCustom(usize),
 }
@@ -83,6 +85,32 @@ struct Draft {
     key: Option<String>,
 }
 
+/// Something an own shortcut can do, from the list: Jantar's actions, then the installed
+/// programs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pick {
+    label: String,
+    command: String,
+}
+
+impl std::fmt::Display for Pick {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+/// Jantar's own actions for an own shortcut: the command and its name.
+const JANTAR_ACTIONS: &[(&str, Msg)] = &[
+    ("jantar-shell msg run", Msg::KeyRun),
+    ("jantar-term --tab", Msg::PickTermTab),
+    ("jantar-settings", Msg::PickSettings),
+    ("jantar-shell msg edit-panel", Msg::PickEditPanel),
+    ("jantar-shell msg wallpaper-next", Msg::PickWallNext),
+    ("jantar-shell msg wallpaper-prev", Msg::PickWallPrev),
+    ("jantar-shell msg lock", Msg::KeyLock),
+    ("jantar-shell msg sleep", Msg::PickSleep),
+];
+
 #[derive(Default)]
 pub struct KeysPage {
     /// The shortcut waiting for its new keys.
@@ -90,12 +118,17 @@ pub struct KeysPage {
     /// The user's own shortcuts, complete or not (taken from the configuration when the
     /// page opens).
     custom: Vec<Draft>,
+    /// The choices for own shortcuts (read when the page opens first).
+    picks: Vec<Pick>,
 }
 
 impl KeysPage {
     /// The page is opened: its own shortcuts as saved.
-    pub fn load(&mut self, config: &Config) {
+    pub fn load(&mut self, config: &Config, lang: Lang) {
         self.recording = None;
+        if self.picks.is_empty() {
+            self.picks = picks(lang);
+        }
         self.custom = config
             .keys
             .custom
@@ -149,6 +182,14 @@ impl KeysPage {
             }
             Message::CustomCommand(i, command) => {
                 self.custom.get_mut(i)?.command = command.chars().filter(|c| !c.is_control()).collect();
+                self.save_custom(config)
+            }
+            Message::CustomPick(i, pick) => {
+                let draft = self.custom.get_mut(i)?;
+                if draft.name.trim().is_empty() || self.picks.iter().any(|p| p.label == draft.name) {
+                    draft.name = pick.label;
+                }
+                draft.command = pick.command;
                 self.save_custom(config)
             }
             Message::AddCustom => {
@@ -279,6 +320,7 @@ impl KeysPage {
                 Some(QUAKE_DEFAULT),
             ),
             action("menu"),
+            action("run"),
             action("files"),
             action("lock"),
             action("reload"),
@@ -323,13 +365,12 @@ impl KeysPage {
                     .as_deref()
                     .map_or_else(|| t(Msg::KeyChoose).to_owned(), readable)
             };
+            let chosen = self.picks.iter().find(|p| p.command == c.command.trim()).cloned();
+            let label = |m: Msg| text(t(m)).size(12).style(text::secondary).width(110);
             let mut line = column![
                 row![
                     text_input(t(Msg::KeyName), &c.name)
                         .on_input(move |s| Message::CustomName(i, s))
-                        .width(130),
-                    text_input(t(Msg::KeyCommand), &c.command)
-                        .on_input(move |s| Message::CustomCommand(i, s))
                         .width(ILength::Fill),
                     button(text(shown).size(13))
                         .width(150)
@@ -344,9 +385,27 @@ impl KeysPage {
                         .on_press(Message::RemoveCustom(i)),
                 ]
                 .spacing(6)
-                .align_y(iced::Center)
+                .align_y(iced::Center),
+                row![
+                    label(Msg::KeyDoes),
+                    pick_list(self.picks.as_slice(), chosen, move |p| Message::CustomPick(i, p))
+                        .placeholder(t(Msg::KeyPick))
+                        .text_size(13)
+                        .width(ILength::Fill),
+                ]
+                .spacing(6)
+                .align_y(iced::Center),
+                row![
+                    label(Msg::KeyCommand),
+                    text_input("", &c.command)
+                        .on_input(move |s| Message::CustomCommand(i, s))
+                        .size(13)
+                        .width(ILength::Fill),
+                ]
+                .spacing(6)
+                .align_y(iced::Center),
             ]
-            .spacing(2);
+            .spacing(4);
             if c.key.is_none() || c.command.trim().is_empty() {
                 line = line.push(text(t(Msg::KeyIncomplete)).size(12).style(text::secondary));
             } else if let Some(other) = c.key.as_deref().and_then(|k| clash(target, k)) {
@@ -382,6 +441,51 @@ impl KeysPage {
         .spacing(16)
         .into()
     }
+}
+
+/// Jantar's actions, then the installed programs (with the command that starts them).
+fn picks(lang: Lang) -> Vec<Pick> {
+    let mut out: Vec<Pick> = JANTAR_ACTIONS
+        .iter()
+        .map(|(command, msg)| Pick {
+            label: format!("Jantar: {}", tr(lang, *msg)),
+            command: (*command).to_owned(),
+        })
+        .collect();
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
+        .unwrap_or_default();
+    for app in jantar_xdg::apps::scan(&locale) {
+        let Some(cmd) = app.command() else { continue };
+        let Some(cmd) = jantar_xdg::terminal::command_for(cmd, app.entry.terminal) else {
+            continue;
+        };
+        out.push(Pick {
+            label: app.entry.name.clone(),
+            command: join_command(&cmd),
+        });
+    }
+    out
+}
+
+/// A command line labwc splits back into these words (double quotes where needed).
+fn join_command(args: &[String]) -> String {
+    let word = |a: &String| {
+        if !a.is_empty() && !a.contains(|c: char| c.is_whitespace() || "\"'\\$`".contains(c)) {
+            return a.clone();
+        }
+        let mut q = String::from('"');
+        for c in a.chars() {
+            if "\"\\$`".contains(c) {
+                q.push('\\');
+            }
+            q.push(c);
+        }
+        q.push('"');
+        q
+    };
+    args.iter().map(word).collect::<Vec<_>>().join(" ")
 }
 
 /// Every bound key: its row, the key normalized, and the row's name.
@@ -439,6 +543,7 @@ fn action_label(id: &str, lang: Lang) -> &'static str {
     let msg = match id {
         "terminal" => Msg::KeyTerminal,
         "menu" => Msg::KeyMenu,
+        "run" => Msg::KeyRun,
         "files" => Msg::KeyFiles,
         "lock" => Msg::KeyLock,
         "reload" => Msg::KeyReload,
@@ -576,6 +681,25 @@ pub fn readable(combo: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn joined_commands() {
+        let words = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            join_command(&words(&["firefox", "--new-window"])),
+            "firefox --new-window"
+        );
+        assert_eq!(
+            join_command(&words(&["foot", "-e", "htop -d 5", "a\"b", ""])),
+            r#"foot -e "htop -d 5" "a\"b" """#
+        );
+        // labwc splits it back the same way.
+        let line = join_command(&words(&["sh", "-c", "echo $HOME && ls"]));
+        assert_eq!(
+            jantar_xdg::entry::split_args(&line).expect("splits"),
+            words(&["sh", "-c", "echo $HOME && ls"])
+        );
+    }
+
     fn config(text: &str) -> Config {
         jantar_config::parse(text).expect("valid").config
     }
@@ -618,7 +742,7 @@ mod tests {
     fn recording_writes_the_key() {
         let c = Config::default();
         let mut page = KeysPage::default();
-        page.load(&c);
+        page.load(&c, Lang::En);
         // Nothing is recorded without a click; a modifier alone waits; Esc cancels.
         assert_eq!(page.update(Message::Pressed(ch("t"), Modifiers::LOGO), &c), None);
         page.update(Message::Record(Target::Action("terminal")), &c);
@@ -658,7 +782,7 @@ mod tests {
         let mut doc = ConfigDoc::from_text(&path, "")?;
         let mut c = doc.config()?;
         let mut page = KeysPage::default();
-        page.load(&c);
+        page.load(&c, Lang::En);
         assert_eq!(page.update(Message::AddCustom, &c), None);
         // A command without a key is not saved yet.
         assert_eq!(page.update(Message::CustomCommand(0, "firefox".into()), &c), None);

@@ -243,6 +243,10 @@ pub struct Shell {
     last_press: u32,
     /// The application menu, when open.
     app_menu: Option<AppMenu>,
+    /// The run dialog (Alt+F2), while open.
+    runner: Option<crate::runner::Runner>,
+    /// The keyboard's modifiers now.
+    mods: Modifiers,
     /// When the compositor last closed it: a click on the launcher that closed it must
     /// not open it again.
     app_menu_closed: Option<Instant>,
@@ -479,6 +483,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         tiles,
         last_press: 0,
         app_menu: None,
+        runner: None,
+        mods: Modifiers::default(),
         app_menu_closed: None,
         apps: Vec::new(),
         keyboard: None,
@@ -622,6 +628,10 @@ impl Shell {
         if let Some(menu) = self.app_menu.as_mut().filter(|m| m.is_fractional(obj)) {
             let icons = self.desktop.icons_mut();
             menu.set_scale120(&self.globals, &mut self.text, &self.config.theme, icons, scale120);
+        }
+        if let Some(runner) = self.runner.as_mut().filter(|r| r.is_fractional(obj)) {
+            let icons = self.desktop.icons_mut();
+            runner.set_scale120(&self.globals, &mut self.text, &self.config.theme, icons, scale120);
         }
         if wallpaper_changed {
             self.update_wallpapers();
@@ -1102,6 +1112,10 @@ impl Shell {
                 let on = !self.editing;
                 self.set_editing(on);
                 format!("ok: edit mode {}", if on { "on" } else { "off" })
+            }
+            ipc::Command::Run => {
+                self.open_runner();
+                "ok".into()
             }
             ipc::Command::Lock => {
                 self.lock_screen();
@@ -1733,6 +1747,47 @@ impl Shell {
             "application menu opened on output {output} ({} applications)",
             self.apps.len()
         );
+    }
+
+    /// Show the run dialog (Alt+F2); again: close it.
+    fn open_runner(&mut self) {
+        if self.runner.is_some() {
+            self.close_runner();
+            return;
+        }
+        self.close_app_menu();
+        self.menu = None;
+        let scale120 = self
+            .primary_output()
+            .and_then(|id| self.outputs.get(&id))
+            .map_or(120, |e| e.wallpaper.scale120());
+        self.runner = Some(crate::runner::Runner::open(
+            &self.globals,
+            &self.qh,
+            self.apps.clone(),
+            self.lang,
+            scale120,
+        ));
+    }
+
+    fn close_runner(&mut self) {
+        if self.runner.take().is_some() {
+            self.stop_repeat();
+            log::debug!("run dialog closed");
+        }
+    }
+
+    fn runner_event(&mut self, e: crate::runner::Event) {
+        self.close_runner();
+        match e {
+            crate::runner::Event::Launch(app) => self.launch(&app),
+            crate::runner::Event::Run(cmd) => {
+                log::info!("run {}", cmd[0]);
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                self.run_command(cmd, false, home.as_deref());
+            }
+            crate::runner::Event::Close => {}
+        }
     }
 
     /// Start an application: its command (in a terminal when it asks for one), in its
@@ -3870,6 +3925,10 @@ impl LayerShellHandler for Shell {
         // Usually the output is going away (output_destroyed then drops the entry). If the
         // output is still there, recreate the surface so the desktop does not stay empty.
         let surface = layer.wl_surface();
+        if self.runner.as_ref().is_some_and(|r| r.surface() == surface) {
+            self.runner = None;
+            return;
+        }
         if self.bubbles.owns(surface) {
             log::debug!("notifications closed by the compositor, shown again");
             self.bubbles.closed();
@@ -3926,6 +3985,17 @@ impl LayerShellHandler for Shell {
         let surface = layer.wl_surface();
         if self.bubbles.owns(surface) {
             self.bubbles.configure(env.text, &self.config.theme, cfg.new_size);
+            return;
+        }
+        if let Some(runner) = self.runner.as_mut().filter(|r| r.surface() == surface) {
+            let icons = self.desktop.icons_mut();
+            runner.configure(
+                &self.globals,
+                &mut self.text,
+                &self.config.theme,
+                icons,
+                cfg.new_size,
+            );
             return;
         }
         for entry in self.outputs.values_mut() {
@@ -4032,6 +4102,21 @@ impl Shell {
 
     /// A key pressed (or repeated) while one of our surfaces has the keyboard.
     fn key(&mut self, ev: KeyEvent) {
+        if let Some(runner) = self.runner.as_mut() {
+            let icons = self.desktop.icons_mut();
+            let mods = self.mods;
+            if let Some(e) = runner.key(
+                &self.globals,
+                &mut self.text,
+                &self.config.theme,
+                icons,
+                &ev,
+                mods,
+            ) {
+                self.runner_event(e);
+            }
+            return;
+        }
         if self.desktop.editing() {
             self.desktop_key(&ev);
             return;
@@ -4062,8 +4147,12 @@ impl KeyboardHandler for Shell {
     ) {
         log::debug!("keyboard focus in");
     }
-    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: &WlSurface, _: u32) {
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, surface: &WlSurface, _: u32) {
         log::debug!("keyboard focus out");
+        // The run dialog goes away with its keyboard (e.g. the screen locks).
+        if self.runner.as_ref().is_some_and(|r| r.surface() == surface) {
+            self.close_runner();
+        }
         self.stop_repeat();
         self.cancel_desktop_edit();
     }
@@ -4114,10 +4203,11 @@ impl KeyboardHandler for Shell {
         _: &QueueHandle<Self>,
         _: &WlKeyboard,
         _: u32,
-        _: Modifiers,
+        mods: Modifiers,
         _: RawModifiers,
         _: u32,
     ) {
+        self.mods = mods;
     }
 }
 
@@ -4142,6 +4232,20 @@ impl PointerHandler for Shell {
                 self.last_press = serial;
                 if !self.desktop.is_edited(&ev.surface) {
                     self.cancel_desktop_edit();
+                }
+            }
+            if let Some(runner) = self.runner.as_mut() {
+                if runner.surface() == &ev.surface {
+                    if let PointerEventKind::Press { button: BTN_LEFT, .. } = ev.kind
+                        && let Some(e) = runner.press(ev.position)
+                    {
+                        self.runner_event(e);
+                    }
+                    continue;
+                }
+                // A click on the desktop or the panel closes it.
+                if matches!(ev.kind, PointerEventKind::Press { .. }) {
+                    self.close_runner();
                 }
             }
             if self.menu.as_ref().is_some_and(|m| m.surface() == &ev.surface) {

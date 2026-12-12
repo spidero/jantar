@@ -88,5 +88,17 @@ click 483 342
 sleep 1
 check "the desktops' Super keys reach labwc" 'grep -q "^keys = \"super\"" "$TOML" && grep -q "key=\"W-1\"" "$RC"'
 
+# A new own shortcut from the list of actions and programs.
+click "${ADD_X:-528}" "${ADD_Y:-507}"
+$TI move 700 400 sleep 200 scroll 20 sleep 800 >>"$D/ti.log" 2>&1
+shot "$D/keys-5-new.png"
+click 780 412
+shot "$D/keys-6-list.png"
+click 700 197 # the first choice (the list opens upwards): the run dialog
+click 845 379
+keys key super+r sleep 800
+shot "$D/keys-7-picked.png"
+check "a chosen action is saved" 'grep -q "^command = \"jantar-shell msg run\"" "$TOML" && grep -q "^key = \"W-r\"" "$TOML"'
+
 kill "$SP" 2>/dev/null
 wait "$SP" 2>/dev/null || true

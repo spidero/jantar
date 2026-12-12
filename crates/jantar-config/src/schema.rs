@@ -829,6 +829,7 @@ pub enum DesktopKeys {
 pub const KEY_ACTIONS: &[(&str, &str)] = &[
     ("terminal", "W-Return"),
     ("menu", "W-space"),
+    ("run", "A-F2"),
     ("files", "W-e"),
     ("lock", "W-l"),
     ("reload", "W-S-r"),
