@@ -8,6 +8,7 @@
 <meta name="theme-color" content="#f7f4ee">
 <link rel="icon" href="img/jantar.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
+<!-- langs:head --><!-- /langs -->
 </head>
 <body>
 <header class="wrap top">
@@ -22,6 +23,7 @@
     <a href="changelog.html">Changes</a>
     <a href="https://github.com/spidero/jantar">Source code</a>
   </nav>
+  <!-- langs:menu --><!-- /langs -->
 </header>
 
 <main class="wrap page">
@@ -45,6 +47,35 @@
     <pre><code><span class="prompt">$ </span>sudo dnf config-manager addrepo --from-repofile=@BASE_URL@/rpm/jantar-stable.repo
 <span class="prompt">$ </span>sudo dnf install jantar</code></pre>
   </div>
+
+  <h2 id="wallpapers">Wallpapers</h2>
+  <p>Jantar comes with the Amber set. The other sets of 4K wallpapers are packages in the same
+    repositories: install all of them at once, or only the ones you like. They show up on the
+    <em>Wallpaper</em> page of the settings, where the slideshow plays the set you pick.</p>
+  <div class="code">
+    <div class="code-bar">All sets<button class="copy" type="button">Copy</button></div>
+    <pre><code><span class="prompt">$ </span>sudo apt install jantar-wallpapers-all</code></pre>
+  </div>
+  <div class="code">
+    <div class="code-bar">One set, for example Mountains<button class="copy" type="button">Copy</button></div>
+    <pre><code><span class="prompt">$ </span>sudo apt install jantar-wallpapers-mountains</code></pre>
+  </div>
+  <p>On Fedora use <code>sudo dnf install</code> with the same names.</p>
+  <table class="sets">
+    <thead><tr><th>Set</th><th>Package</th></tr></thead>
+    <tbody>
+      <tr><td>Amber</td><td><code>jantar-wallpapers-amber</code></td></tr>
+      <tr><td>Resin</td><td><code>jantar-wallpapers-resin</code></td></tr>
+      <tr><td>Mountains</td><td><code>jantar-wallpapers-mountains</code></td></tr>
+      <tr><td>Baltic</td><td><code>jantar-wallpapers-baltic</code></td></tr>
+      <tr><td>Minimal</td><td><code>jantar-wallpapers-minimal</code></td></tr>
+      <tr><td>Mountains of Europe</td><td><code>jantar-wallpapers-montes</code></td></tr>
+      <tr><td>Baltic capitals</td><td><code>jantar-wallpapers-urbes</code></td></tr>
+      <tr><td>Old maps</td><td><code>jantar-wallpapers-antiqua</code></td></tr>
+      <tr><td>Atlas</td><td><code>jantar-wallpapers-atlas</code></td></tr>
+      <tr><td>Sky over Europe</td><td><code>jantar-wallpapers-caelum</code></td></tr>
+    </tbody>
+  </table>
 
   <h2>Stable or nightly</h2>
   <dl>

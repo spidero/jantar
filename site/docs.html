@@ -8,6 +8,7 @@
 <meta name="theme-color" content="#f7f4ee">
 <link rel="icon" href="img/jantar.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
+<!-- langs:head --><!-- /langs -->
 </head>
 <body>
 <header class="wrap top">
@@ -22,6 +23,7 @@
     <a href="changelog.html">Changes</a>
     <a href="https://github.com/spidero/jantar">Source code</a>
   </nav>
+  <!-- langs:menu --><!-- /langs -->
 </header>
 
 <main class="wrap page docs">
@@ -41,6 +43,7 @@
         or no keys in the settings)</td></tr>
       <tr><th>Ctrl+Alt+&larr;/&rarr;</th><td>the previous / next desktop; with Shift the window goes along</td></tr>
       <tr><th>Super+E</th><td>the file manager</td></tr>
+      <tr><th>Alt+F2</th><td>run a program: type its name or a command</td></tr>
       <tr><th>Alt+Tab, Alt+Shift+Tab</th><td>switch windows</td></tr>
       <tr><th>Alt+F4</th><td>close the window</td></tr>
       <tr><th>Super+A</th><td>maximize / restore</td></tr>
@@ -48,6 +51,9 @@
       <tr><th>Super+Shift+R</th><td>reload the configuration</td></tr>
       <tr><th>Volume, brightness keys</th><td>work as marked</td></tr>
     </table>
+    <p>Every shortcut can be changed or turned off on the <em>Keyboard shortcuts</em> page of the settings.
+      There you can also add your own: a key that runs one of Jantar's actions, an installed program or a
+      command.</p>
   </section>
 
   <section id="desktop" aria-labelledby="h-desktop">
@@ -99,12 +105,14 @@
     <p>jantar-term starts with the session, so windows and the drop-down terminal open at once.</p>
     <table>
       <tr><th>Ctrl+Shift+T / W / N</th><td>new tab / close tab / new window</td></tr>
-      <tr><th>Ctrl+PageUp / PageDown, Ctrl+Tab</th><td>previous / next tab (with Shift: move the tab)</td></tr>
+      <tr><th>Shift+&larr; / &rarr;, Ctrl+PageUp / PageDown, Ctrl+Tab</th><td>previous / next tab</td></tr>
+      <tr><th>Ctrl+Shift+&larr; / &rarr;, Ctrl+Shift+PageUp / PageDown</th><td>move the tab left / right</td></tr>
       <tr><th>Ctrl+Shift+C / V, Shift+Insert</th><td>copy / paste; selecting copies, the middle button pastes</td></tr>
       <tr><th>Shift+PageUp / PageDown / Home / End</th><td>scroll the history</td></tr>
       <tr><th>Ctrl+plus / minus / 0</th><td>font size</td></tr>
     </table>
-    <p>Tabs can be dragged; the middle button closes one, the wheel over the tab bar goes through them.
+    <p>Tabs can be dragged; a double click renames one, the middle button closes it, the wheel over the tab
+      bar goes through them.
       Color schemes, transparency, font and the window sizes are on the <em>Terminal</em> settings page.</p>
   </section>
 
@@ -116,6 +124,8 @@
       <li>Programs from <code>~/.config/autostart</code> start with the session; the <em>Autostart</em> settings
         page turns them on and off.</li>
       <li>Notifications show in the top right corner.</li>
+      <li>Window title bars, borders and menus take the desktop's colors; corners, shadows and the title's
+        place are on the <em>Appearance</em> page, which can also pick a labwc or Openbox theme.</li>
       <li>The language follows the system's (<code>LANG</code>).</li>
     </ul>
   </section>

@@ -102,9 +102,25 @@ img { max-width: 100%; height: auto; display: block; }
   letter-spacing: -0.01em;
 }
 .brand img { width: 2rem; height: 2rem; }
-.top nav { display: flex; gap: 1.5rem; flex-wrap: wrap; }
+.top nav { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-left: auto; }
 .top nav a { color: var(--muted); text-decoration: none; font-size: var(--step--1); }
 .top nav a:hover, .top nav a[aria-current] { color: var(--ink); }
+.lang { position: relative; font-size: var(--step--1); }
+.lang summary {
+  list-style: none; cursor: pointer; color: var(--muted);
+  padding: 0.2rem 0.55rem; border: 1px solid var(--line); border-radius: 999px;
+}
+.lang summary::-webkit-details-marker { display: none; }
+.lang summary:hover, .lang[open] summary { color: var(--ink); }
+.lang ul {
+  position: absolute; right: 0; top: calc(100% + 0.4rem); z-index: 10;
+  list-style: none; margin: 0; padding: 0.35rem 0; min-width: 11rem;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 16px 32px -20px rgba(31, 27, 22, 0.45);
+}
+.lang li a { display: block; padding: 0.35rem 0.9rem; color: var(--ink); text-decoration: none; }
+.lang li a:hover { background: rgba(31, 27, 22, 0.06); }
+.lang li a[aria-current] { font-weight: 600; }
 
 h1, h2, h3 {
   font-weight: 720;
@@ -316,6 +332,10 @@ kbd {
 .install { padding-block: clamp(3rem, 8vw, 6rem); }
 .install-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
 .install p { color: var(--muted); max-width: var(--measure); }
+.install .code-note { font-size: var(--step--1); margin-top: -0.75rem; }
+.sets { border-collapse: collapse; margin: 0 0 1.5rem; }
+.sets th, .sets td { text-align: left; padding: 0.35rem 1.25rem 0.35rem 0; border-bottom: 1px solid var(--line, #e6dfd3); }
+.sets th { font-weight: 600; }
 .code {
   position: relative;
   background: #1f1b16;
@@ -398,7 +418,9 @@ kbd {
   .bars li { grid-template-columns: 1fr; gap: 0.3rem; }
   .bars .name { text-align: left; }
   .top { flex-direction: column; align-items: flex-start; }
-  .top nav { gap: 1.25rem; }
+  .top nav { gap: 1.25rem; margin-left: 0; }
+  .lang { position: absolute; top: 1.25rem; right: 1rem; }
+  .top { position: relative; }
 }
 
 /* The commands are wider than the text column of a plain page. */

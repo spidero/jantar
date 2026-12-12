@@ -12,6 +12,7 @@
 <link rel="icon" href="img/jantar.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<!-- langs:head --><!-- /langs -->
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -27,6 +28,7 @@
     <a href="changelog.html">Changes</a>
     <a href="https://github.com/spidero/jantar">Source code</a>
   </nav>
+  <!-- langs:menu --><!-- /langs -->
 </header>
 
 <main>
@@ -132,7 +134,7 @@
       <div>
         <h3>Settings that apply as you change them</h3>
         <p>Wallpaper, slideshow or gradient, with sets of 4K wallpapers to install as packages; displays,
-          the panel, virtual desktops, the clock, colors, the terminal, the keyboard layout, power, programs started at login. There is no Apply button: every change shows at once.</p>
+          the panel, virtual desktops, the clock, colors and window style, the terminal, the keyboard layout and shortcuts, power, programs started at login, plugins. There is no Apply button: every change shows at once.</p>
         <p>Everything lives in one file, <code>~/.config/jantar/jantar.toml</code>. Copy it to another
           computer and your desktop comes with it.</p>
       </div>
@@ -187,6 +189,14 @@
 <span class="prompt">$ </span>sudo curl -fsSLo /etc/apt/sources.list.d/jantar.sources @BASE_URL@/apt/jantar-stable.sources
 <span class="prompt">$ </span>sudo apt update &amp;&amp; sudo apt install jantar</code></pre>
         </div>
+        <div class="code">
+          <div class="code-bar">Wallpapers<button class="copy" type="button">Copy</button></div>
+          <pre><code><span class="prompt">$ </span>sudo apt install jantar-wallpapers-all</code></pre>
+        </div>
+        <p class="code-note">Jantar comes with the Amber set. The command above adds all ten; for one set
+          only, name it: <code>jantar-wallpapers-mountains</code>, <code>-baltic</code>, <code>-atlas</code>…
+          (<a href="install.html#wallpapers">the list</a>). On Fedora: <code>sudo dnf install
+          jantar-wallpapers-all</code>.</p>
       </div>
     </div>
   </section>
