@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jantar docs</title>
+<meta name="description" content="How to use Jantar: the desktop, the panel, the menu, the terminal and the keys.">
+<meta name="theme-color" content="#f7f4ee">
+<link rel="icon" href="img/jantar.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="./"><img src="img/jantar.svg" alt="" width="32" height="32">Jantar</a>
+  <nav aria-label="Site">
+    <a href="./#look">The look</a>
+    <a href="./#parts">What's in it</a>
+    <a href="./#memory">Performance</a>
+    <a href="install.html">Install</a>
+    <a href="docs.html" aria-current="page">Docs</a>
+    <a href="changelog.html">Changes</a>
+    <a href="https://github.com/spidero/jantar">Source code</a>
+  </nav>
+</header>
+
+<main class="wrap page docs">
+  <h1>Docs</h1>
+  <p>A short guide to what is where. Everything below can be changed in the settings (the application menu,
+    or right-click the desktop: <em>Desktop settings…</em>), and all of it is kept in one file,
+    <code>~/.config/jantar/jantar.toml</code>.</p>
+
+  <section id="keys" aria-labelledby="h-keys">
+    <h2 id="h-keys">Keys</h2>
+    <table>
+      <tr><th>Super+Space</th><td>the window manager's menu</td></tr>
+      <tr><th>Super+Enter</th><td>a new terminal window</td></tr>
+      <tr><th>F12</th><td>drop-down terminal: show / hide (the key can be changed)</td></tr>
+      <tr><th>Super+L</th><td>lock the screen</td></tr>
+      <tr><th>Super+E</th><td>the file manager</td></tr>
+      <tr><th>Alt+Tab, Alt+Shift+Tab</th><td>switch windows</td></tr>
+      <tr><th>Alt+F4</th><td>close the window</td></tr>
+      <tr><th>Super+A</th><td>maximize / restore</td></tr>
+      <tr><th>Super+arrows</th><td>snap the window to a half of the screen</td></tr>
+      <tr><th>Super+Shift+R</th><td>reload the configuration</td></tr>
+      <tr><th>Volume, brightness keys</th><td>work as marked</td></tr>
+    </table>
+  </section>
+
+  <section id="desktop" aria-labelledby="h-desktop">
+    <h2 id="h-desktop">Desktop</h2>
+    <ul>
+      <li>Icons: your <em>Desktop</em> folder, <strong>Computer</strong> (the file manager) and
+        <strong>Trash</strong>. Double-click opens.</li>
+      <li>Drag icons to arrange them; draw a rectangle to select several. Dropping on a folder moves files there,
+        on the Trash moves them to the trash (it always asks first). Files also drag to and from other
+        programs.</li>
+      <li>Right-click an icon: open, rename (in place), move to the trash. Right-click the empty desktop:
+        new folder, desktop settings.</li>
+      <li>Wallpaper: one picture, a slideshow from a folder (with cross-fades) or a gradient of your colors.</li>
+      <li>A <code>.desktop</code> launcher that is not marked as trusted shows its command first, with
+        <em>Trust and run</em>.</li>
+    </ul>
+  </section>
+
+  <section id="panel" aria-labelledby="h-panel">
+    <h2 id="h-panel">Panel</h2>
+    <ul>
+      <li><strong>Application menu</strong> (the logo): type to search, arrows and Enter to start, Esc to close;
+        categories on the left, lock and power buttons at the bottom.</li>
+      <li><strong>Window list</strong>: a click brings the window up (or minimizes the active one), the middle
+        button closes it, the right button opens its menu.</li>
+      <li><strong>Tray</strong>: left click opens the program, middle button its second action, right button
+        its menu.</li>
+      <li><strong>Volume</strong>: a click shows a slider, the middle button mutes, the wheel changes it.</li>
+      <li><strong>Network</strong>, <strong>battery</strong> (with power profiles), <strong>clock</strong>
+        (a click shows the calendar).</li>
+      <li><strong>Editing</strong>: right-click the panel, <em>Edit the panel</em>. Drag widgets, add or remove
+        them, choose the edge, thickness, length, corners, transparency, hiding and the magnifier. Widgets can
+        also be <a href="https://github.com/spidero/jantar/blob/main/docs/plugins.md">Lua plugins</a>.</li>
+    </ul>
+  </section>
+
+  <section id="terminal" aria-labelledby="h-terminal">
+    <h2 id="h-terminal">Terminal</h2>
+    <p>jantar-term starts with the session, so windows and the drop-down terminal open at once.</p>
+    <table>
+      <tr><th>Ctrl+Shift+T / W / N</th><td>new tab / close tab / new window</td></tr>
+      <tr><th>Ctrl+PageUp / PageDown, Ctrl+Tab</th><td>previous / next tab (with Shift: move the tab)</td></tr>
+      <tr><th>Ctrl+Shift+C / V, Shift+Insert</th><td>copy / paste; selecting copies, the middle button pastes</td></tr>
+      <tr><th>Shift+PageUp / PageDown / Home / End</th><td>scroll the history</td></tr>
+      <tr><th>Ctrl+plus / minus / 0</th><td>font size</td></tr>
+    </table>
+    <p>Tabs can be dragged; the middle button closes one, the wheel over the tab bar goes through them.
+      Color schemes, transparency, font and the window sizes are on the <em>Terminal</em> settings page.</p>
+  </section>
+
+  <section id="session" aria-labelledby="h-session">
+    <h2 id="h-session">Session</h2>
+    <ul>
+      <li>The screen goes off and locks after a while without use (a playing video holds it back), and locks
+        before sleep. Unlock with your password.</li>
+      <li>Programs from <code>~/.config/autostart</code> start with the session; the <em>Autostart</em> settings
+        page turns them on and off.</li>
+      <li>Notifications show in the top right corner.</li>
+      <li>The language follows the system's (<code>LANG</code>).</li>
+    </ul>
+  </section>
+
+  <section id="cli" aria-labelledby="h-cli">
+    <h2 id="h-cli">Command line</h2>
+    <pre><code>jantar-shell msg reload | lock | edit-panel | wallpaper-next | wallpaper-prev
+jantar-shell msg sleep | logout | restart | poweroff
+jantar-term --toggle        # the drop-down terminal
+jantar-term --tab           # a new tab
+jantar-term -e COMMAND      # run a command
+jantar-settings             # the settings</code></pre>
+    <p>The window manager is labwc: to change its own settings, copy
+      <code>/usr/share/jantar/labwc</code> to <code>~/.config/jantar/labwc</code> and edit the copy.</p>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>Jantar is free software under the GNU GPL version 3 or later.</p>
+  <p>Jantar is the old Polish word for amber.</p>
+</footer>
+
+<script src="site.js" defer></script>
+</body>
+</html>
