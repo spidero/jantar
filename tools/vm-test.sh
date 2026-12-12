@@ -21,7 +21,9 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DIR=${JANTAR_VM_DIR:-$HOME/vm/jantar-clean}
 IMAGE_URL=https://cloud.debian.org/images/cloud/trixie/latest
-IMAGE=debian-13-genericcloud-amd64.qcow2
+# The generic image, not genericcloud: the cloud kernel has no graphics drivers (no /dev/dri,
+# so logind gives seat0 no graphics and SDDM waits for it forever).
+IMAGE=debian-13-generic-amd64.qcow2
 SITE=https://spidero.github.io/jantar
 PORT=2299
 OUT=$ROOT/target/vm-test
