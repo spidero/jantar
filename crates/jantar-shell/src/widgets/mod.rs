@@ -2,6 +2,7 @@
 
 mod basic;
 mod battery;
+pub(crate) mod chart;
 mod clock;
 mod desktops;
 mod network;

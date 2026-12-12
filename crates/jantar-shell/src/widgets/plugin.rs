@@ -10,6 +10,7 @@ use jantar_xdg::icons::Icons;
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 use super::basic::{button_background, style};
+use super::chart;
 use crate::plugins;
 
 /// The icon theme, looked up only when a plugin shows an icon.
@@ -41,6 +42,17 @@ impl PluginWidget {
 
     fn icon_size(thickness: u32) -> u32 {
         (thickness as f32 * 0.55).round() as u32
+    }
+
+    /// Logical widths of the graph and the meter after the text (0 when not shown).
+    fn charts(view: &plugins::View, thickness: u32) -> (u32, u32) {
+        let graph = if view.graph.len() >= 2 {
+            (thickness as f32 * 1.6).round() as u32
+        } else {
+            0
+        };
+        let meter = if view.value.is_some() { thickness } else { 0 };
+        (graph, meter)
     }
 
     fn icon(&mut self, name: &str, px: u32) -> Option<&Pixmap> {
@@ -83,7 +95,14 @@ impl Widget for PluginWidget {
         } else {
             ctx.text.measure(&view.text, &style(ctx.theme, 1.0))
         };
-        Size::Fixed(PAD + icon + tw + PAD)
+        let (graph, meter) = Self::charts(view, ctx.thickness);
+        let mut w = PAD + icon + tw;
+        for part in [graph, meter] {
+            if part > 0 {
+                w += if w > PAD { GAP } else { 0 } + part;
+            }
+        }
+        Size::Fixed(w + PAD)
     }
 
     fn draw(&mut self, ctx: &mut Ctx, pixmap: &mut Pixmap, rect: Rect) {
@@ -123,22 +142,29 @@ impl Widget for PluginWidget {
             }
             x += px + (GAP as f32 * f).round() as u32;
         }
-        if view.text.is_empty() {
+        if !view.text.is_empty() {
+            x = draw_text(ctx, pixmap, rect, &view, x);
+        }
+        if !ctx.horizontal {
             return;
         }
-        let mut st = style(ctx.theme, f);
-        if view.dim {
-            st.color.a = (f32::from(st.color.a) * 0.5) as u8;
+        let (graph, meter) = Self::charts(&view, ctx.thickness);
+        let gap = (GAP as f32 * f).round() as u32;
+        let left = rect.x + (PAD as f32 * f).round() as u32;
+        let (accent, fg) = (ctx.theme.accent, ctx.theme.foreground);
+        if graph > 0 {
+            x += if x > left { gap } else { 0 };
+            let (w, h) = (graph as f32 * f, ctx.thickness as f32 * f * 0.5);
+            let y = rect.y as f32 + (rect.h as f32 - h) / 2.0;
+            chart::graph(pixmap, (x as f32, y, w, h), &view.graph, accent, view.dim);
+            x += w.round() as u32;
         }
-        let (tw, th) = ctx.text.measure(&view.text, &st);
-        // Vertical panels: centred and clipped to the widget.
-        let tx = if ctx.horizontal {
-            x as i32
-        } else {
-            rect.x as i32 + (rect.w as i32 - tw as i32) / 2
-        };
-        let ty = rect.y as i32 + (rect.h as i32 - th as i32) / 2;
-        ctx.text.draw(pixmap, &view.text, &st, tx, ty, rect);
+        if let Some(value) = view.value.filter(|_| meter > 0) {
+            x += if x > left { gap } else { 0 };
+            let (w, h) = (meter as f32 * f, (5.0 * f).round());
+            let y = rect.y as f32 + (rect.h as f32 - h) / 2.0;
+            chart::meter(pixmap, (x as f32, y, w, h), value, fg, accent, view.dim);
+        }
     }
 
     fn pointer(&mut self, _: &mut Ctx, _: Rect, ev: PointerEvent) -> Response {
@@ -168,4 +194,23 @@ impl Widget for PluginWidget {
             request: None,
         }
     }
+}
+
+/// The view's text from `x`; returns where the next part starts.
+fn draw_text(ctx: &mut Ctx, pixmap: &mut Pixmap, rect: Rect, view: &plugins::View, x: u32) -> u32 {
+    let f = ctx.scale;
+    let mut st = style(ctx.theme, f);
+    if view.dim {
+        st.color.a = (f32::from(st.color.a) * 0.5) as u8;
+    }
+    let (tw, th) = ctx.text.measure(&view.text, &st);
+    // Vertical panels: centred and clipped to the widget.
+    let tx = if ctx.horizontal {
+        x as i32
+    } else {
+        rect.x as i32 + (rect.w as i32 - tw as i32) / 2
+    };
+    let ty = rect.y as i32 + (rect.h as i32 - th as i32) / 2;
+    ctx.text.draw(pixmap, &view.text, &st, tx, ty, rect);
+    x + tw
 }

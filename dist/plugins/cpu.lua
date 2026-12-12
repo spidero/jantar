@@ -1,7 +1,9 @@
 -- CPU load in percent, from /proc/stat.
 -- [plugins.cpu] interval = 2   (seconds, at least 1)
+--               graph = true   (a small chart of the last minute or so)
 local p = {}
-local every, last, text = 2, nil, ""
+local every, last, text, show_graph = 2, nil, "", false
+local history = {}
 
 -- Busy and total jiffies of all CPUs.
 local function sample()
@@ -18,7 +20,10 @@ local function tick()
   local ok, busy, total = pcall(sample)
   if ok then
     if last and total > last[2] then
-      text = string.format("CPU %d%%", math.floor(100 * (busy - last[1]) / (total - last[2]) + 0.5))
+      local load = (busy - last[1]) / (total - last[2])
+      text = string.format("CPU %d%%", math.floor(100 * load + 0.5))
+      history[#history + 1] = load
+      if #history > 30 then table.remove(history, 1) end
     end
     last = { busy, total }
   end
@@ -27,12 +32,14 @@ end
 
 function p.init(cfg)
   every = math.max(tonumber(cfg.interval) or 2, 1)
+  show_graph = cfg.graph == true
   tick()
 end
 
 function p.view()
   if text == "" then return nil end
-  return text
+  if not show_graph then return text end
+  return { text = text, graph = history }
 end
 
 return p

@@ -56,6 +56,24 @@ Save the script as `~/.local/share/jantar/plugins/<name>.lua`. System-wide plugi
 - A built-in widget with the same name always wins.
 - Jantar reloads a plugin when its file or its settings change.
 
+A plugin can also be a folder, `<name>/plugin.lua`, with a `plugin.toml` next to it that
+describes it and gives its settings' defaults (the folder form wins over `<name>.lua`):
+
+```toml
+version = "1.0"
+title = { en = "Weather", pl = "Pogoda" }
+description = { en = "Temperature from open-meteo.com", pl = "Temperatura z open-meteo.com" }
+places = ["panel", "desktop"]
+
+[[settings]]
+key = "city"
+type = "string"          # string, int, float, bool or choice
+default = "Warszawa"
+label = { en = "City", pl = "Miasto" }
+```
+
+`init` then gets the defaults with your `[plugins.<name>]` values over them.
+
 The script returns a table of functions. All of them are optional:
 
 ```lua
@@ -67,9 +85,9 @@ function p.init(cfg)
   count = cfg.start or 0
 end
 
--- What the widget shows. It is called after every other function.
--- It returns a table, a string, or nil to hide the widget.
-function p.view()
+-- What the widget shows. It is called after every other function, with where it is
+-- shown ("panel"). It returns a table, a string, or nil to hide the widget.
+function p.view(place)
   return { text = "clicks: " .. count, icon = "input-mouse", dim = count == 0 }
 end
 
@@ -93,7 +111,14 @@ return p
 | `jantar.spawn(command)` | starts a program (`sh -c`), without waiting for it; `false` when over the limit |
 | `jantar.read(path)` | the file's text (at most 64 KiB), or `nil, error`; meant for `/proc` and `/sys` |
 | `jantar.log(...)`, `print(...)` | a line in the shell's log, `~/.local/state/jantar/jantar-shell.log` |
+| `jantar.fetch(url, fn)` | downloads an `https://` address (curl, at most 256 KiB, 15 s), then calls `fn(body)` or `fn(nil, error)`; counts as a running command |
+| `jantar.json(text)` | the JSON text as Lua tables (`null` is `nil`), or `nil, error` |
+| `jantar.list(dir)` | the sorted names in a directory (at most 1024), or `nil, error` |
 | `jantar.lang()` | the interface language: `"pl"`, `"en"`, `"de"`, `"es"`, `"lt"`, `"lv"`, `"et"` or `"nb"` |
+
+Besides `text`, `icon` and `dim`, a view table can have `value` (a level from 0 to 1,
+drawn as a small bar) and `graph` (recent values from 0 to 1, oldest first, at most 120,
+drawn as a small chart). The bundled `cpu` plugin shows one with `graph = true`.
 
 Lua's `string`, `table`, `math` and `utf8` libraries are available. From `os`, only
 `os.date`, `os.time`, `os.clock` and `os.difftime` are.

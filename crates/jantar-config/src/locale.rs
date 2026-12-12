@@ -45,6 +45,11 @@ impl Lang {
     pub fn pick<T: Copy>(self, texts: [T; 8]) -> T {
         texts[self as usize]
     }
+
+    /// The language's ISO 639-1 code.
+    pub fn code(self) -> &'static str {
+        self.pick(["pl", "en", "de", "es", "lt", "lv", "et", "nb"])
+    }
 }
 
 pub fn month_name(lang: Lang, m0: u32) -> &'static str {

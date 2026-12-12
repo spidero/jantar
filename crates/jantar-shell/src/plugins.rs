@@ -42,6 +42,7 @@ use mlua::chunk::ChunkMode;
 use mlua::{Function, HookTriggers, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
+use jantar_config::plugin_manifest::Manifest;
 use jantar_config::{Config, Lang};
 
 /// Instructions between two budget checks.
@@ -131,6 +132,13 @@ pub struct View {
     pub dim: bool,
     /// Nothing to show: the widget takes no room.
     pub hidden: bool,
+    /// A level from 0 to 1, drawn as a small bar.
+    pub value: Option<f32>,
+    /// Recent values from 0 to 1 (oldest first), drawn as a small chart.
+    pub graph: Vec<f32>,
+    /// A tile's heading and its lines under the main text.
+    pub title: String,
+    pub lines: Vec<String>,
 }
 
 /// Shared state of a plugin's Lua functions (Lua's app data).
@@ -138,7 +146,7 @@ struct State {
     name: String,
     lang: Lang,
     timers: Vec<(Instant, Function)>,
-    runs: HashMap<u64, Function>,
+    runs: HashMap<u64, (Function, Job)>,
     next_run: u64,
     /// When `jantar.spawn` started programs lately.
     spawns: VecDeque<Instant>,
@@ -168,9 +176,8 @@ struct Source {
 fn failed_view() -> View {
     View {
         text: "!".into(),
-        icon: None,
         dim: true,
-        hidden: false,
+        ..View::default()
     }
 }
 
@@ -297,7 +304,7 @@ impl Runtime {
                 return Ok(View::default());
             };
             self.reset_budget();
-            let v: Value = f.call(()).map_err(|e| e.to_string())?;
+            let v: Value = f.call("panel").map_err(|e| e.to_string())?;
             view_from(v).map_err(|e| e.to_string())
         })();
         match view {
@@ -418,8 +425,14 @@ impl Runtime {
             .lua
             .app_data_mut::<State>()
             .and_then(|mut st| st.runs.remove(&id));
-        if let Some(f) = f.filter(|_| self.module.is_some()) {
-            let r = self.invoke(&f, (output, code));
+        if let Some((f, job)) = f.filter(|_| self.module.is_some()) {
+            let r = match job {
+                Job::Run => self.invoke(&f, (output, code)),
+                Job::Fetch => match code {
+                    Some(0) => self.invoke(&f, (Some(output), None::<String>)),
+                    _ => self.invoke(&f, (None::<String>, Some(fetch_error(code)))),
+                },
+            };
             self.after(r);
         }
     }
@@ -529,21 +542,59 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
     t.set(
         "run",
         lua.create_function(|lua, (command, f): (String, Function)| {
-            let mut st = lua
-                .app_data_mut::<State>()
-                .ok_or_else(|| mlua::Error::runtime("no plugin state"))?;
-            if st.runs.len() >= MAX_RUNS {
-                return Err(mlua::Error::runtime("too many commands running"));
+            let argv = vec!["/bin/sh".into(), "-c".into(), command];
+            start_job(lua, argv, RUN_OUTPUT, f, Job::Run)
+        })?,
+    )?;
+    t.set(
+        "fetch",
+        lua.create_function(|lua, (url, f): (String, Function)| {
+            if !url.starts_with("https://") || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                return Err(mlua::Error::runtime("fetch: only https:// addresses"));
             }
-            let Some(inbox) = st.inbox.clone() else {
-                return Ok(());
+            let argv = [
+                "curl",
+                "-fsSL",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-redirs",
+                "3",
+                "--max-time",
+                "15",
+                "--max-filesize",
+                FETCH_LIMIT_TEXT,
+                "--",
+                &url,
+            ]
+            .map(String::from)
+            .to_vec();
+            start_job(lua, argv, FETCH_LIMIT, f, Job::Fetch)
+        })?,
+    )?;
+    t.set(
+        "list",
+        lua.create_function(|lua, dir: String| {
+            let entries = match std::fs::read_dir(&dir) {
+                Ok(e) => e,
+                Err(e) => return Ok((None, Some(e.to_string()))),
             };
-            let id = st.next_run;
-            st.next_run += 1;
-            st.runs.insert(id, f);
-            drop(st);
-            run_in_background(id, command, inbox);
-            Ok(())
+            let mut names: Vec<String> = entries
+                .filter_map(Result::ok)
+                .take(MAX_LIST * 4)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names.truncate(MAX_LIST);
+            Ok((Some(lua.create_sequence_from(names)?), None))
+        })?,
+    )?;
+    t.set(
+        "json",
+        lua.create_function(|lua, text: String| match crate::json::parse(&text) {
+            Ok(v) => Ok((json_to_lua(lua, v)?, None)),
+            Err(e) => Ok((Value::Nil, Some(e))),
         })?,
     )?;
     t.set(
@@ -624,20 +675,91 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
         "lang",
         lua.create_function(|lua, ()| {
             let lang = lua.app_data_ref::<State>().map_or(Lang::En, |s| s.lang);
-            Ok(lang.pick(["pl", "en", "de", "es", "lt", "lv", "et", "nb"]))
+            Ok(lang.code())
         })?,
     )?;
     Ok(t)
 }
 
-/// `sh -c command` in a thread of its own: stdout (at most [`RUN_OUTPUT`]) and the exit
-/// code go back to the plugin's thread; after [`RUN_TIMEOUT`] the process group is killed.
-fn run_in_background(id: u64, command: String, inbox: mpsc::SyncSender<Msg>) {
+/// What a background command is for: `jantar.run` or `jantar.fetch`.
+#[derive(Debug, Clone, Copy)]
+enum Job {
+    Run,
+    Fetch,
+}
+
+/// At most this many bytes from `jantar.fetch`, and names from `jantar.list`.
+const FETCH_LIMIT: usize = 256 * 1024;
+const FETCH_LIMIT_TEXT: &str = "262144";
+const MAX_LIST: usize = 1024;
+
+/// Start `argv` for the plugin; `f` gets the result later.
+fn start_job(lua: &Lua, argv: Vec<String>, limit: usize, f: Function, job: Job) -> mlua::Result<()> {
+    let mut st = lua
+        .app_data_mut::<State>()
+        .ok_or_else(|| mlua::Error::runtime("no plugin state"))?;
+    if st.runs.len() >= MAX_RUNS {
+        return Err(mlua::Error::runtime("too many commands running"));
+    }
+    let Some(inbox) = st.inbox.clone() else {
+        return Ok(());
+    };
+    let id = st.next_run;
+    st.next_run += 1;
+    st.runs.insert(id, (f, job));
+    drop(st);
+    run_in_background(id, argv, limit, inbox);
+    Ok(())
+}
+
+/// Why a fetch failed, from curl's exit code.
+fn fetch_error(code: Option<i32>) -> String {
+    match code {
+        None => "fetch failed (curl missing, or over the time or size limit)".into(),
+        Some(6) => "cannot resolve the host".into(),
+        Some(7) => "cannot connect".into(),
+        Some(22) => "the server answered with an error".into(),
+        Some(28) => "timed out".into(),
+        Some(63) => "answer too large".into(),
+        Some(c) => format!("fetch failed (curl {c})"),
+    }
+}
+
+/// A parsed JSON value as Lua: objects and arrays become tables, `null` nil.
+fn json_to_lua(lua: &Lua, v: crate::json::Json) -> mlua::Result<Value> {
+    use crate::json::Json;
+    Ok(match v {
+        Json::Null => Value::Nil,
+        Json::Bool(b) => Value::Boolean(b),
+        // Whole numbers as integers, so that `tostring` shows "3", not "3.0".
+        Json::Number(n) if n.fract() == 0.0 && n.abs() < 9.0e15 => Value::Integer(n as i64),
+        Json::Number(n) => Value::Number(n),
+        Json::String(s) => Value::String(lua.create_string(&s)?),
+        Json::Array(items) => {
+            let t = lua.create_table_with_capacity(items.len(), 0)?;
+            for (i, item) in items.into_iter().enumerate() {
+                t.raw_set(i + 1, json_to_lua(lua, item)?)?;
+            }
+            Value::Table(t)
+        }
+        Json::Object(fields) => {
+            let t = lua.create_table_with_capacity(0, fields.len())?;
+            for (k, item) in fields {
+                t.raw_set(k, json_to_lua(lua, item)?)?;
+            }
+            Value::Table(t)
+        }
+    })
+}
+
+/// `argv` in a thread of its own: stdout (at most `limit` bytes) and the exit code go back
+/// to the plugin's thread; after [`RUN_TIMEOUT`] the process group is killed.
+fn run_in_background(id: u64, argv: Vec<String>, limit: usize, inbox: mpsc::SyncSender<Msg>) {
     let tx = inbox.clone();
     let spawned = std::thread::Builder::new()
         .name("jantar-plugin-run".into())
         .spawn(move || {
-            let (output, code) = run_command(&command);
+            let (output, code) = run_command(&argv, limit);
             let _ = tx.send(Msg::Ran { id, output, code });
         });
     if let Err(e) = spawned {
@@ -651,11 +773,14 @@ fn run_in_background(id: u64, command: String, inbox: mpsc::SyncSender<Msg>) {
     }
 }
 
-fn run_command(command: &str) -> (String, Option<i32>) {
+fn run_command(argv: &[String], limit: usize) -> (String, Option<i32>) {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    let child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(command)
+    let Some((program, args)) = argv.split_first() else {
+        return (String::new(), None);
+    };
+    let command = argv.last().map(String::as_str).unwrap_or_default();
+    let child = Command::new(program)
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -698,8 +823,8 @@ fn run_command(command: &str) -> (String, Option<i32>) {
                 Ok(0) => break,
                 Ok(n) => {
                     out.extend_from_slice(&buf[..n]);
-                    if out.len() >= RUN_OUTPUT {
-                        out.truncate(RUN_OUTPUT);
+                    if out.len() >= limit {
+                        out.truncate(limit);
                         killed = true;
                         break;
                     }
@@ -723,9 +848,21 @@ fn run_command(command: &str) -> (String, Option<i32>) {
         }
     };
     if killed {
-        log::warn!("plugin command {command:?} stopped (over {RUN_TIMEOUT:?} or {RUN_OUTPUT} bytes)");
+        log::warn!("plugin command {command:?} stopped (over {RUN_TIMEOUT:?} or {limit} bytes)");
     }
     (String::from_utf8_lossy(&out).into_owned(), code)
+}
+
+/// At most this many graph samples, tile lines, and characters in a text.
+const MAX_GRAPH: usize = 120;
+const MAX_LINES: usize = 8;
+const MAX_TEXT: usize = 200;
+
+fn clip(s: String) -> String {
+    match s.char_indices().nth(MAX_TEXT) {
+        Some((i, _)) => s[..i].to_owned(),
+        None => s,
+    }
 }
 
 /// A view from what `view()` returned.
@@ -735,14 +872,44 @@ fn view_from(v: Value) -> mlua::Result<View> {
             hidden: true,
             ..View::default()
         },
-        Value::Table(t) => View {
-            text: t.get::<Option<String>>("text")?.unwrap_or_default(),
-            icon: t.get::<Option<String>>("icon")?.filter(|s| !s.is_empty()),
-            dim: t.get::<Option<bool>>("dim")?.unwrap_or(false),
-            hidden: false,
-        },
+        Value::Table(t) => {
+            let mut graph: Vec<f32> = match t.get::<Option<Table>>("graph")? {
+                Some(g) => g
+                    .sequence_values::<f64>()
+                    .filter_map(Result::ok)
+                    .filter(|x| x.is_finite())
+                    .map(|x| x.clamp(0.0, 1.0) as f32)
+                    .collect(),
+                None => Vec::new(),
+            };
+            if graph.len() > MAX_GRAPH {
+                graph.drain(..graph.len() - MAX_GRAPH);
+            }
+            let lines = match t.get::<Option<Table>>("lines")? {
+                Some(l) => l
+                    .sequence_values::<String>()
+                    .filter_map(Result::ok)
+                    .take(MAX_LINES)
+                    .map(clip)
+                    .collect(),
+                None => Vec::new(),
+            };
+            View {
+                text: clip(t.get::<Option<String>>("text")?.unwrap_or_default()),
+                icon: t.get::<Option<String>>("icon")?.filter(|s| !s.is_empty()),
+                dim: t.get::<Option<bool>>("dim")?.unwrap_or(false),
+                hidden: false,
+                value: t
+                    .get::<Option<f64>>("value")?
+                    .filter(|x| x.is_finite())
+                    .map(|x| x.clamp(0.0, 1.0) as f32),
+                graph,
+                title: clip(t.get::<Option<String>>("title")?.unwrap_or_default()),
+                lines,
+            }
+        }
         other => View {
-            text: other.to_string()?,
+            text: clip(other.to_string()?),
             ..View::default()
         },
     })
@@ -847,6 +1014,20 @@ impl Host {
                 }
                 continue;
             }
+            // A folder plugin's plugin.toml gives defaults to its settings.
+            let settings = match path.as_deref().and_then(jantar_xdg::dirs::plugin_manifest) {
+                Some(file) => match std::fs::read_to_string(&file)
+                    .map_err(|e| e.to_string())
+                    .and_then(|text| Manifest::parse(&text))
+                {
+                    Ok(manifest) => manifest.merged(&settings),
+                    Err(e) => {
+                        log::warn!("plugin {name}: {}: {e}", file.display());
+                        settings
+                    }
+                },
+                None => settings,
+            };
             let modified = path
                 .as_ref()
                 .and_then(|p| std::fs::metadata(p).ok())
@@ -1195,10 +1376,60 @@ mod tests {
 
     #[test]
     fn commands_are_limited() {
-        let (out, code) = run_command("echo hello; exit 3");
+        let sh = |c: &str| vec!["/bin/sh".into(), "-c".into(), c.to_owned()];
+        let (out, code) = run_command(&sh("echo hello; exit 3"), RUN_OUTPUT);
         assert_eq!((out.as_str(), code), ("hello\n", Some(3)));
-        let (out, _) = run_command("yes");
+        let (out, _) = run_command(&sh("yes"), RUN_OUTPUT);
         assert_eq!(out.len(), RUN_OUTPUT);
+        let (_, code) = run_command(&["/nonexistent/program".into()], RUN_OUTPUT);
+        assert_eq!(code, None);
+    }
+
+    #[test]
+    fn a_view_has_charts_and_lines() {
+        let p = plugin(
+            r#"return { view = function(place)
+                return { text = place, value = 1.5, graph = { -1, 0.5, 2, 0 / 0 },
+                         title = "T", lines = { "a", "b" } }
+            end }"#,
+        );
+        let v = p.view();
+        assert_eq!(v.text, "panel");
+        assert_eq!(v.value, Some(1.0));
+        assert_eq!(v.graph, vec![0.0, 0.5, 1.0]);
+        assert_eq!((v.title.as_str(), v.lines.len()), ("T", 2));
+        let long = plugin(
+            r#"local g = {} for i = 1, 500 do g[i] = i / 500 end
+            return { view = function() return { text = string.rep("x", 1000), graph = g } end }"#,
+        );
+        assert_eq!(long.view().graph.len(), MAX_GRAPH);
+        assert_eq!(long.view().graph.last(), Some(&1.0));
+        assert_eq!(long.view().text.chars().count(), MAX_TEXT);
+    }
+
+    #[test]
+    fn json_list_and_fetch() {
+        let dir = std::env::temp_dir().join(format!("jantar-plugin-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        for name in ["b", "a"] {
+            std::fs::write(dir.join(name), "").expect("a file");
+        }
+        let code = r#"
+            local v, err = jantar.json('{"t": 21.5, "n": 3, "list": [1, "x"], "ok": true}')
+            assert(err == nil and v.t == 21.5 and tostring(v.n) == "3" and v.list[2] == "x" and v.ok)
+            local bad, e = jantar.json("{")
+            assert(bad == nil and type(e) == "string")
+            local names = assert(jantar.list(DIR))
+            assert(#names == 2 and names[1] == "a" and names[2] == "b")
+            assert(jantar.list(DIR .. "/missing") == nil)
+            assert(not pcall(jantar.fetch, "http://example.com", function() end))
+            assert(not pcall(jantar.fetch, "file:///etc/passwd", function() end))
+            assert(not pcall(jantar.fetch, "https://a b", function() end))
+            return { view = function() return "ok" end }"#
+            .replace("DIR", &format!("{:?}", dir.display().to_string()));
+        let p = plugin(&code);
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(!p.failed(), "{:?}", p.view());
     }
 
     /// The plugins installed with Jantar load and show something sensible here.

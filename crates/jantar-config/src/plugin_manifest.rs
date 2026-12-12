@@ -1,0 +1,250 @@
+//! A plugin's `plugin.toml`: what it is, where it can be placed and its settings (the
+//! settings application builds a form from them, the shell takes their defaults).
+//!
+//! ```toml
+//! version = "1.0.0"
+//! title = { en = "Weather", pl = "Pogoda" }
+//! description = { en = "The weather and a forecast.", pl = "Pogoda i prognoza." }
+//! author = "Jantar"
+//! license = "GPL-3.0-or-later"
+//! icon = "weather-few-clouds"
+//! places = ["panel", "desktop"]
+//! requires = ["curl"]
+//!
+//! [[settings]]
+//! key = "city"
+//! type = "string"
+//! default = ""
+//! label = { en = "City", pl = "Miasto" }
+//! ```
+//!
+//! Unknown keys are allowed, so a plugin written for a newer Jantar still loads.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+use crate::Lang;
+
+/// A text in several languages (`{ en = "…", pl = "…" }`) or one text for all.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Texts {
+    One(String),
+    Many(BTreeMap<String, String>),
+}
+
+impl Default for Texts {
+    fn default() -> Self {
+        Texts::One(String::new())
+    }
+}
+
+impl Texts {
+    /// The text in `lang`, else English, else any.
+    pub fn get(&self, lang: Lang) -> &str {
+        match self {
+            Texts::One(s) => s,
+            Texts::Many(m) => m
+                .get(lang.code())
+                .or_else(|| m.get("en"))
+                .or_else(|| m.values().next())
+                .map_or("", String::as_str),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Texts::One(s) => s.is_empty(),
+            Texts::Many(m) => m.values().all(String::is_empty),
+        }
+    }
+}
+
+/// Where a plugin can be shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    Panel,
+    Desktop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingKind {
+    String,
+    Int,
+    Float,
+    Bool,
+    Choice,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Choice {
+    pub value: String,
+    #[serde(default)]
+    pub label: Texts,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Setting {
+    pub key: String,
+    #[serde(rename = "type")]
+    pub kind: SettingKind,
+    pub default: Option<toml::Value>,
+    #[serde(default)]
+    pub label: Texts,
+    #[serde(default)]
+    pub help: Texts,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub choices: Vec<Choice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Manifest {
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub title: Texts,
+    #[serde(default)]
+    pub description: Texts,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub license: String,
+    pub icon: Option<String>,
+    #[serde(default = "panel_only")]
+    pub places: Vec<Place>,
+    /// Programs the plugin runs (shown before installing, checked in PATH).
+    #[serde(default)]
+    pub requires: Vec<String>,
+    #[serde(default)]
+    pub settings: Vec<Setting>,
+}
+
+fn panel_only() -> Vec<Place> {
+    vec![Place::Panel]
+}
+
+impl Default for Manifest {
+    fn default() -> Self {
+        Self {
+            version: String::new(),
+            title: Texts::default(),
+            description: Texts::default(),
+            author: String::new(),
+            license: String::new(),
+            icon: None,
+            places: panel_only(),
+            requires: Vec::new(),
+            settings: Vec::new(),
+        }
+    }
+}
+
+impl Manifest {
+    /// Parse `plugin.toml`; a setting whose default does not fit its type is an error.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let m: Manifest = toml::from_str(text).map_err(|e| e.to_string())?;
+        for s in &m.settings {
+            if s.key.is_empty() {
+                return Err("a setting without a key".into());
+            }
+            if let Some(d) = &s.default
+                && !fits(s, d)
+            {
+                return Err(format!("setting {}: the default does not fit its type", s.key));
+            }
+            if s.kind == SettingKind::Choice && s.choices.is_empty() {
+                return Err(format!("setting {}: a choice without choices", s.key));
+            }
+        }
+        Ok(m)
+    }
+
+    /// The settings' defaults, under `[plugins.<name>]`'s own values.
+    pub fn merged(&self, own: &toml::Table) -> toml::Table {
+        let mut t: toml::Table = self
+            .settings
+            .iter()
+            .filter_map(|s| Some((s.key.clone(), s.default.clone()?)))
+            .collect();
+        for (k, v) in own {
+            t.insert(k.clone(), v.clone());
+        }
+        t
+    }
+
+    pub fn shows_on(&self, place: Place) -> bool {
+        self.places.contains(&place)
+    }
+}
+
+/// A value fits a setting's type (an integer also fits a float).
+pub fn fits(s: &Setting, v: &toml::Value) -> bool {
+    match (s.kind, v) {
+        (SettingKind::String, toml::Value::String(_)) => true,
+        (SettingKind::Int, toml::Value::Integer(_)) => true,
+        (SettingKind::Float, toml::Value::Float(_) | toml::Value::Integer(_)) => true,
+        (SettingKind::Bool, toml::Value::Boolean(_)) => true,
+        (SettingKind::Choice, toml::Value::String(x)) => s.choices.iter().any(|c| &c.value == x),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WEATHER: &str = r#"
+version = "1.0.0"
+title = { en = "Weather", pl = "Pogoda" }
+icon = "weather-few-clouds"
+places = ["panel", "desktop"]
+requires = ["curl"]
+future_key = 1
+
+[[settings]]
+key = "city"
+type = "string"
+default = ""
+label = { en = "City", pl = "Miasto" }
+
+[[settings]]
+key = "units"
+type = "choice"
+default = "metric"
+choices = [{ value = "metric", label = "°C" }, { value = "imperial", label = "°F" }]
+
+[[settings]]
+key = "interval"
+type = "int"
+default = 30
+min = 10
+"#;
+
+    #[test]
+    fn parses_and_merges() {
+        let m = Manifest::parse(WEATHER).expect("manifest");
+        assert_eq!(m.title.get(Lang::Pl), "Pogoda");
+        assert_eq!(m.title.get(Lang::De), "Weather");
+        assert!(m.shows_on(Place::Desktop));
+        let own: toml::Table = toml::from_str("city = \"Gdańsk\"\nextra = true").expect("toml");
+        let t = m.merged(&own);
+        assert_eq!(t["city"].as_str(), Some("Gdańsk"));
+        assert_eq!(t["units"].as_str(), Some("metric"));
+        assert_eq!(t["interval"].as_integer(), Some(30));
+        assert_eq!(t["extra"].as_bool(), Some(true));
+    }
+
+    #[test]
+    fn defaults_and_errors() {
+        let m = Manifest::parse("").expect("empty manifest");
+        assert_eq!(m.places, vec![Place::Panel]);
+        assert!(Manifest::parse("[[settings]]\nkey = \"a\"\ntype = \"int\"\ndefault = \"x\"").is_err());
+        assert!(Manifest::parse("[[settings]]\nkey = \"a\"\ntype = \"choice\"").is_err());
+        assert!(Manifest::parse("places = [\"moon\"]").is_err());
+    }
+}

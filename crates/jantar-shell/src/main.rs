@@ -12,6 +12,7 @@ mod fit;
 mod heap;
 mod idle;
 mod ipc;
+mod json;
 mod labwc;
 mod loader;
 mod menu;
