@@ -127,6 +127,9 @@ pub fn geometry(cfg: &PanelConfig, output: (u32, u32)) -> Geometry {
 pub struct Panel {
     pub layer: LayerSurface,
     geom: Geometry,
+    /// A new geometry was sent: its configure redraws even with the same size (a panel
+    /// moved to the opposite edge keeps it, but its bar and room swap sides).
+    geom_sent: bool,
     size: (u32, u32),
     scale: SurfaceScale,
     configured: bool,
@@ -244,6 +247,7 @@ impl Panel {
         let panel = Self {
             layer,
             geom,
+            geom_sent: false,
             size: (0, 0),
             scale,
             configured: false,
@@ -279,6 +283,7 @@ impl Panel {
             return false;
         }
         self.geom = geom;
+        self.geom_sent = true;
         self.apply_geometry(geom);
         true
     }
@@ -434,9 +439,10 @@ impl Panel {
 
     pub fn configure(&mut self, env: &mut Env, size: (u32, u32)) {
         // labwc re-sends the same configure after our commits; only redraw on a change.
-        if self.configured && size == self.size {
+        if self.configured && size == self.size && !self.geom_sent {
             return;
         }
+        self.geom_sent = false;
         let first = !self.configured;
         self.size = size;
         self.configured = true;
