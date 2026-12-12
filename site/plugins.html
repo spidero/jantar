@@ -26,8 +26,9 @@
 
 <main class="wrap page docs">
   <h1>Plugins</h1>
-  <p>A plugin is a widget for the panel. It only says what to show, a short text and an icon, and Jantar draws
-    it in the panel's own font and colors, so a plugin needs no graphics code and always fits the look.</p>
+  <p>A plugin is a widget for the panel or a tile on the desktop. It only says what to show, a short text and an
+    icon, and Jantar draws it in its own font and colors, so a plugin needs no graphics code and always fits the
+    look.</p>
   <figure class="shot"><img src="img/plugins.png" width="1280" height="220" loading="lazy"
     alt="The right end of the panel: the desktop switcher, a command's output (up 22h 29m) and the cpu plugin"></figure>
 
@@ -41,6 +42,34 @@
     <p>Add a plugin like any other widget: right-click the panel, <em>Edit the panel</em>, the <em>+</em> button;
       or <em>Add a widget…</em> on the <em>Panel</em> page of the settings. Its settings go in a
       <code>[plugins.&lt;name&gt;]</code> section of <code>~/.config/jantar/jantar.toml</code>.</p>
+  </section>
+
+  <section id="catalog" aria-labelledby="h-catalog">
+    <h2 id="h-catalog">More from the catalog</h2>
+    <p>Jantar's own catalog, <a href="https://github.com/spidero/jantar-plugins">jantar-plugins</a>, has more
+      plugins. Each one is reviewed and tested before it is published. Install them on the <em>Plugins</em> page
+      of the settings: switch each plugin on for the panel or the desktop, change its settings, update it, or
+      start a plugin of your own from a template.</p>
+    <figure class="shot"><img src="img/settings-plugins.png" width="1280" height="720" loading="lazy"
+      alt="The Plugins page of the settings: installed plugins with their switches and settings, and the catalog"></figure>
+    <table>
+      <tr><th>memory</th><td>memory in use, in percent or gigabytes, with a chart</td></tr>
+      <tr><th>cpu-temp</th><td>the processor's temperature, a warning when it runs hot, a chart</td></tr>
+      <tr><th>devices</th><td>batteries of wireless mice, keyboards, headsets and controllers, Logitech ones
+        included</td></tr>
+      <tr><th>weather</th><td>the weather now and tomorrow for a city, from Open-Meteo, without an account</td></tr>
+    </table>
+    <p>Or from a terminal: <code>jantar-shell plugin install weather</code>. The catalog is signed with the key of
+      Jantar's packages, and every file is checked before it is saved.</p>
+  </section>
+
+  <section id="tiles" aria-labelledby="h-tiles">
+    <h2 id="h-tiles">Tiles on the desktop</h2>
+    <p>Right-click the wallpaper and choose a plugin under <em>Add a tile</em>. A tile has room for more: a big
+      number with a level bar, a few lines, and a chart. Drag it where you like, and right-click it to change its
+      size or open its settings.</p>
+    <figure class="shot"><img src="img/tiles.png" width="1280" height="720" loading="lazy"
+      alt="Tiles on the desktop: the weather, the processor's load and temperature, memory and device batteries"></figure>
   </section>
 
   <section id="command" aria-labelledby="h-command">
@@ -97,6 +126,9 @@ return p</code></pre>
       <tr><th><code>jantar.run(command, fn)</code></th><td>runs a command in the background, then <code>fn(output, exit_code)</code></td></tr>
       <tr><th><code>jantar.spawn(command)</code></th><td>starts a program</td></tr>
       <tr><th><code>jantar.read(path)</code></th><td>a file's text, meant for <code>/proc</code> and <code>/sys</code></td></tr>
+      <tr><th><code>jantar.fetch(url, fn)</code></th><td>downloads an <code>https://</code> address in the background</td></tr>
+      <tr><th><code>jantar.json(text)</code></th><td>JSON as Lua tables</td></tr>
+      <tr><th><code>jantar.list(dir)</code></th><td>the names in a folder</td></tr>
       <tr><th><code>jantar.log(…)</code></th><td>a line in <code>~/.local/state/jantar/jantar-shell.log</code></td></tr>
       <tr><th><code>jantar.lang()</code></th><td>the interface language, e.g. <code>"en"</code> or <code>"pl"</code></td></tr>
     </table>
@@ -104,11 +136,12 @@ return p</code></pre>
 
   <section id="limits" aria-labelledby="h-limits">
     <h2 id="h-limits">A plugin cannot slow the panel down</h2>
-    <p>Every plugin runs in a thread of its own, with a limit on work per call and 8 MiB of memory; it has no
-      direct file or system access, and commands never block. A plugin that goes over a limit or keeps failing
-      is turned off: its widget shows <code>!</code> and the reason goes to the log. The limits keep the panel
-      responsive, but they are not a wall against a hostile script, so install plugins only from people you
-      trust.</p>
+    <p>Every plugin runs in a thread of its own, with a limit on work per call and 8 MiB of memory, and its
+      commands never block. A plugin that goes over a limit or keeps failing is turned off: its widget shows
+      <code>!</code> and the reason goes to the log. The limits keep the panel responsive, but they are not a
+      security boundary: through <code>jantar.read</code>, <code>jantar.run</code> and <code>jantar.spawn</code> a
+      plugin can read your files and run programs as you, like any program you install. Install plugins only from
+      the catalog or from people you trust.</p>
     <p>All the details are in the <a href="https://github.com/spidero/jantar/blob/main/docs/plugins.md">plugin
       guide</a>.</p>
   </section>

@@ -1,4 +1,4 @@
-# Panel plugins
+# Plugins
 
 ![Plugins on the panel: a command's output ("up 40h") and the bundled cpu plugin](screenshots/plugins.png)
 
@@ -15,7 +15,11 @@ Jantar comes with two plugins:
 ## More plugins: the catalog
 
 More plugins are in Jantar's catalog, [spidero/jantar-plugins](https://github.com/spidero/jantar-plugins).
-Every plugin there is reviewed and tested before it is published.
+Every plugin there is reviewed and tested before it is published. Today it has `memory`
+(memory in use, with a chart), `cpu-temp` (the processor's temperature), `devices`
+(batteries of wireless mice, keyboards and headsets) and `weather` (from Open-Meteo).
+
+![The Plugins page of the settings](screenshots/settings-plugins.png)
 
 The easiest way is the settings application, on the Plugins page. You can also open it by
 right-clicking a tile and choosing "Plugin settings…". The page has three parts:
@@ -63,6 +67,8 @@ interval = 3
 
 ## Tiles on the desktop
 
+![Tiles on the desktop: weather, CPU load and temperature, memory and device batteries](screenshots/tiles.png)
+
 A plugin whose `plugin.toml` lists `"desktop"` in `places` can also stand on the desktop
 as a tile. Right-click the wallpaper and pick it under "Add a tile". Drag a tile with the
 left button to move it. Right-click a tile to change its size (small, medium, large) or
@@ -80,8 +86,10 @@ size = "medium"          # small, medium (default) or large
 ```
 
 A tile has more room than the panel, so `view` gets `"desktop"` and can return more:
-a heading (`title`, by default the plugin's title), the main text drawn large, up to
-8 `lines` under it, a level bar (`value`) and a chart (`graph`).
+a heading (`title`, by default the plugin's title), the main text drawn large with a
+level bar (`value`) beside it, up to 8 `lines` under it, and a chart (`graph`) along the
+tile's bottom edge. With `lines` the chart is drawn faint, behind them. When the text is
+too wide for the bar beside it, the bar goes under the text.
 
 ## A command's output, without Lua
 
