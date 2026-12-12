@@ -90,11 +90,13 @@ Signed-By: /usr/share/keyrings/jantar.gpg
 SOURCES
 done
 
-# The website: site/ with the screenshots and the icon; @BASE_URL@ and @FINGERPRINT@ in
-# its pages are filled in here.
+# The website: site/ with the screenshots and the icon, its pages in every language from
+# site/i18n (tools/site-langs.py); @BASE_URL@ and @FINGERPRINT@ in them are filled in here.
 cp -r "$ROOT/site/." "$OUT/"
+rm -rf "$OUT/i18n"
+python3 "$ROOT/tools/site-langs.py" build "$OUT"
 mkdir -p "$OUT/img"
 cp "$ROOT"/docs/screenshots/*.png "$ROOT/dist/icons/jantar.svg" "$OUT/img/"
 fingerprint=$(gpg --with-colons --fingerprint "$KEY" | awk -F: '/^fpr/{print $10; exit}' | sed 's/.\{4\}/& /g; s/ $//')
-sed -i "s|@BASE_URL@|$BASE_URL|g; s|@FINGERPRINT@|$fingerprint|g" "$OUT"/*.html
+sed -i "s|@BASE_URL@|$BASE_URL|g; s|@FINGERPRINT@|$fingerprint|g" "$OUT"/*.html "$OUT"/*/*.html
 echo "site: $OUT"
