@@ -12,7 +12,7 @@ a window, 22 MB with three tabs and a second window, no CPU use while idle.
 
 | Keys | |
 |---|---|
-| F12 | drop-down terminal: show / hide (`jantar-term --toggle`) |
+| F12 | drop-down terminal: show / hide (`jantar-term --toggle`); another key on the settings' Keyboard shortcuts page |
 | Ctrl+Shift+T / W / N | new tab (in the current tab's directory) / close tab / new window |
 | Ctrl+PageUp / PageDown, Ctrl+Tab | previous / next tab; with Shift+PageUp/PageDown: move the tab |
 | Ctrl+Shift+C / V, Shift+Insert | copy / paste; selecting copies, the middle button pastes |

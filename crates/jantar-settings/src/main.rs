@@ -1,6 +1,7 @@
 //! jantar-settings: the settings window of the Jantar desktop.
 //!
-//!   jantar-settings [--page wallpaper|displays|panel|desktops|clock|appearance]
+//!   jantar-settings [--page wallpaper|displays|panel|desktops|clock|appearance|terminal|
+//!                    keyboard|keys|power|autostart|plugins]
 //!
 //! Changes are written to `jantar.toml` immediately; the shell reloads it on its own.
 //! Only one instance runs per Wayland display.
@@ -13,6 +14,7 @@ mod displays_page;
 mod gradient_page;
 mod heap;
 mod keyboard_page;
+mod keys_page;
 mod panel_page;
 mod plugins_page;
 mod portal;
@@ -45,6 +47,7 @@ fn main() -> ExitCode {
                 Some("terminal") => page = Page::Terminal,
                 Some("power") => page = Page::Power,
                 Some("keyboard") => page = Page::Keyboard,
+                Some("keys") => page = Page::Keys,
                 Some("autostart") => page = Page::Autostart,
                 Some("plugins") => page = Page::Plugins,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
@@ -55,7 +58,7 @@ fn main() -> ExitCode {
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|power|autostart|plugins] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|keys|power|autostart|plugins] [--version]"
                 );
                 return ExitCode::from(2);
             }
@@ -114,6 +117,7 @@ fn main() -> ExitCode {
         App::view,
     )
     .title(App::title)
+    .subscription(App::subscription)
     .theme(App::theme)
     .window(window)
     .run();

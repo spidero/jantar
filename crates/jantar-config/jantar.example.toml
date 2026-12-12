@@ -99,6 +99,32 @@ keys = "ctrl"              # "ctrl": Ctrl+F1…F12 (with Shift: move the window 
                            # "super": Super+1…9, 0, or "off"
 wheel = true               # scrolling over the wallpaper switches desktops
 
+# Keyboard shortcuts (the settings' "Keyboard shortcuts" page). labwc syntax: W- Super,
+# C- Ctrl, A- Alt, S- Shift, then the key's name, e.g. "W-S-r", "C-A-Delete", "XF86_Calculator".
+# "" turns a shortcut off; a missing one keeps its default. The quake terminal's key is
+# [term.quake] key, the desktops' keys [desktops] keys.
+[keys]
+terminal = "W-Return"      # a new terminal window
+menu = "W-space"           # labwc's menu
+files = "W-e"              # the file manager (home folder)
+lock = "W-l"               # lock the screen
+reload = "W-S-r"           # reload jantar.toml and labwc's configuration
+next-window = "A-Tab"
+previous-window = "A-S-Tab"
+close = "A-F4"
+maximize = "W-a"           # maximize / restore
+window-menu = "A-space"
+snap-left = "W-Left"       # the window to the left half (and so on)
+snap-right = "W-Right"
+snap-up = "W-Up"
+snap-down = "W-Down"
+
+# Own shortcuts: a key that runs a command (without a shell: "sh -c '…'" for pipes).
+# [[keys.custom]]
+# key = "W-f"
+# command = "firefox"
+# name = "Web browser"     # shown in the settings
+
 # Idle time and sleep.
 [power]
 screen_off_after = 5       # minutes without use until the screens go off; 0 = never

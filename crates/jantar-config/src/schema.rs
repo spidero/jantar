@@ -22,6 +22,8 @@ pub struct Config {
     pub power: Power,
     pub keyboard: Keyboard,
     pub desktops: Desktops,
+    /// `[keys]`: the keyboard shortcuts of the session (written into labwc's configuration).
+    pub keys: Keys,
     /// `[[display]]`: saved monitor layout, restored by the shell when no profile fits
     /// (older files; the settings now write profiles).
     #[serde(rename = "display")]
@@ -258,6 +260,7 @@ impl Default for Config {
             power: Power::default(),
             keyboard: Keyboard::default(),
             desktops: Desktops::default(),
+            keys: Keys::default(),
             displays: Vec::new(),
             profiles: Vec::new(),
             plugins: toml::Table::new(),
@@ -817,6 +820,121 @@ pub enum DesktopKeys {
     Super,
     /// No keys.
     Off,
+}
+
+// ---------------------------------------------------------------- keys
+
+/// The actions `[keys]` gives a key, with their default keys (labwc syntax). The quake
+/// terminal's key is `[term.quake] key`, the desktops' ones `[desktops] keys`.
+pub const KEY_ACTIONS: &[(&str, &str)] = &[
+    ("terminal", "W-Return"),
+    ("menu", "W-space"),
+    ("files", "W-e"),
+    ("lock", "W-l"),
+    ("reload", "W-S-r"),
+    ("next-window", "A-Tab"),
+    ("previous-window", "A-S-Tab"),
+    ("close", "A-F4"),
+    ("maximize", "W-a"),
+    ("window-menu", "A-space"),
+    ("snap-left", "W-Left"),
+    ("snap-right", "W-Right"),
+    ("snap-up", "W-Up"),
+    ("snap-down", "W-Down"),
+];
+
+/// `[keys]`: `<action> = "<key>"` for the actions of [`KEY_ACTIONS`] (`""` = no key; a
+/// missing one keeps its default) and `[[keys.custom]]`, keys that run a command.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(try_from = "RawKeys")]
+pub struct Keys {
+    /// The key of every action of `KEY_ACTIONS`, in its order.
+    bound: Vec<Option<KeyCombo>>,
+    pub custom: Vec<CustomKey>,
+}
+
+impl Default for Keys {
+    fn default() -> Self {
+        Self {
+            bound: KEY_ACTIONS
+                .iter()
+                .map(|(_, key)| Some(KeyCombo::new_unchecked(key)))
+                .collect(),
+            custom: Vec::new(),
+        }
+    }
+}
+
+impl Keys {
+    /// The key of action `id`, if it has one.
+    pub fn get(&self, id: &str) -> Option<&KeyCombo> {
+        let index = KEY_ACTIONS.iter().position(|(a, _)| *a == id)?;
+        self.bound.get(index)?.as_ref()
+    }
+
+    /// Every action with its key.
+    pub fn actions(&self) -> impl Iterator<Item = (&'static str, Option<&KeyCombo>)> {
+        KEY_ACTIONS
+            .iter()
+            .zip(&self.bound)
+            .map(|((id, _), key)| (*id, key.as_ref()))
+    }
+}
+
+/// The default key of action `id` of [`KEY_ACTIONS`].
+pub fn default_key(id: &str) -> Option<&'static str> {
+    KEY_ACTIONS.iter().find(|(a, _)| *a == id).map(|(_, key)| *key)
+}
+
+#[derive(Deserialize)]
+struct RawKeys {
+    #[serde(default)]
+    custom: Vec<CustomKey>,
+    #[serde(flatten)]
+    actions: std::collections::BTreeMap<String, String>,
+}
+
+impl TryFrom<RawKeys> for Keys {
+    type Error = String;
+
+    fn try_from(raw: RawKeys) -> Result<Self, String> {
+        let mut keys = Keys::default();
+        for (id, key) in raw.actions {
+            let Some(index) = KEY_ACTIONS.iter().position(|(a, _)| *a == id) else {
+                let known: Vec<&str> = KEY_ACTIONS.iter().map(|(a, _)| *a).collect();
+                return Err(format!(
+                    "unknown action \"{id}\" in [keys] (known: {}, custom)",
+                    known.join(", ")
+                ));
+            };
+            keys.bound[index] = if key.is_empty() {
+                None
+            } else {
+                Some(KeyCombo::try_from(key).map_err(|e| format!("[keys] {id}: {e}"))?)
+            };
+        }
+        for c in &raw.custom {
+            if c.command.trim().is_empty() {
+                return Err(format!(
+                    "[[keys.custom]] {}: the command is empty",
+                    c.key.as_str()
+                ));
+            }
+        }
+        keys.custom = raw.custom;
+        Ok(keys)
+    }
+}
+
+/// `[[keys.custom]]`: a key that runs a command (labwc runs it without a shell).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomKey {
+    pub key: KeyCombo,
+    pub command: String,
+    /// Shown in the settings; empty = the command.
+    #[serde(default)]
+    pub name: String,
 }
 
 // ---------------------------------------------------------------- terminal

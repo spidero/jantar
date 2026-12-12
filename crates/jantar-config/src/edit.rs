@@ -216,6 +216,35 @@ impl ConfigDoc {
         }
     }
 
+    /// Replace the `[[keys.custom]]` entries (removed when empty).
+    pub fn set_custom_keys(&mut self, keys: &[crate::CustomKey]) {
+        let tables: ArrayOfTables = keys
+            .iter()
+            .map(|k| {
+                let mut table = Table::new();
+                table.insert("key", value(k.key.as_str()));
+                table.insert("command", value(k.command.as_str()));
+                if !k.name.is_empty() {
+                    table.insert("name", value(k.name.as_str()));
+                }
+                table
+            })
+            .collect();
+        let section = self.doc.entry("keys").or_insert_with(|| {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            Item::Table(t)
+        });
+        let Some(section) = section.as_table_like_mut() else {
+            return;
+        };
+        if tables.is_empty() {
+            section.remove("custom");
+        } else {
+            section.insert("custom", Item::ArrayOfTables(tables));
+        }
+    }
+
     /// Apply `edit`, keep it only if the result is a valid configuration, and write the
     /// file. On error the document is unchanged and nothing is written.
     ///

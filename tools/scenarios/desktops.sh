@@ -89,10 +89,7 @@ shot "$D/desktops-3.png"
 SP=$!
 sleep 2.5
 shot "$D/desktops-settings.png"
-# "Super+1, Super+2…" reaches labwc's keys; a typed name keeps its inner space.
-$TI move 665 288 sleep 200 click left sleep 1000 >>"$D/ti.log" 2>&1
-grep -q 'key="W-1"' "$JANTAR_LABWC_DIR/rc.xml" && pass "Super keys from the settings page" \
-    || fail "Super keys: $(grep -o 'key="[^"]*Desktop[^"]*"' "$JANTAR_LABWC_DIR/rc.xml" | head -3)"
+# A typed name keeps its inner space (the desktops' keys: tools/scenarios/keys.sh).
 $TI key Shift_L sleep 400 move 833 180 sleep 200 click left sleep 300 type 'My web' sleep 1000 >>"$D/ti.log" 2>&1
 grep -q '^names = \["My web"\]' "$XDG_CONFIG_HOME/jantar/jantar.toml" && pass "a typed name" \
     || fail "name: $(grep names "$XDG_CONFIG_HOME/jantar/jantar.toml")"

@@ -1,6 +1,7 @@
 //! The labwc configuration of the session, made from the shipped one and the settings of
-//! `jantar.toml` that labwc applies: the key of the quake terminal (`[term.quake] key`), the
-//! keyboard (`[keyboard]`) and the virtual desktops with their keys (`[desktops]`).
+//! `jantar.toml` that labwc applies: the shortcuts (`[keys]`, the quake terminal's
+//! `[term.quake] key`), the keyboard (`[keyboard]`) and the virtual desktops with their keys
+//! (`[desktops]`).
 //!
 //! jantar-session writes it before labwc starts (`jantar-shell labwc-config`) and starts
 //! labwc on it, exporting `JANTAR_LABWC_SHIPPED` (the shipped directory). The shell writes it
@@ -16,13 +17,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use jantar_config::{Config, DesktopKeys, Desktops};
+use jantar_config::{Config, DesktopKeys, Desktops, Keys};
 
 /// Set by jantar-session when labwc runs on the generated configuration.
 const SHIPPED_ENV: &str = "JANTAR_LABWC_SHIPPED";
-
-/// The command whose key binding is `[term.quake] key`.
-const QUAKE_COMMAND: &str = "jantar-term --toggle";
 
 /// `jantar-shell labwc-config`: write the configuration and print its directory.
 pub fn main(args: &[String]) -> ExitCode {
@@ -118,36 +116,78 @@ fn replace(path: &Path, text: &str) -> io::Result<bool> {
     Ok(true)
 }
 
-/// The shipped `rc.xml` with the quake key and the keyboard settings.
+/// The shipped `rc.xml` with the keyboard settings and the shortcuts. The generated
+/// bindings come first in `<keyboard>`: a binding of the shipped file with the same key
+/// comes later and wins (the test configuration's quake key runs a build).
 fn render_rc(template: &str, config: &Config) -> String {
     let mut rc = template.to_owned();
-    // The key attribute of the keybind that runs the quake command (values are checked
-    // when jantar.toml is read: letters, digits, `_` and `-`, nothing to escape).
-    if let Some(command) = rc.find(&format!("command=\"{QUAKE_COMMAND}\""))
-        && let Some(keybind) = rc[..command].rfind("<keybind key=\"")
-    {
-        let start = keybind + "<keybind key=\"".len();
-        if let Some(len) = rc[start..].find('"') {
-            rc.replace_range(start..start + len, config.term.quake.key.as_str());
-        }
-    }
     let k = &config.keyboard;
-    let settings = format!(
-        "<keyboard>\n    <numlock>{}</numlock>\n    <repeatDelay>{}</repeatDelay>\n    <repeatRate>{}</repeatRate>",
+    let mut settings = format!(
+        "<keyboard>\n    <numlock>{}</numlock>\n    <repeatDelay>{}</repeatDelay>\n    <repeatRate>{}</repeatRate>\n",
         if k.numlock { "on" } else { "off" },
         k.repeat_delay.get(),
         k.repeat_rate.get(),
     );
+    settings.push_str(&keybinds(&config.keys, config.term.quake.key.as_str()));
+    settings.push_str(&desktop_keybinds(&config.desktops));
     if let Some(at) = rc.find("<keyboard>") {
-        rc.replace_range(at..at + "<keyboard>".len(), &settings);
-    }
-    if let Some(at) = rc.find("  </keyboard>") {
-        rc.insert_str(at, &desktop_keybinds(&config.desktops));
+        // The newline after <keyboard> is part of the replacement.
+        let end = at + "<keyboard>".len() + usize::from(rc[at + "<keyboard>".len()..].starts_with('\n'));
+        rc.replace_range(at..end, &settings);
     }
     if let Some(at) = rc.find("</labwc_config>") {
         rc.insert_str(at, &desktops_section(&config.desktops));
     }
     rc
+}
+
+/// What labwc does for an action of `[keys]` (`jantar_config::KEY_ACTIONS`).
+fn action_xml(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "terminal" => r#"<action name="Execute" command="jantar-term" />"#,
+        "menu" => r#"<action name="ShowMenu" menu="root-menu" atCursor="no" />"#,
+        "files" => r#"<action name="Execute" command="xdg-open ." />"#,
+        "lock" => r#"<action name="Execute" command="jantar-shell msg lock" />"#,
+        "reload" => {
+            r#"<action name="Execute" command="jantar-shell msg reload" /><action name="Reconfigure" />"#
+        }
+        "next-window" => r#"<action name="NextWindow" />"#,
+        "previous-window" => r#"<action name="PreviousWindow" />"#,
+        "close" => r#"<action name="Close" />"#,
+        "maximize" => r#"<action name="ToggleMaximize" />"#,
+        "window-menu" => r#"<action name="ShowMenu" menu="client-menu" atCursor="no" />"#,
+        "snap-left" => r#"<action name="SnapToEdge" direction="left" combine="yes" />"#,
+        "snap-right" => r#"<action name="SnapToEdge" direction="right" combine="yes" />"#,
+        "snap-up" => r#"<action name="SnapToEdge" direction="up" combine="yes" />"#,
+        "snap-down" => r#"<action name="SnapToEdge" direction="down" combine="yes" />"#,
+        _ => return None,
+    })
+}
+
+/// The bindings of `[keys]`, the quake key and `[[keys.custom]]` (key values are checked
+/// when jantar.toml is read: letters, digits, `_` and `-`, nothing to escape).
+fn keybinds(keys: &Keys, quake: &str) -> String {
+    let mut out = String::from("    <!-- Shortcuts ([keys] in jantar.toml). -->\n");
+    for (id, key) in keys.actions() {
+        if let (Some(key), Some(action)) = (key, action_xml(id)) {
+            out.push_str(&format!(
+                "    <keybind key=\"{}\">{action}</keybind>\n",
+                key.as_str()
+            ));
+        }
+    }
+    // The terminal sliding down from the top; works over full-screen windows too.
+    out.push_str(&format!(
+        "    <keybind key=\"{quake}\" overrideInhibition=\"yes\"><action name=\"Execute\" command=\"jantar-term --toggle\" /></keybind>\n"
+    ));
+    for c in &keys.custom {
+        out.push_str(&format!(
+            "    <keybind key=\"{}\"><action name=\"Execute\" command=\"{}\" /></keybind>\n",
+            c.key.as_str(),
+            xml_escape(&c.command)
+        ));
+    }
+    out
 }
 
 /// labwc's `<desktops>`: every desktop named, by its own name or its number.
@@ -267,6 +307,16 @@ mod tests {
         assert!(rc.contains("<numlock>on</numlock>"));
         assert!(rc.contains("<repeatDelay>600</repeatDelay>"));
         assert_eq!(rc.matches("<keyboard>").count(), 1);
+        // Every default shortcut is there, and labwc's own defaults are not loaded.
+        for (id, key) in jantar_config::KEY_ACTIONS {
+            assert!(action_xml(id).is_some(), "{id}");
+            assert!(rc.contains(&format!("<keybind key=\"{key}\">")), "{id}");
+        }
+        assert!(rc.contains("<keybind key=\"A-F4\"><action name=\"Close\" />"));
+        assert!(!rc.contains("<default />"));
+        assert!(rc.contains("XF86_AudioMute"));
+        // The settings stay before the bindings.
+        assert!(rc.find("<repeatRate>") < rc.find("<keybind"));
     }
 
     #[test]
@@ -280,6 +330,23 @@ mod tests {
         assert!(rc.contains("<numlock>off</numlock>"));
         // The other bindings stay.
         assert!(rc.contains("<keybind key=\"W-Return\">"));
+    }
+
+    #[test]
+    fn shortcuts_follow_keys() {
+        let rc = render_rc(
+            SHIPPED,
+            &config(
+                "[keys]\nterminal = \"C-A-t\"\nclose = \"\"\n\
+                 [[keys.custom]]\nkey = \"W-f\"\ncommand = \"sh -c 'a && b'\"\n",
+            ),
+        );
+        assert!(rc.contains("<keybind key=\"C-A-t\"><action name=\"Execute\" command=\"jantar-term\" />"));
+        assert!(!rc.contains("\"W-Return\""));
+        assert!(!rc.contains("name=\"Close\""));
+        assert!(rc.contains(
+            "<keybind key=\"W-f\"><action name=\"Execute\" command=\"sh -c &apos;a &amp;&amp; b&apos;\" />"
+        ));
     }
 
     #[test]
