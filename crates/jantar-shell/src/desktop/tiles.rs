@@ -356,8 +356,8 @@ fn faded(c: Color, alpha: f32) -> Color {
     }
 }
 
-/// Draw a tile: a rounded card, the plugin's icon and title, its text large, its lines,
-/// and its meter and graph at the bottom.
+/// Draw a tile: a rounded card, the plugin's icon and title, its text large with the meter
+/// beside it, its lines, and its graph along the bottom.
 #[allow(clippy::too_many_arguments)]
 fn paint_tile(
     pm: &mut Pixmap,
@@ -419,35 +419,25 @@ fn paint_tile(
     let heading = if view.title.is_empty() { title } else { &view.title };
     text.draw(pm, heading, &small, x as i32, pad as i32, clip);
     let mut y = pad + head_h + 4.0 * f;
-    // The bottom: the graph, the meter above it.
-    let mut bottom = h - pad;
+    // The graph lies along the bottom, under the text: lines may run over it, so with
+    // lines it is drawn faint.
+    let bottom = h - pad;
     if view.graph.len() >= 2 {
-        let gh = (h * 0.28).round();
-        bottom -= gh;
+        let gh = (h * 0.3).round();
         chart::graph(
             pm,
-            (pad, bottom, w - 2.0 * pad, gh),
+            (pad, bottom - gh, w - 2.0 * pad, gh),
             &view.graph,
             theme.accent,
-            view.dim,
+            view.dim || !view.lines.is_empty(),
         );
-        bottom -= 6.0 * f;
     }
-    if let Some(value) = view.value {
-        let mh = (6.0 * f).round();
-        bottom -= mh;
-        chart::meter(
-            pm,
-            (pad, bottom, w - 2.0 * pad, mh),
-            value,
-            theme.foreground,
-            theme.accent,
-            view.dim,
-        );
-        bottom -= 6.0 * f;
-    }
-    // The text, as large as the room allows ("—" when the plugin has nothing to show).
+    let meter_h = (6.0 * f).round();
+    let gap = 12.0 * f;
+    // The text, as large as the room allows ("—" when the plugin has nothing to show),
+    // with the meter beside it when there is room, else under it.
     let main = if view.hidden { "—" } else { view.text.as_str() };
+    let mut meter_done = view.value.is_none();
     if !main.is_empty() {
         let mut px =
             font * if tile.tile.size == TileSize::Small {
@@ -468,8 +458,37 @@ fn paint_tile(
         let lh = line_height(px) as f32;
         if y + lh <= bottom + 2.0 * f {
             text.draw(pm, main, &big, pad as i32, y as i32, clip);
+            let room = w - 2.0 * pad - text.measure(main, &big).0 as f32 - gap;
+            if let Some(value) = view.value
+                && room >= 40.0 * f
+            {
+                let mw = room.min(160.0 * f);
+                chart::meter(
+                    pm,
+                    (w - pad - mw, (y + (lh - meter_h) / 2.0).round(), mw, meter_h),
+                    value,
+                    theme.foreground,
+                    theme.accent,
+                    view.dim,
+                );
+                meter_done = true;
+            }
             y += lh;
         }
+    }
+    if !meter_done
+        && let Some(value) = view.value
+        && y + meter_h <= bottom
+    {
+        chart::meter(
+            pm,
+            (pad, y + 2.0 * f, w - 2.0 * pad, meter_h),
+            value,
+            theme.foreground,
+            theme.accent,
+            view.dim,
+        );
+        y += meter_h + 8.0 * f;
     }
     let normal = Style {
         font: &theme.font,
