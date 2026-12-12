@@ -623,10 +623,8 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
     t.set(
         "lang",
         lua.create_function(|lua, ()| {
-            Ok(match lua.app_data_ref::<State>().map(|s| s.lang) {
-                Some(Lang::Pl) => "pl",
-                _ => "en",
-            })
+            let lang = lua.app_data_ref::<State>().map_or(Lang::En, |s| s.lang);
+            Ok(lang.pick(["pl", "en", "de", "es", "lt", "lv", "et", "nb"]))
         })?,
     )?;
     Ok(t)

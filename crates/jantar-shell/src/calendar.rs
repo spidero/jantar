@@ -283,20 +283,21 @@ fn first_of(d: NaiveDate) -> NaiveDate {
 
 /// First column of the week, counted from Monday = 0.
 fn first_weekday(lang: Lang) -> u32 {
-    match lang {
-        Lang::Pl => 0,
-        Lang::En => 6,
-    }
+    // Sunday only in English; the other languages' countries start on Monday.
+    if lang == Lang::En { 6 } else { 0 }
 }
 
 /// Short weekday name; `wd` counted from Monday = 0.
 fn weekday_short(lang: Lang, wd: u32) -> &'static str {
     const PL: [&str; 7] = ["pn", "wt", "śr", "cz", "pt", "so", "nd"];
     const EN: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-    match lang {
-        Lang::Pl => PL[wd as usize % 7],
-        Lang::En => EN[wd as usize % 7],
-    }
+    const DE: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+    const ES: [&str; 7] = ["lu", "ma", "mi", "ju", "vi", "sá", "do"];
+    const LT: [&str; 7] = ["Pr", "An", "Tr", "Kt", "Pn", "Št", "Sk"];
+    const LV: [&str; 7] = ["Pr", "Ot", "Tr", "Ce", "Pk", "Se", "Sv"];
+    const ET: [&str; 7] = ["E", "T", "K", "N", "R", "L", "P"];
+    const NB: [&str; 7] = ["ma", "ti", "on", "to", "fr", "lø", "sø"];
+    lang.pick([PL, EN, DE, ES, LT, LV, ET, NB])[wd as usize % 7]
 }
 
 fn with_alpha(c: Color, a: u8) -> Color {

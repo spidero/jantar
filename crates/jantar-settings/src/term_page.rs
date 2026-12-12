@@ -349,10 +349,9 @@ impl TermPage {
             Some((id, s)) => self.editor(id, s, lang),
             None => Space::new().into(),
         };
-        let chars = match lang {
-            Lang::Pl => " zn.",
-            _ => " ch.",
-        };
+        let chars = lang.pick([
+            " zn.", " ch.", " Z.", " car.", " simb.", " rakstz.", " märki", " tegn",
+        ]);
         let q = &term.quake;
         column![
             text(t(Msg::Terminal)).size(22),
