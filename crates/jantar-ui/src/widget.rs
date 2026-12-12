@@ -133,6 +133,10 @@ pub enum Request {
     },
     /// Wheel steps over a tray item.
     TrayScroll { key: String, steps: i32 },
+    /// Switch to the virtual desktop with this index (from 0).
+    Desktop(usize),
+    /// Switch to the previous (-1) or next (1) virtual desktop.
+    DesktopStep(i32),
 }
 
 /// The outcome of a pointer event.

@@ -44,7 +44,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 /// Widgets built into the shell. Other names are Lua plugins.
 pub const BUILTIN_WIDGETS: &[&str] = &[
-    "launcher", "pinned", "tasklist", "spacer", "tray", "network", "volume", "battery", "clock",
+    "launcher", "pinned", "tasklist", "spacer", "desktops", "tray", "network", "volume", "battery", "clock",
 ];
 
 /// A plugin name: 1-64 ASCII letters, digits, `-` and `_` (`<name>.lua`).

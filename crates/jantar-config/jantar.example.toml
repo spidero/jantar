@@ -50,7 +50,7 @@ line = false               # accent line on the side facing the screen
 autohide = false           # fade out when the pointer leaves, come back at the screen edge
 outputs = "primary"        # "primary", "all" or a list of names, e.g. ["DP-1", "HDMI-A-1"]
 magnify = { enabled = true, scale = 1.6, range = 3 }
-widgets = ["launcher", "pinned", "tasklist", "spacer", "tray", "volume", "network", "battery", "clock"]
+widgets = ["launcher", "pinned", "tasklist", "spacer", "desktops", "tray", "volume", "network", "battery", "clock"]
 
 [panel.widget.launcher]
 size = 52                  # logo, px (16-128); bigger than the panel, it sticks out above it

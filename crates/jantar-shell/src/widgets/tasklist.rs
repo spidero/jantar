@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use jantar_config::{TaskOutputs, TasklistSettings};
+use jantar_config::{TaskDesktops, TaskOutputs, TasklistSettings};
 use jantar_ui::{Button, Ctx, PointerEvent, Rect, Request, Response, Size, Style, Widget};
 use tiny_skia::{Paint, Pixmap, PixmapPaint, Transform};
 
@@ -42,6 +42,7 @@ impl Tasklist {
 
     fn listed(&self, t: &Task) -> bool {
         (self.settings.outputs == TaskOutputs::All || t.outputs.contains(&self.output))
+            && (self.settings.desktop == TaskDesktops::All || t.on_current_desktop)
             && !(self.settings.hide_pinned && t.app.as_ref().is_some_and(|a| self.pinned.contains(a)))
     }
 

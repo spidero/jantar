@@ -8,7 +8,7 @@
 //! so a new layout or key works at once. A user's own `~/.config/jantar/labwc` is used as it
 //! is: the session exports nothing then, and nothing is written.
 //!
-//! The directory is `$XDG_RUNTIME_DIR/jantar/labwc`: `rc.xml` and `environment` are written,
+//! The directory is `$XDG_RUNTIME_DIR/jantar/labwc` (or `$JANTAR_LABWC_DIR`): `rc.xml` and `environment` are written,
 //! the other shipped files are links to the shipped ones.
 
 use std::fs;
@@ -71,7 +71,13 @@ fn shipped_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Where to write it instead (tests: a nested labwc must not touch the session's files).
+const DIR_ENV: &str = "JANTAR_LABWC_DIR";
+
 fn dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(DIR_ENV).filter(|s| !s.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty())?;
     Some(PathBuf::from(runtime).join("jantar/labwc"))
 }
