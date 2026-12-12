@@ -9,7 +9,7 @@ Jantar comes with two plugins:
 
 | Plugin | Shows | Settings in `[plugins.<name>]` |
 |---|---|---|
-| `cpu` | CPU load, e.g. `CPU 12%` | `interval` (seconds, default 2) |
+| `cpu` | CPU load, e.g. `CPU 12%`; a tile adds a level bar and a chart | `interval` (seconds, default 2), `graph` (a chart on the panel too, default `false`) |
 | `battery` | charge, e.g. `Bat 85% +` while charging, hidden without a battery | `interval` (default 30), `low` (percent, default 15: shown faded with `!`) |
 
 ## Adding a plugin to the panel
@@ -28,6 +28,28 @@ widgets = ["launcher", "pinned", "tasklist", "cpu", "battery", "network", "clock
 [plugins.cpu]
 interval = 3
 ```
+
+## Tiles on the desktop
+
+A plugin whose `plugin.toml` lists `"desktop"` in `places` can also stand on the desktop
+as a tile. Right-click the wallpaper and pick it under "Add a tile". Drag a tile with the
+left button to move it. Right-click a tile to change its size (small, medium, large) or
+to remove it. A click with the left or middle button goes to the plugin, as on the panel.
+
+Tiles are saved in `jantar.toml`. `x` and `y` are in logical pixels from the top-left
+corner of the main monitor:
+
+```toml
+[[desktop.tiles]]
+plugin = "cpu"
+x = 900
+y = 40
+size = "medium"          # small, medium (default) or large
+```
+
+A tile has more room than the panel, so `view` gets `"desktop"` and can return more:
+a heading (`title`, by default the plugin's title), the main text drawn large, up to
+8 `lines` under it, a level bar (`value`) and a chart (`graph`).
 
 ## A command's output, without Lua
 
@@ -86,8 +108,12 @@ function p.init(cfg)
 end
 
 -- What the widget shows. It is called after every other function, with where it is
--- shown ("panel"). It returns a table, a string, or nil to hide the widget.
+-- shown: "panel", or "desktop" for a tile. It returns a table, a string, or nil to
+-- hide the widget (a tile then shows a dash).
 function p.view(place)
+  if place == "desktop" then
+    return { text = tostring(count), title = "Clicks", lines = { "since login" } }
+  end
   return { text = "clicks: " .. count, icon = "input-mouse", dim = count == 0 }
 end
 

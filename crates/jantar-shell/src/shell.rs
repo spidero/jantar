@@ -59,11 +59,12 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler},
 };
 
+use jantar_config::plugin_manifest::{Manifest, Place};
 use jantar_config::{Edge, Outputs, Seen, Transition, WallpaperMode};
 
 use crate::appmenu::{self, AppMenu};
 use crate::battery;
-use crate::desktop;
+use crate::desktop::{self, tiles};
 use crate::idle;
 use crate::ipc;
 use crate::loader::{self, Loader};
@@ -232,6 +233,8 @@ pub struct Shell {
     slideshow_timer: Option<RegistrationToken>,
     /// Icons on the primary output's wallpaper.
     desktop: desktop::Desktop,
+    /// Plugin tiles on the desktop.
+    tiles: desktop::tiles::Tiles,
     /// The untrusted desktop entry the trust question is about.
     trust_pending: Option<PathBuf>,
     /// Files dragged in from other programs.
@@ -446,6 +449,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     );
 
     let desktop = desktop::Desktop::new(&bound);
+    let tiles = desktop::tiles::Tiles::new(&bound);
     let shared = widgets::Shared::default();
     let bubbles = bubbles::Bubbles::new(&bound, shared.icons.clone());
     let mut shell = Shell {
@@ -472,6 +476,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         slideshow: None,
         slideshow_timer: None,
         desktop,
+        tiles,
         last_press: 0,
         app_menu: None,
         app_menu_closed: None,
@@ -1135,6 +1140,12 @@ impl Shell {
             self.sync_panels(&qh);
         }
         // A changed panel moves the icons' area: `sync_panels` above (`sync_desktop`) did it.
+        if old.desktop.tiles != self.config.desktop.tiles || old.plugins != self.config.plugins {
+            self.sync_desktop();
+        }
+        if old.theme != self.config.theme {
+            self.redraw_tiles(None);
+        }
         if (old.desktop != self.config.desktop || old.theme != self.config.theme)
             && !self
                 .desktop
@@ -1310,8 +1321,44 @@ impl Shell {
                 scale120: entry.wallpaper.scale120(),
             })
         });
+        self.shared.plugins.borrow_mut().sync(&self.config, self.lang);
+        self.tiles.sync(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.shared.icons,
+            &self.config,
+            &self.shared.plugins.borrow(),
+            host.as_ref(),
+        );
         self.desktop
             .set_host(&self.globals, &self.qh, &mut self.text, &self.config, host);
+    }
+
+    /// Redraw the tiles of `plugin` (None: all of them, e.g. the theme changed).
+    fn redraw_tiles(&mut self, plugin: Option<&str>) {
+        self.tiles.redraw(
+            &self.globals,
+            &mut self.text,
+            &self.shared.icons,
+            &self.config,
+            &self.shared.plugins.borrow(),
+            plugin,
+        );
+    }
+
+    /// Write `[[desktop.tiles]]`.
+    fn save_tiles(&mut self, tiles: &[jantar_config::Tile]) {
+        let Some(path) = self.config_path.clone() else {
+            log::warn!("no configuration file to save the tiles to");
+            return;
+        };
+        match jantar_config::edit::ConfigDoc::load(&path)
+            .and_then(|mut doc| doc.change(|d| d.set_tiles(tiles)))
+        {
+            Ok(_) => log::info!("desktop tiles saved"),
+            Err(e) => log::warn!("cannot save the desktop tiles: {e}"),
+        }
     }
 
     /// Watch the desktop directory and the trash; read the icons.
@@ -2204,15 +2251,19 @@ impl Shell {
             plugins::Event::View {
                 plugin,
                 generation,
+                place,
                 view,
             } => {
                 if self
                     .shared
                     .plugins
                     .borrow_mut()
-                    .view_changed(&plugin, generation, view)
+                    .view_changed(&plugin, generation, place, view)
                 {
-                    self.refresh_panels();
+                    match place {
+                        Place::Panel => self.refresh_panels(),
+                        Place::Desktop => self.redraw_tiles(Some(&plugin)),
+                    }
                 }
             }
             plugins::Event::Spawn {
@@ -3356,6 +3407,9 @@ impl Shell {
                 Some(Action::NewFolder(at)),
             ));
         }
+        if self.desktop.is_host(surface) {
+            entries.extend(self.add_tile_entries(at));
+        }
         entries.push(match spawn::find_own(SETTINGS) {
             Some(path) => (
                 jantar_ui::Item::action(settings),
@@ -3382,6 +3436,82 @@ impl Shell {
         if self.menu.is_some() {
             log::debug!("desktop menu opened on {} at {at:?}", entry.name);
         }
+    }
+
+    /// "Add a tile": the installed plugins made for the desktop that are not there yet.
+    fn add_tile_entries(&self, at: (f64, f64)) -> Vec<(jantar_ui::Item, Option<Action>)> {
+        let used = &self.config.desktop.tiles;
+        let mut plugins: Vec<(String, String)> = jantar_xdg::dirs::list_plugins()
+            .into_iter()
+            .filter(|n| !used.iter().any(|t| &t.plugin == n))
+            .filter_map(|name| {
+                let script = jantar_xdg::dirs::find_plugin(&name)?;
+                let manifest = jantar_xdg::dirs::plugin_manifest(&script)
+                    .and_then(|m| std::fs::read_to_string(m).ok())
+                    .and_then(|t| Manifest::parse(&t).ok())?;
+                if !manifest.shows_on(Place::Desktop) {
+                    return None;
+                }
+                let title = manifest.title.get(self.lang);
+                let title = if title.is_empty() {
+                    name.clone()
+                } else {
+                    title.to_owned()
+                };
+                Some((title, name))
+            })
+            .collect();
+        if plugins.is_empty() {
+            return Vec::new();
+        }
+        plugins.sort();
+        let mut entries = vec![(jantar_ui::Item::disabled(tr::tr(self.lang, Msg::AddTile)), None)];
+        entries.extend(plugins.into_iter().map(|(title, name)| {
+            (
+                jantar_ui::Item::action(title).nested(1, None),
+                Some(Action::AddTile(name, at)),
+            )
+        }));
+        entries
+    }
+
+    /// Right click on a tile: its size and removal.
+    fn open_tile_menu(&mut self, index: usize, at: (f64, f64), serial: u32) {
+        let (Some(seat), Some(id)) = (self.seat.clone(), self.desktop.host_output()) else {
+            return;
+        };
+        let Some(tile) = self.tiles.tile(index).cloned() else {
+            return;
+        };
+        let title = self
+            .shared
+            .plugins
+            .borrow()
+            .get(&tile.plugin)
+            .map_or_else(|| tile.plugin.clone(), |p| p.borrow().title().to_owned());
+        let mut entries = vec![
+            (jantar_ui::Item::disabled(title), None),
+            (jantar_ui::Item::disabled(tr::tr(self.lang, Msg::TileSize)), None),
+        ];
+        for size in jantar_config::TileSize::ALL {
+            let label = tr::tr(
+                self.lang,
+                match size {
+                    jantar_config::TileSize::Small => Msg::TileSmall,
+                    jantar_config::TileSize::Medium => Msg::TileMedium,
+                    jantar_config::TileSize::Large => Msg::TileLarge,
+                },
+            );
+            entries.push((
+                jantar_ui::Item::action(label).nested(1, Some(size == tile.size)),
+                Some(Action::TileSize(index, size)),
+            ));
+        }
+        entries.push((
+            jantar_ui::Item::action(tr::tr(self.lang, Msg::TileRemove)),
+            Some(Action::TileRemove(index)),
+        ));
+        self.open_menu_on(id, at, &seat, serial, entries);
     }
 
     /// Pointer events on the open menu: hover highlight, activation on button release.
@@ -3520,6 +3650,33 @@ impl Shell {
                 }
             }
             Action::EditPanel(on) => self.set_editing(on),
+            Action::AddTile(plugin, at) => {
+                let mut tiles = self.config.desktop.tiles.clone();
+                let size = jantar_config::TileSize::default();
+                let (w, h) = size.size();
+                // Centred on the place the menu opened.
+                tiles.push(jantar_config::Tile {
+                    plugin,
+                    x: at.0 as i32 - w as i32 / 2,
+                    y: at.1 as i32 - h as i32 / 2,
+                    size,
+                });
+                self.save_tiles(&tiles);
+            }
+            Action::TileSize(index, size) => {
+                let mut tiles = self.config.desktop.tiles.clone();
+                if let Some(t) = tiles.get_mut(index) {
+                    t.size = size;
+                    self.save_tiles(&tiles);
+                }
+            }
+            Action::TileRemove(index) => {
+                let mut tiles = self.config.desktop.tiles.clone();
+                if index < tiles.len() {
+                    tiles.remove(index);
+                    self.save_tiles(&tiles);
+                }
+            }
             Action::AddWidget(name) => {
                 let mut widgets = self.config.panel.widgets.clone();
                 widgets.push(name);
@@ -3975,11 +4132,38 @@ impl PointerHandler for Shell {
             // The wheel over the wallpaper or its icons switches desktops (labwc does that
             // on its own background, which ours covers).
             if let PointerEventKind::Axis { vertical, .. } = ev.kind
-                && (self.desktop.owns(&ev.surface) || self.desktop.is_host(&ev.surface))
+                && (self.desktop.owns(&ev.surface)
+                    || self.desktop.is_host(&ev.surface)
+                    || self.tiles.owns(&ev.surface))
             {
                 let steps = scroll_steps(&mut self.scroll_rest, &vertical);
                 if steps != 0 && self.config.desktops.wheel {
                     self.workspaces.step(steps.signum());
+                }
+                continue;
+            }
+            if self.tiles.owns(&ev.surface) {
+                if matches!(ev.kind, PointerEventKind::Press { .. }) {
+                    self.close_app_menu_outside();
+                    if self.menu.take().is_some() {
+                        log::debug!("menu closed (click outside)");
+                    }
+                }
+                match self.tiles.pointer(ev) {
+                    Some(tiles::Event::Click(plugin, button)) => {
+                        if let Some(p) = self.shared.plugins.borrow().get(&plugin) {
+                            p.borrow().click(button);
+                        }
+                    }
+                    Some(tiles::Event::Menu { index, at, serial }) => self.open_tile_menu(index, at, serial),
+                    Some(tiles::Event::Moved { index, pos }) => {
+                        let mut tiles = self.config.desktop.tiles.clone();
+                        if let Some(t) = tiles.get_mut(index) {
+                            (t.x, t.y) = pos;
+                            self.save_tiles(&tiles);
+                        }
+                    }
+                    None => {}
                 }
                 continue;
             }

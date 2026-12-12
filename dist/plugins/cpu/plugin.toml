@@ -1,0 +1,21 @@
+version = "1.1.0"
+title = { en = "Processor", pl = "Procesor", de = "Prozessor", es = "Procesador", lt = "Procesorius", lv = "Procesors", et = "Protsessor", nb = "Prosessor" }
+description = { en = "CPU load in percent, with a chart of the last minute.", pl = "Obciążenie procesora w procentach, z wykresem z ostatniej minuty." }
+author = "Jantar"
+license = "GPL-3.0-or-later"
+icon = "cpu"
+places = ["panel", "desktop"]
+
+[[settings]]
+key = "interval"
+type = "int"
+default = 2
+min = 1
+max = 60
+label = { en = "Refresh every (seconds)", pl = "Odświeżanie co (sekundy)" }
+
+[[settings]]
+key = "graph"
+type = "bool"
+default = false
+label = { en = "Chart on the panel", pl = "Wykres na pasku" }

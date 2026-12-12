@@ -42,7 +42,7 @@ use mlua::chunk::ChunkMode;
 use mlua::{Function, HookTriggers, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
-use jantar_config::plugin_manifest::Manifest;
+use jantar_config::plugin_manifest::{Manifest, Place};
 use jantar_config::{Config, Lang};
 
 /// Instructions between two budget checks.
@@ -98,6 +98,7 @@ pub enum Event {
     View {
         plugin: String,
         generation: u64,
+        place: Place,
         view: View,
     },
     /// Start a program (`jantar.spawn`), through `sh -c`, for a current load.
@@ -170,6 +171,11 @@ struct Source {
     modified: Option<SystemTime>,
     settings: toml::Table,
     lang: Lang,
+    /// Where it is shown: on a panel, as a desktop tile (`view` is called for each).
+    panel: bool,
+    desktop: bool,
+    /// Its name for people (the manifest's title, else the plugin's name).
+    title: String,
 }
 
 /// The view of a plugin that is turned off.
@@ -187,6 +193,8 @@ struct Runtime {
     lua: Lua,
     module: Option<Table>,
     view: View,
+    /// The view for its desktop tile.
+    tile: View,
     errors: u32,
     source: Source,
 }
@@ -219,6 +227,10 @@ impl Runtime {
             lua,
             module: None,
             view: View {
+                hidden: true,
+                ..View::default()
+            },
+            tile: View {
                 hidden: true,
                 ..View::default()
             },
@@ -298,34 +310,55 @@ impl Runtime {
         let Some(module) = self.module.clone() else {
             return;
         };
-        let view = (|| -> Result<View, String> {
-            let f: Option<Function> = module.get("view").map_err(|e| e.to_string())?;
-            let Some(f) = f else {
-                return Ok(View::default());
-            };
-            self.reset_budget();
-            let v: Value = f.call("panel").map_err(|e| e.to_string())?;
-            view_from(v).map_err(|e| e.to_string())
-        })();
-        match view {
-            Ok(v) => self.set_view(v),
-            Err(e) => self.error(&e),
+        let places = [
+            (Place::Panel, self.source.panel),
+            (Place::Desktop, self.source.desktop),
+        ];
+        for (place, shown) in places {
+            if !shown {
+                continue;
+            }
+            let view = (|| -> Result<View, String> {
+                let f: Option<Function> = module.get("view").map_err(|e| e.to_string())?;
+                let Some(f) = f else {
+                    return Ok(View::default());
+                };
+                self.reset_budget();
+                let name = match place {
+                    Place::Panel => "panel",
+                    Place::Desktop => "desktop",
+                };
+                let v: Value = f.call(name).map_err(|e| e.to_string())?;
+                view_from(v).map_err(|e| e.to_string())
+            })();
+            match view {
+                Ok(v) => self.set_view(place, v),
+                Err(e) => {
+                    self.error(&e);
+                    return;
+                }
+            }
         }
     }
 
     /// A changed view goes to the shell.
-    fn set_view(&mut self, view: View) {
-        if view == self.view {
+    fn set_view(&mut self, place: Place, view: View) {
+        let current = match place {
+            Place::Panel => &mut self.view,
+            Place::Desktop => &mut self.tile,
+        };
+        if view == *current {
             return;
         }
-        self.view = view;
+        *current = view.clone();
         if let Some(st) = self.lua.app_data_ref::<State>()
             && let Some(tx) = &st.shell
         {
             let _ = tx.send(Event::View {
                 plugin: self.name.clone(),
                 generation: st.generation,
-                view: self.view.clone(),
+                place,
+                view,
             });
         }
     }
@@ -349,12 +382,18 @@ impl Runtime {
             st.timers.clear();
             st.runs.clear();
         }
-        self.set_view(failed_view());
+        self.set_view(Place::Panel, failed_view());
+        self.set_view(Place::Desktop, failed_view());
     }
 
     #[cfg(test)]
     fn view(&self) -> &View {
         &self.view
+    }
+
+    #[cfg(test)]
+    fn tile(&self) -> &View {
+        &self.tile
     }
 
     #[cfg(test)]
@@ -942,6 +981,7 @@ fn toml_to_lua(lua: &Lua, v: &toml::Value) -> mlua::Result<Value> {
 /// A plugin as the shell sees it: its last view and its thread.
 pub struct Plugin {
     view: View,
+    tile: View,
     generation: u64,
     source: Source,
     inbox: mpsc::SyncSender<Msg>,
@@ -951,6 +991,16 @@ pub struct Plugin {
 impl Plugin {
     pub fn view(&self) -> &View {
         &self.view
+    }
+
+    /// The view of its desktop tile.
+    pub fn tile(&self) -> &View {
+        &self.tile
+    }
+
+    /// Its name for people.
+    pub fn title(&self) -> &str {
+        &self.source.title
     }
 
     /// "left" or "middle".
@@ -987,16 +1037,26 @@ impl Host {
         self.tx = Some(tx);
     }
 
-    /// Load the plugins `panel.widgets` names (a built-in name is never a plugin), reload
-    /// those whose file or settings changed, stop the others.
+    /// Load the plugins `panel.widgets` and `[[desktop.tiles]]` name (a built-in widget's
+    /// name is never a plugin), reload those whose file or settings changed, stop the others.
     pub fn sync(&mut self, config: &Config, lang: Lang) {
-        let wanted: Vec<&str> = config
+        let on_panel = |n: &str| {
+            !jantar_config::BUILTIN_WIDGETS.contains(&n) && config.panel.widgets.iter().any(|w| w == n)
+        };
+        let on_desktop = |n: &str| config.desktop.tiles.iter().any(|t| t.plugin == n);
+        let mut wanted: Vec<&str> = config
             .panel
             .widgets
             .iter()
             .map(String::as_str)
-            .filter(|n| !jantar_config::BUILTIN_WIDGETS.contains(n) && jantar_config::is_plugin_name(n))
+            // On the panel a built-in widget wins over a plugin of the same name; tiles
+            // have no built-ins.
+            .filter(|n| !jantar_config::BUILTIN_WIDGETS.contains(n))
+            .chain(config.desktop.tiles.iter().map(|t| t.plugin.as_str()))
+            .filter(|n| jantar_config::is_plugin_name(n))
             .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
         self.plugins.retain(|name, _| wanted.contains(&name.as_str()));
         for name in wanted {
             let settings = config
@@ -1014,19 +1074,19 @@ impl Host {
                 }
                 continue;
             }
-            // A folder plugin's plugin.toml gives defaults to its settings.
-            let settings = match path.as_deref().and_then(jantar_xdg::dirs::plugin_manifest) {
+            // A folder plugin's plugin.toml gives defaults to its settings, and its name.
+            let (settings, title) = match path.as_deref().and_then(jantar_xdg::dirs::plugin_manifest) {
                 Some(file) => match std::fs::read_to_string(&file)
                     .map_err(|e| e.to_string())
                     .and_then(|text| Manifest::parse(&text))
                 {
-                    Ok(manifest) => manifest.merged(&settings),
+                    Ok(manifest) => (manifest.merged(&settings), manifest.title.get(lang).to_owned()),
                     Err(e) => {
                         log::warn!("plugin {name}: {}: {e}", file.display());
-                        settings
+                        (settings, String::new())
                     }
                 },
-                None => settings,
+                None => (settings, String::new()),
             };
             let modified = path
                 .as_ref()
@@ -1037,6 +1097,9 @@ impl Host {
                 modified,
                 settings,
                 lang,
+                panel: on_panel(name),
+                desktop: on_desktop(name),
+                title: if title.is_empty() { name.to_owned() } else { title },
             };
             if self
                 .plugins
@@ -1076,11 +1139,14 @@ impl Host {
                     Err(e) => {
                         log::error!("plugin {thread_name} turned off: {e}");
                         if let Some(tx) = shell {
-                            let _ = tx.send(Event::View {
-                                plugin: thread_name,
-                                generation,
-                                view: failed_view(),
-                            });
+                            for place in [Place::Panel, Place::Desktop] {
+                                let _ = tx.send(Event::View {
+                                    plugin: thread_name.clone(),
+                                    generation,
+                                    place,
+                                    view: failed_view(),
+                                });
+                            }
                         }
                     }
                 }
@@ -1096,6 +1162,7 @@ impl Host {
             }
         };
         Plugin {
+            tile: view.clone(),
             view,
             generation,
             source,
@@ -1109,15 +1176,22 @@ impl Host {
     }
 
     /// A plugin's thread sent a new view; true when it is shown (a current load).
-    pub fn view_changed(&mut self, plugin: &str, generation: u64, view: View) -> bool {
+    pub fn view_changed(&mut self, plugin: &str, generation: u64, place: Place, view: View) -> bool {
         let Some(p) = self.plugins.get(plugin) else {
             return false;
         };
         let mut p = p.borrow_mut();
-        if p.generation != generation || p.view == view {
+        if p.generation != generation {
             return false;
         }
-        p.view = view;
+        let current = match place {
+            Place::Panel => &mut p.view,
+            Place::Desktop => &mut p.tile,
+        };
+        if *current == view {
+            return false;
+        }
+        *current = view;
         true
     }
 
@@ -1145,6 +1219,9 @@ mod tests {
             modified: None,
             settings: toml::from_str(settings).expect("toml"),
             lang,
+            panel: true,
+            desktop: true,
+            title: "Test".into(),
         }
     }
 
@@ -1437,7 +1514,7 @@ mod tests {
     fn bundled_plugins_work() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/plugins");
         let load = |name: &str| {
-            let path = Some(dir.join(format!("{name}.lua")));
+            let path = Some(dir.join(name).join("plugin.lua"));
             let mut rt = Runtime::new(
                 name,
                 source("interval = 1", Lang::Pl, path),
@@ -1450,6 +1527,11 @@ mod tests {
             rt.load();
             rt
         };
+        for name in ["cpu", "battery"] {
+            let text = std::fs::read_to_string(dir.join(name).join("plugin.toml")).expect("plugin.toml");
+            let m = Manifest::parse(&text).expect("a valid plugin.toml");
+            assert!(m.shows_on(Place::Desktop) && !m.title.is_empty(), "{name}");
+        }
         let mut cpu = load("cpu");
         assert!(!cpu.failed());
         assert!(cpu.view().hidden, "no load before the second sample");
@@ -1459,9 +1541,13 @@ mod tests {
         cpu.run_due(at);
         let text = &cpu.view().text;
         assert!(text.starts_with("CPU ") && text.ends_with('%'), "{text}");
+        let tile = cpu.tile();
+        assert!(tile.text.ends_with('%') && tile.value.is_some(), "{tile:?}");
         let battery = load("battery");
         assert!(!battery.failed());
         let v = battery.view();
         assert!(v.hidden || v.text.starts_with("Bat. "), "{v:?}");
+        let t = battery.tile();
+        assert!(v.hidden == t.hidden && (t.hidden || t.value.is_some()), "{t:?}");
     }
 }

@@ -1,0 +1,23 @@
+version = "1.1.0"
+title = { en = "Battery", pl = "Bateria", de = "Akku", es = "Batería", lt = "Baterija", lv = "Akumulators", et = "Aku", nb = "Batteri" }
+description = { en = "The laptop battery's charge (hidden without a battery).", pl = "Naładowanie baterii laptopa (ukryte bez baterii)." }
+author = "Jantar"
+license = "GPL-3.0-or-later"
+icon = "battery"
+places = ["panel", "desktop"]
+
+[[settings]]
+key = "interval"
+type = "int"
+default = 30
+min = 5
+max = 600
+label = { en = "Refresh every (seconds)", pl = "Odświeżanie co (sekundy)" }
+
+[[settings]]
+key = "low"
+type = "int"
+default = 15
+min = 1
+max = 50
+label = { en = "Low below (percent)", pl = "Niski poziom poniżej (procent)" }

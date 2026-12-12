@@ -613,6 +613,8 @@ pub struct Desktop {
     pub icons: bool,
     pub system_icons: Vec<SystemIcon>,
     pub icon_size: Bounded<16, 256>,
+    /// Plugins shown as tiles on the wallpaper of the main monitor (`[[desktop.tiles]]`).
+    pub tiles: Vec<Tile>,
 }
 
 impl Default for Desktop {
@@ -621,8 +623,53 @@ impl Default for Desktop {
             icons: true,
             system_icons: vec![SystemIcon::Computer, SystemIcon::Trash],
             icon_size: Bounded::new(48),
+            tiles: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TileSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl TileSize {
+    pub const ALL: [TileSize; 3] = [TileSize::Small, TileSize::Medium, TileSize::Large];
+
+    /// Width and height in logical px.
+    pub fn size(self) -> (u32, u32) {
+        match self {
+            TileSize::Small => (170, 100),
+            TileSize::Medium => (230, 140),
+            TileSize::Large => (310, 190),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            TileSize::Small => "small",
+            TileSize::Medium => "medium",
+            TileSize::Large => "large",
+        }
+    }
+}
+
+/// A plugin's tile on the desktop: its top-left corner (logical px from the monitor's
+/// corner; kept inside the free area) and its size.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tile {
+    pub plugin: String,
+    #[serde(default)]
+    pub x: i32,
+    #[serde(default)]
+    pub y: i32,
+    #[serde(default)]
+    pub size: TileSize,
 }
 
 // ---------------------------------------------------------------- notifications
