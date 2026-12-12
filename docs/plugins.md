@@ -15,7 +15,20 @@ Jantar comes with two plugins:
 ## More plugins: the catalog
 
 More plugins are in Jantar's catalog, [spidero/jantar-plugins](https://github.com/spidero/jantar-plugins).
-Every plugin there is reviewed and tested before it is published. Install them from a terminal:
+Every plugin there is reviewed and tested before it is published.
+
+The easiest way is the settings application, on the Plugins page. You can also open it by
+right-clicking a tile and choosing "Plugin settings…". The page has three parts:
+
+- **Installed**: each plugin with switches for the panel and the desktop, its settings
+  (a form built from its `plugin.toml`), an update when the catalog has a newer
+  version, and a Remove button for plugins in your own folder.
+- **Available**: the catalog's plugins that are not installed yet, with the programs
+  they need, and an Install button.
+- **Your own**: "New plugin" makes a working plugin from a template in your folder and
+  opens it in your editor. "Open the folder" opens `~/.local/share/jantar/plugins`.
+
+You can also install them from a terminal:
 
 ```sh
 jantar-shell plugin available       # the catalog's plugins, with what is installed

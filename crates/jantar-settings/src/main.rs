@@ -14,6 +14,7 @@ mod gradient_page;
 mod heap;
 mod keyboard_page;
 mod panel_page;
+mod plugins_page;
 mod portal;
 mod power_page;
 mod term_page;
@@ -45,6 +46,7 @@ fn main() -> ExitCode {
                 Some("power") => page = Page::Power,
                 Some("keyboard") => page = Page::Keyboard,
                 Some("autostart") => page = Page::Autostart,
+                Some("plugins") => page = Page::Plugins,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
             "--version" => {
@@ -53,7 +55,7 @@ fn main() -> ExitCode {
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|power|autostart] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|power|autostart|plugins] [--version]"
                 );
                 return ExitCode::from(2);
             }

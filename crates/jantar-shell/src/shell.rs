@@ -3519,6 +3519,14 @@ impl Shell {
             jantar_ui::Item::action(tr::tr(self.lang, Msg::TileRemove)),
             Some(Action::TileRemove(index)),
         ));
+        let label = tr::tr(self.lang, Msg::PluginSettings);
+        entries.push(match spawn::find_own(SETTINGS) {
+            Some(path) => (
+                jantar_ui::Item::action(label),
+                Some(Action::Settings(path, "plugins")),
+            ),
+            None => (jantar_ui::Item::disabled(label), None),
+        });
         self.open_menu_on(id, at, &seat, serial, entries);
     }
 

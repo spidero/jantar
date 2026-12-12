@@ -258,7 +258,7 @@ fn display_id(id: &str) -> String {
     id.strip_suffix(".desktop").unwrap_or(id).to_string()
 }
 
-fn render_icon(icons: &mut Icons, name: &str) -> Option<image::Handle> {
+pub(crate) fn render_icon(icons: &mut Icons, name: &str) -> Option<image::Handle> {
     let px = ICON * 2;
     let path: PathBuf = icons
         .lookup(name, ICON, 2)

@@ -1308,6 +1308,7 @@ dependencies = [
  "jantar-displays",
  "jantar-xdg",
  "rustix 1.1.6",
+ "toml",
  "zbus",
 ]
 
