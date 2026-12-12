@@ -13,15 +13,31 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use image::{DynamicImage, ImageDecoder, ImageReader};
-use jantar_config::{Color, Fit};
+use jantar_config::{Color, Fit, Gradient, GradientPainter};
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
 use crate::fit::{self, Rgb};
 
+/// What a wallpaper is made from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Source {
+    File(PathBuf),
+    Gradient(Gradient),
+}
+
+impl std::fmt::Display for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::File(p) => p.display().fmt(f),
+            Self::Gradient(_) => f.write_str("the gradient"),
+        }
+    }
+}
+
 /// Everything that decides the pixels of a wallpaper buffer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Key {
-    pub path: PathBuf,
+    pub source: Source,
     /// Buffer size in device pixels.
     pub size: (u32, u32),
     pub fit: Fit,
@@ -209,34 +225,39 @@ impl Loader {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     };
                     let started = Instant::now();
-                    let reused = decoded
-                        .take()
-                        .filter(|d| d.path == job.key.path && d.color == job.key.color);
-                    let image = match reused {
-                        Some(d) => {
-                            log::debug!("reusing the decoded {}", d.path.display());
-                            Ok(d)
+                    let result = match &job.key.source {
+                        Source::File(path) => {
+                            let reused = decoded
+                                .take()
+                                .filter(|d| d.path == *path && d.color == job.key.color);
+                            let image = match reused {
+                                Some(d) => {
+                                    log::debug!("reusing the decoded {}", d.path.display());
+                                    Ok(d)
+                                }
+                                None => decode(path).map(|img| Decoded {
+                                    path: path.clone(),
+                                    color: job.key.color,
+                                    image: flatten(img, job.key.color),
+                                }),
+                            };
+                            image.and_then(|d| {
+                                let frame = render(&d.image, &job.key);
+                                decoded = Some(d);
+                                frame
+                            })
                         }
-                        None => decode(&job.key.path).map(|img| Decoded {
-                            path: job.key.path.clone(),
-                            color: job.key.color,
-                            image: flatten(img, job.key.color),
-                        }),
+                        Source::Gradient(g) => render_gradient(g, &job.key),
                     };
-                    let result = image.and_then(|d| {
-                        let frame = render(&d.image, &job.key);
-                        decoded = Some(d);
-                        frame
-                    });
                     match &result {
                         Ok(_) => log::debug!(
                             "wallpaper {} -> {}x{} in {} ms",
-                            job.key.path.display(),
+                            job.key.source,
                             job.key.size.0,
                             job.key.size.1,
                             started.elapsed().as_millis()
                         ),
-                        Err(e) => log::debug!("wallpaper {}: {e}", job.key.path.display()),
+                        Err(e) => log::debug!("wallpaper {}: {e}", job.key.source),
                     }
                     if done.send(Done { id: job.id, result }).is_err() {
                         break;
@@ -263,9 +284,38 @@ struct Decoded {
 
 /// Write the wallpaper for `key` from the decoded `img` into a new memfd.
 fn render(img: &image::RgbImage, key: &Key) -> Result<Frame, String> {
-    let (w, h) = key.size;
-    if img.width() == 0 || img.height() == 0 || w == 0 || h == 0 {
+    if img.width() == 0 || img.height() == 0 {
         return Err("empty image".into());
+    }
+    let rgb = Rgb {
+        width: img.width(),
+        height: img.height(),
+        data: img.as_raw(),
+    };
+    write_frame(key, |emit| fit::compose(&rgb, key.size, key.fit, key.color, emit))
+}
+
+/// Draw the gradient for `key` into a new memfd.
+fn render_gradient(g: &Gradient, key: &Key) -> Result<Frame, String> {
+    let painter = GradientPainter::new(g, key.size.0, key.size.1);
+    let mut row = vec![0u8; key.size.0 as usize * 4];
+    write_frame(key, |emit| {
+        (0..key.size.1).try_for_each(|y| {
+            painter.row(y, &mut row, true);
+            emit(&row)
+        })
+    })
+}
+
+/// A memfd of `key.size` filled row by row (`Xrgb8888`) by `draw`, which calls its
+/// argument once per row, top to bottom.
+fn write_frame(
+    key: &Key,
+    draw: impl FnOnce(&mut dyn FnMut(&[u8]) -> std::io::Result<()>) -> std::io::Result<()>,
+) -> Result<Frame, String> {
+    let (w, h) = key.size;
+    if w == 0 || h == 0 {
+        return Err("empty output".into());
     }
     let fd = rustix::fs::memfd_create(
         "jantar-wallpaper",
@@ -276,14 +326,9 @@ fn render(img: &image::RgbImage, key: &Key) -> Result<Frame, String> {
     let bytes = u64::from(w) * u64::from(h) * 4;
     file.set_len(bytes)
         .map_err(|e| format!("cannot size shared memory: {e}"))?;
-    let rgb = Rgb {
-        width: img.width(),
-        height: img.height(),
-        data: img.as_raw(),
-    };
     let mut out = BufWriter::with_capacity(1 << 16, &file);
     let mut shrink = key.backdrop.then(|| Shrink::new(key.size));
-    fit::compose(&rgb, key.size, key.fit, key.color, |row| {
+    draw(&mut |row| {
         if let Some(s) = shrink.as_mut() {
             s.row(row);
         }

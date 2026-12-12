@@ -72,10 +72,20 @@ fn user_name() -> Option<String> {
         .find_map(|v| std::env::var(v).ok().filter(|u| !u.is_empty()))
 }
 
-/// The wallpaper's picture, when one image is shown (a slideshow or a plain colour: the
-/// colour only).
+/// The wallpaper's picture, when one image or the gradient is shown (a slideshow or a
+/// plain colour: the colour only).
 fn wallpaper(config: &Config, dir: Option<&std::path::Path>) -> Option<draw::Picture> {
     let w = &config.wallpaper;
+    if w.mode == WallpaperMode::Gradient {
+        // Small: the lock blurs and stretches it anyway.
+        let (width, height) = (640, 360);
+        let painter = jantar_config::GradientPainter::new(&w.gradient, width, height);
+        let mut rgb = vec![0; width as usize * height as usize * 3];
+        for (y, row) in (0..height).zip(rgb.chunks_exact_mut(width as usize * 3)) {
+            painter.row(y, row, false);
+        }
+        return Some(draw::Picture { width, height, rgb });
+    }
     if w.mode != WallpaperMode::Single || w.image.trim().is_empty() {
         return None;
     }

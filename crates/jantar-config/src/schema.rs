@@ -438,6 +438,8 @@ pub enum WallpaperMode {
     #[default]
     Single,
     Slideshow,
+    /// Drawn from the colors of `[wallpaper.gradient]`.
+    Gradient,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -465,6 +467,7 @@ impl WallpaperMode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Single => "single",
+            Self::Gradient => "gradient",
             Self::Slideshow => "slideshow",
         }
     }
@@ -502,6 +505,7 @@ pub struct Wallpaper {
     pub image: String,
     pub fit: Fit,
     pub slideshow: Slideshow,
+    pub gradient: crate::Gradient,
 }
 
 /// `[wallpaper]` as written: without `mode`, a file that names an image keeps showing it
@@ -515,6 +519,7 @@ struct RawWallpaper {
     image: String,
     fit: Fit,
     slideshow: Slideshow,
+    gradient: crate::Gradient,
 }
 
 impl Default for RawWallpaper {
@@ -526,6 +531,7 @@ impl Default for RawWallpaper {
             image: w.image,
             fit: w.fit,
             slideshow: w.slideshow,
+            gradient: w.gradient,
         }
     }
 }
@@ -543,6 +549,7 @@ impl From<RawWallpaper> for Wallpaper {
             image: raw.image,
             fit: raw.fit,
             slideshow: raw.slideshow,
+            gradient: raw.gradient,
         }
     }
 }
@@ -555,6 +562,7 @@ impl Default for Wallpaper {
             image: String::new(),
             fit: Fit::Fill,
             slideshow: Slideshow::default(),
+            gradient: crate::Gradient::default(),
         }
     }
 }

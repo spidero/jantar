@@ -508,3 +508,17 @@ fn keyboard_and_quake_key() {
     }
     assert!(crate::parse("[keyboard]\nlayout = \"pl\\\" x\"\n").is_err());
 }
+
+#[test]
+fn gradient_wallpaper() {
+    let l = ok(
+        "[wallpaper]\nmode = \"gradient\"\n\n[wallpaper.gradient]\ncolors = [\"#000000\", \"#ff8800\", \"#ffffff\"]\nkind = \"radial\"\nangle = 90\n",
+    );
+    let w = &l.config.wallpaper;
+    assert_eq!(w.mode, WallpaperMode::Gradient);
+    assert_eq!(w.gradient.colors.as_slice().len(), 3);
+    assert_eq!(w.gradient.kind, crate::GradientKind::Radial);
+    assert_eq!(w.gradient.angle.get(), 90);
+    assert!(crate::parse("[wallpaper.gradient]\ncolors = [\"#000000\"]\n").is_err());
+    assert!(crate::parse("[wallpaper.gradient]\nangle = 360\n").is_err());
+}

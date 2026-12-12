@@ -18,6 +18,7 @@ use jantar_config::{Color, Config, Fit, Lang, Scheme, Transition, WallpaperMode}
 use crate::accent;
 use crate::autostart_page::{self, AutostartPage};
 use crate::displays_page::{self, DisplaysPage};
+use crate::gradient_page::{self, GradientEditor};
 use crate::keyboard_page::{self, KeyboardPage};
 use crate::panel_page::{self, PanelPage};
 use crate::portal::{self, Kind};
@@ -69,6 +70,7 @@ pub struct App {
     term: TermPage,
     power: PowerPage,
     keyboard: KeyboardPage,
+    gradient: GradientEditor,
     autostart: AutostartPage,
     doc: ConfigDoc,
     config: Config,
@@ -170,6 +172,7 @@ pub enum Message {
     SavedShown(u64),
     Power(power_page::Message),
     Keyboard(keyboard_page::Message),
+    Gradient(gradient_page::Message),
     Autostart(autostart_page::Message),
     /// One of `CLOCK_PRESETS`.
     ClockPreset(usize),
@@ -285,6 +288,7 @@ impl App {
             term: TermPage::default(),
             power: PowerPage::default(),
             keyboard: KeyboardPage::default(),
+            gradient: GradientEditor::new(&config.wallpaper.gradient),
             autostart: AutostartPage::default(),
             image: w.image.clone(),
             clock: config.panel.widget.clock.format.as_str().to_string(),
@@ -555,6 +559,11 @@ impl App {
             }
             Message::Keyboard(m) => {
                 if let Some(w) = self.keyboard.update(m) {
+                    self.write(|d| w.apply(d));
+                }
+            }
+            Message::Gradient(m) => {
+                if let Some(w) = self.gradient.update(m, &self.config.wallpaper.gradient) {
                     self.write(|d| w.apply(d));
                 }
             }
@@ -866,10 +875,20 @@ impl App {
                 Some(w.mode),
                 Message::Mode
             ),
+            radio(
+                t(Msg::Gradient),
+                WallpaperMode::Gradient,
+                Some(w.mode),
+                Message::Mode
+            ),
         ]
-        .spacing(24);
+        .spacing(24)
+        .width(Length::Fill)
+        .wrap()
+        .vertical_spacing(8);
 
         let source: Element<'_, Message> = match w.mode {
+            WallpaperMode::Gradient => self.gradient.view(&w.gradient, lang).map(Message::Gradient),
             WallpaperMode::Single => self.field(
                 t(Msg::ImageFile),
                 row![
@@ -987,9 +1006,18 @@ impl App {
             rule::horizontal(1),
             labeled(t(Msg::Mode), mode.into()),
             source,
-            self.gallery(),
-            labeled(t(Msg::Fit), pick_list(fits, fit, Message::Fit).into()),
-            labeled(t(Msg::Color), color.into()),
+        ]
+        .spacing(16);
+        // A gradient fills the screen: no pictures to fit, no color around them.
+        let page = if w.mode == WallpaperMode::Gradient {
+            page
+        } else {
+            page.push(self.gallery())
+                .push(labeled(t(Msg::Fit), pick_list(fits, fit, Message::Fit).into()))
+                .push(labeled(t(Msg::Color), color.into()))
+        };
+        let page = column![
+            page,
             space().height(Length::Fill),
             self.status_line(),
             text(self.doc.path().display().to_string())

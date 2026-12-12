@@ -8,6 +8,7 @@
 
 pub mod edit;
 mod error;
+mod gradient;
 mod locale;
 mod schema;
 mod term_schemes;
@@ -22,6 +23,9 @@ pub mod logger;
 pub mod watch;
 
 pub use error::ConfigError;
+pub use gradient::{
+    GRADIENT_PRESETS, Gradient, GradientColors, GradientKind, GradientPainter, MAX_GRADIENT_COLORS,
+};
 pub use locale::{Lang, full_date, month_name};
 pub use schema::*;
 pub use term_schemes::{

@@ -162,6 +162,9 @@ struct OutputEntry {
     backdrop: Option<loader::SharedBackdrop>,
 }
 
+/// How long a new gradient fades in over the old one (the settings change it).
+const GRADIENT_FADE_MS: u32 = 400;
+
 /// Ids of the shell's own battery warnings: from the top, far from the daemon's.
 const BATTERY_NOTE: u32 = u32::MAX;
 /// Notification id of the desktop's file errors (the battery takes MAX and MAX - 1).
@@ -615,12 +618,19 @@ impl Shell {
             .or_else(jantar_config::config_dir)
     }
 
-    /// The wallpaper image to show now, resolved; None for a plain color.
-    fn wallpaper_image(&self) -> Option<PathBuf> {
+    /// What the wallpaper shows now (an image resolved); None for a plain color.
+    fn wallpaper_image(&self) -> Option<loader::Source> {
         let cfg = &self.config.wallpaper;
         match cfg.mode {
-            WallpaperMode::Slideshow => self.slideshow.as_ref()?.current().map(Path::to_path_buf),
-            WallpaperMode::Single => jantar_config::resolve_path(&cfg.image, &self.config_dir()?),
+            WallpaperMode::Slideshow => self
+                .slideshow
+                .as_ref()?
+                .current()
+                .map(|p| loader::Source::File(p.to_path_buf())),
+            WallpaperMode::Single => {
+                jantar_config::resolve_path(&cfg.image, &self.config_dir()?).map(loader::Source::File)
+            }
+            WallpaperMode::Gradient => Some(loader::Source::Gradient(cfg.gradient.clone())),
         }
     }
 
@@ -632,7 +642,7 @@ impl Shell {
                 .config_dir()
                 .and_then(|c| jantar_config::slideshow_source(&cfg.slideshow, &c))
                 .map(|s| s.dir().to_path_buf()),
-            WallpaperMode::Single => None,
+            WallpaperMode::Single | WallpaperMode::Gradient => None,
         }
     }
 
@@ -734,7 +744,7 @@ impl Shell {
                 continue;
             }
             let blur = self.config.panel.blur.get() > 0;
-            let Some(key) = wallpaper.want(image.as_deref(), cfg.fit, cfg.color, blur) else {
+            let Some(key) = wallpaper.want(image.as_ref(), cfg.fit, cfg.color, blur) else {
                 continue;
             };
             let id = match jobs.iter().find(|(_, k)| *k == key) {
@@ -764,12 +774,18 @@ impl Shell {
         }
     }
 
-    /// Crossfade duration for slideshow changes; None for a plain switch.
+    /// Crossfade duration for slideshow changes and a changed gradient; None for a plain
+    /// switch.
     fn crossfade(&self) -> Option<Duration> {
         let cfg = &self.config.wallpaper;
-        let ms = cfg.slideshow.transition_ms.get();
-        (cfg.mode == WallpaperMode::Slideshow && cfg.slideshow.transition == Transition::Crossfade && ms > 0)
-            .then(|| Duration::from_millis(u64::from(ms)))
+        let ms = match cfg.mode {
+            WallpaperMode::Slideshow if cfg.slideshow.transition == Transition::Crossfade => {
+                cfg.slideshow.transition_ms.get()
+            }
+            WallpaperMode::Gradient => GRADIENT_FADE_MS,
+            _ => 0,
+        };
+        (ms > 0).then(|| Duration::from_millis(u64::from(ms)))
     }
 
     fn on_image_done(&mut self, done: loader::Done) {

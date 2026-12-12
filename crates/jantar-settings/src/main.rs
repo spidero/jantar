@@ -9,6 +9,7 @@ mod accent;
 mod app;
 mod autostart_page;
 mod displays_page;
+mod gradient_page;
 mod heap;
 mod keyboard_page;
 mod panel_page;

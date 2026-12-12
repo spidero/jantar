@@ -14,7 +14,7 @@ font = "sans-serif"
 font_size = 14             # logical pixels, 6-72
 
 [wallpaper]
-mode = "slideshow"         # single | slideshow
+mode = "slideshow"         # single | slideshow | gradient
 color = "#3a2c1e"          # without an image, and around it with fit/center
 image = ""                 # JPEG, PNG or WebP: "~/..." or relative to this file; empty = plain color
 fit = "fill"               # fill (cover, crop) | fit (whole image) | center | tile (1:1 pixels)
@@ -27,6 +27,11 @@ interval = "10m"           # e.g. "30s", "10m", "1h"
 transition = "crossfade"   # crossfade | none
 transition_ms = 800
 shuffle = true             # false = alphabetical order
+
+[wallpaper.gradient]        # mode = "gradient": drawn from colors, no image file
+colors = ["#1f1a2e", "#5a2a3c", "#c0622f", "#f2b25c"]   # 2-8, blended smoothly in this order
+kind = "linear"            # linear | radial (from the middle out to the corners)
+angle = 160                # linear: 0 = upwards, 90 = to the right, 180 = downwards
 
 [desktop]
 icons = true
