@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jantar changes</title>
+<meta name="description" content="What is new in each Jantar release.">
+<meta name="theme-color" content="#f7f4ee">
+<link rel="icon" href="img/jantar.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="./"><img src="img/jantar.svg" alt="" width="32" height="32">Jantar</a>
+  <nav aria-label="Site">
+    <a href="./#look">The look</a>
+    <a href="./#parts">What's in it</a>
+    <a href="./#memory">Performance</a>
+    <a href="install.html">Install</a>
+    <a href="changelog.html" aria-current="page">Changes</a>
+    <a href="https://github.com/spidero/jantar">Source code</a>
+  </nav>
+</header>
+
+<main class="wrap page changelog">
+  <h1>Changes</h1>
+  <p>What is new in each release. The packages and the full list of changes are on
+    <a href="https://github.com/spidero/jantar/releases">GitHub</a>; nightly builds from the
+    <code>dev</code> branch get these changes first.</p>
+
+  <section id="v0.6.0" aria-labelledby="v060">
+    <h2 id="v060">0.6.0 <time datetime="2026-12-12">12 December 2026</time></h2>
+    <h3>Wallpaper</h3>
+    <ul>
+      <li>A <strong>gradient</strong> wallpaper from 2 to 8 colors of your choice, straight in any direction or
+        from the middle, blended without banding. Eight ready-made gradients to start from; the lock screen
+        uses it too.</li>
+      <li>Ten wallpaper sets to install: Mountains of Europe, Baltic capitals, Old maps, Atlas and Sky over
+        Europe are new.</li>
+    </ul>
+    <h3>Keyboard</h3>
+    <ul>
+      <li>A <strong>Keyboard</strong> page in the settings: layout and variant, Num Lock on after login,
+        key repeat.</li>
+      <li>The drop-down terminal opens with a key of your choice (<kbd>F12</kbd> by default).</li>
+    </ul>
+    <h3>Desktop</h3>
+    <ul>
+      <li>Files drag both ways between the desktop and other programs.</li>
+      <li>An untrusted launcher on the desktop shows its command first and offers <em>Trust and run</em>.</li>
+      <li>KDE's video bridge is no longer started at login when Plasma is installed too; it left an empty
+        window over the desktop icons.</li>
+    </ul>
+    <h3>Languages</h3>
+    <ul>
+      <li>German, Spanish, Lithuanian, Latvian, Estonian and Norwegian (Bokmål).</li>
+    </ul>
+  </section>
+
+  <section id="v0.5.0" aria-labelledby="v050">
+    <h2 id="v050">0.5.0 <time datetime="2026-12-11">11 December 2026</time></h2>
+    <h3>Desktop</h3>
+    <ul>
+      <li>Select several icons with a rectangle and drag them together.</li>
+      <li><em>Rename</em> in place under the icon, <em>Move to the trash</em> (always confirmed) and
+        <em>New folder</em> in the right-click menu.</li>
+      <li>Drop icons on the Trash or on a folder.</li>
+    </ul>
+    <h3>Settings</h3>
+    <ul>
+      <li>An <strong>Autostart</strong> page: the programs started at login, each with a switch; add
+        installed applications or remove your own entries.</li>
+    </ul>
+    <h3>Fixes</h3>
+    <ul>
+      <li>The slideshow picks up a wallpaper set installed while it had nothing to show.</li>
+      <li>The shell and the settings agree on the main monitor when two monitors tie.</li>
+    </ul>
+  </section>
+
+  <section id="v0.4.0" aria-labelledby="v040">
+    <h2 id="v040">0.4.0 <time datetime="2026-12-11">11 December 2026</time></h2>
+    <h3>Look</h3>
+    <ul>
+      <li>The light color scheme by default; Jantar amber, dark and high contrast stay in the settings.</li>
+      <li>A floating panel: 95% wide, see-through, with rounded corners and the wallpaper blurred behind it.
+        It can fade out until the pointer reaches the screen edge.</li>
+      <li>The application menu is the amber logo, rising above the panel.</li>
+    </ul>
+    <h3>New</h3>
+    <ul>
+      <li>Lock, sleep, log out, restart and power off in the menu.</li>
+      <li>Wallpaper sets, packaged separately, with the slideshow by default.</li>
+      <li>Screenshots and screen sharing through the wlroots portal (Flameshot, ksnip, OBS, browsers).</li>
+      <li>Terminal color schemes with a preview: Solarized, Gruvbox, Nord, Dracula, or your own.</li>
+      <li>Programs at login: the standard autostart entries, without the ones Jantar replaces; a polkit agent
+        is started when none is there.</li>
+      <li>Volume: a click on the speaker opens a slider, the middle button mutes.</li>
+      <li>The drop-down terminal's tabs are at the bottom, with <strong>+</strong> for a new one.</li>
+    </ul>
+  </section>
+
+  <section id="v0.3.0" aria-labelledby="v030">
+    <h2 id="v030">0.3.0 <time datetime="2026-12-06">6 December 2026</time></h2>
+    <ul>
+      <li><strong>Screen lock</strong> on every monitor: the blurred wallpaper, the time and the password,
+        checked the same way as a console login. <kbd>Super</kbd>+<kbd>L</kbd> or the menu.</li>
+      <li><strong>Idle time and sleep:</strong> the screens go off after 5 minutes and lock after 10; a
+        playing video holds it back. The screen locks before the computer sleeps.</li>
+      <li>A <strong>battery</strong> widget: charge, time left, power profiles and warnings.</li>
+      <li>A Power page in the settings.</li>
+      <li>Without a graphics card the session draws in software by itself.</li>
+      <li>This website.</li>
+    </ul>
+  </section>
+
+  <section id="v0.2.0" aria-labelledby="v020">
+    <h2 id="v020">0.2.0 <time datetime="2026-12-06">6 December 2026</time></h2>
+    <ul>
+      <li><strong>jantar-term</strong>, the terminal: tabs, a see-through background and the drop-down
+        terminal on <kbd>F12</kbd>, with its own settings page.</li>
+      <li>Packages for arm64 (Armbian).</li>
+      <li>Memory compared with other desktops.</li>
+    </ul>
+  </section>
+
+  <section id="v0.1.0" aria-labelledby="v010">
+    <h2 id="v010">0.1.0 <time datetime="2026-12-06">6 December 2026</time></h2>
+    <p>The first release.</p>
+    <ul>
+      <li>A login session on the labwc compositor.</li>
+      <li>Wallpaper: a single image or a slideshow with cross-fades; desktop icons for your folders,
+        Computer and the Trash.</li>
+      <li>The panel on any screen edge, with an edit mode and icon magnification: the application menu,
+        pinned programs, the window list, the clock with a calendar, the network, notifications, volume and
+        the system tray.</li>
+      <li>Panel plugins in Lua and widgets that show a command's output.</li>
+      <li>Settings that apply at once: wallpaper, panel, clock, color schemes, and displays (layout,
+        resolution, scale, rotation) with a profile for each set of monitors.</li>
+      <li>One configuration file, <code>~/.config/jantar/jantar.toml</code>, reloaded live.</li>
+      <li>Signed apt and dnf repositories, stable and nightly.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>Jantar is free software under the GNU GPL version 3 or later.</p>
+  <p>Jantar is the old Polish word for amber.</p>
+</footer>
+
+<script src="site.js" defer></script>
+</body>
+</html>
