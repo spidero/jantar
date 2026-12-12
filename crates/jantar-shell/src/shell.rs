@@ -85,6 +85,9 @@ use crate::widgets;
 use crate::{bubbles, notifications, tray, volume};
 use jantar_config::watch::ConfigWatcher;
 
+#[path = "dnd.rs"]
+mod dnd;
+
 /// The mixer the volume popup opens (when it is installed).
 const MIXER: &str = "org.pulseaudio.pavucontrol.desktop";
 
@@ -159,10 +162,20 @@ struct OutputEntry {
     backdrop: Option<loader::SharedBackdrop>,
 }
 
+/// How long a new gradient fades in over the old one (the settings change it).
+const GRADIENT_FADE_MS: u32 = 400;
+
 /// Ids of the shell's own battery warnings: from the top, far from the daemon's.
 const BATTERY_NOTE: u32 = u32::MAX;
 /// Notification id of the desktop's file errors (the battery takes MAX and MAX - 1).
 const DESKTOP_NOTE: u32 = u32::MAX - 2;
+/// Notification id of the question about an untrusted desktop entry.
+const TRUST_NOTE: u32 = u32::MAX - 3;
+/// The action key of its button.
+const TRUST_ACTION: &str = "trust";
+/// Notification id of the question about files dropped on the trash, and its button.
+const TRASH_NOTE: u32 = u32::MAX - 4;
+const TRASH_ACTION: &str = "trash";
 /// A failed locker is started again at most this many times in a row…
 const LOCK_RESTARTS: u32 = 5;
 /// …unless it had run this long (then the count starts over).
@@ -215,6 +228,10 @@ pub struct Shell {
     slideshow_timer: Option<RegistrationToken>,
     /// Icons on the primary output's wallpaper.
     desktop: desktop::Desktop,
+    /// The untrusted desktop entry the trust question is about.
+    trust_pending: Option<PathBuf>,
+    /// Files dragged in from other programs.
+    dnd: dnd::Dnd,
     /// Serial of the last button press (a menu opened from a menu needs it for its grab).
     last_press: u32,
     /// The application menu, when open.
@@ -460,6 +477,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         editing: false,
         bubbles,
         notifier: None,
+        trust_pending: None,
+        dnd: dnd::Dnd::new(&globals, &qh, &event_loop.handle()),
         notes_tx,
         bubbles_timer: None,
         tray: None,
@@ -474,6 +493,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     shell.shared.plugins.borrow_mut().set_sender(plugin_tx);
     shell.sync_notifier();
     shell.sync_tray();
+    // After a restart with a changed jantar.toml, or an update of the shipped rc.xml.
+    shell.sync_labwc();
     shell.tell_toolkits();
     shell.autostart_terminal();
     shell.sync_volume();
@@ -597,12 +618,19 @@ impl Shell {
             .or_else(jantar_config::config_dir)
     }
 
-    /// The wallpaper image to show now, resolved; None for a plain color.
-    fn wallpaper_image(&self) -> Option<PathBuf> {
+    /// What the wallpaper shows now (an image resolved); None for a plain color.
+    fn wallpaper_image(&self) -> Option<loader::Source> {
         let cfg = &self.config.wallpaper;
         match cfg.mode {
-            WallpaperMode::Slideshow => self.slideshow.as_ref()?.current().map(Path::to_path_buf),
-            WallpaperMode::Single => jantar_config::resolve_path(&cfg.image, &self.config_dir()?),
+            WallpaperMode::Slideshow => self
+                .slideshow
+                .as_ref()?
+                .current()
+                .map(|p| loader::Source::File(p.to_path_buf())),
+            WallpaperMode::Single => {
+                jantar_config::resolve_path(&cfg.image, &self.config_dir()?).map(loader::Source::File)
+            }
+            WallpaperMode::Gradient => Some(loader::Source::Gradient(cfg.gradient.clone())),
         }
     }
 
@@ -614,7 +642,7 @@ impl Shell {
                 .config_dir()
                 .and_then(|c| jantar_config::slideshow_source(&cfg.slideshow, &c))
                 .map(|s| s.dir().to_path_buf()),
-            WallpaperMode::Single => None,
+            WallpaperMode::Single | WallpaperMode::Gradient => None,
         }
     }
 
@@ -716,7 +744,7 @@ impl Shell {
                 continue;
             }
             let blur = self.config.panel.blur.get() > 0;
-            let Some(key) = wallpaper.want(image.as_deref(), cfg.fit, cfg.color, blur) else {
+            let Some(key) = wallpaper.want(image.as_ref(), cfg.fit, cfg.color, blur) else {
                 continue;
             };
             let id = match jobs.iter().find(|(_, k)| *k == key) {
@@ -746,12 +774,18 @@ impl Shell {
         }
     }
 
-    /// Crossfade duration for slideshow changes; None for a plain switch.
+    /// Crossfade duration for slideshow changes and a changed gradient; None for a plain
+    /// switch.
     fn crossfade(&self) -> Option<Duration> {
         let cfg = &self.config.wallpaper;
-        let ms = cfg.slideshow.transition_ms.get();
-        (cfg.mode == WallpaperMode::Slideshow && cfg.slideshow.transition == Transition::Crossfade && ms > 0)
-            .then(|| Duration::from_millis(u64::from(ms)))
+        let ms = match cfg.mode {
+            WallpaperMode::Slideshow if cfg.slideshow.transition == Transition::Crossfade => {
+                cfg.slideshow.transition_ms.get()
+            }
+            WallpaperMode::Gradient => GRADIENT_FADE_MS,
+            _ => 0,
+        };
+        (ms > 0).then(|| Duration::from_millis(u64::from(ms)))
     }
 
     fn on_image_done(&mut self, done: loader::Done) {
@@ -918,6 +952,16 @@ impl Shell {
         }
     }
 
+    /// Write labwc's configuration (keyboard, the quake key) and have labwc read it again.
+    pub fn sync_labwc(&mut self) {
+        if crate::labwc::sync(&self.config)
+            && let Err(e) =
+                crate::spawn::spawn(&self.handle, std::path::Path::new("labwc"), &["--reconfigure"])
+        {
+            log::warn!("labwc --reconfigure: {e}");
+        }
+    }
+
     /// Re-read the config file; on error keep the current configuration.
     fn reload_config(&mut self) -> Result<(), String> {
         let path = self
@@ -1061,6 +1105,9 @@ impl Shell {
             return;
         }
         let old = std::mem::replace(&mut self.config, new);
+        if old.keyboard != self.config.keyboard || old.term.quake.key != self.config.term.quake.key {
+            self.sync_labwc();
+        }
         let qh = self.qh.clone();
         self.idle.arm(&self.config.power, self.seat.as_ref(), &qh);
         if old.displays != self.config.displays || old.profiles != self.config.profiles {
@@ -1376,8 +1423,6 @@ impl Shell {
         }
     }
 
-    /// The terminal starts with the session, minimized (`[term] autostart`), so F12 and new
-    /// windows open at once. jantar-term does nothing if it runs already (a shell restart).
     /// No use for a while (see `idle`).
     pub fn idled(&mut self, kind: idle::Kind) {
         log::info!("idle: {kind:?}");
@@ -1440,6 +1485,8 @@ impl Shell {
         }
     }
 
+    /// The terminal starts with the session, minimized (`[term] autostart`), so F12 and new
+    /// windows open at once. jantar-term does nothing if it runs already (a shell restart).
     fn autostart_terminal(&self) {
         if !self.config.term.autostart {
             return;
@@ -2020,10 +2067,21 @@ impl Shell {
             PointerEventKind::Leave { .. } => self.bubbles.motion(&mut self.text, &self.config.theme, None),
             PointerEventKind::Press { button: 0x110, .. } => match self.bubbles.click(ev.position) {
                 Some(notifications::Reply::Action(id, key)) => {
-                    if let Some(d) = &self.notifier {
-                        d.reply(notifications::Reply::Action(id, key));
+                    if id == TRUST_NOTE || id == TRASH_NOTE {
+                        // The shell's own notes: gone before what they ask for runs.
+                        self.close_note(id, notifications::Reason::Dismissed);
+                        if id == TRUST_NOTE && key == TRUST_ACTION {
+                            self.trust_and_run();
+                        } else if id == TRASH_NOTE && key == TRASH_ACTION {
+                            self.dnd_trash_confirmed();
+                        }
+                    } else {
+                        // A program's: the action first, as clients stop at "closed".
+                        if let Some(d) = &self.notifier {
+                            d.reply(notifications::Reply::Action(id, key));
+                        }
+                        self.close_note(id, notifications::Reason::Dismissed);
                     }
-                    self.close_note(id, notifications::Reason::Dismissed);
                 }
                 Some(notifications::Reply::Closed(id, reason)) => self.close_note(id, reason),
                 None => {}
@@ -2806,6 +2864,10 @@ impl Shell {
             desktop::Open::Computer => xdg_open("file:///".into()),
             desktop::Open::Trash => xdg_open("trash:///".into()),
             desktop::Open::Path(p) => xdg_open(p.clone().into_os_string()),
+            desktop::Open::Untrusted(p) => {
+                self.ask_trust(p.clone());
+                return;
+            }
             desktop::Open::Url(u) => xdg_open(u.into()),
             desktop::Open::Command { args, terminal, dir } => {
                 self.run_command(args.clone(), *terminal, dir.as_deref());
@@ -2814,6 +2876,94 @@ impl Shell {
         };
         if let Err(e) = spawn::spawn(&self.handle, Path::new(&program), &args) {
             log::warn!("cannot start {}: {e}", program.to_string_lossy());
+        }
+    }
+
+    /// An untrusted desktop entry was opened: show what it would run and offer to trust it.
+    /// Nothing else opens it (no xdg-open: its handler for `.desktop` files is whatever the
+    /// system has).
+    fn ask_trust(&mut self, path: PathBuf) {
+        use std::os::unix::fs::MetadataExt;
+        let name = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        let entry = jantar_xdg::entry::DesktopEntry::load(&path, &desktop::locale());
+        let what = entry.as_ref().and_then(|e| match e.kind {
+            jantar_xdg::entry::Kind::Application => e.command(&path).map(|args| args.join(" ")),
+            jantar_xdg::entry::Kind::Link => Some(e.url.clone()),
+            jantar_xdg::entry::Kind::Directory => None,
+        });
+        let mine = std::fs::metadata(&path).is_ok_and(|m| m.uid() == rustix::process::getuid().as_raw());
+        let (body, actions) = match (entry, what) {
+            (Some(e), Some(what)) if mine => (
+                format!("{} ({name})\n{what}", e.name),
+                vec![(
+                    TRUST_ACTION.to_string(),
+                    tr::tr(self.lang, Msg::TrustAndRun).to_string(),
+                )],
+            ),
+            (Some(_), Some(_)) => (
+                format!("{name}: {}", tr::tr(self.lang, Msg::NotYours)),
+                Vec::new(),
+            ),
+            _ => (
+                format!("{name}: {}", tr::tr(self.lang, Msg::NotLauncher)),
+                Vec::new(),
+            ),
+        };
+        log::info!("desktop: {} is not trusted, asking", path.display());
+        self.trust_pending = (!actions.is_empty()).then_some(path);
+        self.notification(notifications::Event::Show(notifications::Note {
+            id: TRUST_NOTE,
+            app: "Jantar".into(),
+            summary: tr::tr(self.lang, Msg::Untrusted).into(),
+            body,
+            icon: Some("dialog-warning".into()),
+            image: None,
+            actions,
+            // Stays until answered: a question, not a passing note.
+            timeout: Some(None),
+            critical: false,
+        }));
+    }
+
+    /// "Trust and run": make the entry executable for its owner (as a file manager's
+    /// "Allow launching" does) and start it.
+    fn trust_and_run(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(path) = self.trust_pending.take() else {
+            return;
+        };
+        let made = std::fs::metadata(&path).and_then(|m| {
+            let mut perm = m.permissions();
+            perm.set_mode(perm.mode() | 0o100);
+            std::fs::set_permissions(&path, perm)
+        });
+        if let Err(e) = made {
+            let detail = self.file_error(&path, &e);
+            self.desktop_error(Msg::NotTrusted, vec![detail]);
+            return;
+        }
+        let name = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        // Checked again: the file may have changed owner or kind since the question.
+        let item = desktop::trusted(&path)
+            .then(|| desktop::entry_item(&path, &name, &desktop::locale()))
+            .flatten();
+        match item {
+            Some(item) => {
+                log::info!("desktop: trusted {}", path.display());
+                self.open_item(&item.open);
+            }
+            None => self.desktop_error(
+                Msg::NotTrusted,
+                vec![format!("{name}: {}", tr::tr(self.lang, Msg::NotLauncher))],
+            ),
         }
     }
 
@@ -3522,6 +3672,9 @@ impl SeatHandler for Shell {
                 Err(e) => log::warn!("cannot get keyboard: {e}"),
             }
         }
+        if cap == Capability::Pointer {
+            self.dnd.add_seat(qh, &seat);
+        }
         if cap == Capability::Pointer && self.pointer.is_none() {
             match self.seat_state.get_pointer(qh, &seat) {
                 Ok(p) => {
@@ -3728,6 +3881,11 @@ impl PointerHandler for Shell {
                         self.open_icon_menu(index, at, serial)
                     }
                     Some(desktop::Event::Drop { target, files, at }) => self.drop_on_icon(target, files, at),
+                    Some(desktop::Event::DragOut {
+                        surface,
+                        serial,
+                        files,
+                    }) => self.dnd_start(&self.qh.clone(), &surface, serial, files),
                     None => {}
                 }
                 continue;

@@ -93,7 +93,7 @@ return p
 | `jantar.spawn(command)` | starts a program (`sh -c`), without waiting for it; `false` when over the limit |
 | `jantar.read(path)` | the file's text (at most 64 KiB), or `nil, error`; meant for `/proc` and `/sys` |
 | `jantar.log(...)`, `print(...)` | a line in the shell's log, `~/.local/state/jantar/jantar-shell.log` |
-| `jantar.lang()` | `"pl"` or `"en"` |
+| `jantar.lang()` | the interface language: `"pl"`, `"en"`, `"de"`, `"es"`, `"lt"`, `"lv"`, `"et"` or `"nb"` |
 
 Lua's `string`, `table`, `math` and `utf8` libraries are available. From `os`, only
 `os.date`, `os.time`, `os.clock` and `os.difftime` are.

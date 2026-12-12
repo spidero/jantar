@@ -50,8 +50,51 @@ impl fmt::Display for Choice {
     }
 }
 
+/// Keys offered for the quake terminal (labwc syntax); jantar.toml takes any other.
+const QUAKE_KEYS: &[&str] = &[
+    "F12",
+    "F11",
+    "F10",
+    "F9",
+    "F8",
+    "F1",
+    "W-grave",
+    "C-grave",
+    "A-grave",
+    "W-t",
+    "Pause",
+    "Scroll_Lock",
+];
+
+/// A key combination of the quake list, shown as "Super+`".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyChoice(pub String);
+
+impl fmt::Display for KeyChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (mods, key) = self.0.rsplit_once('-').unwrap_or(("", &self.0));
+        for m in mods.split('-').filter(|m| !m.is_empty()) {
+            let name = match m {
+                "W" => "Super",
+                "C" => "Ctrl",
+                "A" => "Alt",
+                "S" => "Shift",
+                other => other,
+            };
+            write!(f, "{name}+")?;
+        }
+        match key {
+            "grave" => f.write_str("`"),
+            "Scroll_Lock" => f.write_str("Scroll Lock"),
+            k if k.len() == 1 => f.write_str(&k.to_uppercase()),
+            k => f.write_str(k),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
+    QuakeKey(KeyChoice),
     Autostart(bool),
     Colors(Choice),
     /// A copy of the chosen scheme as the user's own, chosen at once.
@@ -203,6 +246,7 @@ impl TermPage {
                     select: None,
                 })
             }
+            Message::QuakeKey(k) => Some(Write::Str(&["term", "quake", "key"], k.0)),
             Message::HideOnFocusLoss(on) => Some(Write::Bool(&["term", "quake", "hide_on_focus_loss"], on)),
             Message::Drag(s, v) => {
                 self.dragged = Some((s, v));
@@ -349,10 +393,9 @@ impl TermPage {
             Some((id, s)) => self.editor(id, s, lang),
             None => Space::new().into(),
         };
-        let chars = match lang {
-            Lang::Pl => " zn.",
-            _ => " ch.",
-        };
+        let chars = lang.pick([
+            " zn.", " ch.", " Z.", " car.", " simb.", " rakstz.", " märki", " tegn",
+        ]);
         let q = &term.quake;
         column![
             text(t(Msg::Terminal)).size(22),
@@ -391,6 +434,17 @@ impl TermPage {
             labeled(t(Msg::TermColors), schemes),
             editor,
             text(t(Msg::Quake)).size(18),
+            labeled(t(Msg::QuakeKey), {
+                let current = q.key.as_str();
+                let mut keys: Vec<KeyChoice> =
+                    QUAKE_KEYS.iter().map(|k| KeyChoice((*k).to_owned())).collect();
+                if !QUAKE_KEYS.contains(&current) {
+                    keys.push(KeyChoice(current.to_owned()));
+                }
+                pick_list(keys, Some(KeyChoice(current.to_owned())), Message::QuakeKey)
+                    .width(ILength::Fill)
+                    .into()
+            }),
             labeled(
                 t(Msg::QuakeHeight),
                 with_value(Slider::QuakeHeight, 20.0..=100.0, 5.0, q.height.get() as f32, "%"),
@@ -564,5 +618,21 @@ mod tests {
             page.update(Message::SchemeName("x".into()), &config, Lang::Pl),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod quake_key_tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_shown_readably_and_load_back() {
+        assert_eq!(KeyChoice("W-grave".into()).to_string(), "Super+`");
+        assert_eq!(KeyChoice("C-A-t".into()).to_string(), "Ctrl+Alt+T");
+        assert_eq!(KeyChoice("F12".into()).to_string(), "F12");
+        for k in QUAKE_KEYS {
+            let text = format!("[term.quake]\nkey = \"{k}\"\n");
+            assert!(jantar_config::parse(&text).is_ok(), "{k}");
+        }
     }
 }

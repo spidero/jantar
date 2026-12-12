@@ -42,10 +42,7 @@ pub struct WallpaperSet {
 impl WallpaperSet {
     /// The name in the interface language, else the English one.
     pub fn name(&self, lang: Lang) -> &str {
-        let code = match lang {
-            Lang::Pl => "pl",
-            Lang::En => "en",
-        };
+        let code = lang.pick(["pl", "en", "de", "es", "lt", "lv", "et", "nb"]);
         self.names.get(code).unwrap_or(&self.name)
     }
 }

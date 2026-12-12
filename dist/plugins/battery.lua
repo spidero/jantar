@@ -9,6 +9,9 @@ local function read(path)
   return s and s:match("^%s*(.-)%s*$")
 end
 
+-- Short word for "battery" in each interface language.
+local words = { pl = "Bat.", de = "Akku", es = "Bat.", lt = "Bat.", lv = "Bat.", et = "Aku", nb = "Batt." }
+
 local function tick()
   text = nil
   for _, name in ipairs({ "BAT0", "BAT1", "BAT2", "battery", "CMB0" }) do
@@ -17,7 +20,7 @@ local function tick()
     if capacity then
       local status = read(dir .. "status") or ""
       local charging = status == "Charging" or status == "Full"
-      local word = jantar.lang() == "pl" and "Bat." or "Bat"
+      local word = words[jantar.lang()] or "Bat"
       text = string.format("%s %d%%%s", word, capacity, charging and " +" or "")
       dim = capacity <= low and not charging
       if dim then text = text .. " !" end

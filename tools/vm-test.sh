@@ -1,0 +1,298 @@
+#!/usr/bin/env bash
+# Release tests on a clean system: a Debian 13 virtual machine with the SDDM login manager.
+# Every test starts from a fresh overlay on the untouched base image, installs Jantar the way
+# the website says, reboots into the Jantar session (SDDM logs the user in) and checks it.
+#
+#   tools/vm-test.sh base                 build the base image (once; again to start over)
+#   tools/vm-test.sh test [CHANNEL|DEB]   full test: stable (default), nightly, or a local .deb
+#                         [--keep]        keep the machine running afterwards (ssh, shot, stop)
+#   tools/vm-test.sh start | stop | ssh [CMD] | shot FILE.png
+#
+# Needs qemu-system-x86_64 with KVM, qemu-img, genisoimage, ssh. Files in $JANTAR_VM_DIR
+# (default ~/vm/jantar-clean): the cloud image, base.qcow2 (read only after `base`),
+# run.qcow2 (the overlay of the current test), an SSH key used only for this machine.
+# Results: target/vm-test/ (report.txt and screenshots).
+#
+# The machine: 2 cores, 4 GB, virtio-vga without 3D (a weak computer), 1280x800, SSH on
+# localhost:2299, user `test` with password `test` (needed by the lock screen; the machine
+# is reachable only from this computer).
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+DIR=${JANTAR_VM_DIR:-$HOME/vm/jantar-clean}
+IMAGE_URL=https://cloud.debian.org/images/cloud/trixie/latest
+# The generic image, not genericcloud: the cloud kernel has no graphics drivers (no /dev/dri,
+# so logind gives seat0 no graphics and SDDM waits for it forever).
+IMAGE=debian-13-generic-amd64.qcow2
+SITE=https://spidero.github.io/jantar
+PORT=2299
+OUT=$ROOT/target/vm-test
+KEY=$DIR/id_ed25519
+MONITOR=$DIR/monitor.sock
+PIDFILE=$DIR/qemu.pid
+
+log() { printf '%s %s\n' "$(date +%T)" "$*" >&2; }
+die() { log "error: $*"; exit 1; }
+
+vssh() {
+    ssh -q -i "$KEY" -p "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o ConnectTimeout=5 -o BatchMode=yes test@localhost "$@"
+}
+
+running() { [[ -f $PIDFILE ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
+
+# Boot DISK (the overlay, or the base while building it) with optional extra arguments.
+boot() {
+    local disk=$1
+    shift
+    running && die "the machine is already running (tools/vm-test.sh stop)"
+    rm -f "$MONITOR"
+    qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 4096 -name jantar-clean \
+        -drive "file=$disk,if=virtio" \
+        -device virtio-vga,xres=1280,yres=800 -display none \
+        -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:22" -device virtio-net-pci,netdev=n0 \
+        -monitor "unix:$MONITOR,server,nowait" -serial "file:$DIR/serial.log" \
+        -pidfile "$PIDFILE" -daemonize "$@"
+}
+
+wait_ssh() {
+    for _ in $(seq 120); do
+        vssh true 2>/dev/null && return
+        sleep 2
+    done
+    die "no SSH after 4 minutes (see $DIR/serial.log)"
+}
+
+monitor() { python3 -I - "$MONITOR" "$1" <<'PY'
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX)
+s.connect(sys.argv[1])
+s.sendall(sys.argv[2].encode() + b"\n")
+time.sleep(1)
+s.close()
+PY
+}
+
+stop() {
+    running || return 0
+    vssh sudo poweroff 2>/dev/null || true
+    for _ in $(seq 30); do running || break; sleep 1; done
+    running && kill "$(cat "$PIDFILE")"
+    rm -f "$PIDFILE" "$MONITOR"
+}
+
+shot() {
+    # HMP in QEMU 11 rejects "screendump -f png", so dump PPM and convert it with the standard library
+    local file=$1 ppm
+    ppm=$(mktemp "$DIR/shot.XXXXXX.ppm")
+    monitor "screendump $ppm"
+    sleep 1
+    python3 -I - "$ppm" "$file" <<'PY' || log "screenshot failed: $file"
+import struct, sys, zlib
+data = open(sys.argv[1], "rb").read()
+fields, pos = [], 0
+while len(fields) < 4:
+    while data[pos:pos + 1].isspace():
+        pos += 1
+    if data[pos:pos + 1] == b"#":
+        pos = data.index(b"\n", pos)
+        continue
+    end = pos
+    while not data[end:end + 1].isspace():
+        end += 1
+    fields.append(data[pos:end])
+    pos = end
+if fields[0] != b"P6" or fields[3] != b"255":
+    sys.exit("not an 8-bit PPM")
+w, h, pos = int(fields[1]), int(fields[2]), pos + 1
+rows = b"".join(b"\0" + data[pos + y * w * 3:pos + (y + 1) * w * 3] for y in range(h))
+def chunk(kind, body):
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+with open(sys.argv[2], "wb") as out:
+    out.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+              + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
+PY
+    rm -f "$ppm"
+    log "screenshot: $file"
+}
+
+build_base() {
+    mkdir -p "$DIR"
+    stop
+    if [[ ! -f $DIR/$IMAGE ]]; then
+        log "downloading $IMAGE"
+        curl -fsSLo "$DIR/$IMAGE" "$IMAGE_URL/$IMAGE"
+    fi
+    (cd "$DIR" && curl -fsSL "$IMAGE_URL/SHA512SUMS" | grep " $IMAGE\$" | sha512sum -c - >/dev/null) \
+        || die "checksum of $IMAGE does not match"
+    [[ -f $KEY ]] || ssh-keygen -q -t ed25519 -N '' -C jantar-vm-test -f "$KEY"
+    rm -f "$DIR/base.qcow2" "$DIR/run.qcow2"
+    qemu-img convert -O qcow2 "$DIR/$IMAGE" "$DIR/base.qcow2"
+    qemu-img resize -q "$DIR/base.qcow2" 16G
+
+    # cloud-init: the user, the key, SDDM with automatic login into the Jantar session
+    # (jantar.desktop comes with the package; until then SDDM shows its login screen).
+    local seed=$DIR/seed
+    rm -rf "$seed" && mkdir -p "$seed"
+    printf 'instance-id: jantar-clean\nlocal-hostname: jantar-clean\n' >"$seed/meta-data"
+    cat >"$seed/user-data" <<EOF
+#cloud-config
+users:
+  - name: test
+    gecos: Test
+    shell: /bin/bash
+    groups: [sudo, video, audio, input]
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: false
+    plain_text_passwd: test
+    ssh_authorized_keys: ["$(cat "$KEY.pub")"]
+package_update: true
+packages: [sddm, curl, ca-certificates]
+write_files:
+  - path: /etc/sddm.conf.d/autologin.conf
+    content: |
+      [Autologin]
+      User=test
+      Session=jantar
+runcmd:
+  - [systemctl, set-default, graphical.target]
+  - [cloud-init, clean, --logs]
+power_state:
+  mode: poweroff
+  timeout: 1800
+EOF
+    genisoimage -quiet -output "$DIR/seed.iso" -volid cidata -joliet -rock "$seed/user-data" "$seed/meta-data"
+    log "first boot: installing SDDM (several minutes)"
+    boot "$DIR/base.qcow2" -drive "file=$DIR/seed.iso,media=cdrom,readonly=on"
+    while running; do sleep 5; done
+    rm -f "$PIDFILE"
+    chmod a-w "$DIR/base.qcow2"
+    log "base image ready: $DIR/base.qcow2"
+}
+
+# The checks, run in the machine after the reboot into the session.
+CHECKS=$(cat <<'EOF'
+set -u
+pass() { echo "PASS $*"; }
+fail() { echo "FAIL $*"; }
+check() { local what=$1; shift; if "$@" >/dev/null 2>&1; then pass "$what"; else fail "$what"; fi; }
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+sock=""
+for _ in $(seq 90); do
+    sock=$(ls "$XDG_RUNTIME_DIR"/jantar.wayland-*.sock 2>/dev/null | head -n 1)
+    [ -n "$sock" ] && break
+    sleep 1
+done
+[ -n "$sock" ] && pass "session started (SDDM autologin, $sock)" || { fail "no jantar-shell socket"; exit 0; }
+WAYLAND_DISPLAY=$(basename "$sock" .sock); WAYLAND_DISPLAY=${WAYLAND_DISPLAY#jantar.}
+export WAYLAND_DISPLAY
+sleep 5
+check "labwc runs" pgrep -x labwc
+check "jantar-shell runs" pgrep -x jantar-shell
+echo "INFO version: $(jantar-shell msg version 2>&1)"
+check "jantar-term started minimized" pgrep -x jantar-term
+check "xdg-desktop-portal-wlr installed (Recommends)" dpkg -s xdg-desktop-portal-wlr
+check "portal config for the session" test -f /usr/share/xdg-desktop-portal/jantar-portals.conf
+check "PAM file for the lock" test -f /etc/pam.d/jantar-lock
+log=$HOME/.local/state/jantar/jantar-shell.log
+if grep -E 'ERROR|WARN' "$log" >/dev/null 2>&1; then
+    fail "jantar-shell log has warnings:"; grep -E 'ERROR|WARN' "$log" | sed 's/^/    /' | head -20
+else
+    pass "jantar-shell log clean"
+fi
+pss=0
+for p in $(pgrep -u "$(id -u)"); do
+    v=$(awk '/^Pss:/{print $2}' "/proc/$p/smaps_rollup" 2>/dev/null)
+    pss=$((pss + ${v:-0}))
+done
+echo "INFO memory of the user's processes: $((pss / 1024)) MB PSS"
+for p in labwc jantar-shell jantar-term; do
+    pid=$(pgrep -x "$p" | head -n 1)
+    [ -n "$pid" ] && echo "INFO   $p: $(($(awk '/^Pss:/{print $2}' /proc/$pid/smaps_rollup) / 1024)) MB PSS"
+done
+EOF
+)
+
+run_test() {
+    local what=stable keep=0
+    for arg in "$@"; do
+        case "$arg" in
+            --keep) keep=1 ;;
+            *) what=$arg ;;
+        esac
+    done
+    [[ -f $DIR/base.qcow2 ]] || die "no base image: tools/vm-test.sh base"
+    stop
+    mkdir -p "$OUT"
+    rm -f "$OUT"/*.png
+    local report=$OUT/report.txt
+    rm -f "$DIR/run.qcow2"
+    qemu-img create -q -f qcow2 -F qcow2 -b "$DIR/base.qcow2" "$DIR/run.qcow2"
+    boot "$DIR/run.qcow2"
+    wait_ssh
+    {
+        echo "Jantar on a clean Debian 13 ($what), $(date '+%F %T')"
+        vssh 'echo "INFO system: $(. /etc/os-release; echo $PRETTY_NAME), labwc $(dpkg-query -W -f "\${Version}" labwc 2>/dev/null || echo "not installed")"'
+    } >"$report"
+    shot "$OUT/1-login-screen.png"
+
+    log "installing Jantar ($what)"
+    local install
+    if [[ $what == stable || $what == nightly ]]; then
+        # The commands from the website (site/install.html).
+        install="sudo curl -fsSLo /usr/share/keyrings/jantar.gpg $SITE/jantar.gpg &&
+            sudo curl -fsSLo /etc/apt/sources.list.d/jantar.sources $SITE/apt/jantar-$what.sources &&
+            sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q jantar"
+    else
+        [[ -f $what ]] || die "no such package: $what"
+        scp -q -i "$KEY" -P "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            "$what" test@localhost:/tmp/jantar.deb
+        install="sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q /tmp/jantar.deb"
+    fi
+    if vssh "$install" >"$OUT/install.log" 2>&1; then
+        echo "PASS install ($(vssh "dpkg-query -W -f '\${Version}' jantar"))" >>"$report"
+        grep -i 'notice\|warning\|W:' "$OUT/install.log" | sed 's/^/    apt: /' >>"$report" || true
+    else
+        echo "FAIL install (see install.log)" >>"$report"
+    fi
+
+    log "rebooting into the session"
+    vssh sudo reboot 2>/dev/null || true
+    sleep 10
+    wait_ssh
+    vssh "$CHECKS" >>"$report" 2>&1 || echo "FAIL checks did not run" >>"$report"
+    shot "$OUT/2-session.png"
+
+    log "lock screen"
+    vssh 'XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=$(basename $(ls /run/user/$(id -u)/jantar.wayland-*.sock) .sock | sed s/^jantar.//) jantar-shell msg lock' \
+        >/dev/null 2>&1 || true
+    sleep 3
+    if vssh pgrep -x jantar-lock >/dev/null; then echo "PASS lock screen runs" >>"$report"; else echo "FAIL lock screen" >>"$report"; fi
+    shot "$OUT/3-lock.png"
+    # Unlock: type the password on the machine's keyboard.
+    monitor "sendkey t"; monitor "sendkey e"; monitor "sendkey s"; monitor "sendkey t"; monitor "sendkey ret"
+    sleep 3
+    if vssh pgrep -x jantar-lock >/dev/null; then echo "FAIL unlock with the password" >>"$report"; else echo "PASS unlock with the password (PAM)" >>"$report"; fi
+    shot "$OUT/4-unlocked.png"
+
+    cat "$report"
+    if [[ $keep -eq 0 ]]; then
+        stop
+        rm -f "$DIR/run.qcow2"
+    else
+        log "the machine keeps running: tools/vm-test.sh ssh | shot FILE | stop"
+    fi
+    ! grep -q '^FAIL' "$report"
+}
+
+case ${1:-} in
+    base) build_base ;;
+    test) shift; run_test "$@" ;;
+    start)
+        [[ -f $DIR/run.qcow2 ]] || qemu-img create -q -f qcow2 -F qcow2 -b "$DIR/base.qcow2" "$DIR/run.qcow2"
+        boot "$DIR/run.qcow2" && wait_ssh && log "running: tools/vm-test.sh ssh" ;;
+    stop) stop ;;
+    ssh) shift; vssh "$@" ;;
+    shot) shot "${2:?file}" ;;
+    *) sed -n '2,19p' "$0"; exit 2 ;;
+esac

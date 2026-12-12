@@ -3,7 +3,7 @@
 
 use serde::Deserialize;
 
-use crate::values::{Bounded, Color, Interval, Length, Opacity, Scale, TimeFormat};
+use crate::values::{Bounded, Color, Interval, KeyCombo, Length, Opacity, Scale, TimeFormat, XkbNames};
 use crate::{BUILTIN_WIDGETS, SCHEMA_VERSION};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -18,6 +18,7 @@ pub struct Config {
     pub notifications: Notifications,
     pub term: Term,
     pub power: Power,
+    pub keyboard: Keyboard,
     /// `[[display]]`: saved monitor layout, restored by the shell when no profile fits
     /// (older files; the settings now write profiles).
     #[serde(rename = "display")]
@@ -252,6 +253,7 @@ impl Default for Config {
             notifications: Notifications::default(),
             term: Term::default(),
             power: Power::default(),
+            keyboard: Keyboard::default(),
             displays: Vec::new(),
             profiles: Vec::new(),
             plugins: toml::Table::new(),
@@ -436,6 +438,8 @@ pub enum WallpaperMode {
     #[default]
     Single,
     Slideshow,
+    /// Drawn from the colors of `[wallpaper.gradient]`.
+    Gradient,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -463,6 +467,7 @@ impl WallpaperMode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Single => "single",
+            Self::Gradient => "gradient",
             Self::Slideshow => "slideshow",
         }
     }
@@ -500,6 +505,7 @@ pub struct Wallpaper {
     pub image: String,
     pub fit: Fit,
     pub slideshow: Slideshow,
+    pub gradient: crate::Gradient,
 }
 
 /// `[wallpaper]` as written: without `mode`, a file that names an image keeps showing it
@@ -513,6 +519,7 @@ struct RawWallpaper {
     image: String,
     fit: Fit,
     slideshow: Slideshow,
+    gradient: crate::Gradient,
 }
 
 impl Default for RawWallpaper {
@@ -524,6 +531,7 @@ impl Default for RawWallpaper {
             image: w.image,
             fit: w.fit,
             slideshow: w.slideshow,
+            gradient: w.gradient,
         }
     }
 }
@@ -541,6 +549,7 @@ impl From<RawWallpaper> for Wallpaper {
             image: raw.image,
             fit: raw.fit,
             slideshow: raw.slideshow,
+            gradient: raw.gradient,
         }
     }
 }
@@ -553,6 +562,7 @@ impl Default for Wallpaper {
             image: String::new(),
             fit: Fit::Fill,
             slideshow: Slideshow::default(),
+            gradient: crate::Gradient::default(),
         }
     }
 }
@@ -671,6 +681,40 @@ impl Default for Power {
     }
 }
 
+// ---------------------------------------------------------------- keyboard
+
+/// `[keyboard]`: layout and behaviour of the keyboard, applied by the compositor (labwc).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Keyboard {
+    /// xkb layout(s), e.g. "pl" or "pl,us"; empty = the system's layout.
+    pub layout: XkbNames,
+    /// xkb variant(s) of `layout`, e.g. "dvorak"; used only with `layout`.
+    pub variant: XkbNames,
+    /// xkb options, e.g. "grp:alt_shift_toggle" (Alt+Shift switches layouts); empty = the
+    /// system's options.
+    pub options: XkbNames,
+    /// Num Lock on when a keyboard appears (at login, when plugged in).
+    pub numlock: bool,
+    /// A held key starts repeating after this many milliseconds…
+    pub repeat_delay: Bounded<100, 2000>,
+    /// …this many times a second.
+    pub repeat_rate: Bounded<1, 100>,
+}
+
+impl Default for Keyboard {
+    fn default() -> Self {
+        Self {
+            layout: XkbNames::default(),
+            variant: XkbNames::default(),
+            options: XkbNames::default(),
+            numlock: true,
+            repeat_delay: Bounded::new(600),
+            repeat_rate: Bounded::new(25),
+        }
+    }
+}
+
 // ---------------------------------------------------------------- terminal
 
 /// Shape of the text cursor in jantar-term (programs may change it).
@@ -720,6 +764,8 @@ pub struct Term {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Quake {
+    /// The key that shows and hides it (labwc syntax, e.g. "F12" or "W-grave").
+    pub key: KeyCombo,
     /// Height and width in percent of the monitor.
     pub height: Bounded<10, 100>,
     pub width: Bounded<20, 100>,
@@ -734,6 +780,7 @@ pub struct Quake {
 impl Default for Quake {
     fn default() -> Self {
         Self {
+            key: KeyCombo::new_unchecked("F12"),
             height: Bounded::new(45),
             width: Bounded::new(100),
             output: String::new(),

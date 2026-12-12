@@ -24,7 +24,7 @@ const USAGE: &str = "usage: jantar-term [--tab | --toggle] [--standalone] [-e CO
 
   -e COMMAND     run COMMAND instead of the shell
   --tab          open a tab in the focused terminal window instead of a new window
-  --toggle       show or hide the terminal at the top of the screen (bound to F12)
+  --toggle       show or hide the terminal at the top of the screen (F12, [term.quake] key)
   --standalone   a process of its own (not shared with other terminal windows)
   --autostart    start minimized, if not running yet (used by the session)";
 

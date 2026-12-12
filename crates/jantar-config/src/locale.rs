@@ -1,4 +1,4 @@
-//! The user interface language (Polish or English), shared by the shell and jantar-settings.
+//! The user interface language, shared by the shell, jantar-settings and jantar-lock.
 
 use chrono::Datelike;
 
@@ -6,6 +6,12 @@ use chrono::Datelike;
 pub enum Lang {
     Pl,
     En,
+    De,
+    Es,
+    Lt,
+    Lv,
+    Et,
+    Nb,
 }
 
 impl Lang {
@@ -18,14 +24,26 @@ impl Lang {
         Self::from_locale(locale.as_deref().unwrap_or(""))
     }
 
-    /// "pl", "pl_PL.UTF-8", "pl_PL@euro" -> Polish; anything else -> English.
+    /// "pl", "pl_PL.UTF-8", "de_AT@euro" -> its language; one without texts -> English.
     pub fn from_locale(locale: &str) -> Self {
         let lang = locale.split(['_', '.', '@']).next().unwrap_or("");
-        if lang.eq_ignore_ascii_case("pl") {
-            Lang::Pl
-        } else {
-            Lang::En
+        match lang.to_ascii_lowercase().as_str() {
+            "pl" => Lang::Pl,
+            "de" => Lang::De,
+            "es" => Lang::Es,
+            "lt" => Lang::Lt,
+            "lv" => Lang::Lv,
+            "et" => Lang::Et,
+            // Bokmål for every Norwegian locale ("no" is the old code, Nynorsk has no texts).
+            "nb" | "no" | "nn" => Lang::Nb,
+            _ => Lang::En,
         }
+    }
+
+    /// Pick this language's text from `[pl, en, de, es, lt, lv, et, nb]` (the order of
+    /// the variants).
+    pub fn pick<T: Copy>(self, texts: [T; 8]) -> T {
+        texts[self as usize]
     }
 }
 
@@ -58,13 +76,95 @@ pub fn month_name(lang: Lang, m0: u32) -> &'static str {
         "November",
         "December",
     ];
-    match lang {
-        Lang::Pl => PL[m0 as usize % 12],
-        Lang::En => EN[m0 as usize % 12],
-    }
+    const DE: [&str; 12] = [
+        "Januar",
+        "Februar",
+        "März",
+        "April",
+        "Mai",
+        "Juni",
+        "Juli",
+        "August",
+        "September",
+        "Oktober",
+        "November",
+        "Dezember",
+    ];
+    const ES: [&str; 12] = [
+        "Enero",
+        "Febrero",
+        "Marzo",
+        "Abril",
+        "Mayo",
+        "Junio",
+        "Julio",
+        "Agosto",
+        "Septiembre",
+        "Octubre",
+        "Noviembre",
+        "Diciembre",
+    ];
+    const LT: [&str; 12] = [
+        "Sausis",
+        "Vasaris",
+        "Kovas",
+        "Balandis",
+        "Gegužė",
+        "Birželis",
+        "Liepa",
+        "Rugpjūtis",
+        "Rugsėjis",
+        "Spalis",
+        "Lapkritis",
+        "Gruodis",
+    ];
+    const LV: [&str; 12] = [
+        "Janvāris",
+        "Februāris",
+        "Marts",
+        "Aprīlis",
+        "Maijs",
+        "Jūnijs",
+        "Jūlijs",
+        "Augusts",
+        "Septembris",
+        "Oktobris",
+        "Novembris",
+        "Decembris",
+    ];
+    const ET: [&str; 12] = [
+        "Jaanuar",
+        "Veebruar",
+        "Märts",
+        "Aprill",
+        "Mai",
+        "Juuni",
+        "Juuli",
+        "August",
+        "September",
+        "Oktoober",
+        "November",
+        "Detsember",
+    ];
+    const NB: [&str; 12] = [
+        "Januar",
+        "Februar",
+        "Mars",
+        "April",
+        "Mai",
+        "Juni",
+        "Juli",
+        "August",
+        "September",
+        "Oktober",
+        "November",
+        "Desember",
+    ];
+    lang.pick([PL, EN, DE, ES, LT, LV, ET, NB])[m0 as usize % 12]
 }
 
-/// "sobota, 5 grudnia 2026" / "Saturday, 5 December 2026" (the calendar, the locker).
+/// "sobota, 5 grudnia 2026", "Saturday, 5 December 2026", "Samstag, 5. Dezember 2026",
+/// "sábado, 5 de diciembre de 2026" (the calendar, the locker).
 pub fn full_date(lang: Lang, d: chrono::NaiveDate) -> String {
     const PL_DAYS: [&str; 7] = [
         "poniedziałek",
@@ -99,6 +199,69 @@ pub fn full_date(lang: Lang, d: chrono::NaiveDate) -> String {
         "Saturday",
         "Sunday",
     ];
+    const DE_DAYS: [&str; 7] = [
+        "Montag",
+        "Dienstag",
+        "Mittwoch",
+        "Donnerstag",
+        "Freitag",
+        "Samstag",
+        "Sonntag",
+    ];
+    const ES_DAYS: [&str; 7] = [
+        "lunes",
+        "martes",
+        "miércoles",
+        "jueves",
+        "viernes",
+        "sábado",
+        "domingo",
+    ];
+    const LT_DAYS: [&str; 7] = [
+        "pirmadienis",
+        "antradienis",
+        "trečiadienis",
+        "ketvirtadienis",
+        "penktadienis",
+        "šeštadienis",
+        "sekmadienis",
+    ];
+    // Lithuanian months after a day number take the genitive.
+    const LT_MONTHS: [&str; 12] = [
+        "sausio",
+        "vasario",
+        "kovo",
+        "balandžio",
+        "gegužės",
+        "birželio",
+        "liepos",
+        "rugpjūčio",
+        "rugsėjo",
+        "spalio",
+        "lapkričio",
+        "gruodžio",
+    ];
+    const LV_DAYS: [&str; 7] = [
+        "pirmdiena",
+        "otrdiena",
+        "trešdiena",
+        "ceturtdiena",
+        "piektdiena",
+        "sestdiena",
+        "svētdiena",
+    ];
+    const ET_DAYS: [&str; 7] = [
+        "esmaspäev",
+        "teisipäev",
+        "kolmapäev",
+        "neljapäev",
+        "reede",
+        "laupäev",
+        "pühapäev",
+    ];
+    const NB_DAYS: [&str; 7] = [
+        "mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag", "søndag",
+    ];
     let wd = d.weekday().num_days_from_monday() as usize;
     match lang {
         Lang::Pl => format!(
@@ -115,6 +278,48 @@ pub fn full_date(lang: Lang, d: chrono::NaiveDate) -> String {
             month_name(lang, d.month0()),
             d.year()
         ),
+        Lang::De => format!(
+            "{}, {}. {} {}",
+            DE_DAYS[wd],
+            d.day(),
+            month_name(lang, d.month0()),
+            d.year()
+        ),
+        Lang::Es => format!(
+            "{}, {} de {} de {}",
+            ES_DAYS[wd],
+            d.day(),
+            month_name(lang, d.month0()).to_lowercase(),
+            d.year()
+        ),
+        Lang::Lt => format!(
+            "{}, {} m. {} {} d.",
+            LT_DAYS[wd],
+            d.year(),
+            LT_MONTHS[d.month0() as usize],
+            d.day()
+        ),
+        Lang::Lv => format!(
+            "{}, {}. gada {}. {}",
+            LV_DAYS[wd],
+            d.year(),
+            d.day(),
+            month_name(lang, d.month0()).to_lowercase()
+        ),
+        Lang::Et => format!(
+            "{}, {}. {} {}",
+            ET_DAYS[wd],
+            d.day(),
+            month_name(lang, d.month0()).to_lowercase(),
+            d.year()
+        ),
+        Lang::Nb => format!(
+            "{} {}. {} {}",
+            NB_DAYS[wd],
+            d.day(),
+            month_name(lang, d.month0()).to_lowercase(),
+            d.year()
+        ),
     }
 }
 
@@ -126,6 +331,12 @@ mod tests {
         let d = chrono::NaiveDate::from_ymd_opt(2026, 12, 5).expect("date");
         assert_eq!(full_date(Lang::Pl, d), "sobota, 5 grudnia 2026");
         assert_eq!(full_date(Lang::En, d), "Saturday, 5 December 2026");
+        assert_eq!(full_date(Lang::De, d), "Samstag, 5. Dezember 2026");
+        assert_eq!(full_date(Lang::Es, d), "sábado, 5 de diciembre de 2026");
+        assert_eq!(full_date(Lang::Lt, d), "šeštadienis, 2026 m. gruodžio 5 d.");
+        assert_eq!(full_date(Lang::Lv, d), "sestdiena, 2026. gada 5. decembris");
+        assert_eq!(full_date(Lang::Et, d), "laupäev, 5. detsember 2026");
+        assert_eq!(full_date(Lang::Nb, d), "lørdag 5. desember 2026");
     }
 
     #[test]
@@ -137,5 +348,12 @@ mod tests {
         assert_eq!(Lang::from_locale("C"), Lang::En);
         assert_eq!(Lang::from_locale(""), Lang::En);
         assert_eq!(Lang::from_locale("plt_XX"), Lang::En);
+        assert_eq!(Lang::from_locale("de_AT.UTF-8"), Lang::De);
+        assert_eq!(Lang::from_locale("es_MX"), Lang::Es);
+        assert_eq!(Lang::from_locale("lt_LT.UTF-8"), Lang::Lt);
+        assert_eq!(Lang::from_locale("lv_LV.UTF-8"), Lang::Lv);
+        assert_eq!(Lang::from_locale("et_EE.UTF-8"), Lang::Et);
+        assert_eq!(Lang::from_locale("nb_NO.UTF-8"), Lang::Nb);
+        assert_eq!(Lang::from_locale("no_NO"), Lang::Nb);
     }
 }

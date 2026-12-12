@@ -1,4 +1,4 @@
-//! The locker's texts in Polish and English.
+//! The locker's texts, one per language in the order of [`Lang`]: `[pl, en, de, es, lt, lv, et, nb]`.
 
 pub use jantar_config::Lang;
 
@@ -10,12 +10,37 @@ pub enum Msg {
 }
 
 pub fn tr(lang: Lang, msg: Msg) -> &'static str {
-    match (lang, msg) {
-        (Lang::Pl, Msg::Password) => "Wpisz hasło",
-        (Lang::En, Msg::Password) => "Enter your password",
-        (Lang::Pl, Msg::Checking) => "Sprawdzanie…",
-        (Lang::En, Msg::Checking) => "Checking…",
-        (Lang::Pl, Msg::Wrong) => "Złe hasło, spróbuj jeszcze raz",
-        (Lang::En, Msg::Wrong) => "Wrong password, try again",
-    }
+    use Msg::*;
+    lang.pick(match msg {
+        Password => [
+            "Wpisz hasło",
+            "Enter your password",
+            "Passwort eingeben",
+            "Introduzca su contraseña",
+            "Įveskite slaptažodį",
+            "Ievadiet paroli",
+            "Sisestage parool",
+            "Skriv inn passordet",
+        ],
+        Checking => [
+            "Sprawdzanie…",
+            "Checking…",
+            "Wird geprüft…",
+            "Comprobando…",
+            "Tikrinama…",
+            "Pārbauda…",
+            "Kontrollimine…",
+            "Kontrollerer…",
+        ],
+        Wrong => [
+            "Złe hasło, spróbuj jeszcze raz",
+            "Wrong password, try again",
+            "Falsches Passwort, bitte erneut versuchen",
+            "Contraseña incorrecta, inténtelo de nuevo",
+            "Neteisingas slaptažodis, bandykite dar kartą",
+            "Nepareiza parole, mēģiniet vēlreiz",
+            "Vale parool, proovige uuesti",
+            "Feil passord, prøv igjen",
+        ],
+    })
 }

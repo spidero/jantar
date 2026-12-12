@@ -14,7 +14,7 @@ font = "sans-serif"
 font_size = 14             # logical pixels, 6-72
 
 [wallpaper]
-mode = "slideshow"         # single | slideshow
+mode = "slideshow"         # single | slideshow | gradient
 color = "#3a2c1e"          # without an image, and around it with fit/center
 image = ""                 # JPEG, PNG or WebP: "~/..." or relative to this file; empty = plain color
 fit = "fill"               # fill (cover, crop) | fit (whole image) | center | tile (1:1 pixels)
@@ -27,6 +27,11 @@ interval = "10m"           # e.g. "30s", "10m", "1h"
 transition = "crossfade"   # crossfade | none
 transition_ms = 800
 shuffle = true             # false = alphabetical order
+
+[wallpaper.gradient]        # mode = "gradient": drawn from colors, no image file
+colors = ["#1f1a2e", "#5a2a3c", "#c0622f", "#f2b25c"]   # 2-8, blended smoothly in this order
+kind = "linear"            # linear | radial (from the middle out to the corners)
+angle = 160                # linear: 0 = upwards, 90 = to the right, 180 = downwards
 
 [desktop]
 icons = true
@@ -75,6 +80,15 @@ corner = "top-right"       # "top-right", "top-left", "bottom-right" or "bottom-
 timeout = 5                # seconds, when the program does not say (1-120)
 max_visible = 4            # shown at once (1-10); the others wait
 
+# The keyboard, applied by the compositor at once (Num Lock when a keyboard appears).
+[keyboard]
+layout = ""                # xkb layout(s), e.g. "pl" or "pl,us"; empty = the system's
+variant = ""               # variant of the layout, e.g. "dvorak"
+options = ""               # xkb options, e.g. "grp:alt_shift_toggle"; empty = the system's
+numlock = true
+repeat_delay = 600         # ms before a held key repeats (100-2000)
+repeat_rate = 25           # repeats a second (1-100)
+
 # Idle time and sleep.
 [power]
 screen_off_after = 5       # minutes without use until the screens go off; 0 = never
@@ -95,12 +109,13 @@ colors = "standard"        # color scheme: "standard" (desktop scheme), "green",
 cursor = "block"           # "block", "beam" or "underline"
 cursor_blink = false
 visual_bell = true         # flash the window on the bell
-autostart = true           # start with the session, minimized (F12 and new windows are then instant)
+autostart = true           # start with the session, minimized (the quake key and new windows are then instant)
 columns = 90               # size of a new window in characters (20-500)
 rows = 26                  # (5-200)
 
-# The terminal that slides down from the top of the screen: F12 (`jantar-term --toggle`).
+# The terminal that slides down from the top of the screen (`jantar-term --toggle`).
 [term.quake]
+key = "F12"                # labwc syntax: W- Super, C- Ctrl, A- Alt, S- Shift, e.g. "W-grave"
 height = 45                # percent of the monitor (10-100)
 width = 100                # percent of the monitor (20-100)
 output = ""                # monitor name, e.g. "DP-1"; empty = where the focus is

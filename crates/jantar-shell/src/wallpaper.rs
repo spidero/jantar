@@ -12,7 +12,6 @@
 //! showing the image.
 
 use std::os::fd::AsFd;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use jantar_config::{Color, Fit};
@@ -44,7 +43,7 @@ use smithay_client_toolkit::{
     shm::slot::SlotPool,
 };
 
-use crate::loader::{Frame, Key};
+use crate::loader::{Frame, Key, Source};
 use crate::render::{self, Target};
 use crate::scale::SurfaceScale;
 use crate::shell::{Globals, Ignore, Shell};
@@ -302,9 +301,9 @@ impl Wallpaper {
     /// as well when that image is already shown, failed or being loaded. Going back to the
     /// image on screen drops work for another one (a pending job, a ready image or a
     /// running crossfade), so that late result does not replace it.
-    pub fn want(&mut self, image: Option<&Path>, fit: Fit, color: Color, backdrop: bool) -> Option<Key> {
+    pub fn want(&mut self, image: Option<&Source>, fit: Fit, color: Color, backdrop: bool) -> Option<Key> {
         let key = Key {
-            path: image?.to_path_buf(),
+            source: image?.clone(),
             size: self.device_size()?,
             fit,
             color,
@@ -366,7 +365,7 @@ impl Wallpaper {
         };
         let attached = match result {
             Ok(frame) => make_buffer(globals, qh, frame),
-            Err(e) => Err(format!("cannot show {}: {e}", key.path.display())),
+            Err(e) => Err(format!("cannot show {}: {e}", key.source)),
         };
         let attached = match attached {
             Ok(a) => a,
@@ -383,7 +382,7 @@ impl Wallpaper {
             }
         };
         // Only a different picture over a shown one fades (not a resize, nor the first one).
-        let new_picture = matches!(&self.screen, OnScreen::Image(k) if k.path != key.path);
+        let new_picture = matches!(&self.screen, OnScreen::Image(k) if k.source != key.source);
         let can_fade = globals.subcompositor.is_some() && globals.alpha_modifier.is_some();
         if crossfade && can_fade && new_picture {
             if let Some((old, _)) = self.ready.replace((attached, key)) {
@@ -674,7 +673,7 @@ mod tests {
 
     fn key(path: &str) -> Key {
         Key {
-            path: path.into(),
+            source: Source::File(path.into()),
             size: (10, 10),
             fit: Fit::Fill,
             color: Color::rgb(0, 0, 0),

@@ -19,11 +19,16 @@ if [[ -z ${RESULT:-} ]]; then
     printf '[Desktop Entry]\nType=Application\nName=Test\nIcon=utilities-terminal\nExec=touch %s/opened\n' \
         "$SCRATCH" >"$SCRATCH/home/Desktop/test.desktop"
     chmod +x "$SCRATCH/home/Desktop/test.desktop"
-    # Not executable: shown as a plain file, its command never runs.
+    # Not executable: shown as a plain file; opening it asks before its command runs.
     printf '[Desktop Entry]\nType=Application\nName=Zzz\nExec=touch %s/untrusted\n' \
         "$SCRATCH" >"$SCRATCH/home/Desktop/obcy.desktop"
     touch "$SCRATCH/home/Desktop/notatki.txt" "$SCRATCH/data/Trash/files/stary.txt" \
         "$SCRATCH/data/Trash/info/stary.txt.trashinfo"
+    # Nothing the system has may start: xdg-open only notes what it was given.
+    mkdir -p "$SCRATCH/bin"
+    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/xdg-open.log"\n' "$SCRATCH" >"$SCRATCH/bin/xdg-open"
+    chmod +x "$SCRATCH/bin/xdg-open"
+    export PATH=$SCRATCH/bin:$PATH
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput || exit 1
     fi
@@ -79,11 +84,18 @@ fi
 TX=$(ix 0 5); TY=$((8 + 5 * ROW + 30))
 $TI move "$TX" "$TY" click left sleep 120 click left sleep 800
 [[ -e $SCRATCH/opened ]] && pass "double click starts the entry's program" || fail "entry not started"
-# The untrusted entry (0,4) is handed to xdg-open as a file, never run.
+# The untrusted entry (0,4) only asks (a notification with "Trust and run"): not run,
+# not handed to xdg-open.
 UX=$(ix 0 4); UY=$((8 + 4 * ROW + 30))
 $TI move "$UX" "$UY" click left sleep 120 click left sleep 800
-grep -q 'open Path(.*obcy.desktop' "$LOG" && [[ ! -e $SCRATCH/untrusted ]] &&
-    pass "non-executable entry opens as a file" || fail "non-executable entry"
+shot "$D/desktop-trust.png"
+grep -q 'obcy.desktop is not trusted, asking' "$LOG" && [[ ! -e $SCRATCH/untrusted ]] &&
+    ! grep -q 'obcy.desktop' "$SCRATCH/xdg-open.log" 2>/dev/null &&
+    pass "non-executable entry asks first" || fail "non-executable entry"
+# "Trust and run": made executable, then started.
+$TI move "${TRUST_X:-1230}" "${TRUST_Y:-110}" sleep 200 click left sleep 800
+[[ -x $DESK/obcy.desktop && -e $SCRATCH/untrusted ]] &&
+    pass "trust and run makes it executable and starts it" || fail "trust and run"
 
 # A new file appears.
 touch "$DESK/nowy.txt"

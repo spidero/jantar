@@ -14,11 +14,15 @@
 //!                      with modifiers before it: ctrl+shift+c, alt+Return, super+space
 //!   down / up NAME     press or release a key (no modifiers), e.g. to hold it for repeat
 //!
+//!   jantar-testinput window ...  a test window for drag and drop (see window.rs)
+//!
 //! `extent` is the size of the output layout (default 1280 720, one nested labwc output).
 //! Needs zwlr_virtual_pointer_manager_v1, and zwp_virtual_keyboard_manager_v1 for keys
 //! (labwc and other wlroots compositors have both).
 
 use std::process::ExitCode;
+
+mod window;
 
 use std::time::{Duration, Instant};
 use xkbcommon::xkb;
@@ -117,6 +121,15 @@ fn parse(args: &[String]) -> Result<((u32, u32), Vec<Cmd>), String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "window") {
+        return match window::run(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("jantar-testinput: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let (extent, cmds) = match parse(&args) {
         Ok(p) if !p.1.is_empty() => p,
         Ok(_) => {

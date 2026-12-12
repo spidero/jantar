@@ -5,6 +5,10 @@ updates:
     target-branch: dev
     schedule:
       interval: weekly
+    ignore:
+      # Must match the version smithay-client-toolkit pulls in (jantar-testinput
+      # reuses it); bump together with sctk, not on its own.
+      - dependency-name: xkbcommon
   - package-ecosystem: github-actions
     directory: /
     target-branch: dev

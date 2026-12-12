@@ -18,6 +18,8 @@ pub enum Open {
     Trash,
     /// A file or folder, with the application for its type.
     Path(PathBuf),
+    /// A desktop entry that may not run yet (see [`trusted`]): asks before it does.
+    Untrusted(PathBuf),
     /// A desktop entry's program: arguments from its Exec, whether it runs in a terminal
     /// (`Terminal=true`), its working directory (`Path=`).
     Command {
@@ -81,13 +83,20 @@ pub fn scan(dir: Option<&Path>, system: &[SystemIcon], lang: Lang, mime: &MimeDb
             }
             let path = e.path();
             let is_dir = path.is_dir();
-            let item = (!is_dir && name.ends_with(".desktop") && trusted(&path))
+            let entry = !is_dir && name.ends_with(".desktop");
+            let item = (entry && trusted(&path))
                 .then(|| entry_item(&path, &name, &locale))
                 .flatten()
                 .unwrap_or_else(|| Item {
                     label: name.clone(),
                     icons: mime.icon_names(&path),
-                    open: Open::Path(path),
+                    // Never handed to xdg-open: its handler is whatever the system has
+                    // (Xfce's "add to panel", an IDE), not a way to start the program.
+                    open: if entry {
+                        Open::Untrusted(path.clone())
+                    } else {
+                        Open::Path(path.clone())
+                    },
                     id: name.clone(),
                 });
             Some((!is_dir, item.label.to_lowercase(), item))
@@ -98,7 +107,7 @@ pub fn scan(dir: Option<&Path>, system: &[SystemIcon], lang: Lang, mime: &MimeDb
     items
 }
 
-fn entry_item(path: &Path, name: &str, locale: &str) -> Option<Item> {
+pub fn entry_item(path: &Path, name: &str, locale: &str) -> Option<Item> {
     let e = DesktopEntry::load(path, locale)?;
     let open = match e.kind {
         Kind::Application => Open::Command {
@@ -124,7 +133,7 @@ fn entry_item(path: &Path, name: &str, locale: &str) -> Option<Item> {
 /// Whether a desktop entry may run its command: executable and owned by the user (as in
 /// KDE and Xfce). Anything else dropped on the desktop, like a downloaded `.desktop`
 /// file, shows as a plain file under its file name, without its claimed name and icon.
-fn trusted(path: &Path) -> bool {
+pub fn trusted(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path)
         .is_ok_and(|m| m.uid() == rustix::process::getuid().as_raw() && m.mode() & 0o100 != 0)
