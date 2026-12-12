@@ -55,8 +55,8 @@ What works:
   the administrator password.
 - **Power:** the screens go off and the screen locks after a while without use (a playing video holds it
   back); the screen locks before the computer sleeps.
-- **Languages:** English, Polish, German, Spanish, Lithuanian, Latvian, Estonian and Norwegian (Bokmål),
-  chosen from the system's language (`LANG`).
+- **Languages:** English, Polish, German, Spanish, Lithuanian, Latvian, Estonian, Norwegian (Bokmål) and
+  French, chosen from the system's language (`LANG`).
 - **Safe launchers:** a `.desktop` file on the desktop that is not marked as executable asks first:
   it shows the command it would run and offers "Trust and run".
 

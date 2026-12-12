@@ -37,6 +37,7 @@ LANGS = [
     ("lv", "Latviešu"),
     ("et", "Eesti"),
     ("nb", "Norsk bokmål"),
+    ("fr", "Français"),
 ]
 MENU_LABEL = {
     "en": "Language",
@@ -47,6 +48,7 @@ MENU_LABEL = {
     "lv": "Valoda",
     "et": "Keel",
     "nb": "Språk",
+    "fr": "Langue",
 }
 # Elements that stay inside a piece of text; any other element ends it.
 INLINE = {"a", "em", "strong", "code", "kbd", "br", "abbr", "sup", "sub", "time"}

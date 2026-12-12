@@ -182,7 +182,7 @@ return p
 | `jantar.fetch(url, fn)` | downloads an `https://` address (curl, at most 256 KiB, 15 s), then calls `fn(body)` or `fn(nil, error)`; counts as a running command |
 | `jantar.json(text)` | the JSON text as Lua tables (`null` is `nil`), or `nil, error` |
 | `jantar.list(dir)` | the sorted names in a directory (at most 1024), or `nil, error` |
-| `jantar.lang()` | the interface language: `"pl"`, `"en"`, `"de"`, `"es"`, `"lt"`, `"lv"`, `"et"` or `"nb"` |
+| `jantar.lang()` | the interface language: `"pl"`, `"en"`, `"de"`, `"es"`, `"lt"`, `"lv"`, `"et"`, `"nb"` or `"fr"` |
 
 Besides `text`, `icon` and `dim`, a view table can have `value` (a level from 0 to 1,
 drawn as a small bar) and `graph` (recent values from 0 to 1, oldest first, at most 120,

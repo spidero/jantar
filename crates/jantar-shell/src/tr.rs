@@ -1,5 +1,5 @@
 //! User-visible texts of the shell, one per language in the order of [`Lang`]:
-//! `[pl, en, de, es, lt, lv, et, nb]` (the compiler checks that none is missing).
+//! `[pl, en, de, es, lt, lv, et, nb, fr]` (the compiler checks that none is missing).
 
 pub use jantar_config::Lang;
 
@@ -113,6 +113,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Darbvirsmas iestatījumi…",
             "Töölaua seaded…",
             "Skrivebordsinnstillinger…",
+            "Paramètres du bureau…",
         ],
         AddTile => [
             "Dodaj kafelek",
@@ -123,6 +124,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Pievienot flīzi",
             "Lisa paan",
             "Legg til flis",
+            "Ajouter une tuile",
         ],
         TileSize => [
             "Rozmiar",
@@ -133,9 +135,10 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Izmērs",
             "Suurus",
             "Størrelse",
+            "Taille",
         ],
         TileSmall => [
-            "Mały", "Small", "Klein", "Pequeño", "Mažas", "Mazs", "Väike", "Liten",
+            "Mały", "Small", "Klein", "Pequeño", "Mažas", "Mazs", "Väike", "Liten", "Petite",
         ],
         TileMedium => [
             "Średni",
@@ -146,9 +149,10 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Vidējs",
             "Keskmine",
             "Middels",
+            "Moyenne",
         ],
         TileLarge => [
-            "Duży", "Large", "Groß", "Grande", "Didelis", "Liels", "Suur", "Stor",
+            "Duży", "Large", "Groß", "Grande", "Didelis", "Liels", "Suur", "Stor", "Grande",
         ],
         TileRemove => [
             "Usuń z pulpitu",
@@ -159,6 +163,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Noņemt no darbvirsmas",
             "Eemalda töölaualt",
             "Fjern fra skrivebordet",
+            "Retirer du bureau",
         ],
         PluginSettings => [
             "Ustawienia pluginów…",
@@ -169,6 +174,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Spraudņu iestatījumi…",
             "Pistikprogrammide seaded…",
             "Innstillinger for tillegg…",
+            "Paramètres du plugin…",
         ],
         SoundMixer => [
             "Mikser dźwięku…",
@@ -179,6 +185,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Skaņas mikseris…",
             "Helimikser…",
             "Lydmikser…",
+            "Mélangeur de son…",
         ],
         ClockSettings => [
             "Ustawienia zegara…",
@@ -189,6 +196,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Pulksteņa iestatījumi…",
             "Kella seaded…",
             "Klokkeinnstillinger…",
+            "Paramètres de l'horloge…",
         ],
         EditPanel => [
             "Edytuj pasek",
@@ -199,6 +207,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Rediģēt paneli",
             "Muuda paneeli",
             "Rediger panelet",
+            "Modifier le panneau",
         ],
         EditDone => [
             "Zakończ edycję",
@@ -209,6 +218,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Beigt rediģēšanu",
             "Lõpeta muutmine",
             "Ferdig med redigering",
+            "Terminer la modification",
         ],
         PanelSettings => [
             "Ustawienia paska…",
@@ -219,6 +229,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Paneļa iestatījumi…",
             "Paneeli seaded…",
             "Panelinnstillinger…",
+            "Paramètres du panneau…",
         ],
         Computer => [
             "Komputer",
@@ -229,6 +240,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Dators",
             "Arvuti",
             "Datamaskin",
+            "Ordinateur",
         ],
         Trash => [
             "Kosz",
@@ -239,9 +251,10 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Miskaste",
             "Prügikast",
             "Papirkurv",
+            "Corbeille",
         ],
         Open => [
-            "Otwórz", "Open", "Öffnen", "Abrir", "Atverti", "Atvērt", "Ava", "Åpne",
+            "Otwórz", "Open", "Öffnen", "Abrir", "Atverti", "Atvērt", "Ava", "Åpne", "Ouvrir",
         ],
         EmptyTrash => [
             "Opróżnij kosz…",
@@ -252,6 +265,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Iztukšot miskasti…",
             "Tühjenda prügikast…",
             "Tøm papirkurven…",
+            "Vider la corbeille…",
         ],
         EmptyTrashConfirm => [
             "Usuń trwale zawartość kosza",
@@ -262,6 +276,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Neatgriezeniski dzēst miskastes saturu",
             "Kustuta prügikasti sisu jäädavalt",
             "Slett innholdet i papirkurven for godt",
+            "Supprimer définitivement le contenu de la corbeille",
         ],
         Rename => [
             "Zmień nazwę…",
@@ -272,6 +287,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Pārdēvēt…",
             "Nimeta ümber…",
             "Gi nytt navn…",
+            "Renommer…",
         ],
         MoveToTrash => [
             "Przenieś do kosza…",
@@ -282,6 +298,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Pārvietot uz miskasti…",
             "Teisalda prügikasti…",
             "Flytt til papirkurven…",
+            "Mettre à la corbeille…",
         ],
         MoveToTrashOne => [
             "Przenieś „{}” do kosza",
@@ -292,6 +309,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Pārvietot “{}” uz miskasti",
             "Teisalda „{}“ prügikasti",
             "Flytt «{}» til papirkurven",
+            "Mettre « {} » à la corbeille",
         ],
         MoveToTrashMany => [
             "Przenieś do kosza (elementy: {})",
@@ -302,6 +320,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Pārvietot uz miskasti {} vienumus",
             "Teisalda prügikasti {} üksust",
             "Flytt {} elementer til papirkurven",
+            "Mettre {} éléments à la corbeille",
         ],
         NewFolder => [
             "Nowy folder",
@@ -312,6 +331,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Jauna mape",
             "Uus kaust",
             "Ny mappe",
+            "Nouveau dossier",
         ],
         NotTrashed => [
             "Nie przeniesiono do kosza",
@@ -322,6 +342,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Netika pārvietots uz miskasti",
             "Prügikasti ei teisaldatud",
             "Ikke flyttet til papirkurven",
+            "Non mis à la corbeille",
         ],
         NotMoved => [
             "Nie przeniesiono",
@@ -332,6 +353,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Netika pārvietots",
             "Ei teisaldatud",
             "Ikke flyttet",
+            "Non déplacé",
         ],
         NotRenamed => [
             "Nie zmieniono nazwy",
@@ -342,6 +364,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Netika pārdēvēts",
             "Ei nimetatud ümber",
             "Ikke omdøpt",
+            "Non renommé",
         ],
         FolderNotMade => [
             "Nie utworzono folderu",
@@ -352,6 +375,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Mape netika izveidota",
             "Kausta ei loodud",
             "Ingen mappe opprettet",
+            "Dossier non créé",
         ],
         OtherDisk => [
             "jest na innym dysku",
@@ -362,6 +386,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "tas atrodas citā diskā",
             "see on teisel kettal",
             "den ligger på en annen disk",
+            "il se trouve sur un autre disque",
         ],
         NameTaken => [
             "ta nazwa jest już zajęta",
@@ -372,6 +397,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "šāds nosaukums jau ir aizņemts",
             "see nimi on juba kasutusel",
             "det navnet er tatt",
+            "ce nom est déjà pris",
         ],
         Untrusted => [
             "Niezaufany skrót",
@@ -382,6 +408,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Neuzticams palaidējs",
             "Usaldamata käivitaja",
             "Ikke-klarert programstarter",
+            "Lanceur non fiable",
         ],
         TrustAndRun => [
             "Zaufaj i uruchom",
@@ -392,6 +419,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Uzticēties un palaist",
             "Usalda ja käivita",
             "Stol på og kjør",
+            "Faire confiance et lancer",
         ],
         NotLauncher => [
             "to nie jest poprawny skrót do programu",
@@ -402,6 +430,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "tas nav derīgs palaidējs",
             "see pole kehtiv käivitaja",
             "dette er ikke en gyldig programstarter",
+            "ce n'est pas un lanceur valide",
         ],
         NotYours => [
             "należy do innego użytkownika, nie można mu zaufać",
@@ -412,6 +441,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "tas pieder citam lietotājam, tam nevar uzticēties",
             "see kuulub teisele kasutajale ja seda ei saa usaldada",
             "den tilhører en annen bruker og kan ikke klareres",
+            "il appartient à un autre utilisateur et ne peut pas être approuvé",
         ],
         NotCopied => [
             "Nie skopiowano",
@@ -422,6 +452,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Netika nokopēts",
             "Ei kopeeritud",
             "Ikke kopiert",
+            "Non copié",
         ],
         TrashQuestion => [
             "Przenieść do kosza?",
@@ -432,6 +463,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Pārvietot uz miskasti?",
             "Teisaldada prügikasti?",
             "Flytte til papirkurven?",
+            "Mettre à la corbeille ?",
         ],
         TrashButton => [
             "Przenieś do kosza",
@@ -442,6 +474,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Pārvietot uz miskasti",
             "Teisalda prügikasti",
             "Flytt til papirkurven",
+            "Mettre à la corbeille",
         ],
         NotTrusted => [
             "Nie udało się zaufać skrótowi",
@@ -452,6 +485,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Neizdevās uzticēties palaidējam",
             "Käivitajat ei õnnestunud usaldada",
             "Kunne ikke klarere programstarteren",
+            "Impossible d'approuver le lanceur",
         ],
         SearchApps => [
             "Szukaj programów…",
@@ -462,6 +496,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Meklēt lietotnes…",
             "Otsi rakendusi…",
             "Søk etter programmer…",
+            "Rechercher des applications…",
         ],
         RunHint => [
             "Wpisz nazwę programu lub polecenie…",
@@ -472,6 +507,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Ievadiet programmas nosaukumu vai komandu…",
             "Sisesta programmi nimi või käsk…",
             "Skriv inn et programnavn eller en kommando…",
+            "Saisissez le nom d'un programme ou une commande…",
         ],
         RunCommand => [
             "Uruchom polecenie",
@@ -482,6 +518,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Izpildīt komandu",
             "Käivita käsk",
             "Kjør kommandoen",
+            "Exécuter la commande",
         ],
         RunNothing => [
             "Nie znaleziono takiego programu",
@@ -492,6 +529,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Šāda programma nav atrasta",
             "Sellist programmi ei leitud",
             "Fant ikke noe slikt program",
+            "Aucun programme de ce nom",
         ],
         LockScreen => [
             "Zablokuj ekran",
@@ -502,6 +540,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Bloķēt ekrānu",
             "Lukusta ekraan",
             "Lås skjermen",
+            "Verrouiller l'écran",
         ],
         Sleep => [
             "Uśpij",
@@ -512,6 +551,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Iemidzināt",
             "Puhkerežiim",
             "Hvilemodus",
+            "Veille",
         ],
         LogOut => [
             "Wyloguj",
@@ -522,6 +562,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Izrakstīties",
             "Logi välja",
             "Logg ut",
+            "Se déconnecter",
         ],
         Restart => [
             "Uruchom ponownie",
@@ -532,6 +573,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Restartēt",
             "Taaskäivita",
             "Start på nytt",
+            "Redémarrer",
         ],
         PowerOff => [
             "Wyłącz",
@@ -542,6 +584,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Izslēgt",
             "Lülita välja",
             "Slå av",
+            "Éteindre",
         ],
         AskLogOut => [
             "Wylogować się?",
@@ -552,6 +595,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Izrakstīties?",
             "Logida välja?",
             "Logge ut?",
+            "Se déconnecter ?",
         ],
         AskRestart => [
             "Uruchomić komputer ponownie?",
@@ -562,6 +606,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Restartēt datoru?",
             "Taaskäivitada arvuti?",
             "Starte datamaskinen på nytt?",
+            "Redémarrer l'ordinateur ?",
         ],
         AskPowerOff => [
             "Wyłączyć komputer?",
@@ -572,6 +617,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Izslēgt datoru?",
             "Lülitada arvuti välja?",
             "Slå av datamaskinen?",
+            "Éteindre l'ordinateur ?",
         ],
         AskNote => [
             "Otwarte programy zostaną zamknięte.",
@@ -582,6 +628,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Atvērtās programmas tiks aizvērtas.",
             "Avatud programmid suletakse.",
             "Åpne programmer blir lukket.",
+            "Les programmes ouverts seront fermés.",
         ],
         Cancel => [
             "Anuluj",
@@ -592,6 +639,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Atcelt",
             "Loobu",
             "Avbryt",
+            "Annuler",
         ],
         NoApps => [
             "Nic nie znaleziono",
@@ -602,6 +650,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Nekas netika atrasts",
             "Midagi ei leitud",
             "Ingenting funnet",
+            "Aucun résultat",
         ],
         AllApps => [
             "Wszystkie",
@@ -612,9 +661,18 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Visas",
             "Kõik",
             "Alle",
+            "Tout",
         ],
         CatOffice => [
-            "Biuro", "Office", "Büro", "Oficina", "Biuras", "Birojs", "Kontor", "Kontor",
+            "Biuro",
+            "Office",
+            "Büro",
+            "Oficina",
+            "Biuras",
+            "Birojs",
+            "Kontor",
+            "Kontor",
+            "Bureautique",
         ],
         CatGraphics => [
             "Grafika",
@@ -625,6 +683,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Grafika",
             "Graafika",
             "Grafikk",
+            "Graphisme",
         ],
         CatInternet => [
             "Internet",
@@ -635,6 +694,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Internets",
             "Internet",
             "Internett",
+            "Internet",
         ],
         CatMultimedia => [
             "Multimedia",
@@ -645,6 +705,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Multivide",
             "Multimeedia",
             "Multimedia",
+            "Multimédia",
         ],
         CatDevelopment => [
             "Programowanie",
@@ -655,6 +716,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Izstrāde",
             "Arendus",
             "Utvikling",
+            "Développement",
         ],
         CatGames => [
             "Gry",
@@ -665,6 +727,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Spēles",
             "Mängud",
             "Spill",
+            "Jeux",
         ],
         CatEducation => [
             "Edukacja",
@@ -675,6 +738,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Izglītība",
             "Haridus",
             "Utdanning",
+            "Éducation",
         ],
         CatScience => [
             "Nauka",
@@ -685,6 +749,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Zinātne",
             "Teadus",
             "Vitenskap",
+            "Sciences",
         ],
         CatUtilities => [
             "Akcesoria",
@@ -695,9 +760,10 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Rīki",
             "Tarvikud",
             "Verktøy",
+            "Utilitaires",
         ],
         CatSystem => [
-            "System", "System", "System", "Sistema", "Sistema", "Sistēma", "Süsteem", "System",
+            "System", "System", "System", "Sistema", "Sistema", "Sistēma", "Süsteem", "System", "Système",
         ],
         CatSettings => [
             "Ustawienia",
@@ -708,19 +774,20 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Iestatījumi",
             "Seaded",
             "Innstillinger",
+            "Paramètres",
         ],
         CatOther => [
-            "Inne", "Other", "Sonstige", "Otros", "Kita", "Citas", "Muu", "Annet",
+            "Inne", "Other", "Sonstige", "Otros", "Kita", "Citas", "Muu", "Annet", "Autres",
         ],
         NetWifi => [
-            "Wi-Fi", "Wi-Fi", "WLAN", "Wi-Fi", "Wi-Fi", "Wi-Fi", "Wi-Fi", "Wi-Fi",
+            "Wi-Fi", "Wi-Fi", "WLAN", "Wi-Fi", "Wi-Fi", "Wi-Fi", "Wi-Fi", "Wi-Fi", "Wi-Fi",
         ],
         NetWired => [
-            "Kabel", "Wired", "Kabel", "Cable", "Laidinis", "Vadu", "Kaabel", "Kablet",
+            "Kabel", "Wired", "Kabel", "Cable", "Laidinis", "Vadu", "Kaabel", "Kablet", "Filaire",
         ],
-        NetVpn => ["VPN", "VPN", "VPN", "VPN", "VPN", "VPN", "VPN", "VPN"],
+        NetVpn => ["VPN", "VPN", "VPN", "VPN", "VPN", "VPN", "VPN", "VPN", "VPN"],
         NetOther => [
-            "Sieć", "Network", "Netzwerk", "Red", "Tinklas", "Tīkls", "Võrk", "Nettverk",
+            "Sieć", "Network", "Netzwerk", "Red", "Tinklas", "Tīkls", "Võrk", "Nettverk", "Réseau",
         ],
         NetConnected => [
             "Połączono",
@@ -731,6 +798,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Savienots",
             "Ühendatud",
             "Tilkoblet",
+            "Connecté",
         ],
         NetLimited => [
             "Połączono, bez internetu",
@@ -741,6 +809,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Savienots, nav interneta",
             "Ühendatud, internetita",
             "Tilkoblet, uten internett",
+            "Connecté, sans internet",
         ],
         NetConnecting => [
             "Łączenie…",
@@ -751,6 +820,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Savienojas…",
             "Ühendamine…",
             "Kobler til…",
+            "Connexion…",
         ],
         NetDisconnected => [
             "Brak połączenia",
@@ -761,6 +831,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Nav savienojuma",
             "Ühendus puudub",
             "Ikke tilkoblet",
+            "Non connecté",
         ],
         NetEdit => [
             "Edytuj połączenia…",
@@ -771,6 +842,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Rediģēt savienojumus…",
             "Muuda ühendusi…",
             "Rediger tilkoblinger…",
+            "Modifier les connexions…",
         ],
         BatCharging => [
             "Ładowanie",
@@ -781,6 +853,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Uzlādējas",
             "Laeb",
             "Lader",
+            "En charge",
         ],
         BatDischarging => [
             "Na baterii",
@@ -791,6 +864,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Darbojas no akumulatora",
             "Akutoitel",
             "På batteri",
+            "Sur batterie",
         ],
         BatFull => [
             "Naładowana",
@@ -801,6 +875,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Pilnībā uzlādēts",
             "Täis laetud",
             "Fulladet",
+            "Chargée",
         ],
         BatNotCharging => [
             "Podłączona, nie ładuje",
@@ -811,6 +886,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Pievienots, bet nelādējas",
             "Ühendatud, ei lae",
             "Tilkoblet, lader ikke",
+            "Branchée, pas en charge",
         ],
         BatUntilFull => [
             "do pełna",
@@ -821,6 +897,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "līdz pilnai uzlādei",
             "täislaadimiseni",
             "til fullt",
+            "avant la charge complète",
         ],
         BatLeft => [
             "pozostało",
@@ -831,6 +908,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "atlicis",
             "jäänud",
             "igjen",
+            "restantes",
         ],
         BatLow => [
             "Słaba bateria",
@@ -841,6 +919,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Akumulators gandrīz tukšs",
             "Aku on tühjenemas",
             "Lavt batteri",
+            "Batterie faible",
         ],
         BatLowBody => [
             "Podłącz zasilacz.",
@@ -851,6 +930,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Pievienojiet lādētāju.",
             "Ühendage laadija.",
             "Koble til laderen.",
+            "Branchez le chargeur.",
         ],
         BatCritical => [
             "Bateria prawie pusta",
@@ -861,6 +941,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Akumulators ir gandrīz tukšs",
             "Aku on peaaegu tühi",
             "Batteriet er nesten tomt",
+            "Batterie presque vide",
         ],
         ProfileSaver => [
             "Oszczędzanie energii",
@@ -871,6 +952,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Enerģijas taupīšana",
             "Energiasääst",
             "Strømsparing",
+            "Économie d'énergie",
         ],
         ProfileBalanced => [
             "Zrównoważony",
@@ -881,6 +963,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Līdzsvarots",
             "Tasakaalustatud",
             "Balansert",
+            "Équilibré",
         ],
         ProfilePerformance => [
             "Wydajność",
@@ -891,6 +974,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Veiktspēja",
             "Jõudlus",
             "Ytelse",
+            "Performance",
         ],
         Minimize => [
             "Minimalizuj",
@@ -901,6 +985,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Minimizēt",
             "Minimeeri",
             "Minimer",
+            "Réduire",
         ],
         Restore => [
             "Przywróć",
@@ -911,6 +996,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Atjaunot",
             "Taasta",
             "Gjenopprett",
+            "Restaurer",
         ],
         Maximize => [
             "Maksymalizuj",
@@ -921,6 +1007,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Maksimizēt",
             "Maksimeeri",
             "Maksimer",
+            "Agrandir",
         ],
         Unmaximize => [
             "Przywróć rozmiar",
@@ -931,6 +1018,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Atcelt maksimizēšanu",
             "Tühista maksimeerimine",
             "Opphev maksimering",
+            "Restaurer la taille",
         ],
         Close => [
             "Zamknij",
@@ -941,6 +1029,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Aizvērt",
             "Sulge",
             "Lukk",
+            "Fermer",
         ],
         PinToPanel => [
             "Przypnij do paska",
@@ -951,6 +1040,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Piespraust panelim",
             "Kinnita paneelile",
             "Fest til panelet",
+            "Épingler au panneau",
         ],
         Unpin => [
             "Odepnij od paska",
@@ -961,9 +1051,10 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Atspraust no paneļa",
             "Eemalda paneelilt",
             "Løsne fra panelet",
+            "Détacher du panneau",
         ],
         Launch => [
-            "Uruchom", "Launch", "Starten", "Iniciar", "Paleisti", "Palaist", "Käivita", "Start",
+            "Uruchom", "Launch", "Starten", "Iniciar", "Paleisti", "Palaist", "Käivita", "Start", "Lancer",
         ],
     })
 }
@@ -980,6 +1071,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
             "Lietotņu izvēlne",
             "Rakenduste menüü",
             "Programmeny",
+            "Menu des applications",
         ],
         "pinned" => [
             "Przypięte programy",
@@ -990,6 +1082,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
             "Piespraustās programmas",
             "Kinnitatud programmid",
             "Festede programmer",
+            "Programmes épinglés",
         ],
         "tasklist" => [
             "Lista okien",
@@ -1000,6 +1093,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
             "Logu saraksts",
             "Akende loend",
             "Vindusliste",
+            "Liste des fenêtres",
         ],
         "spacer" => [
             "Odstęp",
@@ -1010,6 +1104,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
             "Atstarpe",
             "Vahe",
             "Mellomrom",
+            "Espace",
         ],
         "desktops" => [
             "Pulpity",
@@ -1020,9 +1115,10 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
             "Darbvirsmas",
             "Töölauad",
             "Skrivebord",
+            "Bureaux",
         ],
         "network" => [
-            "Sieć", "Network", "Netzwerk", "Red", "Tinklas", "Tīkls", "Võrk", "Nettverk",
+            "Sieć", "Network", "Netzwerk", "Red", "Tinklas", "Tīkls", "Võrk", "Nettverk", "Réseau",
         ],
         "battery" => [
             "Bateria",
@@ -1033,6 +1129,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
             "Akumulators",
             "Aku",
             "Batteri",
+            "Batterie",
         ],
         "volume" => [
             "Głośność",
@@ -1043,6 +1140,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
             "Skaļums",
             "Helitugevus",
             "Volum",
+            "Volume",
         ],
         "tray" => [
             "Zasobnik systemowy",
@@ -1053,6 +1151,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
             "Sistēmas tekne",
             "Süsteemisalv",
             "Systemkurv",
+            "Zone de notification",
         ],
         "clock" => [
             "Zegar",
@@ -1063,6 +1162,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
             "Pulkstenis",
             "Kell",
             "Klokke",
+            "Horloge",
         ],
         // Other names are plugins.
         _ => {
@@ -1075,6 +1175,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
                 "spraudnis",
                 "plugin",
                 "programtillegg",
+                "plugin",
             ]);
             return format!("{name} ({word})");
         }

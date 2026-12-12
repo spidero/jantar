@@ -352,7 +352,7 @@ impl TermPage {
             None => Space::new().into(),
         };
         let chars = lang.pick([
-            " zn.", " ch.", " Z.", " car.", " simb.", " rakstz.", " märki", " tegn",
+            " zn.", " ch.", " Z.", " car.", " simb.", " rakstz.", " märki", " tegn", " car.",
         ]);
         let q = &term.quake;
         column![
