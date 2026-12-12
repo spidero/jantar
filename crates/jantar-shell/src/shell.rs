@@ -85,6 +85,9 @@ use crate::widgets;
 use crate::{bubbles, notifications, tray, volume};
 use jantar_config::watch::ConfigWatcher;
 
+#[path = "dnd.rs"]
+mod dnd;
+
 /// The mixer the volume popup opens (when it is installed).
 const MIXER: &str = "org.pulseaudio.pavucontrol.desktop";
 
@@ -167,6 +170,9 @@ const DESKTOP_NOTE: u32 = u32::MAX - 2;
 const TRUST_NOTE: u32 = u32::MAX - 3;
 /// The action key of its button.
 const TRUST_ACTION: &str = "trust";
+/// Notification id of the question about files dropped on the trash, and its button.
+const TRASH_NOTE: u32 = u32::MAX - 4;
+const TRASH_ACTION: &str = "trash";
 /// A failed locker is started again at most this many times in a row…
 const LOCK_RESTARTS: u32 = 5;
 /// …unless it had run this long (then the count starts over).
@@ -221,6 +227,8 @@ pub struct Shell {
     desktop: desktop::Desktop,
     /// The untrusted desktop entry the trust question is about.
     trust_pending: Option<PathBuf>,
+    /// Files dragged in from other programs.
+    dnd: dnd::Dnd,
     /// Serial of the last button press (a menu opened from a menu needs it for its grab).
     last_press: u32,
     /// The application menu, when open.
@@ -467,6 +475,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         bubbles,
         notifier: None,
         trust_pending: None,
+        dnd: dnd::Dnd::new(&globals, &qh, &event_loop.handle()),
         notes_tx,
         bubbles_timer: None,
         tray: None,
@@ -2031,6 +2040,10 @@ impl Shell {
                     if id == TRUST_NOTE {
                         if key == TRUST_ACTION {
                             self.trust_and_run();
+                        }
+                    } else if id == TRASH_NOTE {
+                        if key == TRASH_ACTION {
+                            self.dnd_trash_confirmed();
                         }
                     } else if let Some(d) = &self.notifier {
                         d.reply(notifications::Reply::Action(id, key));
@@ -3624,6 +3637,9 @@ impl SeatHandler for Shell {
                 }
                 Err(e) => log::warn!("cannot get keyboard: {e}"),
             }
+        }
+        if cap == Capability::Pointer {
+            self.dnd.add_seat(qh, &seat);
         }
         if cap == Capability::Pointer && self.pointer.is_none() {
             match self.seat_state.get_pointer(qh, &seat) {

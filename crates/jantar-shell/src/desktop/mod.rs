@@ -155,6 +155,8 @@ pub struct Desktop {
     dir: Option<std::path::PathBuf>,
     /// The name being edited in place.
     edit: Option<Edit>,
+    /// The icon (trash or folder) under files dragged in from another program.
+    dnd_target: Option<usize>,
 }
 
 /// A name edited under its icon: the text, the cursor and the other end of the
@@ -265,6 +267,7 @@ impl Desktop {
             format: render::pick_format(&globals.shm),
             dir: None,
             edit: None,
+            dnd_target: None,
         }
     }
 
@@ -340,6 +343,7 @@ impl Desktop {
         self.hovered = None;
         self.press = None;
         self.last_click = None;
+        self.dnd_target = None;
         self.update_views(globals, qh, text, config, old);
         true
     }
@@ -524,7 +528,8 @@ impl Desktop {
         let Some(mut pixmap) = Pixmap::new(cw.max(1), ch.max(1)) else {
             return;
         };
-        let target = self.press.as_ref().and_then(|p| p.target) == Some(index);
+        let target =
+            self.press.as_ref().and_then(|p| p.target) == Some(index) || self.dnd_target == Some(index);
         let state = if self.selected.contains(&index) || target {
             Some(true)
         } else if self.hovered == Some(index) {
@@ -801,13 +806,18 @@ impl Desktop {
     /// The icon at `at` (wallpaper coordinates) that can take the dragged icons: the trash
     /// or a folder, not one of the dragged ones.
     fn drop_target(&self, config: &Config, at: (f64, f64)) -> Option<usize> {
+        self.icon_at(config, at, &self.selected)
+    }
+
+    /// The trash or folder icon at `at` (wallpaper coordinates), but none of `skip`.
+    fn icon_at(&self, config: &Config, at: (f64, f64), skip: &[usize]) -> Option<usize> {
         let host = self.host.as_ref()?;
         let grid = Grid::new(config, host.area);
         let (x, y) = (at.0 as i32, at.1 as i32);
         self.views
             .iter()
             .enumerate()
-            .filter(|(i, _)| !self.selected.contains(i))
+            .filter(|(i, _)| !skip.contains(i))
             .find(|(_, v)| overlaps((x, y, 1, 1), (v.pos.0, v.pos.1, grid.cell.0, grid.cell.1)))
             .map(|(i, _)| i)
             .filter(|&i| self.takes_drops(i))
@@ -833,6 +843,35 @@ impl Desktop {
         for i in [old, target].into_iter().flatten() {
             self.draw(globals, text, config, i);
         }
+    }
+
+    /// Where a drag from another program is over the desktop, in wallpaper coordinates:
+    /// `pos` is on `surface`, the wallpaper or one of the icons (None: neither).
+    pub fn dnd_point(&self, surface: &WlSurface, pos: (f64, f64)) -> Option<(f64, f64)> {
+        if self.is_host(surface) {
+            return Some(pos);
+        }
+        let v = self.views.iter().find(|v| v.surface == *surface)?;
+        Some((f64::from(v.pos.0) + pos.0, f64::from(v.pos.1) + pos.1))
+    }
+
+    /// Files from another program are dragged over `at` (None: gone): the trash or a
+    /// folder under them lights up. Returns that icon.
+    pub fn dnd_hover(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        config: &Config,
+        at: Option<(f64, f64)>,
+    ) -> Option<usize> {
+        let target = at.and_then(|at| self.icon_at(config, at, &[]));
+        if target != self.dnd_target {
+            let old = std::mem::replace(&mut self.dnd_target, target);
+            for i in [old, target].into_iter().flatten() {
+                self.draw(globals, text, config, i);
+            }
+        }
+        target
     }
 
     /// Whether `surface` is the wallpaper the icons stand on.
@@ -1089,12 +1128,21 @@ impl Desktop {
     /// Put the item with file name `id` (made just now) in the cell at `at` on the
     /// wallpaper, before the rescan that shows it.
     pub fn place_new(&mut self, config: &Config, id: &str, at: (f64, f64)) {
+        self.place_new_many(config, &[id], at);
+    }
+
+    /// `place_new` for several new items: the first in the cell at `at`, the others in
+    /// the free cells nearest to it.
+    pub fn place_new_many(&mut self, config: &Config, ids: &[&str], at: (f64, f64)) {
         let Some(host) = &self.host else { return };
         let grid = Grid::new(config, host.area);
         let (x, y) = (at.0 as i32 - grid.cell.0 / 2, at.1 as i32 - grid.cell.1 / 2);
-        let taken: Vec<(i32, i32)> = self.views.iter().map(|v| grid.cell_at(v.pos)).collect();
-        let (c, r) = grid.nearest_free((x, y), &taken);
-        self.positions.set(id, (c as u32, r as u32));
+        let mut taken: Vec<(i32, i32)> = self.views.iter().map(|v| grid.cell_at(v.pos)).collect();
+        for id in ids {
+            let (c, r) = grid.nearest_free((x, y), &taken);
+            taken.push((c, r));
+            self.positions.set(id, (c as u32, r as u32));
+        }
         self.positions.save();
     }
 
