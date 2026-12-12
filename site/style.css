@@ -366,6 +366,14 @@ kbd {
 .page dt { color: var(--ink); font-weight: 600; }
 .page dd { margin: 0; }
 
+/* Changes */
+.changelog section { border-top: 1px solid var(--line); margin-top: 3rem; }
+.changelog h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 1rem; margin-top: 2rem; }
+.changelog h2 time { font-size: var(--step-0); font-weight: 400; color: var(--muted); }
+.changelog h3 { font-size: var(--step-1); margin: 1.75rem 0 0.5rem; }
+.changelog ul { padding-left: 1.2rem; }
+.changelog li + li { margin-top: 0.4rem; }
+
 /* Footer */
 .foot {
   border-top: 1px solid var(--line);
