@@ -13,6 +13,9 @@ License:        GPL-3.0-or-later
 URL:            https://github.com/spidero/jantar
 Packager:       Piotr Skwarna <piotr@skwarna.eu>
 Requires:       labwc
+# The plugin catalog: downloads and its signature (jantar-shell plugin, settings).
+Requires:       curl
+Requires:       gnupg2
 Recommends:     xdg-utils
 Recommends:     xdg-desktop-portal-wlr
 Recommends:     xdg-desktop-portal-gtk

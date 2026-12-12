@@ -188,6 +188,34 @@ impl ConfigDoc {
         }
     }
 
+    /// Replace the `[[desktop.tiles]]` entries (removed when empty).
+    pub fn set_tiles(&mut self, tiles: &[crate::Tile]) {
+        let tables: ArrayOfTables = tiles
+            .iter()
+            .map(|t| {
+                let mut table = Table::new();
+                table.insert("plugin", value(t.plugin.as_str()));
+                table.insert("x", value(i64::from(t.x)));
+                table.insert("y", value(i64::from(t.y)));
+                table.insert("size", value(t.size.name()));
+                table
+            })
+            .collect();
+        let desktop = self.doc.entry("desktop").or_insert_with(|| {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            Item::Table(t)
+        });
+        let Some(desktop) = desktop.as_table_like_mut() else {
+            return;
+        };
+        if tables.is_empty() {
+            desktop.remove("tiles");
+        } else {
+            desktop.insert("tiles", Item::ArrayOfTables(tables));
+        }
+    }
+
     /// Apply `edit`, keep it only if the result is a valid configuration, and write the
     /// file. On error the document is unchanged and nothing is written.
     ///
@@ -305,6 +333,32 @@ image = \"~/a.jpg\"
 
     fn doc(text: &str) -> ConfigDoc {
         ConfigDoc::from_text(Path::new("/nonexistent/jantar.toml"), text).expect("parses")
+    }
+
+    #[test]
+    fn tiles_round_trip() {
+        use crate::{Tile, TileSize};
+        let mut d = doc(TEXT);
+        let tiles = vec![
+            Tile {
+                plugin: "cpu".into(),
+                x: 40,
+                y: 60,
+                size: TileSize::Large,
+            },
+            Tile {
+                plugin: "weather".into(),
+                x: 0,
+                y: 0,
+                size: TileSize::Medium,
+            },
+        ];
+        d.set_tiles(&tiles);
+        assert_eq!(d.config().expect("valid").desktop.tiles, tiles);
+        d.set_tiles(&[]);
+        let t = d.text();
+        assert!(!t.contains("tiles") && !t.contains("[desktop]"), "{t}");
+        assert!(d.config().expect("valid").desktop.tiles.is_empty());
     }
 
     #[test]

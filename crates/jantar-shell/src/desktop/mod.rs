@@ -7,6 +7,7 @@
 
 mod items;
 mod positions;
+pub mod tiles;
 mod watch;
 
 use std::time::{Duration, Instant};
@@ -46,11 +47,11 @@ const MARGIN: i32 = 8;
 /// Two presses within this time on one icon open it.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// The pointer must move this far (logical px) before a press becomes a drag.
-const DRAG_START: f64 = 4.0;
+pub(super) const DRAG_START: f64 = 4.0;
 
 /// Linux input button codes (linux/input-event-codes.h).
-const BTN_LEFT: u32 = 0x110;
-const BTN_RIGHT: u32 = 0x111;
+pub(super) const BTN_LEFT: u32 = 0x110;
+pub(super) const BTN_RIGHT: u32 = 0x111;
 
 /// The monitor that shows the icons.
 pub struct Host {

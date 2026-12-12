@@ -2,6 +2,7 @@
 
 mod basic;
 mod battery;
+pub(crate) mod chart;
 mod clock;
 mod desktops;
 mod network;
@@ -74,7 +75,7 @@ pub fn build(
 ) -> Vec<Box<dyn Widget>> {
     let tasks = &shared.tasks;
     // Load, reload or drop the plugins the list names (no-op when nothing changed).
-    shared.plugins.borrow_mut().sync(config, lang);
+    let _ = shared.plugins.borrow_mut().sync(config, lang);
     let mut out: Vec<Box<dyn Widget>> = Vec::new();
     for name in &config.panel.widgets {
         match name.as_str() {

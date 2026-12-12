@@ -42,6 +42,7 @@ use mlua::chunk::ChunkMode;
 use mlua::{Function, HookTriggers, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
+use jantar_config::plugin_manifest::{Manifest, Place};
 use jantar_config::{Config, Lang};
 
 /// Instructions between two budget checks.
@@ -97,6 +98,7 @@ pub enum Event {
     View {
         plugin: String,
         generation: u64,
+        place: Place,
         view: View,
     },
     /// Start a program (`jantar.spawn`), through `sh -c`, for a current load.
@@ -131,6 +133,13 @@ pub struct View {
     pub dim: bool,
     /// Nothing to show: the widget takes no room.
     pub hidden: bool,
+    /// A level from 0 to 1, drawn as a small bar.
+    pub value: Option<f32>,
+    /// Recent values from 0 to 1 (oldest first), drawn as a small chart.
+    pub graph: Vec<f32>,
+    /// A tile's heading and its lines under the main text.
+    pub title: String,
+    pub lines: Vec<String>,
 }
 
 /// Shared state of a plugin's Lua functions (Lua's app data).
@@ -138,7 +147,7 @@ struct State {
     name: String,
     lang: Lang,
     timers: Vec<(Instant, Function)>,
-    runs: HashMap<u64, Function>,
+    runs: HashMap<u64, (Function, Job)>,
     next_run: u64,
     /// When `jantar.spawn` started programs lately.
     spawns: VecDeque<Instant>,
@@ -162,15 +171,19 @@ struct Source {
     modified: Option<SystemTime>,
     settings: toml::Table,
     lang: Lang,
+    /// Where it is shown: on a panel, as a desktop tile (`view` is called for each).
+    panel: bool,
+    desktop: bool,
+    /// Its name for people (the manifest's title, else the plugin's name).
+    title: String,
 }
 
 /// The view of a plugin that is turned off.
 fn failed_view() -> View {
     View {
         text: "!".into(),
-        icon: None,
         dim: true,
-        hidden: false,
+        ..View::default()
     }
 }
 
@@ -180,6 +193,8 @@ struct Runtime {
     lua: Lua,
     module: Option<Table>,
     view: View,
+    /// The view for its desktop tile.
+    tile: View,
     errors: u32,
     source: Source,
 }
@@ -212,6 +227,10 @@ impl Runtime {
             lua,
             module: None,
             view: View {
+                hidden: true,
+                ..View::default()
+            },
+            tile: View {
                 hidden: true,
                 ..View::default()
             },
@@ -291,34 +310,55 @@ impl Runtime {
         let Some(module) = self.module.clone() else {
             return;
         };
-        let view = (|| -> Result<View, String> {
-            let f: Option<Function> = module.get("view").map_err(|e| e.to_string())?;
-            let Some(f) = f else {
-                return Ok(View::default());
-            };
-            self.reset_budget();
-            let v: Value = f.call(()).map_err(|e| e.to_string())?;
-            view_from(v).map_err(|e| e.to_string())
-        })();
-        match view {
-            Ok(v) => self.set_view(v),
-            Err(e) => self.error(&e),
+        let places = [
+            (Place::Panel, self.source.panel),
+            (Place::Desktop, self.source.desktop),
+        ];
+        for (place, shown) in places {
+            if !shown {
+                continue;
+            }
+            let view = (|| -> Result<View, String> {
+                let f: Option<Function> = module.get("view").map_err(|e| e.to_string())?;
+                let Some(f) = f else {
+                    return Ok(View::default());
+                };
+                self.reset_budget();
+                let name = match place {
+                    Place::Panel => "panel",
+                    Place::Desktop => "desktop",
+                };
+                let v: Value = f.call(name).map_err(|e| e.to_string())?;
+                view_from(v).map_err(|e| e.to_string())
+            })();
+            match view {
+                Ok(v) => self.set_view(place, v),
+                Err(e) => {
+                    self.error(&e);
+                    return;
+                }
+            }
         }
     }
 
     /// A changed view goes to the shell.
-    fn set_view(&mut self, view: View) {
-        if view == self.view {
+    fn set_view(&mut self, place: Place, view: View) {
+        let current = match place {
+            Place::Panel => &mut self.view,
+            Place::Desktop => &mut self.tile,
+        };
+        if view == *current {
             return;
         }
-        self.view = view;
+        *current = view.clone();
         if let Some(st) = self.lua.app_data_ref::<State>()
             && let Some(tx) = &st.shell
         {
             let _ = tx.send(Event::View {
                 plugin: self.name.clone(),
                 generation: st.generation,
-                view: self.view.clone(),
+                place,
+                view,
             });
         }
     }
@@ -342,12 +382,18 @@ impl Runtime {
             st.timers.clear();
             st.runs.clear();
         }
-        self.set_view(failed_view());
+        self.set_view(Place::Panel, failed_view());
+        self.set_view(Place::Desktop, failed_view());
     }
 
     #[cfg(test)]
     fn view(&self) -> &View {
         &self.view
+    }
+
+    #[cfg(test)]
+    fn tile(&self) -> &View {
+        &self.tile
     }
 
     #[cfg(test)]
@@ -418,8 +464,14 @@ impl Runtime {
             .lua
             .app_data_mut::<State>()
             .and_then(|mut st| st.runs.remove(&id));
-        if let Some(f) = f.filter(|_| self.module.is_some()) {
-            let r = self.invoke(&f, (output, code));
+        if let Some((f, job)) = f.filter(|_| self.module.is_some()) {
+            let r = match job {
+                Job::Run => self.invoke(&f, (output, code)),
+                Job::Fetch => match code {
+                    Some(0) => self.invoke(&f, (Some(output), None::<String>)),
+                    _ => self.invoke(&f, (None::<String>, Some(fetch_error(code)))),
+                },
+            };
             self.after(r);
         }
     }
@@ -529,21 +581,59 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
     t.set(
         "run",
         lua.create_function(|lua, (command, f): (String, Function)| {
-            let mut st = lua
-                .app_data_mut::<State>()
-                .ok_or_else(|| mlua::Error::runtime("no plugin state"))?;
-            if st.runs.len() >= MAX_RUNS {
-                return Err(mlua::Error::runtime("too many commands running"));
+            let argv = vec!["/bin/sh".into(), "-c".into(), command];
+            start_job(lua, argv, RUN_OUTPUT, f, Job::Run)
+        })?,
+    )?;
+    t.set(
+        "fetch",
+        lua.create_function(|lua, (url, f): (String, Function)| {
+            if !url.starts_with("https://") || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                return Err(mlua::Error::runtime("fetch: only https:// addresses"));
             }
-            let Some(inbox) = st.inbox.clone() else {
-                return Ok(());
+            let argv = [
+                "curl",
+                "-fsSL",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-redirs",
+                "3",
+                "--max-time",
+                "15",
+                "--max-filesize",
+                FETCH_LIMIT_TEXT,
+                "--",
+                &url,
+            ]
+            .map(String::from)
+            .to_vec();
+            start_job(lua, argv, FETCH_LIMIT, f, Job::Fetch)
+        })?,
+    )?;
+    t.set(
+        "list",
+        lua.create_function(|lua, dir: String| {
+            let entries = match std::fs::read_dir(&dir) {
+                Ok(e) => e,
+                Err(e) => return Ok((None, Some(e.to_string()))),
             };
-            let id = st.next_run;
-            st.next_run += 1;
-            st.runs.insert(id, f);
-            drop(st);
-            run_in_background(id, command, inbox);
-            Ok(())
+            let mut names: Vec<String> = entries
+                .filter_map(Result::ok)
+                .take(MAX_LIST * 4)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names.truncate(MAX_LIST);
+            Ok((Some(lua.create_sequence_from(names)?), None))
+        })?,
+    )?;
+    t.set(
+        "json",
+        lua.create_function(|lua, text: String| match jantar_xdg::json::parse(&text) {
+            Ok(v) => Ok((json_to_lua(lua, v)?, None)),
+            Err(e) => Ok((Value::Nil, Some(e))),
         })?,
     )?;
     t.set(
@@ -624,20 +714,91 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
         "lang",
         lua.create_function(|lua, ()| {
             let lang = lua.app_data_ref::<State>().map_or(Lang::En, |s| s.lang);
-            Ok(lang.pick(["pl", "en", "de", "es", "lt", "lv", "et", "nb"]))
+            Ok(lang.code())
         })?,
     )?;
     Ok(t)
 }
 
-/// `sh -c command` in a thread of its own: stdout (at most [`RUN_OUTPUT`]) and the exit
-/// code go back to the plugin's thread; after [`RUN_TIMEOUT`] the process group is killed.
-fn run_in_background(id: u64, command: String, inbox: mpsc::SyncSender<Msg>) {
+/// What a background command is for: `jantar.run` or `jantar.fetch`.
+#[derive(Debug, Clone, Copy)]
+enum Job {
+    Run,
+    Fetch,
+}
+
+/// At most this many bytes from `jantar.fetch`, and names from `jantar.list`.
+const FETCH_LIMIT: usize = 256 * 1024;
+const FETCH_LIMIT_TEXT: &str = "262144";
+const MAX_LIST: usize = 1024;
+
+/// Start `argv` for the plugin; `f` gets the result later.
+fn start_job(lua: &Lua, argv: Vec<String>, limit: usize, f: Function, job: Job) -> mlua::Result<()> {
+    let mut st = lua
+        .app_data_mut::<State>()
+        .ok_or_else(|| mlua::Error::runtime("no plugin state"))?;
+    if st.runs.len() >= MAX_RUNS {
+        return Err(mlua::Error::runtime("too many commands running"));
+    }
+    let Some(inbox) = st.inbox.clone() else {
+        return Ok(());
+    };
+    let id = st.next_run;
+    st.next_run += 1;
+    st.runs.insert(id, (f, job));
+    drop(st);
+    run_in_background(id, argv, limit, inbox);
+    Ok(())
+}
+
+/// Why a fetch failed, from curl's exit code.
+fn fetch_error(code: Option<i32>) -> String {
+    match code {
+        None => "fetch failed (curl missing, or over the time or size limit)".into(),
+        Some(6) => "cannot resolve the host".into(),
+        Some(7) => "cannot connect".into(),
+        Some(22) => "the server answered with an error".into(),
+        Some(28) => "timed out".into(),
+        Some(63) => "answer too large".into(),
+        Some(c) => format!("fetch failed (curl {c})"),
+    }
+}
+
+/// A parsed JSON value as Lua: objects and arrays become tables, `null` nil.
+fn json_to_lua(lua: &Lua, v: jantar_xdg::json::Json) -> mlua::Result<Value> {
+    use jantar_xdg::json::Json;
+    Ok(match v {
+        Json::Null => Value::Nil,
+        Json::Bool(b) => Value::Boolean(b),
+        // Whole numbers as integers, so that `tostring` shows "3", not "3.0".
+        Json::Number(n) if n.fract() == 0.0 && n.abs() < 9.0e15 => Value::Integer(n as i64),
+        Json::Number(n) => Value::Number(n),
+        Json::String(s) => Value::String(lua.create_string(&s)?),
+        Json::Array(items) => {
+            let t = lua.create_table_with_capacity(items.len(), 0)?;
+            for (i, item) in items.into_iter().enumerate() {
+                t.raw_set(i + 1, json_to_lua(lua, item)?)?;
+            }
+            Value::Table(t)
+        }
+        Json::Object(fields) => {
+            let t = lua.create_table_with_capacity(0, fields.len())?;
+            for (k, item) in fields {
+                t.raw_set(k, json_to_lua(lua, item)?)?;
+            }
+            Value::Table(t)
+        }
+    })
+}
+
+/// `argv` in a thread of its own: stdout (at most `limit` bytes) and the exit code go back
+/// to the plugin's thread; after [`RUN_TIMEOUT`] the process group is killed.
+fn run_in_background(id: u64, argv: Vec<String>, limit: usize, inbox: mpsc::SyncSender<Msg>) {
     let tx = inbox.clone();
     let spawned = std::thread::Builder::new()
         .name("jantar-plugin-run".into())
         .spawn(move || {
-            let (output, code) = run_command(&command);
+            let (output, code) = run_command(&argv, limit);
             let _ = tx.send(Msg::Ran { id, output, code });
         });
     if let Err(e) = spawned {
@@ -651,11 +812,14 @@ fn run_in_background(id: u64, command: String, inbox: mpsc::SyncSender<Msg>) {
     }
 }
 
-fn run_command(command: &str) -> (String, Option<i32>) {
+fn run_command(argv: &[String], limit: usize) -> (String, Option<i32>) {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    let child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(command)
+    let Some((program, args)) = argv.split_first() else {
+        return (String::new(), None);
+    };
+    let command = argv.last().map(String::as_str).unwrap_or_default();
+    let child = Command::new(program)
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -698,8 +862,8 @@ fn run_command(command: &str) -> (String, Option<i32>) {
                 Ok(0) => break,
                 Ok(n) => {
                     out.extend_from_slice(&buf[..n]);
-                    if out.len() >= RUN_OUTPUT {
-                        out.truncate(RUN_OUTPUT);
+                    if out.len() >= limit {
+                        out.truncate(limit);
                         killed = true;
                         break;
                     }
@@ -723,9 +887,21 @@ fn run_command(command: &str) -> (String, Option<i32>) {
         }
     };
     if killed {
-        log::warn!("plugin command {command:?} stopped (over {RUN_TIMEOUT:?} or {RUN_OUTPUT} bytes)");
+        log::warn!("plugin command {command:?} stopped (over {RUN_TIMEOUT:?} or {limit} bytes)");
     }
     (String::from_utf8_lossy(&out).into_owned(), code)
+}
+
+/// At most this many graph samples, tile lines, and characters in a text.
+const MAX_GRAPH: usize = 120;
+const MAX_LINES: usize = 8;
+const MAX_TEXT: usize = 200;
+
+fn clip(s: String) -> String {
+    match s.char_indices().nth(MAX_TEXT) {
+        Some((i, _)) => s[..i].to_owned(),
+        None => s,
+    }
 }
 
 /// A view from what `view()` returned.
@@ -735,14 +911,44 @@ fn view_from(v: Value) -> mlua::Result<View> {
             hidden: true,
             ..View::default()
         },
-        Value::Table(t) => View {
-            text: t.get::<Option<String>>("text")?.unwrap_or_default(),
-            icon: t.get::<Option<String>>("icon")?.filter(|s| !s.is_empty()),
-            dim: t.get::<Option<bool>>("dim")?.unwrap_or(false),
-            hidden: false,
-        },
+        Value::Table(t) => {
+            let mut graph: Vec<f32> = match t.get::<Option<Table>>("graph")? {
+                Some(g) => g
+                    .sequence_values::<f64>()
+                    .filter_map(Result::ok)
+                    .filter(|x| x.is_finite())
+                    .map(|x| x.clamp(0.0, 1.0) as f32)
+                    .collect(),
+                None => Vec::new(),
+            };
+            if graph.len() > MAX_GRAPH {
+                graph.drain(..graph.len() - MAX_GRAPH);
+            }
+            let lines = match t.get::<Option<Table>>("lines")? {
+                Some(l) => l
+                    .sequence_values::<String>()
+                    .filter_map(Result::ok)
+                    .take(MAX_LINES)
+                    .map(clip)
+                    .collect(),
+                None => Vec::new(),
+            };
+            View {
+                text: clip(t.get::<Option<String>>("text")?.unwrap_or_default()),
+                icon: t.get::<Option<String>>("icon")?.filter(|s| !s.is_empty()),
+                dim: t.get::<Option<bool>>("dim")?.unwrap_or(false),
+                hidden: false,
+                value: t
+                    .get::<Option<f64>>("value")?
+                    .filter(|x| x.is_finite())
+                    .map(|x| x.clamp(0.0, 1.0) as f32),
+                graph,
+                title: clip(t.get::<Option<String>>("title")?.unwrap_or_default()),
+                lines,
+            }
+        }
         other => View {
-            text: other.to_string()?,
+            text: clip(other.to_string()?),
             ..View::default()
         },
     })
@@ -775,6 +981,7 @@ fn toml_to_lua(lua: &Lua, v: &toml::Value) -> mlua::Result<Value> {
 /// A plugin as the shell sees it: its last view and its thread.
 pub struct Plugin {
     view: View,
+    tile: View,
     generation: u64,
     source: Source,
     inbox: mpsc::SyncSender<Msg>,
@@ -784,6 +991,16 @@ pub struct Plugin {
 impl Plugin {
     pub fn view(&self) -> &View {
         &self.view
+    }
+
+    /// The view of its desktop tile.
+    pub fn tile(&self) -> &View {
+        &self.tile
+    }
+
+    /// Its name for people.
+    pub fn title(&self) -> &str {
+        &self.source.title
     }
 
     /// "left" or "middle".
@@ -820,17 +1037,31 @@ impl Host {
         self.tx = Some(tx);
     }
 
-    /// Load the plugins `panel.widgets` names (a built-in name is never a plugin), reload
-    /// those whose file or settings changed, stop the others.
-    pub fn sync(&mut self, config: &Config, lang: Lang) {
-        let wanted: Vec<&str> = config
+    /// Load the plugins `panel.widgets` and `[[desktop.tiles]]` name (a built-in widget's
+    /// name is never a plugin), reload those whose file or settings changed, stop the others.
+    /// True when a plugin was started, restarted or stopped: panel widgets hold the
+    /// plugin they show, so the panels must then be built again.
+    pub fn sync(&mut self, config: &Config, lang: Lang) -> bool {
+        let on_panel = |n: &str| {
+            !jantar_config::BUILTIN_WIDGETS.contains(&n) && config.panel.widgets.iter().any(|w| w == n)
+        };
+        let on_desktop = |n: &str| config.desktop.tiles.iter().any(|t| t.plugin == n);
+        let mut wanted: Vec<&str> = config
             .panel
             .widgets
             .iter()
             .map(String::as_str)
-            .filter(|n| !jantar_config::BUILTIN_WIDGETS.contains(n) && jantar_config::is_plugin_name(n))
+            // On the panel a built-in widget wins over a plugin of the same name; tiles
+            // have no built-ins.
+            .filter(|n| !jantar_config::BUILTIN_WIDGETS.contains(n))
+            .chain(config.desktop.tiles.iter().map(|t| t.plugin.as_str()))
+            .filter(|n| jantar_config::is_plugin_name(n))
             .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        let before = self.plugins.len();
         self.plugins.retain(|name, _| wanted.contains(&name.as_str()));
+        let mut changed = self.plugins.len() != before;
         for name in wanted {
             let settings = config
                 .plugins
@@ -845,8 +1076,25 @@ impl Host {
                     log::warn!("panel.widgets: no widget or plugin \"{name}\" ({name}.lua not found)");
                     self.missing.push(name.to_owned());
                 }
+                // Its script was removed (`jantar-shell plugin remove`): stop it.
+                changed |= self.plugins.remove(name).is_some();
                 continue;
             }
+            self.missing.retain(|m| m != name);
+            // A folder plugin's plugin.toml gives defaults to its settings, and its name.
+            let (settings, title) = match path.as_deref().and_then(jantar_xdg::dirs::plugin_manifest) {
+                Some(file) => match std::fs::read_to_string(&file)
+                    .map_err(|e| e.to_string())
+                    .and_then(|text| Manifest::parse(&text))
+                {
+                    Ok(manifest) => (manifest.merged(&settings), manifest.title.get(lang).to_owned()),
+                    Err(e) => {
+                        log::warn!("plugin {name}: {}: {e}", file.display());
+                        (settings, String::new())
+                    }
+                },
+                None => (settings, String::new()),
+            };
             let modified = path
                 .as_ref()
                 .and_then(|p| std::fs::metadata(p).ok())
@@ -856,6 +1104,9 @@ impl Host {
                 modified,
                 settings,
                 lang,
+                panel: on_panel(name),
+                desktop: on_desktop(name),
+                title: if title.is_empty() { name.to_owned() } else { title },
             };
             if self
                 .plugins
@@ -868,7 +1119,9 @@ impl Host {
             let plugin = self.start(name, source);
             self.plugins
                 .insert(name.to_owned(), Rc::new(RefCell::new(plugin)));
+            changed = true;
         }
+        changed
     }
 
     /// Start plugin `name` in a thread of its own.
@@ -895,11 +1148,14 @@ impl Host {
                     Err(e) => {
                         log::error!("plugin {thread_name} turned off: {e}");
                         if let Some(tx) = shell {
-                            let _ = tx.send(Event::View {
-                                plugin: thread_name,
-                                generation,
-                                view: failed_view(),
-                            });
+                            for place in [Place::Panel, Place::Desktop] {
+                                let _ = tx.send(Event::View {
+                                    plugin: thread_name.clone(),
+                                    generation,
+                                    place,
+                                    view: failed_view(),
+                                });
+                            }
                         }
                     }
                 }
@@ -915,6 +1171,7 @@ impl Host {
             }
         };
         Plugin {
+            tile: view.clone(),
             view,
             generation,
             source,
@@ -928,15 +1185,22 @@ impl Host {
     }
 
     /// A plugin's thread sent a new view; true when it is shown (a current load).
-    pub fn view_changed(&mut self, plugin: &str, generation: u64, view: View) -> bool {
+    pub fn view_changed(&mut self, plugin: &str, generation: u64, place: Place, view: View) -> bool {
         let Some(p) = self.plugins.get(plugin) else {
             return false;
         };
         let mut p = p.borrow_mut();
-        if p.generation != generation || p.view == view {
+        if p.generation != generation {
             return false;
         }
-        p.view = view;
+        let current = match place {
+            Place::Panel => &mut p.view,
+            Place::Desktop => &mut p.tile,
+        };
+        if *current == view {
+            return false;
+        }
+        *current = view;
         true
     }
 
@@ -964,6 +1228,9 @@ mod tests {
             modified: None,
             settings: toml::from_str(settings).expect("toml"),
             lang,
+            panel: true,
+            desktop: true,
+            title: "Test".into(),
         }
     }
 
@@ -1195,10 +1462,60 @@ mod tests {
 
     #[test]
     fn commands_are_limited() {
-        let (out, code) = run_command("echo hello; exit 3");
+        let sh = |c: &str| vec!["/bin/sh".into(), "-c".into(), c.to_owned()];
+        let (out, code) = run_command(&sh("echo hello; exit 3"), RUN_OUTPUT);
         assert_eq!((out.as_str(), code), ("hello\n", Some(3)));
-        let (out, _) = run_command("yes");
+        let (out, _) = run_command(&sh("yes"), RUN_OUTPUT);
         assert_eq!(out.len(), RUN_OUTPUT);
+        let (_, code) = run_command(&["/nonexistent/program".into()], RUN_OUTPUT);
+        assert_eq!(code, None);
+    }
+
+    #[test]
+    fn a_view_has_charts_and_lines() {
+        let p = plugin(
+            r#"return { view = function(place)
+                return { text = place, value = 1.5, graph = { -1, 0.5, 2, 0 / 0 },
+                         title = "T", lines = { "a", "b" } }
+            end }"#,
+        );
+        let v = p.view();
+        assert_eq!(v.text, "panel");
+        assert_eq!(v.value, Some(1.0));
+        assert_eq!(v.graph, vec![0.0, 0.5, 1.0]);
+        assert_eq!((v.title.as_str(), v.lines.len()), ("T", 2));
+        let long = plugin(
+            r#"local g = {} for i = 1, 500 do g[i] = i / 500 end
+            return { view = function() return { text = string.rep("x", 1000), graph = g } end }"#,
+        );
+        assert_eq!(long.view().graph.len(), MAX_GRAPH);
+        assert_eq!(long.view().graph.last(), Some(&1.0));
+        assert_eq!(long.view().text.chars().count(), MAX_TEXT);
+    }
+
+    #[test]
+    fn json_list_and_fetch() {
+        let dir = std::env::temp_dir().join(format!("jantar-plugin-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        for name in ["b", "a"] {
+            std::fs::write(dir.join(name), "").expect("a file");
+        }
+        let code = r#"
+            local v, err = jantar.json('{"t": 21.5, "n": 3, "list": [1, "x"], "ok": true}')
+            assert(err == nil and v.t == 21.5 and tostring(v.n) == "3" and v.list[2] == "x" and v.ok)
+            local bad, e = jantar.json("{")
+            assert(bad == nil and type(e) == "string")
+            local names = assert(jantar.list(DIR))
+            assert(#names == 2 and names[1] == "a" and names[2] == "b")
+            assert(jantar.list(DIR .. "/missing") == nil)
+            assert(not pcall(jantar.fetch, "http://example.com", function() end))
+            assert(not pcall(jantar.fetch, "file:///etc/passwd", function() end))
+            assert(not pcall(jantar.fetch, "https://a b", function() end))
+            return { view = function() return "ok" end }"#
+            .replace("DIR", &format!("{:?}", dir.display().to_string()));
+        let p = plugin(&code);
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(!p.failed(), "{:?}", p.view());
     }
 
     /// The plugins installed with Jantar load and show something sensible here.
@@ -1206,7 +1523,7 @@ mod tests {
     fn bundled_plugins_work() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/plugins");
         let load = |name: &str| {
-            let path = Some(dir.join(format!("{name}.lua")));
+            let path = Some(dir.join(name).join("plugin.lua"));
             let mut rt = Runtime::new(
                 name,
                 source("interval = 1", Lang::Pl, path),
@@ -1219,6 +1536,11 @@ mod tests {
             rt.load();
             rt
         };
+        for name in ["cpu", "battery"] {
+            let text = std::fs::read_to_string(dir.join(name).join("plugin.toml")).expect("plugin.toml");
+            let m = Manifest::parse(&text).expect("a valid plugin.toml");
+            assert!(m.shows_on(Place::Desktop) && !m.title.is_empty(), "{name}");
+        }
         let mut cpu = load("cpu");
         assert!(!cpu.failed());
         assert!(cpu.view().hidden, "no load before the second sample");
@@ -1228,9 +1550,13 @@ mod tests {
         cpu.run_due(at);
         let text = &cpu.view().text;
         assert!(text.starts_with("CPU ") && text.ends_with('%'), "{text}");
+        let tile = cpu.tile();
+        assert!(tile.text.ends_with('%') && tile.value.is_some(), "{tile:?}");
         let battery = load("battery");
         assert!(!battery.failed());
         let v = battery.view();
         assert!(v.hidden || v.text.starts_with("Bat. "), "{v:?}");
+        let t = battery.tile();
+        assert!(v.hidden == t.hidden && (t.hidden || t.value.is_some()), "{t:?}");
     }
 }

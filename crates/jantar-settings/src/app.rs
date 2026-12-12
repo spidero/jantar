@@ -22,6 +22,7 @@ use crate::displays_page::{self, DisplaysPage};
 use crate::gradient_page::{self, GradientEditor};
 use crate::keyboard_page::{self, KeyboardPage};
 use crate::panel_page::{self, PanelPage};
+use crate::plugins_page::{self, PluginsPage};
 use crate::portal::{self, Kind};
 use crate::power_page::{self, PowerPage};
 use crate::term_page::{self, TermPage};
@@ -42,6 +43,7 @@ pub enum Page {
     Keyboard,
     Power,
     Autostart,
+    Plugins,
 }
 
 /// Accent swatches on the appearance page.
@@ -75,6 +77,7 @@ pub struct App {
     keyboard: KeyboardPage,
     gradient: GradientEditor,
     autostart: AutostartPage,
+    plugins: PluginsPage,
     doc: ConfigDoc,
     config: Config,
     lang: Lang,
@@ -178,6 +181,7 @@ pub enum Message {
     Keyboard(keyboard_page::Message),
     Gradient(gradient_page::Message),
     Autostart(autostart_page::Message),
+    Plugins(plugins_page::Message),
     /// One of `CLOCK_PRESETS`.
     ClockPreset(usize),
     ClockText(String),
@@ -295,6 +299,7 @@ impl App {
             keyboard: KeyboardPage::default(),
             gradient: GradientEditor::new(&config.wallpaper.gradient),
             autostart: AutostartPage::default(),
+            plugins: PluginsPage::default(),
             image: w.image.clone(),
             clock: config.panel.widget.clock.format.as_str().to_string(),
             ticking: false,
@@ -484,6 +489,9 @@ impl App {
                 if page == Page::Autostart {
                     return self.autostart.ensure_loaded().map(Message::Autostart);
                 }
+                if page == Page::Plugins {
+                    return self.plugins.ensure_loaded().map(Message::Plugins);
+                }
                 return Task::none();
             }
             Message::Displays(m) => {
@@ -557,6 +565,13 @@ impl App {
                 }
             }
             Message::Autostart(m) => self.autostart.update(m),
+            Message::Plugins(m) => {
+                let (task, edit) = self.plugins.update(m, &self.config);
+                if let Some(e) = edit {
+                    self.write(|d| e.apply(d));
+                }
+                return task.map(Message::Plugins);
+            }
             Message::Power(m) => {
                 if let Some(w) = self.power.update(m) {
                     self.write(|d| w.apply(d));
@@ -808,6 +823,7 @@ impl App {
             entry(Page::Keyboard, Msg::Keyboard),
             entry(Page::Power, Msg::Power),
             entry(Page::Autostart, Msg::Autostart),
+            entry(Page::Plugins, Msg::Plugins),
         ]
         .spacing(4)
         .padding(12)
@@ -852,6 +868,17 @@ impl App {
                 container(self.autostart.view(self.lang).map(Message::Autostart))
                     .padding(24)
                     .max_width(640),
+            ))
+            .height(Length::Fill)
+            .into(),
+            Page::Plugins => container(scrollable(
+                column![
+                    self.plugins.view(&self.config, self.lang).map(Message::Plugins),
+                    self.status_line(),
+                ]
+                .spacing(16)
+                .padding(24)
+                .max_width(640),
             ))
             .height(Length::Fill)
             .into(),

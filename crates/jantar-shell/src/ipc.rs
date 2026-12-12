@@ -28,13 +28,16 @@ pub enum Command {
     WallpaperPrev,
     /// Lock the screen (jantar-lock).
     Lock,
+    /// Plugins were installed, updated or removed: load them again.
+    Plugins,
     /// Sleep, log out, restart, power off: at once, without asking.
     Session(crate::session::Action),
 }
 
 impl Command {
-    pub const ALL: [&str; 11] = [
+    pub const ALL: [&str; 12] = [
         "reload",
+        "plugins",
         "quit",
         "edit-panel",
         "version",
@@ -51,6 +54,7 @@ impl Command {
         match line.trim() {
             "reload" => Ok(Self::Reload),
             "quit" => Ok(Self::Quit),
+            "plugins" => Ok(Self::Plugins),
             "edit-panel" => Ok(Self::EditPanel),
             "version" => Ok(Self::Version),
             "wallpaper-next" => Ok(Self::WallpaperNext),

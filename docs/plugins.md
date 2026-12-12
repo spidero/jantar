@@ -1,4 +1,4 @@
-# Panel plugins
+# Plugins
 
 ![Plugins on the panel: a command's output ("up 40h") and the bundled cpu plugin](screenshots/plugins.png)
 
@@ -9,8 +9,46 @@ Jantar comes with two plugins:
 
 | Plugin | Shows | Settings in `[plugins.<name>]` |
 |---|---|---|
-| `cpu` | CPU load, e.g. `CPU 12%` | `interval` (seconds, default 2) |
+| `cpu` | CPU load, e.g. `CPU 12%`; a tile adds a level bar and a chart | `interval` (seconds, default 2), `graph` (a chart on the panel too, default `false`) |
 | `battery` | charge, e.g. `Bat 85% +` while charging, hidden without a battery | `interval` (default 30), `low` (percent, default 15: shown faded with `!`) |
+
+## More plugins: the catalog
+
+More plugins are in Jantar's catalog, [spidero/jantar-plugins](https://github.com/spidero/jantar-plugins).
+Every plugin there is reviewed and tested before it is published. Today it has `memory`
+(memory in use, with a chart), `cpu-temp` (the processor's temperature), `devices`
+(batteries of wireless mice, keyboards and headsets) and `weather` (from Open-Meteo).
+
+![The Plugins page of the settings](screenshots/settings-plugins.png)
+
+The easiest way is the settings application, on the Plugins page. You can also open it by
+right-clicking a tile and choosing "Plugin settings…". The page has three parts:
+
+- **Installed**: each plugin with switches for the panel and the desktop, its settings
+  (a form built from its `plugin.toml`), an update when the catalog has a newer
+  version, and a Remove button for plugins in your own folder (your own code goes to the
+  Trash).
+- **Available**: the catalog's plugins that are not installed yet, with the programs
+  they need, and an Install button.
+- **Your own**: "New plugin" makes a working plugin from a template in your folder and
+  opens it in your editor. "Open the folder" opens `~/.local/share/jantar/plugins`.
+
+You can also install them from a terminal:
+
+```sh
+jantar-shell plugin available       # the catalog's plugins, with what is installed
+jantar-shell plugin install memory
+jantar-shell plugin update          # every plugin from the catalog
+jantar-shell plugin list            # installed plugins and where they come from
+jantar-shell plugin remove memory
+```
+
+A plugin from the catalog goes to `~/.local/share/jantar/plugins/<name>/`, and the
+running shell loads it at once. The catalog's index is signed with the key of Jantar's
+packages (`/usr/share/jantar/jantar.gpg`, checked with `gpgv`), and each file is checked
+against the index's SHA-256 sum before it is saved. A plugin you wrote yourself, with the
+same name, is never replaced. Removing a plugin from the catalog deletes it; removing
+one of your own moves it to the Trash.
 
 ## Adding a plugin to the panel
 
@@ -28,6 +66,32 @@ widgets = ["launcher", "pinned", "tasklist", "cpu", "battery", "network", "clock
 [plugins.cpu]
 interval = 3
 ```
+
+## Tiles on the desktop
+
+![Tiles on the desktop: weather, CPU load and temperature, memory and device batteries](screenshots/tiles.png)
+
+A plugin whose `plugin.toml` lists `"desktop"` in `places` can also stand on the desktop
+as a tile. Right-click the wallpaper and pick it under "Add a tile". Drag a tile with the
+left button to move it. Right-click a tile to change its size (small, medium, large) or
+to remove it. A click with the left or middle button goes to the plugin, as on the panel.
+
+Tiles are saved in `jantar.toml`. `x` and `y` are in logical pixels from the top-left
+corner of the main monitor:
+
+```toml
+[[desktop.tiles]]
+plugin = "cpu"
+x = 900
+y = 40
+size = "medium"          # small, medium (default) or large
+```
+
+A tile has more room than the panel, so `view` gets `"desktop"` and can return more:
+a heading (`title`, by default the plugin's title), the main text drawn large with a
+level bar (`value`) beside it, up to 8 `lines` under it, and a chart (`graph`) along the
+tile's bottom edge. With `lines` the chart is drawn faint, behind them. When the text is
+too wide for the bar beside it, the bar goes under the text.
 
 ## A command's output, without Lua
 
@@ -56,6 +120,24 @@ Save the script as `~/.local/share/jantar/plugins/<name>.lua`. System-wide plugi
 - A built-in widget with the same name always wins.
 - Jantar reloads a plugin when its file or its settings change.
 
+A plugin can also be a folder, `<name>/plugin.lua`, with a `plugin.toml` next to it that
+describes it and gives its settings' defaults (the folder form wins over `<name>.lua`):
+
+```toml
+version = "1.0"
+title = { en = "Weather", pl = "Pogoda" }
+description = { en = "Temperature from open-meteo.com", pl = "Temperatura z open-meteo.com" }
+places = ["panel", "desktop"]
+
+[[settings]]
+key = "city"
+type = "string"          # string, int, float, bool or choice
+default = "Warszawa"
+label = { en = "City", pl = "Miasto" }
+```
+
+`init` then gets the defaults with your `[plugins.<name>]` values over them.
+
 The script returns a table of functions. All of them are optional:
 
 ```lua
@@ -67,9 +149,13 @@ function p.init(cfg)
   count = cfg.start or 0
 end
 
--- What the widget shows. It is called after every other function.
--- It returns a table, a string, or nil to hide the widget.
-function p.view()
+-- What the widget shows. It is called after every other function, with where it is
+-- shown: "panel", or "desktop" for a tile. It returns a table, a string, or nil to
+-- hide the widget (a tile then shows a dash).
+function p.view(place)
+  if place == "desktop" then
+    return { text = tostring(count), title = "Clicks", lines = { "since login" } }
+  end
   return { text = "clicks: " .. count, icon = "input-mouse", dim = count == 0 }
 end
 
@@ -93,7 +179,14 @@ return p
 | `jantar.spawn(command)` | starts a program (`sh -c`), without waiting for it; `false` when over the limit |
 | `jantar.read(path)` | the file's text (at most 64 KiB), or `nil, error`; meant for `/proc` and `/sys` |
 | `jantar.log(...)`, `print(...)` | a line in the shell's log, `~/.local/state/jantar/jantar-shell.log` |
+| `jantar.fetch(url, fn)` | downloads an `https://` address (curl, at most 256 KiB, 15 s), then calls `fn(body)` or `fn(nil, error)`; counts as a running command |
+| `jantar.json(text)` | the JSON text as Lua tables (`null` is `nil`), or `nil, error` |
+| `jantar.list(dir)` | the sorted names in a directory (at most 1024), or `nil, error` |
 | `jantar.lang()` | the interface language: `"pl"`, `"en"`, `"de"`, `"es"`, `"lt"`, `"lv"`, `"et"` or `"nb"` |
+
+Besides `text`, `icon` and `dim`, a view table can have `value` (a level from 0 to 1,
+drawn as a small bar) and `graph` (recent values from 0 to 1, oldest first, at most 120,
+drawn as a small chart). The bundled `cpu` plugin shows one with `graph = true`.
 
 Lua's `string`, `table`, `math` and `utf8` libraries are available. From `os`, only
 `os.date`, `os.time`, `os.clock` and `os.difftime` are.

@@ -7,7 +7,8 @@
 # panel.png (a close-up of the panel), terminal.png, menu.png, calendar.png,
 # tray-notifications.png (notifications), panel-edit.png, desktop-select.png, desktop-rename.png,
 # terminal-quake.png, settings.png, appearance.png, settings-desktops.png, settings-terminal.png,
-# settings-autostart.png, settings-gradient.png and lock.png. Needs dbus-run-session and notify-send.
+# settings-autostart.png, settings-gradient.png, tiles.png, settings-plugins.png (with the
+# catalog's plugins from ../jantar-plugins) and lock.png. Needs dbus-run-session and notify-send.
 #
 #   tools/screenshots.sh [--no-build] [WALLPAPER]
 #
@@ -44,6 +45,33 @@ apps = ["brave-browser.desktop", "org.gnome.Nautilus.desktop", "libreoffice-writ
 autostart = false
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
+    # The catalog's plugins (../jantar-plugins) for the tiles, with recorded answers: the
+    # weather from the weather plugin's test data (curl never goes out), the wireless
+    # devices from a recorded upower.
+    PLUGINS=$ROOT/../jantar-plugins
+    mkdir -p "$SCRATCH/bin" "$SCRATCH/data/jantar/plugins" "$SCRATCH/share/jantar"
+    # The bundled plugins from this tree, not an installed Jantar's.
+    cp -r "$ROOT/dist/plugins" "$SCRATCH/share/jantar/"
+    if [[ -d $PLUGINS/plugins ]]; then
+        for p in cpu-temp devices memory weather; do
+            cp -r "$PLUGINS/plugins/$p" "$SCRATCH/data/jantar/plugins/"
+            # Installed from the catalog, as the settings show it.
+            sed -n 's/^version *= *\(".*"\).*/version = \1/p' "$PLUGINS/plugins/$p/plugin.toml" \
+                >"$SCRATCH/data/jantar/plugins/$p/.catalog"
+        done
+        cat >"$SCRATCH/bin/curl" <<SH
+#!/bin/sh
+case "\$*" in
+    *geocoding-api.open-meteo.com*) exec cat "$PLUGINS/tests/weather/geocode.json" ;;
+    *api.open-meteo.com*) exec cat "$PLUGINS/tests/weather/forecast.json" ;;
+esac
+exit 7
+SH
+        printf '#!/bin/sh\nexec cat "%s"\n' "$PLUGINS/tests/devices/upower-d" >"$SCRATCH/bin/upower"
+        chmod +x "$SCRATCH/bin/curl" "$SCRATCH/bin/upower"
+    else
+        echo "no ../jantar-plugins: tiles.png and settings-plugins.png are skipped" >&2
+    fi
     # The terminal's shell (every tab): a neutral prompt, no personal settings.
     printf '#!/bin/sh\ncd /tmp\nPS1="demo@jantar:\\w\\$ " exec bash --norc --noprofile\n' >"$SCRATCH/demo-shell"
     chmod +x "$SCRATCH/demo-shell"
@@ -51,10 +79,10 @@ TOML
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-term \
             -p jantar-testinput -p jantar-settings -p jantar-lock || exit 1
     fi
-    export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=/usr/share \
+    export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=$SCRATCH/share:/usr/share \
         XDG_STATE_HOME=$SCRATCH/state JANTAR_LOG=debug LANG=en_US.UTF-8 OUT=$ROOT/docs/screenshots \
         SHELL=$SCRATCH/demo-shell XDG_CURRENT_DESKTOP=jantar:wlroots \
-        XDG_CONFIG_DIRS=$SCRATCH/xdg JANTAR_LABWC_SHIPPED=$ROOT/tools/labwc JANTAR_LABWC_DIR=$SCRATCH/labwc
+        XDG_CONFIG_DIRS=$SCRATCH/xdg PATH=$SCRATCH/bin:$PATH JANTAR_LABWC_SHIPPED=$ROOT/tools/labwc JANTAR_LABWC_DIR=$SCRATCH/labwc
     # labwc's config as the session makes it (its desktops show on the panel's switcher).
     "$ROOT/target/release/jantar-shell" labwc-config >/dev/null || exit 1
     dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --wait 3 --timeout 120 \
@@ -187,6 +215,43 @@ interval = 1
 TOML
 sleep 3
 grim -s 2 -g "640,610 640x110" "$OUT/plugins.png"
+
+# Tiles on the desktop: the catalog's plugins (when they were copied in), then the Plugins page.
+if [[ -d $XDG_DATA_HOME/jantar/plugins/weather ]]; then
+    cat >>"$XDG_CONFIG_HOME/jantar/jantar.toml" <<'TOML'
+[plugins.weather]
+city = "Kraków"
+[[desktop.tiles]]
+plugin = "weather"
+x = 1030
+y = 16
+[[desktop.tiles]]
+plugin = "cpu"
+x = 1030
+y = 172
+[[desktop.tiles]]
+plugin = "memory"
+x = 1030
+y = 328
+[[desktop.tiles]]
+plugin = "devices"
+x = 790
+y = 16
+[[desktop.tiles]]
+plugin = "cpu-temp"
+x = 790
+y = 172
+size = "small"
+TOML
+    sleep 4
+    shot "$OUT/tiles.png"
+    "$REL/jantar-settings" --page plugins >>"$D/settings.log" 2>&1 &
+    SP=$!
+    sleep 2.5
+    shot "$OUT/settings-plugins.png"
+    kill "$SP" 2>/dev/null
+    wait "$SP" 2>/dev/null
+fi
 
 # The screen lock, last (it stays locked).
 USER=demo LOGNAME=demo "$REL/jantar-lock" >>"$D/lock.log" 2>&1 &

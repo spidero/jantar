@@ -1,6 +1,6 @@
 //! XDG base directories.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
@@ -54,7 +54,7 @@ pub fn home_icons() -> Option<PathBuf> {
     Some(home()?.join(".icons"))
 }
 
-/// Directories with Jantar's Lua plugins (`<name>.lua`), the user's first.
+/// Directories with Jantar's Lua plugins (`<name>.lua` or `<name>/plugin.lua`), the user's first.
 pub fn plugin_dirs() -> Vec<PathBuf> {
     all_data_dirs()
         .into_iter()
@@ -62,27 +62,46 @@ pub fn plugin_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-/// The file of plugin `name`: the first `<name>.lua` in [`plugin_dirs`].
+/// The script of plugin `name` in `dir`: `<name>/plugin.lua` (with its `plugin.toml`),
+/// else `<name>.lua`.
+fn plugin_in(dir: &Path, name: &str) -> Option<PathBuf> {
+    let folder = dir.join(name).join("plugin.lua");
+    if folder.is_file() {
+        return Some(folder);
+    }
+    let file = dir.join(format!("{name}.lua"));
+    file.is_file().then_some(file)
+}
+
+/// The script of plugin `name`: the first one in [`plugin_dirs`].
 pub fn find_plugin(name: &str) -> Option<PathBuf> {
     if !is_plugin_name(name) {
         return None;
     }
-    plugin_dirs()
-        .into_iter()
-        .map(|d| d.join(format!("{name}.lua")))
-        .find(|p| p.is_file())
+    plugin_dirs().iter().find_map(|d| plugin_in(d, name))
+}
+
+/// The `plugin.toml` next to a script found by [`find_plugin`] (a folder plugin only).
+pub fn plugin_manifest(script: &Path) -> Option<PathBuf> {
+    if script.file_name()? != "plugin.lua" {
+        return None;
+    }
+    let m = script.with_file_name("plugin.toml");
+    m.is_file().then_some(m)
 }
 
 /// Names of the installed plugins, sorted, without duplicates.
 pub fn list_plugins() -> Vec<String> {
     let mut names: Vec<String> = plugin_dirs()
         .iter()
-        .filter_map(|d| std::fs::read_dir(d).ok())
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_str()?.strip_suffix(".lua")?.to_owned();
-            is_plugin_name(&name).then_some(name)
+        .filter_map(|d| std::fs::read_dir(d).ok().map(|r| (d.clone(), r)))
+        .flat_map(|(d, r)| {
+            r.flatten().filter_map(move |e| {
+                let file = e.file_name();
+                let file = file.to_str()?;
+                let name = file.strip_suffix(".lua").unwrap_or(file);
+                (is_plugin_name(name) && plugin_in(&d, name).is_some()).then(|| name.to_owned())
+            })
         })
         .collect();
     names.sort();
@@ -93,7 +112,7 @@ pub fn list_plugins() -> Vec<String> {
 /// A plugin name: 1-64 ASCII letters, digits, `-` and `_` (the same rule as
 /// `jantar_config::is_plugin_name`, which this crate does not depend on). Nothing outside
 /// the plugin directories, and only names the shell loads are offered.
-fn is_plugin_name(name: &str) -> bool {
+pub(crate) fn is_plugin_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name

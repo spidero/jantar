@@ -6,7 +6,8 @@
 #   tools/install.sh --uninstall  remove everything installed here
 #
 # Installs the files listed in dist/layout.txt (under /usr/local, the session file in
-# /usr/share/wayland-sessions). Requires labwc (apt install labwc). Packages: tools/package.sh.
+# /usr/share/wayland-sessions). Requires labwc (apt install labwc); the plugin catalog
+# needs curl and gpgv. Packages: tools/package.sh.
 set -euo pipefail
 
 command -v cargo >/dev/null || PATH="$HOME/.cargo/bin:$PATH"

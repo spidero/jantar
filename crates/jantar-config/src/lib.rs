@@ -10,6 +10,7 @@ pub mod edit;
 mod error;
 mod gradient;
 mod locale;
+pub mod plugin_manifest;
 mod schema;
 mod term_schemes;
 mod values;

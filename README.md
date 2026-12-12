@@ -36,13 +36,16 @@ What works:
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,
   let it hide until the pointer reaches the screen edge, size the application menu's logo (it rises above the
   panel), magnify icons under the pointer. Widgets can also be [Lua plugins](docs/plugins.md).
+- **Plugins and tiles:** plugins on the panel and as tiles on the desktop (a big number, a level bar, lines
+  and a chart); a signed catalog (memory, CPU temperature, wireless device batteries, weather) and a Plugins
+  page in the settings to install, update, configure and write your own.
 - **Virtual desktops:** four by default, with names of your own; Ctrl+F1…F4 switch (Super+1… or none
   instead), Ctrl+Shift+F1… take the window along, the wheel over the wallpaper switches too. A switcher
   on the panel marks the desktops with windows, and the window list shows the current desktop's windows.
 - **Notifications** in the top right corner.
 - **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
   wallpaper.
-- **Settings:** wallpaper, displays, panel, desktops, clock, appearance, terminal, keyboard, power and autostart.
+- **Settings:** wallpaper, displays, panel, desktops, clock, appearance, terminal, keyboard, power, autostart and plugins.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; the
   drop-down terminal's key (F12 by default) can be changed too.
 - **Screen lock** with the session password (Super+L, the application menu).
@@ -96,6 +99,11 @@ Status: early development. A compositor of our own (**jantar-wm**, on Smithay) i
 <td><img src="docs/screenshots/lock.png" alt="The screen lock: the blurred wallpaper, the time and the password field"></td>
 </tr>
 <tr><td align="center">Drop-down terminal (F12)</td><td align="center">Screen lock</td></tr>
+<tr>
+<td><img src="docs/screenshots/tiles.png" alt="Tiles on the desktop: weather, CPU load and temperature, memory and device batteries"></td>
+<td><img src="docs/screenshots/settings-plugins.png" alt="Settings: installed plugins with their switches and settings, and the catalog"></td>
+</tr>
+<tr><td align="center">Desktop: plugin tiles</td><td align="center">Settings: plugins</td></tr>
 </table>
 
 ## Performance
