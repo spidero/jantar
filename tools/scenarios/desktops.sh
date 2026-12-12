@@ -31,7 +31,7 @@ names = ["Main", "Web"]
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     if [[ ${1:-} != --no-build ]]; then
-        cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput || exit 1
+        cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput -p jantar-settings || exit 1
     fi
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=$SCRATCH/none \
         XDG_STATE_HOME=$SCRATCH/state JANTAR_LOG=${JANTAR_LOG:-debug} LANG=en_US.UTF-8 \
@@ -83,6 +83,22 @@ sed -i 's/^names = .*/count = 2/' "$XDG_CONFIG_HOME/jantar/jantar.toml"
 sleep 2
 check "a smaller count reaches labwc, windows of removed desktops go to the first" '^1 of 2 \[1,2\]; .* 0:1 1:1$'
 shot "$D/desktops-3.png"
+
+# The settings page.
+"$REL/jantar-settings" --page desktops >"$D/settings.log" 2>&1 &
+SP=$!
+sleep 2.5
+shot "$D/desktops-settings.png"
+# "Super+1, Super+2…" reaches labwc's keys; a typed name keeps its inner space.
+$TI move 665 288 sleep 200 click left sleep 1000 >>"$D/ti.log" 2>&1
+grep -q 'key="W-1"' "$JANTAR_LABWC_DIR/rc.xml" && pass "Super keys from the settings page" \
+    || fail "Super keys: $(grep -o 'key="[^"]*Desktop[^"]*"' "$JANTAR_LABWC_DIR/rc.xml" | head -3)"
+$TI key Shift_L sleep 400 move 833 180 sleep 200 click left sleep 300 type 'My web' sleep 1000 >>"$D/ti.log" 2>&1
+grep -q '^names = \["My web"\]' "$XDG_CONFIG_HOME/jantar/jantar.toml" && pass "a typed name" \
+    || fail "name: $(grep names "$XDG_CONFIG_HOME/jantar/jantar.toml")"
+shot "$D/desktops-settings-2.png"
+kill "$SP" 2>/dev/null
+wait "$SP" 2>/dev/null
 
 [[ -s $D/ti.log ]] && cat "$D/ti.log" >>"$RESULT"
 grep -iE 'panic' "$LOG" >>"$RESULT" && fail "panic" || pass "no panics"
