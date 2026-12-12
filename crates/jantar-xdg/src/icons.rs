@@ -248,6 +248,18 @@ impl Icons {
         found
     }
 
+    /// `name`, else its `-symbolic` form: some themes (Adwaita) have only that for status
+    /// icons such as `weather-overcast`.
+    pub fn lookup_or_symbolic(&mut self, name: &str, size: u32, scale: u32) -> Option<PathBuf> {
+        self.lookup(name, size, scale).or_else(|| {
+            if name.ends_with("-symbolic") {
+                None
+            } else {
+                self.lookup(&format!("{name}-symbolic"), size, scale)
+            }
+        })
+    }
+
     /// The first of `names` found; each name also tried without its last `-part`s
     /// (`image-jpeg` → `image`), as the spec suggests.
     pub fn lookup_any(&mut self, names: &[&str], size: u32, scale: u32) -> Option<PathBuf> {

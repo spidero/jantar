@@ -60,7 +60,7 @@ impl PluginWidget {
             let mut theme = self.icons.borrow_mut();
             let icons = theme.get_or_insert_with(Icons::new);
             let pm = icons
-                .lookup(name, px, 1)
+                .lookup_or_symbolic(name, px, 1)
                 .and_then(|p| jantar_xdg::icons::render(&p, px));
             if pm.is_none() {
                 log::debug!("plugin icon {name:?} not found");

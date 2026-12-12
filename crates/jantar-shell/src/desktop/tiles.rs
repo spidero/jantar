@@ -396,7 +396,7 @@ fn paint_tile(
             let mut theme = icons.borrow_mut();
             let image = theme
                 .get_or_insert_with(Icons::new)
-                .lookup(name, px, 1)
+                .lookup_or_symbolic(name, px, 1)
                 .and_then(|p| jantar_xdg::icons::render(&p, px));
             tile.icon = Some((name.clone(), px, image));
         }
