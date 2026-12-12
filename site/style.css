@@ -402,3 +402,12 @@ kbd {
 
 /* The commands are wider than the text column of a plain page. */
 .page > .code { max-width: 64rem; }
+
+/* Docs */
+.docs section { margin-top: 2.5rem; }
+.docs table { border-collapse: collapse; width: 100%; max-width: var(--measure); }
+.docs th, .docs td { text-align: left; vertical-align: top; padding: 0.45rem 0.75rem 0.45rem 0; border-bottom: 1px solid var(--line); }
+.docs th { font-weight: 600; white-space: nowrap; }
+.docs li + li { margin-top: 0.4rem; }
+.docs pre { overflow-x: auto; }
+@media (max-width: 40rem) { .docs th { white-space: normal; } }
