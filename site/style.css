@@ -316,6 +316,10 @@ kbd {
 .install { padding-block: clamp(3rem, 8vw, 6rem); }
 .install-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
 .install p { color: var(--muted); max-width: var(--measure); }
+.install .code-note { font-size: var(--step--1); margin-top: -0.75rem; }
+.sets { border-collapse: collapse; margin: 0 0 1.5rem; }
+.sets th, .sets td { text-align: left; padding: 0.35rem 1.25rem 0.35rem 0; border-bottom: 1px solid var(--line, #e6dfd3); }
+.sets th { font-weight: 600; }
 .code {
   position: relative;
   background: #1f1b16;
