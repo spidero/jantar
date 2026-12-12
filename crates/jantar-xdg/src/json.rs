@@ -1,5 +1,5 @@
-//! A small JSON reader for plugins (`jantar.json`): enough for web APIs such as a weather
-//! service, without pulling serde_json into the shell. Strict about the grammar, limited in
+//! A small JSON reader for plugins (`jantar.json`) and the plugin catalog's index: enough
+//! for web APIs such as a weather service, without pulling serde_json in. Strict about the grammar, limited in
 //! nesting so that a hostile text cannot overflow the stack.
 
 /// How deep arrays and objects may nest.
@@ -14,6 +14,44 @@ pub enum Json {
     Array(Vec<Json>),
     /// Keys in the order of the text.
     Object(Vec<(String, Json)>),
+}
+
+impl Json {
+    /// The value of `key` in an object.
+    pub fn get(&self, key: &str) -> Option<&Json> {
+        match self {
+            Json::Object(o) => o.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Json::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Json::Number(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(&self) -> &[Json] {
+        match self {
+            Json::Array(a) => a,
+            _ => &[],
+        }
+    }
+
+    pub fn as_object(&self) -> &[(String, Json)] {
+        match self {
+            Json::Object(o) => o,
+            _ => &[],
+        }
+    }
 }
 
 pub fn parse(text: &str) -> Result<Json, String> {

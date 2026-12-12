@@ -631,7 +631,7 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
     )?;
     t.set(
         "json",
-        lua.create_function(|lua, text: String| match crate::json::parse(&text) {
+        lua.create_function(|lua, text: String| match jantar_xdg::json::parse(&text) {
             Ok(v) => Ok((json_to_lua(lua, v)?, None)),
             Err(e) => Ok((Value::Nil, Some(e))),
         })?,
@@ -765,8 +765,8 @@ fn fetch_error(code: Option<i32>) -> String {
 }
 
 /// A parsed JSON value as Lua: objects and arrays become tables, `null` nil.
-fn json_to_lua(lua: &Lua, v: crate::json::Json) -> mlua::Result<Value> {
-    use crate::json::Json;
+fn json_to_lua(lua: &Lua, v: jantar_xdg::json::Json) -> mlua::Result<Value> {
+    use jantar_xdg::json::Json;
     Ok(match v {
         Json::Null => Value::Nil,
         Json::Bool(b) => Value::Boolean(b),
@@ -1072,8 +1072,11 @@ impl Host {
                     log::warn!("panel.widgets: no widget or plugin \"{name}\" ({name}.lua not found)");
                     self.missing.push(name.to_owned());
                 }
+                // Its script was removed (`jantar-shell plugin remove`): stop it.
+                self.plugins.remove(name);
                 continue;
             }
+            self.missing.retain(|m| m != name);
             // A folder plugin's plugin.toml gives defaults to its settings, and its name.
             let (settings, title) = match path.as_deref().and_then(jantar_xdg::dirs::plugin_manifest) {
                 Some(file) => match std::fs::read_to_string(&file)

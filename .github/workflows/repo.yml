@@ -1,6 +1,7 @@
 # The apt and dnf repositories on GitHub Pages, from the packages of the GitHub releases:
 # every stable release in "stable", the "nightly" prerelease in "nightly", and the latest
-# wallpaper sets (spidero/jantar-wallpapers) in both.
+# wallpaper sets (spidero/jantar-wallpapers) in both; and the plugin catalog
+# (spidero/jantar-plugins, its main branch: every plugin there passed review and CI).
 # Started by release.yml and nightly.yml (or by hand).
 name: Package repositories
 
@@ -39,6 +40,10 @@ jobs:
             && cp pk/wallpapers/* pk/stable/ && cp pk/wallpapers/* pk/nightly/ \
             || echo "no wallpaper packages"
           ls -l pk/*
+      - name: Plugins
+        run: |
+          git clone --depth 1 "https://github.com/$GITHUB_REPOSITORY_OWNER/jantar-plugins" jp \
+            || echo "no plugin catalog"
       - name: Assemble and sign
         env:
           REPO_SIGNING_KEY: ${{ secrets.REPO_SIGNING_KEY }}
@@ -48,6 +53,7 @@ jobs:
           printf '%s\n' "$REPO_SIGNING_KEY" | gpg --batch --quiet --import
           key=$(gpg --with-colons --list-secret-keys | awk -F: '/^fpr/{print $10; exit}')
           tools/repo.sh --key "$key" --out _site --stable pk/stable --nightly pk/nightly
+          if [ -d jp ]; then python3 tools/plugin-index.py jp _site/plugins --key "$key"; fi
           rm -rf "$GNUPGHOME"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5

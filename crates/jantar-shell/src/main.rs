@@ -12,7 +12,6 @@ mod fit;
 mod heap;
 mod idle;
 mod ipc;
-mod json;
 mod labwc;
 mod loader;
 mod menu;
@@ -20,6 +19,7 @@ mod network;
 mod notifications;
 mod panel;
 mod panel_edit;
+mod plugin_cli;
 mod plugins;
 mod render;
 mod scale;
@@ -48,6 +48,7 @@ fn main() -> ExitCode {
         Some("msg") => msg(&args[1..]),
         Some("autostart") => autostart::main(&args[1..]),
         Some("labwc-config") => labwc::main(&args[1..]),
+        Some("plugin") => plugin_cli::main(&args[1..]),
         Some("--version") => {
             println!("jantar-shell {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -55,7 +56,7 @@ fn main() -> ExitCode {
         None => run(),
         Some(other) => {
             eprintln!(
-                "unknown argument: {other}\nusage: jantar-shell [--check-config [PATH] | msg COMMAND | autostart [--list] | labwc-config | --version]"
+                "unknown argument: {other}\nusage: jantar-shell [--check-config [PATH] | msg COMMAND | autostart [--list] | labwc-config | plugin ... | --version]"
             );
             ExitCode::from(2)
         }

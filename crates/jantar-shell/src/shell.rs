@@ -1083,6 +1083,14 @@ impl Shell {
                 Ok(()) => "ok".into(),
                 Err(e) => format!("error: {}", e.replace('\n', " | ")),
             },
+            ipc::Command::Plugins => {
+                // A plugin's script that changed on disk is loaded again.
+                self.sync_desktop();
+                // A removed plugin leaves its widget and tiles empty.
+                self.redraw_tiles(None);
+                self.refresh_panels();
+                "ok".into()
+            }
             ipc::Command::Quit => {
                 self.running = false;
                 "ok".into()

@@ -12,6 +12,25 @@ Jantar comes with two plugins:
 | `cpu` | CPU load, e.g. `CPU 12%`; a tile adds a level bar and a chart | `interval` (seconds, default 2), `graph` (a chart on the panel too, default `false`) |
 | `battery` | charge, e.g. `Bat 85% +` while charging, hidden without a battery | `interval` (default 30), `low` (percent, default 15: shown faded with `!`) |
 
+## More plugins: the catalog
+
+More plugins are in Jantar's catalog, [spidero/jantar-plugins](https://github.com/spidero/jantar-plugins).
+Every plugin there is reviewed and tested before it is published. Install them from a terminal:
+
+```sh
+jantar-shell plugin available       # the catalog's plugins, with what is installed
+jantar-shell plugin install memory
+jantar-shell plugin update          # every plugin from the catalog
+jantar-shell plugin list            # installed plugins and where they come from
+jantar-shell plugin remove memory
+```
+
+A plugin from the catalog goes to `~/.local/share/jantar/plugins/<name>/`, and the
+running shell loads it at once. The catalog's index is signed with the key of Jantar's
+packages (`/usr/share/jantar/jantar.gpg`, checked with `gpgv`), and each file is checked
+against the index's SHA-256 sum before it is saved. A plugin you wrote yourself, with the
+same name, is never replaced.
+
 ## Adding a plugin to the panel
 
 You can add a plugin in either of these places:

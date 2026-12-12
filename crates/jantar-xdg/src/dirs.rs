@@ -112,7 +112,7 @@ pub fn list_plugins() -> Vec<String> {
 /// A plugin name: 1-64 ASCII letters, digits, `-` and `_` (the same rule as
 /// `jantar_config::is_plugin_name`, which this crate does not depend on). Nothing outside
 /// the plugin directories, and only names the shell loads are offered.
-fn is_plugin_name(name: &str) -> bool {
+pub(crate) fn is_plugin_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name
