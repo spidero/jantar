@@ -1392,8 +1392,6 @@ impl Shell {
         }
     }
 
-    /// The terminal starts with the session, minimized (`[term] autostart`), so F12 and new
-    /// windows open at once. jantar-term does nothing if it runs already (a shell restart).
     /// No use for a while (see `idle`).
     pub fn idled(&mut self, kind: idle::Kind) {
         log::info!("idle: {kind:?}");
@@ -1456,6 +1454,8 @@ impl Shell {
         }
     }
 
+    /// The terminal starts with the session, minimized (`[term] autostart`), so F12 and new
+    /// windows open at once. jantar-term does nothing if it runs already (a shell restart).
     fn autostart_terminal(&self) {
         if !self.config.term.autostart {
             return;
