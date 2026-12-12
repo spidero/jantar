@@ -162,10 +162,17 @@ impl Catalog {
         let root = user_dir().ok_or("no home directory")?;
         std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
         let target = root.join(&entry.name);
-        if target.exists() && !matches!(origin(&root, &entry.name), Some(Origin::Catalog(_))) {
+        // Never over (or in front of) the user's own plugin: a folder of theirs, or a
+        // `<name>.lua`, which a catalog folder of the same name would hide.
+        let own = match origin(&root, &entry.name) {
+            Some(Origin::Catalog(_)) => false,
+            Some(Origin::Own) => true,
+            Some(Origin::System) | None => target.exists(),
+        };
+        if own {
             return Err(format!(
                 "{}: your own plugin of this name is there; remove or rename it first",
-                target.display()
+                root.join(&entry.name).display()
             ));
         }
         let pid = std::process::id();
@@ -449,20 +456,27 @@ pub fn installed() -> Vec<Installed> {
         .collect()
 }
 
-/// Remove plugin `name` from the user's directory (a system plugin cannot be removed).
+/// Remove plugin `name` from the user's directory (a system plugin cannot be removed): a
+/// catalog plugin is deleted, the user's own goes to the Trash.
 pub fn remove(name: &str) -> Result<(), String> {
     if !dirs::is_plugin_name(name) {
         return Err(format!("{name:?} is not a plugin name"));
     }
     let root = user_dir().ok_or("no home directory")?;
     let (dir, file) = (root.join(name), root.join(format!("{name}.lua")));
-    if dir.join("plugin.lua").is_file() {
-        std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))
-    } else if file.is_file() {
-        std::fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))
-    } else {
-        Err(format!("{name}: not in {}", root.display()))
-    }
+    // A plugin from the catalog can be installed again; the user's own code goes to the
+    // Trash, so a slip of the mouse loses nothing.
+    let path = match origin(&root, name) {
+        Some(Origin::Catalog(_)) => {
+            return std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()));
+        }
+        Some(Origin::Own) if dir.join("plugin.lua").is_file() => dir,
+        Some(Origin::Own) => file,
+        Some(Origin::System) | None => return Err(format!("{name}: not in {}", root.display())),
+    };
+    crate::trash::put(&path)
+        .map(|_| ())
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Is `program` an executable in PATH?

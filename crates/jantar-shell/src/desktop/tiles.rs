@@ -34,7 +34,8 @@ const PAD: f32 = 12.0;
 pub enum Event {
     /// Pass a click ("left" or "middle") to the plugin.
     Click(String, &'static str),
-    /// Right button on tile `index` at `at` (wallpaper coordinates).
+    /// Right button on tile `index` (its place in `desktop.tiles`) at `at` (wallpaper
+    /// coordinates).
     Menu {
         index: usize,
         at: (f64, f64),
@@ -46,6 +47,9 @@ pub enum Event {
 
 struct TileView {
     tile: Tile,
+    /// Its place in `config.desktop.tiles` (tiles with a bad name are skipped, so it can
+    /// differ from its place in `views`).
+    slot: usize,
     surface: WlSurface,
     subsurface: WlSubsurface,
     viewport: Option<WpViewport>,
@@ -100,8 +104,9 @@ impl Tiles {
         self.views.iter().any(|v| v.surface == *surface)
     }
 
-    pub fn tile(&self, index: usize) -> Option<&Tile> {
-        self.views.get(index).map(|v| &v.tile)
+    /// The tile at `slot` in `desktop.tiles`, if it is shown.
+    pub fn tile(&self, slot: usize) -> Option<&Tile> {
+        self.views.iter().find(|v| v.slot == slot).map(|v| &v.tile)
     }
 
     /// The tiles of `config` on `host` (None: nowhere): surfaces made, moved or dropped,
@@ -118,23 +123,23 @@ impl Tiles {
         host: Option<&Host>,
     ) {
         let host = host.map(|h| (h.parent.clone(), h.area, h.scale120));
-        let tiles: Vec<&Tile> = config
+        let tiles: Vec<(usize, &Tile)> = config
             .desktop
             .tiles
             .iter()
-            .filter(|t| jantar_config::is_plugin_name(&t.plugin))
+            .enumerate()
+            .filter(|(_, t)| jantar_config::is_plugin_name(&t.plugin))
             .collect();
         let same_host = self.host == host;
-        let same_tiles = self.views.len() == tiles.len()
-            && self
-                .views
-                .iter()
-                .zip(&tiles)
-                .all(|(v, t)| v.tile.plugin == t.plugin && v.tile.size == t.size);
+        let same_tiles =
+            self.views.len() == tiles.len()
+                && self.views.iter().zip(&tiles).all(|(v, (slot, t))| {
+                    v.slot == *slot && v.tile.plugin == t.plugin && v.tile.size == t.size
+                });
         if same_host && same_tiles {
             // Only places may have changed (a drag saved, the file edited).
             let mut moved = false;
-            for (v, t) in self.views.iter_mut().zip(&tiles) {
+            for (v, (_, t)) in self.views.iter_mut().zip(&tiles) {
                 if v.tile != **t {
                     v.tile = (*t).clone();
                     let pos = place(&v.tile, self.host.as_ref().map(|h| h.1));
@@ -162,7 +167,7 @@ impl Tiles {
             log::warn!("desktop tiles need wl_subcompositor");
             return;
         };
-        for t in tiles {
+        for (slot, t) in tiles {
             let surface = globals.compositor.create_surface(qh);
             let subsurface = subcompositor.get_subsurface(&surface, &parent, qh, Ignore);
             subsurface.set_desync();
@@ -174,6 +179,7 @@ impl Tiles {
                 .map(|v| v.get_viewport(&surface, qh, Ignore));
             self.views.push(TileView {
                 tile: t.clone(),
+                slot,
                 surface,
                 subsurface,
                 viewport,
@@ -273,7 +279,11 @@ impl Tiles {
                     self.press = None;
                     let pos = self.views[index].pos;
                     let at = (pos.0 as f64 + ev.position.0, pos.1 as f64 + ev.position.1);
-                    return Some(Event::Menu { index, at, serial });
+                    return Some(Event::Menu {
+                        index: self.views[index].slot,
+                        at,
+                        serial,
+                    });
                 }
                 self.press = Some(Press {
                     index,
@@ -309,7 +319,7 @@ impl Tiles {
                 let v = self.views.get(press.index)?;
                 if press.dragging {
                     Some(Event::Moved {
-                        index: press.index,
+                        index: v.slot,
                         pos: v.pos,
                     })
                 } else if press.button == BTN_LEFT {

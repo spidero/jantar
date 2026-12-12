@@ -238,11 +238,9 @@ impl PluginsPage {
                     .setting(&name, &key)
                     .and_then(|setting| parse(setting, &s))
                     .map(|v| Edit::Value(name.clone(), key.clone(), v));
-                if edit.is_some() {
-                    self.drafts.remove(&(name, key));
-                } else {
-                    self.drafts.insert((name, key), s);
-                }
+                // The field keeps what was typed ("1." on the way to "1.5"), valid or not;
+                // a valid value is saved at once.
+                self.drafts.insert((name, key), s);
                 none(edit)
             }
             Message::Bool(name, key, b) => none(Some(Edit::Value(name, key, Value::Bool(b)))),
@@ -548,7 +546,10 @@ impl PluginsPage {
                             None => String::new(),
                         },
                     };
-                    let bad = self.drafts.contains_key(&(r.name.clone(), s.key.clone()));
+                    let bad = self
+                        .drafts
+                        .get(&(r.name.clone(), s.key.clone()))
+                        .is_some_and(|d| parse(s, d).is_none());
                     let mut input = text_input("", &shown)
                         .on_input(move |v| Message::Text(name.clone(), key.clone(), v))
                         .width(Length::Fixed(220.0));

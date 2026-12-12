@@ -1154,7 +1154,13 @@ impl Shell {
         if old.theme != self.config.theme {
             self.redraw_tiles(None);
         }
-        if (old.desktop != self.config.desktop || old.theme != self.config.theme)
+        // The icons, not the tiles (a dragged tile saves the file: the icons stay).
+        let no_tiles = |d: &jantar_config::Desktop| jantar_config::Desktop {
+            tiles: Vec::new(),
+            ..d.clone()
+        };
+        let icons_changed = no_tiles(&old.desktop) != no_tiles(&self.config.desktop);
+        if (icons_changed || old.theme != self.config.theme)
             && !self
                 .desktop
                 .rescan(&self.globals, &self.qh, &mut self.text, &self.config, self.lang)
@@ -1329,7 +1335,11 @@ impl Shell {
                 scale120: entry.wallpaper.scale120(),
             })
         });
-        self.shared.plugins.borrow_mut().sync(&self.config, self.lang);
+        let restarted = self.shared.plugins.borrow_mut().sync(&self.config, self.lang);
+        if restarted {
+            // The panels' plugin widgets hold the old plugins.
+            self.rebuild_panels();
+        }
         self.tiles.sync(
             &self.globals,
             &self.qh,

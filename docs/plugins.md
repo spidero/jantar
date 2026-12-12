@@ -26,7 +26,8 @@ right-clicking a tile and choosing "Plugin settings…". The page has three part
 
 - **Installed**: each plugin with switches for the panel and the desktop, its settings
   (a form built from its `plugin.toml`), an update when the catalog has a newer
-  version, and a Remove button for plugins in your own folder.
+  version, and a Remove button for plugins in your own folder (your own code goes to the
+  Trash).
 - **Available**: the catalog's plugins that are not installed yet, with the programs
   they need, and an Install button.
 - **Your own**: "New plugin" makes a working plugin from a template in your folder and
@@ -46,7 +47,8 @@ A plugin from the catalog goes to `~/.local/share/jantar/plugins/<name>/`, and t
 running shell loads it at once. The catalog's index is signed with the key of Jantar's
 packages (`/usr/share/jantar/jantar.gpg`, checked with `gpgv`), and each file is checked
 against the index's SHA-256 sum before it is saved. A plugin you wrote yourself, with the
-same name, is never replaced.
+same name, is never replaced. Removing a plugin from the catalog deletes it; removing
+one of your own moves it to the Trash.
 
 ## Adding a plugin to the panel
 

@@ -97,6 +97,14 @@ mkdir -p "$CATALOG_SRC/plugins/own" && cp "$CATALOG_SRC/plugins/cpu/"* "$CATALOG
 publish
 plugin install own
 check "an own plugin is not replaced" "[[ ! -e '$PLUGINS/own/.catalog' ]] && grep -q 'your own plugin' '$D/cli.log'"
+# Nor is a single-file one (a catalog folder of the same name would hide it).
+mv "$PLUGINS/own/plugin.lua" "$PLUGINS/own.lua" && rmdir "$PLUGINS/own"
+: >"$D/cli.log"
+plugin install own
+check "an own name.lua is not hidden" "[[ ! -e '$PLUGINS/own' ]] && grep -q 'your own plugin' '$D/cli.log'"
+# Removing the user's own plugin moves it to the Trash.
+plugin remove own
+check "an own plugin goes to the Trash" "[[ ! -e '$PLUGINS/own.lua' && -f '$XDG_DATA_HOME/Trash/files/own.lua' ]]"
 
 # A new version: update replaces it and the shell loads it again.
 sed -i 's/^version = .*/version = "1.2.0"/' "$CATALOG_SRC/plugins/cpu/plugin.toml"

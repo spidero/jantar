@@ -1039,7 +1039,9 @@ impl Host {
 
     /// Load the plugins `panel.widgets` and `[[desktop.tiles]]` name (a built-in widget's
     /// name is never a plugin), reload those whose file or settings changed, stop the others.
-    pub fn sync(&mut self, config: &Config, lang: Lang) {
+    /// True when a plugin was started, restarted or stopped: panel widgets hold the
+    /// plugin they show, so the panels must then be built again.
+    pub fn sync(&mut self, config: &Config, lang: Lang) -> bool {
         let on_panel = |n: &str| {
             !jantar_config::BUILTIN_WIDGETS.contains(&n) && config.panel.widgets.iter().any(|w| w == n)
         };
@@ -1057,7 +1059,9 @@ impl Host {
             .collect();
         wanted.sort_unstable();
         wanted.dedup();
+        let before = self.plugins.len();
         self.plugins.retain(|name, _| wanted.contains(&name.as_str()));
+        let mut changed = self.plugins.len() != before;
         for name in wanted {
             let settings = config
                 .plugins
@@ -1073,7 +1077,7 @@ impl Host {
                     self.missing.push(name.to_owned());
                 }
                 // Its script was removed (`jantar-shell plugin remove`): stop it.
-                self.plugins.remove(name);
+                changed |= self.plugins.remove(name).is_some();
                 continue;
             }
             self.missing.retain(|m| m != name);
@@ -1115,7 +1119,9 @@ impl Host {
             let plugin = self.start(name, source);
             self.plugins
                 .insert(name.to_owned(), Rc::new(RefCell::new(plugin)));
+            changed = true;
         }
+        changed
     }
 
     /// Start plugin `name` in a thread of its own.
