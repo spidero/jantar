@@ -21,7 +21,7 @@ a window, 22 MB with three tabs and a second window, no CPU use while idle.
 | Shift+PageUp / PageDown / Home / End | scroll the history |
 | Ctrl+plus / minus / 0 | font size |
 
-Tabs can be dragged and closed with the middle button. The wheel over the tab bar goes through them. The drop-down terminal has its tab bar at the bottom, always shown, with **+** for a new tab.
+Tabs can be dragged and closed with the middle button. The wheel over the tab bar goes through them. A window shows its tab bar with **+** for a new tab with one tab too (`[term] tab_bar_always`, the settings' Terminal page; off: from two tabs on). The drop-down terminal has its tab bar at the bottom, always shown.
 
 ## Command line
 

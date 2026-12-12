@@ -977,6 +977,9 @@ pub struct Term {
     pub visual_bell: bool,
     /// Start with the session, as a minimized window (F12 and new windows are then instant).
     pub autostart: bool,
+    /// A window shows its tab bar (with "+") with one tab too; false = from two tabs on.
+    /// The quake terminal always shows it.
+    pub tab_bar_always: bool,
     /// Size of a new window, in characters.
     pub columns: Bounded<20, 500>,
     pub rows: Bounded<5, 200>,
@@ -1028,6 +1031,7 @@ impl Default for Term {
             cursor_blink: false,
             visual_bell: true,
             autostart: true,
+            tab_bar_always: true,
             columns: Bounded::new(90),
             rows: Bounded::new(26),
             quake: Quake::default(),

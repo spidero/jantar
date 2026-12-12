@@ -147,6 +147,7 @@ colors = "standard"        # color scheme: "standard" (desktop scheme), "green",
 cursor = "block"           # "block", "beam" or "underline"
 cursor_blink = false
 visual_bell = true         # flash the window on the bell
+tab_bar_always = true      # the tab bar with "+" also with one tab (false: from two tabs)
 autostart = true           # start with the session, minimized (the quake key and new windows are then instant)
 columns = 90               # size of a new window in characters (20-500)
 rows = 26                  # (5-200)

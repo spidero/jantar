@@ -53,6 +53,7 @@ impl fmt::Display for Choice {
 #[derive(Debug, Clone)]
 pub enum Message {
     Autostart(bool),
+    TabBarAlways(bool),
     Colors(Choice),
     /// A copy of the chosen scheme as the user's own, chosen at once.
     NewScheme,
@@ -138,6 +139,7 @@ impl TermPage {
     pub fn update(&mut self, message: Message, config: &Config, lang: Lang) -> Option<Write> {
         match message {
             Message::Autostart(on) => Some(Write::Bool(&["term", "autostart"], on)),
+            Message::TabBarAlways(on) => Some(Write::Bool(&["term", "tab_bar_always"], on)),
             Message::Colors(c) => {
                 self.typed.clear();
                 self.typed_name = None;
@@ -359,6 +361,9 @@ impl TermPage {
             checkbox(term.autostart)
                 .label(t(Msg::TermAutostart))
                 .on_toggle(Message::Autostart),
+            checkbox(term.tab_bar_always)
+                .label(t(Msg::TermTabBarAlways))
+                .on_toggle(Message::TabBarAlways),
             labeled(
                 t(Msg::TermColumns),
                 with_value(

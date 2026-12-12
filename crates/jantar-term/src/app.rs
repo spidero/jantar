@@ -161,7 +161,8 @@ struct Win {
     font: Font,
     /// Space around the grid, the grid's top (below a tab bar at the top) and the tab
     /// bar's height (0 = none), physical pixels. The quake terminal has its bar at the
-    /// bottom, always shown, so its "+" is there with one tab too.
+    /// bottom, always shown, so its "+" is there with one tab too; a window shows it with
+    /// one tab when `[term] tab_bar_always`.
     pad: u32,
     top: u32,
     bar_h: u32,
@@ -600,8 +601,14 @@ impl App {
         let font = Font::new(self.shaper.clone(), &term.font, term.font_size.get() as f32);
         let pad = term.padding.get();
         let width = term.columns.get() * font.cell_w + 2 * pad;
-        let height = term.rows.get() * font.cell_h + 2 * pad;
-        let tab = self.start_tab(command, cwd, window_size(&font, width, height, pad))?;
+        // The rows below a tab bar shown with one tab too.
+        let bar = if term.tab_bar_always {
+            tabbar::height(&font)
+        } else {
+            0
+        };
+        let height = term.rows.get() * font.cell_h + 2 * pad + bar;
+        let tab = self.start_tab(command, cwd, window_size(&font, width, height - bar, pad))?;
         Ok(Win {
             id: self.new_id(),
             shell: None,
@@ -1076,7 +1083,7 @@ impl App {
             pad
         };
         let quake = win.quake.is_some();
-        win.bar_h = if quake || win.tabs.len() > 1 {
+        win.bar_h = if quake || self.config.term.tab_bar_always || win.tabs.len() > 1 {
             tabbar::height(&win.font)
         } else {
             0
