@@ -106,6 +106,8 @@ impl Layout {
 /// One tab as the bar shows it.
 pub struct TabView<'a> {
     pub title: &'a str,
+    /// The name being typed for this tab (drawn with a cursor in place of the title).
+    pub editing: Option<&'a str>,
     /// The bell rang in the background.
     pub bell: bool,
 }
@@ -212,10 +214,14 @@ pub fn draw(
             render::draw_text(frame, font, "●", tx, text_y, cx0, colors.accent, false);
             tx += font.cell_w as i32 * 2;
         }
-        let title = if view.title.is_empty() {
-            "jantar-term"
-        } else {
-            view.title
+        let typed;
+        let title = match view.editing {
+            Some(name) => {
+                typed = format!("{name}▏");
+                typed.as_str()
+            }
+            None if view.title.is_empty() => "jantar-term",
+            None => view.title,
         };
         let color = if is_active { colors.text } else { colors.dim };
         let limit = if show_close {
@@ -223,6 +229,33 @@ pub fn draw(
         } else {
             bx + bw as i32 - (8 * s) as i32
         };
+        if view.editing.is_some() {
+            // The field being typed into: a frame in the accent color around the text.
+            let fh = font.cell_h + 4 * s;
+            let fy = text_y - (2 * s) as i32;
+            let fx = tx - (4 * s) as i32;
+            let fw = (limit - fx).max(0) as u32;
+            render::fill(frame, fx, fy, fw, s.max(1), colors.accent, 255);
+            render::fill(
+                frame,
+                fx,
+                fy + fh as i32 - s.max(1) as i32,
+                fw,
+                s.max(1),
+                colors.accent,
+                255,
+            );
+            render::fill(frame, fx, fy, s.max(1), fh, colors.accent, 255);
+            render::fill(
+                frame,
+                fx + fw as i32 - s.max(1) as i32,
+                fy,
+                s.max(1),
+                fh,
+                colors.accent,
+                255,
+            );
+        }
         render::draw_text(frame, font, title, tx, text_y, limit, color, is_active);
         if show_close {
             let close_hover = hover == Some(Hit::Close(i));

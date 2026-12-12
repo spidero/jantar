@@ -53,6 +53,8 @@ pub struct Tab {
     /// Bytes the PTY did not take yet (a large paste).
     unwritten: Vec<u8>,
     pub title: String,
+    /// The user's own name for the tab (a double click on it); empty = the program's title.
+    pub name: String,
     pub size: WindowSize,
     /// The bell rang while the tab was in the background.
     pub bell: bool,
@@ -128,6 +130,7 @@ impl Tab {
             events,
             unwritten: Vec::new(),
             title: String::new(),
+            name: String::new(),
             size,
             bell: false,
             reader: None,
@@ -139,6 +142,15 @@ impl Tab {
     }
 
     /// Another handle on the PTY master, for the event loop to wait on.
+    /// What the tab bar shows: the user's name, or else the program's title.
+    pub fn shown_title(&self) -> &str {
+        if self.name.is_empty() {
+            &self.title
+        } else {
+            &self.name
+        }
+    }
+
     pub fn master(&self) -> io::Result<File> {
         self.file.try_clone()
     }

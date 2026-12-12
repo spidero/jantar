@@ -92,6 +92,8 @@ const FLASH: Duration = Duration::from_millis(120);
 /// A closed tab's program gets this long after SIGHUP before SIGKILL.
 const HANGUP_GRACE: Duration = Duration::from_secs(3);
 const TITLE: &str = "jantar-term";
+/// Longest name typed for a tab, in bytes.
+const MAX_TAB_NAME: usize = 120;
 /// Longest window or tab title, in bytes.
 const MAX_TITLE: usize = 1024;
 /// F12 held down repeats: toggles closer than this are one.
@@ -185,6 +187,10 @@ struct Win {
     zoom: i32,
     /// What the pointer is over on the tab bar.
     hover: Option<Hit>,
+    /// The name being typed for the active tab (after a double click on it).
+    renaming: Option<String>,
+    /// The last left click on a tab: its id and when (for a double click).
+    last_click: Option<(u64, Instant)>,
     title: String,
     /// Minimize once shown (started with the session).
     minimize: bool,
@@ -624,6 +630,8 @@ impl App {
             extra_rows: Vec::new(),
             zoom: 0,
             hover: None,
+            renaming: None,
+            last_click: None,
             title: TITLE.into(),
             minimize: false,
         })
@@ -926,10 +934,13 @@ impl App {
 
     /// Show tab `index` of window `wi`.
     fn switch(&mut self, wi: usize, index: usize) {
-        let win = &mut self.wins[wi];
-        if index >= win.tabs.len() {
+        if index >= self.wins[wi].tabs.len() {
             return;
         }
+        if index != self.wins[wi].active {
+            self.end_rename(wi, true);
+        }
+        let win = &mut self.wins[wi];
         let old = win.active;
         if index != old {
             // Programs that follow the focus hear that their tab went away / came back.
@@ -954,9 +965,73 @@ impl App {
         self.update_title(wi);
     }
 
+    /// Start typing a name for the active tab of window `wi`.
+    fn start_rename(&mut self, wi: usize) {
+        let win = &mut self.wins[wi];
+        if win.renaming.is_some() {
+            return;
+        }
+        log::debug!("renaming tab {}", win.active);
+        win.renaming = Some(win.tab().name.clone());
+        win.bar_dirty = true;
+        win.dirty = true;
+    }
+
+    /// Stop typing a tab's name: `keep` it (empty = the program's title again) or not.
+    fn end_rename(&mut self, wi: usize, keep: bool) {
+        let win = &mut self.wins[wi];
+        let Some(name) = win.renaming.take() else {
+            return;
+        };
+        log::debug!("renaming done (keep: {keep})");
+        if keep {
+            let name = name.trim();
+            let tab = win.tab_mut();
+            // Typing nothing new keeps following the program's title.
+            if name != tab.title || !tab.name.is_empty() {
+                tab.name = name.to_owned();
+            }
+        }
+        win.bar_dirty = true;
+        win.dirty = true;
+        self.update_title(wi);
+    }
+
+    /// A key while a tab's name is typed: always taken.
+    fn rename_key(&mut self, wi: usize, event: &KeyEvent) {
+        let m = self.modifiers;
+        match event.keysym {
+            Keysym::Return | Keysym::KP_Enter => return self.end_rename(wi, true),
+            Keysym::Escape => return self.end_rename(wi, false),
+            _ => {}
+        }
+        let win = &mut self.wins[wi];
+        let Some(name) = win.renaming.as_mut() else {
+            return;
+        };
+        match event.keysym {
+            Keysym::BackSpace if m.ctrl => name.clear(),
+            Keysym::BackSpace => {
+                name.pop();
+            }
+            _ if m.ctrl || m.alt || m.logo => return,
+            _ => {
+                let text = event.utf8.as_deref().unwrap_or_default();
+                let typed = text.chars().filter(|c| !c.is_control());
+                for c in typed {
+                    if name.len() + c.len_utf8() <= MAX_TAB_NAME {
+                        name.push(c);
+                    }
+                }
+            }
+        }
+        win.bar_dirty = true;
+        win.dirty = true;
+    }
+
     fn update_title(&mut self, wi: usize) {
         let win = &mut self.wins[wi];
-        let title = match win.tab().title.as_str() {
+        let title = match win.tab().shown_title() {
             "" => TITLE,
             t => t,
         }
@@ -1222,6 +1297,9 @@ impl App {
     /// Take tab `ti` out of window `wi` (closing the window with its last tab).
     fn remove_tab(&mut self, wi: usize, ti: usize) {
         let win = &mut self.wins[wi];
+        if ti == win.active {
+            win.renaming = None;
+        }
         let mut tab = win.tabs.remove(ti);
         for token in [tab.reader.take(), tab.writer.take(), tab.sync_timer.take()]
             .into_iter()
@@ -1338,8 +1416,10 @@ impl App {
             let views: Vec<tabbar::TabView> = win
                 .tabs
                 .iter()
-                .map(|t| tabbar::TabView {
-                    title: &t.title,
+                .enumerate()
+                .map(|(i, t)| tabbar::TabView {
+                    title: t.shown_title(),
+                    editing: (i == win.active).then_some(()).and(win.renaming.as_deref()),
                     bell: t.bell,
                 })
                 .collect();
@@ -1435,8 +1515,38 @@ impl App {
         let Some(wi) = self.kbd() else {
             return;
         };
+        if self.wins[wi].renaming.is_some() {
+            return self.rename_key(wi, event);
+        }
         let m = self.modifiers;
         let sym = event.keysym;
+        // Shift+Left / Right: the previous / next tab (with one tab the program gets them).
+        let count = self.wins[wi].tabs.len();
+        if m.shift && !m.alt && !m.logo && count > 1 && matches!(sym, Keysym::Left | Keysym::Right) {
+            let active = self.wins[wi].active;
+            let right = sym == Keysym::Right;
+            if m.ctrl {
+                // With Ctrl the tab moves.
+                self.move_tab(
+                    wi,
+                    if right {
+                        (active + 1).min(count - 1)
+                    } else {
+                        active.saturating_sub(1)
+                    },
+                );
+            } else {
+                self.switch(
+                    wi,
+                    if right {
+                        (active + 1) % count
+                    } else {
+                        (active + count - 1) % count
+                    },
+                );
+            }
+            return;
+        }
         // Our own shortcuts first.
         if m.ctrl && !m.alt {
             let count = self.wins[wi].tabs.len();
@@ -1702,8 +1812,19 @@ impl App {
         }
         match (code, hit) {
             (BTN_LEFT, Hit::Tab(i)) => {
+                let id = self.wins[wi].tabs[i].id;
+                let now = Instant::now();
+                let double = self.wins[wi]
+                    .last_click
+                    .is_some_and(|(last, at)| last == id && now.duration_since(at) < MULTI_CLICK);
                 self.switch(wi, i);
-                self.dragging = Some((self.wins[wi].id, i));
+                if double {
+                    self.wins[wi].last_click = None;
+                    self.start_rename(wi);
+                } else {
+                    self.wins[wi].last_click = Some((id, now));
+                    self.dragging = Some((self.wins[wi].id, i));
+                }
             }
             (BTN_LEFT | BTN_MIDDLE, Hit::Close(i)) | (BTN_MIDDLE, Hit::Tab(i)) => {
                 self.to_close.push(self.wins[wi].tabs[i].id);
@@ -2242,6 +2363,8 @@ impl PointerHandler for App {
                     if self.on_bar(wi) {
                         self.bar_button(wi, *button, true);
                     } else {
+                        // A click in the terminal ends typing a tab's name.
+                        self.end_rename(wi, true);
                         self.mouse_button(wi, *button, true);
                     }
                 }
