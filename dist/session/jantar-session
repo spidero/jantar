@@ -4,7 +4,8 @@
 #
 # Per-user overrides:
 #   ~/.config/jantar/labwc/       labwc configuration used instead of the shipped one
-#                                 (start from a copy of the shipped directory)
+#                                 (start from a copy of the shipped directory; the
+#                                 keyboard and quake key settings then do not apply)
 #   ~/.config/jantar/session.env  KEY=VALUE lines exported before labwc starts,
 #                                 e.g. XKB_DEFAULT_LAYOUT=pl
 #   ~/.config/jantar/autostart    script run after jantar-shell (wlr-randr, kanshi, mako ...)
@@ -47,6 +48,10 @@ if [ -r "$config_home/jantar/session.env" ]; then
     . "$config_home/jantar/session.env"
     set +a
 fi
+# The system's keyboard, for [keyboard] settings left empty in jantar.toml.
+export JANTAR_SYSTEM_XKB_LAYOUT="${XKB_DEFAULT_LAYOUT:-}"
+export JANTAR_SYSTEM_XKB_VARIANT="${XKB_DEFAULT_VARIANT:-}"
+export JANTAR_SYSTEM_XKB_OPTIONS="${XKB_DEFAULT_OPTIONS:-}"
 
 # True when a render node belongs to a GPU with 3D in hardware.
 hardware_gl() {
@@ -80,7 +85,14 @@ if [ -z "$labwc_config" ]; then
     if [ -d "$config_home/jantar/labwc" ]; then
         labwc_config="$config_home/jantar/labwc"
     else
-        labwc_config="$here/../share/jantar/labwc"
+        # The shipped one with the quake key and the keyboard of jantar.toml, written to
+        # $XDG_RUNTIME_DIR/jantar/labwc (jantar-shell writes it again when they change).
+        shipped=$(readlink -f "$here/../share/jantar/labwc")
+        export JANTAR_LABWC_SHIPPED="$shipped"
+        if ! labwc_config=$("$here/jantar-shell" labwc-config); then
+            unset JANTAR_LABWC_SHIPPED
+            labwc_config=$shipped
+        fi
     fi
 fi
 

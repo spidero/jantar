@@ -488,3 +488,23 @@ fn wallpaper_mode_of_older_files() {
     // Unknown keys are still errors.
     err("[wallpaper]\nmodes = \"single\"\n");
 }
+
+#[test]
+fn keyboard_and_quake_key() {
+    let l = ok(
+        "[keyboard]\nlayout = \"pl,us\"\noptions = \"grp:alt_shift_toggle\"\nnumlock = false\n\
+                [term.quake]\nkey = \"C-A-grave\"\n",
+    );
+    assert_eq!(l.config.keyboard.layout.as_str(), "pl,us");
+    assert!(!l.config.keyboard.numlock);
+    assert_eq!(l.config.term.quake.key.as_str(), "C-A-grave");
+    assert!(Config::default().keyboard.numlock);
+    assert_eq!(Config::default().term.quake.key.as_str(), "F12");
+    for bad in ["", "X-F12", "W-", "F12\"/>", "W-<a>"] {
+        assert!(
+            crate::parse(&format!("[term.quake]\nkey = \"{bad}\"\n")).is_err(),
+            "{bad}"
+        );
+    }
+    assert!(crate::parse("[keyboard]\nlayout = \"pl\\\" x\"\n").is_err());
+}

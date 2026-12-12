@@ -102,6 +102,80 @@ impl TryFrom<String> for TimeFormat {
     }
 }
 
+/// A key combination in labwc's syntax: modifiers `W` (Super), `C` (Ctrl), `A` (Alt),
+/// `S` (Shift), `M` (Mod5) or `H` (Hyper), each followed by `-`, then an xkb key name, e.g.
+/// `"F12"`, `"W-grave"` or `"C-A-t"`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct KeyCombo(String);
+
+impl KeyCombo {
+    /// For defaults; the caller guarantees the combination is valid.
+    pub fn new_unchecked(s: &str) -> Self {
+        Self(s.to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for KeyCombo {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        let bad = || format!("invalid key \"{s}\" (e.g. \"F12\", \"W-grave\" or \"C-A-t\")");
+        let (mods, key) = match s.rsplit_once('-') {
+            Some((mods, key)) => (Some(mods), key),
+            None => (None, s.as_str()),
+        };
+        let key_ok =
+            !key.is_empty() && key.len() <= 32 && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let mods_ok = mods.is_none_or(|m| {
+            m.split('-')
+                .all(|m| matches!(m, "W" | "C" | "A" | "S" | "M" | "H"))
+        });
+        if key_ok && mods_ok {
+            Ok(Self(s))
+        } else {
+            Err(bad())
+        }
+    }
+}
+
+/// An xkb name or comma-separated list of them (layouts `"pl,us"`, a variant `"dvorak"`,
+/// options `"grp:alt_shift_toggle"`); empty = the system's setting.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct XkbNames(String);
+
+impl XkbNames {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl TryFrom<String> for XkbNames {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        let ok = s.len() <= 200
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-,:+()".contains(&b));
+        if ok {
+            Ok(Self(s))
+        } else {
+            Err(format!(
+                "invalid xkb name \"{s}\" (e.g. \"pl\", \"pl,us\" or \"grp:alt_shift_toggle\")"
+            ))
+        }
+    }
+}
+
 /// Opacity from 0.0 (transparent) to 1.0 (opaque).
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
 #[serde(try_from = "f64")]

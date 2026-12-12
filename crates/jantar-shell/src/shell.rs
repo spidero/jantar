@@ -490,6 +490,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     shell.shared.plugins.borrow_mut().set_sender(plugin_tx);
     shell.sync_notifier();
     shell.sync_tray();
+    // After a restart with a changed jantar.toml, or an update of the shipped rc.xml.
+    shell.sync_labwc();
     shell.tell_toolkits();
     shell.autostart_terminal();
     shell.sync_volume();
@@ -934,6 +936,16 @@ impl Shell {
         }
     }
 
+    /// Write labwc's configuration (keyboard, the quake key) and have labwc read it again.
+    pub fn sync_labwc(&mut self) {
+        if crate::labwc::sync(&self.config)
+            && let Err(e) =
+                crate::spawn::spawn(&self.handle, std::path::Path::new("labwc"), &["--reconfigure"])
+        {
+            log::warn!("labwc --reconfigure: {e}");
+        }
+    }
+
     /// Re-read the config file; on error keep the current configuration.
     fn reload_config(&mut self) -> Result<(), String> {
         let path = self
@@ -1077,6 +1089,9 @@ impl Shell {
             return;
         }
         let old = std::mem::replace(&mut self.config, new);
+        if old.keyboard != self.config.keyboard || old.term.quake.key != self.config.term.quake.key {
+            self.sync_labwc();
+        }
         let qh = self.qh.clone();
         self.idle.arm(&self.config.power, self.seat.as_ref(), &qh);
         if old.displays != self.config.displays || old.profiles != self.config.profiles {

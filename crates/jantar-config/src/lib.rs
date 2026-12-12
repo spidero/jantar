@@ -27,7 +27,7 @@ pub use schema::*;
 pub use term_schemes::{
     BUILTIN_TERM_SCHEMES, DEFAULT_TERM_SCHEME, TermScheme, builtin_term_scheme, luma, mix, shade,
 };
-pub use values::{Bounded, Color, Interval, Length, Opacity, Scale, TimeFormat};
+pub use values::{Bounded, Color, Interval, KeyCombo, Length, Opacity, Scale, TimeFormat, XkbNames};
 pub use wallpapers::{
     DEFAULT_SET, SLIDESHOW_SUBDIR, SlideshowSource, WallpaperSet, slideshow_source, slideshow_source_among,
     wallpaper_set_dirs, wallpaper_sets,
