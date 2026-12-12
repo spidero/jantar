@@ -131,8 +131,14 @@ fn percent_decode(s: &str) -> Option<Vec<u8>> {
 /// A path in `dir` for a file named `name` that does not exist yet: `name`, else
 /// `stem (2).ext`, `stem (3).ext`…
 pub fn free_name(dir: &Path, name: &std::ffi::OsStr) -> io::Result<PathBuf> {
+    free_name_besides(dir, name, &[])
+}
+
+/// [`free_name`], also skipping the names in `taken` (planned, not made yet).
+pub fn free_name_besides(dir: &Path, name: &std::ffi::OsStr, taken: &[PathBuf]) -> io::Result<PathBuf> {
+    let free = |p: &Path| p.symlink_metadata().is_err() && !taken.iter().any(|t| t == p);
     let first = dir.join(name);
-    if first.symlink_metadata().is_err() {
+    if free(&first) {
         return Ok(first);
     }
     // "archive.tar.gz" keeps its whole suffix; ".hidden" and folders their whole name.
@@ -143,7 +149,7 @@ pub fn free_name(dir: &Path, name: &std::ffi::OsStr) -> io::Result<PathBuf> {
     };
     for n in 2..1000 {
         let candidate = dir.join(format!("{stem} ({n}){ext}"));
-        if candidate.symlink_metadata().is_err() {
+        if free(&candidate) {
             return Ok(candidate);
         }
     }
@@ -299,6 +305,12 @@ mod tests {
         assert_eq!(
             free_name(&d, "a.txt".as_ref()).expect("free"),
             d.join("a (3).txt")
+        );
+        // Two files of one name in one drop.
+        let taken = [d.join("b.txt")];
+        assert_eq!(
+            free_name_besides(&d, "b.txt".as_ref(), &taken).expect("free"),
+            d.join("b (2).txt")
         );
         // A folder with a file, a link and a read-only file, copied whole.
         let src = d.join("src");

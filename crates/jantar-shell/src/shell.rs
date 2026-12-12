@@ -2036,17 +2036,20 @@ impl Shell {
             PointerEventKind::Leave { .. } => self.bubbles.motion(&mut self.text, &self.config.theme, None),
             PointerEventKind::Press { button: 0x110, .. } => match self.bubbles.click(ev.position) {
                 Some(notifications::Reply::Action(id, key)) => {
-                    self.close_note(id, notifications::Reason::Dismissed);
-                    if id == TRUST_NOTE {
-                        if key == TRUST_ACTION {
+                    if id == TRUST_NOTE || id == TRASH_NOTE {
+                        // The shell's own notes: gone before what they ask for runs.
+                        self.close_note(id, notifications::Reason::Dismissed);
+                        if id == TRUST_NOTE && key == TRUST_ACTION {
                             self.trust_and_run();
-                        }
-                    } else if id == TRASH_NOTE {
-                        if key == TRASH_ACTION {
+                        } else if id == TRASH_NOTE && key == TRASH_ACTION {
                             self.dnd_trash_confirmed();
                         }
-                    } else if let Some(d) = &self.notifier {
-                        d.reply(notifications::Reply::Action(id, key));
+                    } else {
+                        // A program's: the action first, as clients stop at "closed".
+                        if let Some(d) = &self.notifier {
+                            d.reply(notifications::Reply::Action(id, key));
+                        }
+                        self.close_note(id, notifications::Reason::Dismissed);
                     }
                 }
                 Some(notifications::Reply::Closed(id, reason)) => self.close_note(id, reason),

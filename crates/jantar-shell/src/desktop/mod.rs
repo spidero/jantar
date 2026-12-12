@@ -350,7 +350,11 @@ impl Desktop {
             .filter_map(|id| self.items.iter().position(|i| i.id == *id))
             .collect();
         self.hovered = None;
-        self.press = None;
+        // A drag in progress ends here: the dragged surfaces may be kept, so they take
+        // input again.
+        if let Some(press) = self.press.take() {
+            self.pass_through(Some(globals), &press, false);
+        }
         self.last_click = None;
         self.dnd_target = None;
         self.update_views(globals, qh, text, config, old);
@@ -1042,6 +1046,11 @@ impl Desktop {
             }
         }
         target
+    }
+
+    /// The trash or folder icon at `at` (wallpaper coordinates) for dropped files.
+    pub fn dnd_target_at(&self, config: &Config, at: (f64, f64)) -> Option<usize> {
+        self.icon_at(config, at, &[])
     }
 
     /// Whether `surface` is the wallpaper the icons stand on.

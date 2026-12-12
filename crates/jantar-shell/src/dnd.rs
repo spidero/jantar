@@ -247,7 +247,8 @@ impl Shell {
             {
                 Some(Op::Move)
             }
-            Some(files) => Some(preferred(files, self.dnd_dir(inc.target).as_deref())),
+            // None with desktop icons off: nowhere to put them.
+            Some(files) => self.dnd_dir(inc.target).map(|dir| preferred(files, Some(&dir))),
             // Not read yet: copy is always safe.
             None => Some(Op::Copy),
         };
@@ -274,6 +275,12 @@ impl Shell {
                 return;
             }
         };
+        // The pipe comes blocking: a source that stalls must not stall the shell.
+        let flags = rustix::fs::fcntl_getfl(&pipe).map(|f| f | rustix::fs::OFlags::NONBLOCK);
+        if let Err(e) = flags.and_then(|f| rustix::fs::fcntl_setfl(&pipe, f)) {
+            log::warn!("drag and drop: {e}");
+            return;
+        }
         let mut got = Vec::new();
         let read = self.handle.insert_source(pipe, move |(), file, shell| {
             let mut f: &std::fs::File = file;
@@ -356,24 +363,29 @@ impl Shell {
             log::debug!("drag and drop: dropped with action {action:?}, nothing done");
             return;
         };
-        // The data is read: the program may let the drag go.
-        inc.offer.finish();
-        let trash = inc.target.and_then(|t| self.desktop.item(t)).is_some_and(|i| i.2);
-        if trash {
-            self.dnd_ask_trash(files);
+        // What is under the pointer now: the icons may have changed since the last motion.
+        let target = self.desktop.dnd_target_at(&self.config, at);
+        let trash = target.and_then(|t| self.desktop.item(t)).is_some_and(|i| i.2);
+        let dir = if trash { None } else { self.dnd_dir(target) };
+        if !trash && dir.is_none() {
+            log::debug!("drag and drop: nowhere to put the files");
             return;
         }
-        let Some(dir) = self.dnd_dir(inc.target) else {
+        // The data is read and has a place: the program may let the drag go.
+        inc.offer.finish();
+        let Some(dir) = dir else {
+            self.dnd_ask_trash(files);
             return;
         };
-        let mut jobs = Vec::new();
+        let mut jobs: Vec<(PathBuf, PathBuf)> = Vec::new();
         for f in files {
             let Some(name) = f.file_name() else { continue };
             // Already there (dragged from a window showing this folder): nothing to do.
             if f.parent() == Some(dir.as_path()) || f == dir {
                 continue;
             }
-            match jantar_xdg::files::free_name(&dir, name) {
+            let taken: Vec<PathBuf> = jobs.iter().map(|(_, to)| to.clone()).collect();
+            match jantar_xdg::files::free_name_besides(&dir, name, &taken) {
                 Ok(to) => jobs.push((f, to)),
                 Err(e) => {
                     let failed = vec![self.file_error(&f, &e)];
@@ -385,7 +397,7 @@ impl Shell {
             return;
         }
         // New icons appear where the files were let go.
-        if inc.target.is_none() {
+        if target.is_none() {
             let names: Vec<String> = jobs
                 .iter()
                 .filter_map(|(_, to)| to.file_name())

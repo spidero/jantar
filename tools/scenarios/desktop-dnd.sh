@@ -19,10 +19,12 @@ if [[ -z ${RESULT:-} ]]; then
     OTHER=$(mktemp -d /dev/shm/jantar-dnd.XXXXXX)
     trap 'rm -rf "$SCRATCH" "$OTHER"' EXIT
     mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/home/Desktop/Archiwum" "$SCRATCH/home/Docs/Zdjęcia 1" \
+        "$SCRATCH/home/Docs/a" "$SCRATCH/home/Docs/b" \
         "$SCRATCH/data" "$SCRATCH/state" "$SCRATCH/cache"
     printf 'version = 1\n[wallpaper]\nmode = "single"\ncolor = "#14243a"\n' >"$SCRATCH/config/jantar/jantar.toml"
     printf 'XDG_DESKTOP_DIR="%s/home/Desktop"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
-    touch "$SCRATCH/home/Docs/"{x,y,z,k}.txt "$SCRATCH/home/Docs/Zdjęcia 1/a.jpg" "$OTHER/daleki.txt"
+    touch "$SCRATCH/home/Docs/"{x,y,z,k}.txt "$SCRATCH/home/Docs/Zdjęcia 1/a.jpg" "$OTHER/daleki.txt" \
+        "$SCRATCH/home/Docs/"{a,b}/d.txt
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput || exit 1
     fi
@@ -101,6 +103,10 @@ sleep 0.5
 drag_in "$(ix 5)" "$(iy 0)" copy "file://$DOCS/k.txt"
 sleep 0.5
 check "only copying offered: copied under a free name" '[[ -e "$DESK/k (2).txt" && -e $DOCS/k.txt ]]'
+
+# 5b. Two files of one name from two folders: the second gets a free name.
+drag_in "$(ix 7)" "$(iy 0)" "file://$DOCS/a/d.txt" "file://$DOCS/b/d.txt"
+check "two files of one name both arrive" '[[ -e $DESK/d.txt && -e "$DESK/d (2).txt" && ! -e $DOCS/b/d.txt ]]'
 
 # 6. A web address is not taken.
 before=$(ls "$DESK" | wc -l)
