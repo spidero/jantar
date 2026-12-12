@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jantar plugins</title>
+<meta name="description" content="Panel widgets of your own: a command's output or a small Lua script.">
+<meta name="theme-color" content="#f7f4ee">
+<link rel="icon" href="img/jantar.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="./"><img src="img/jantar.svg" alt="" width="32" height="32">Jantar</a>
+  <nav aria-label="Site">
+    <a href="./#look">The look</a>
+    <a href="./#parts">What's in it</a>
+    <a href="./#memory">Performance</a>
+    <a href="install.html">Install</a>
+    <a href="docs.html">Docs</a>
+    <a href="plugins.html" aria-current="page">Plugins</a>
+    <a href="changelog.html">Changes</a>
+    <a href="https://github.com/spidero/jantar">Source code</a>
+  </nav>
+</header>
+
+<main class="wrap page docs">
+  <h1>Plugins</h1>
+  <p>A plugin is a widget for the panel. It only says what to show, a short text and an icon, and Jantar draws
+    it in the panel's own font and colors, so a plugin needs no graphics code and always fits the look.</p>
+  <figure class="shot"><img src="img/plugins.png" width="1280" height="220" loading="lazy"
+    alt="The right end of the panel: the desktop switcher, a command's output (up 22h 29m) and the cpu plugin"></figure>
+
+  <section id="bundled" aria-labelledby="h-bundled">
+    <h2 id="h-bundled">Ready to use</h2>
+    <table>
+      <tr><th>cpu</th><td>the processor's load, e.g. <code>CPU 12%</code>; <code>interval</code> in seconds (2)</td></tr>
+      <tr><th>battery</th><td>the charge, e.g. <code>Bat 85% +</code> while charging, hidden without a battery;
+        <code>interval</code> (30), <code>low</code> in percent (15)</td></tr>
+    </table>
+    <p>Add a plugin like any other widget: right-click the panel, <em>Edit the panel</em>, the <em>+</em> button;
+      or <em>Add a widget…</em> on the <em>Panel</em> page of the settings. Its settings go in a
+      <code>[plugins.&lt;name&gt;]</code> section of <code>~/.config/jantar/jantar.toml</code>.</p>
+  </section>
+
+  <section id="command" aria-labelledby="h-command">
+    <h2 id="h-command">A command's output, without code</h2>
+    <p>The quickest plugin is a section with a <code>command</code>: the widget shows the first line of what
+      the command prints, and runs it again every <code>interval</code> seconds.</p>
+    <div class="code">
+      <div class="code-bar">~/.config/jantar/jantar.toml</div>
+      <pre><code>[panel]
+widgets = ["launcher", "tasklist", "spacer", "updates", "clock"]
+
+[plugins.updates]
+command = "apt list --upgradable 2&gt;/dev/null | grep -c upgradable"
+interval = 3600                                     # 0 = once
+click = "x-terminal-emulator -e sudo apt upgrade"   # optional
+icon = "software-update-available"                  # optional</code></pre>
+    </div>
+  </section>
+
+  <section id="lua" aria-labelledby="h-lua">
+    <h2 id="h-lua">Writing a plugin in Lua</h2>
+    <p>Save a Lua 5.4 script as <code>~/.local/share/jantar/plugins/&lt;name&gt;.lua</code> (for all users:
+      <code>/usr/local/share/jantar/plugins/</code>) and put its name in the panel's widget list. The script
+      returns a table of functions: <code>init(cfg)</code> gets its <code>[plugins.&lt;name&gt;]</code> settings,
+      <code>view()</code> returns what to show, <code>click(button)</code> handles a click. Jantar reloads the
+      plugin every time you save the file, so you can watch your changes on the panel as you write.</p>
+    <div class="code">
+      <div class="code-bar">~/.local/share/jantar/plugins/load.lua</div>
+      <pre><code>local p = {}
+local load = "?"
+
+local function refresh()
+  local text = jantar.read("/proc/loadavg")
+  if text then load = text:match("^(%S+)") end
+  jantar.timer(5, refresh)       -- again in 5 seconds
+end
+
+function p.init(cfg) refresh() end
+
+-- a table { text, icon, dim }, a string, or nil to hide the widget
+function p.view()
+  return { text = "load " .. load, icon = "computer" }
+end
+
+function p.click(button)          -- "left" or "middle"
+  jantar.spawn("x-terminal-emulator -e top")
+end
+
+return p</code></pre>
+    </div>
+    <p>What the panel gives a plugin:</p>
+    <table>
+      <tr><th><code>jantar.timer(seconds, fn)</code></th><td>calls <code>fn</code> once, later</td></tr>
+      <tr><th><code>jantar.run(command, fn)</code></th><td>runs a command in the background, then <code>fn(output, exit_code)</code></td></tr>
+      <tr><th><code>jantar.spawn(command)</code></th><td>starts a program</td></tr>
+      <tr><th><code>jantar.read(path)</code></th><td>a file's text, meant for <code>/proc</code> and <code>/sys</code></td></tr>
+      <tr><th><code>jantar.log(…)</code></th><td>a line in <code>~/.local/state/jantar/jantar-shell.log</code></td></tr>
+      <tr><th><code>jantar.lang()</code></th><td>the interface language, e.g. <code>"en"</code> or <code>"pl"</code></td></tr>
+    </table>
+  </section>
+
+  <section id="limits" aria-labelledby="h-limits">
+    <h2 id="h-limits">A plugin cannot slow the panel down</h2>
+    <p>Every plugin runs in a thread of its own, with a limit on work per call and 8 MiB of memory; it has no
+      direct file or system access, and commands never block. A plugin that goes over a limit or keeps failing
+      is turned off: its widget shows <code>!</code> and the reason goes to the log. The limits keep the panel
+      responsive, but they are not a wall against a hostile script, so install plugins only from people you
+      trust.</p>
+    <p>All the details are in the <a href="https://github.com/spidero/jantar/blob/main/docs/plugins.md">plugin
+      guide</a>.</p>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>Jantar is free software under the GNU GPL version 3 or later.</p>
+  <p>Jantar is the old Polish word for amber.</p>
+</footer>
+
+<script src="site.js" defer></script>
+</body>
+</html>
