@@ -1,7 +1,7 @@
 //! The labwc configuration of the session, made from the shipped one and the settings of
 //! `jantar.toml` that labwc applies: the shortcuts (`[keys]`, the quake terminal's
-//! `[term.quake] key`), the keyboard (`[keyboard]`) and the virtual desktops with their keys
-//! (`[desktops]`).
+//! `[term.quake] key`), the keyboard (`[keyboard]`), the virtual desktops with their keys
+//! (`[desktops]`) and the look of windows (`[windows]`, in Jantar's colors from `[theme]`).
 //!
 //! jantar-session writes it before labwc starts (`jantar-shell labwc-config`) and starts
 //! labwc on it, exporting `JANTAR_LABWC_SHIPPED` (the shipped directory). The shell writes it
@@ -9,15 +9,16 @@
 //! so a new layout or key works at once. A user's own `~/.config/jantar/labwc` is used as it
 //! is: the session exports nothing then, and nothing is written.
 //!
-//! The directory is `$XDG_RUNTIME_DIR/jantar/labwc` (or `$JANTAR_LABWC_DIR`): `rc.xml` and `environment` are written,
-//! the other shipped files are links to the shipped ones.
+//! The directory is `$XDG_RUNTIME_DIR/jantar/labwc` (or `$JANTAR_LABWC_DIR`): `rc.xml`,
+//! `environment` and `themerc-override` are written, the other shipped files are links to
+//! the shipped ones.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use jantar_config::{Config, DesktopKeys, Desktops, Keys};
+use jantar_config::{Color, Config, DesktopKeys, Desktops, Keys, TitleAlign, WINDOWS_THEME_LABWC, Windows};
 
 /// Set by jantar-session when labwc runs on the generated configuration.
 const SHIPPED_ENV: &str = "JANTAR_LABWC_SHIPPED";
@@ -80,18 +81,22 @@ fn dir() -> Option<PathBuf> {
     Some(PathBuf::from(runtime).join("jantar/labwc"))
 }
 
-/// Write `dir` from `shipped` and `config`; true when `rc.xml` or `environment` changed.
+/// The files written, not linked.
+const WRITTEN: [&str; 3] = ["rc.xml", "environment", "themerc-override"];
+
+/// Write `dir` from `shipped` and `config`; true when a written file changed.
 fn write(config: &Config, shipped: &Path, dir: &Path) -> io::Result<bool> {
     let template = fs::read_to_string(shipped.join("rc.xml"))?;
     let rc = render_rc(&template, config);
     fs::create_dir_all(dir)?;
     let mut changed = replace(&dir.join("rc.xml"), &rc)?;
     changed |= replace(&dir.join("environment"), &render_environment(config))?;
+    changed |= replace(&dir.join("themerc-override"), &render_themerc(config))?;
     let shipped = fs::canonicalize(shipped)?;
     for entry in fs::read_dir(&shipped)? {
         let entry = entry?;
         let name = entry.file_name();
-        if name == "rc.xml" || name == "environment" {
+        if WRITTEN.iter().any(|w| name == *w) {
             continue;
         }
         let link = dir.join(&name);
@@ -135,10 +140,132 @@ fn render_rc(template: &str, config: &Config) -> String {
         let end = at + "<keyboard>".len() + usize::from(rc[at + "<keyboard>".len()..].starts_with('\n'));
         rc.replace_range(at..end, &settings);
     }
+    let theme = theme_section(&config.windows);
+    match (rc.find("<theme>"), rc.find("</theme>")) {
+        (Some(start), Some(end)) if start < end => {
+            rc.replace_range(start..end + "</theme>".len(), &theme);
+        }
+        _ => {
+            if let Some(at) = rc.find("<keyboard>") {
+                rc.insert_str(at, &format!("{theme}\n  "));
+            }
+        }
+    }
     if let Some(at) = rc.find("</labwc_config>") {
         rc.insert_str(at, &desktops_section(&config.desktops));
     }
     rc
+}
+
+/// `<theme>` of `rc.xml`: the installed theme chosen in `[windows]`, corners and shadows.
+fn theme_section(w: &Windows) -> String {
+    let mut s = String::from("<theme>\n");
+    if !w.follows_theme() && w.theme != WINDOWS_THEME_LABWC {
+        s.push_str(&format!("    <name>{}</name>\n", xml_escape(&w.theme)));
+    }
+    s.push_str(&format!(
+        "    <cornerRadius>{}</cornerRadius>\n    <dropShadows>{}</dropShadows>\n  </theme>",
+        w.corner_radius.get(),
+        if w.shadows { "yes" } else { "no" },
+    ));
+    s
+}
+
+/// `themerc-override`: the title's place, and with the `"jantar"` theme the colors of title
+/// bars, borders, labwc's menus and window switcher, made from `[theme]` like the shell's own
+/// menus (background, text, accent).
+fn render_themerc(config: &Config) -> String {
+    let w = &config.windows;
+    let justify = match w.title_align {
+        TitleAlign::Left => "left",
+        TitleAlign::Center => "center",
+        TitleAlign::Right => "right",
+    };
+    let mut s = format!(
+        "# Written by jantar-shell from [windows] and [theme] of jantar.toml.\n\
+         window.label.text.justify: {justify}\n"
+    );
+    if !w.follows_theme() {
+        return s;
+    }
+    let t = &config.theme;
+    let (bg, fg, accent) = (t.background, t.foreground, t.accent);
+    let title = mix(bg, fg, 0.07);
+    let dim = mix(fg, bg, 0.45);
+    let line = mix(bg, fg, 0.18);
+    let edge = mix(bg, accent, 0.63);
+    let on_accent = t.on_accent();
+    let soft_accent = mix(bg, accent, 0.22);
+    let lines: [(&str, String); 47] = [
+        ("border.width", "1".into()),
+        ("padding.height", "4".into()),
+        ("window.titlebar.padding.width", "6".into()),
+        ("window.titlebar.padding.height", "0".into()),
+        ("window.button.width", "28".into()),
+        ("window.button.height", "26".into()),
+        ("window.button.spacing", "2".into()),
+        ("window.button.hover.bg.corner-radius", "6".into()),
+        ("window.active.title.bg", "Solid".into()),
+        ("window.inactive.title.bg", "Solid".into()),
+        ("window.active.title.bg.color", hex(title)),
+        ("window.inactive.title.bg.color", hex(bg)),
+        ("window.active.border.color", hex(edge)),
+        ("window.inactive.border.color", hex(line)),
+        ("window.active.label.text.color", hex(fg)),
+        ("window.inactive.label.text.color", hex(dim)),
+        ("window.active.button.unpressed.image.color", hex(fg)),
+        ("window.inactive.button.unpressed.image.color", hex(dim)),
+        ("window.active.indicator.toggled-keybind.color", hex(accent)),
+        ("window.active.shadow.size", "18".into()),
+        ("window.inactive.shadow.size", "10".into()),
+        ("window.active.shadow.color", "#00000060".into()),
+        ("window.inactive.shadow.color", "#00000030".into()),
+        ("menu.border.width", "1".into()),
+        ("menu.border.color", hex(edge)),
+        ("menu.overlap.x", "0".into()),
+        ("menu.overlap.y", "0".into()),
+        ("menu.width.min", "180".into()),
+        ("menu.width.max", "360".into()),
+        ("menu.items.padding.x", "12".into()),
+        ("menu.items.padding.y", "6".into()),
+        ("menu.items.bg.color", hex(bg)),
+        ("menu.items.text.color", hex(fg)),
+        ("menu.items.active.bg.color", hex(accent)),
+        ("menu.items.active.text.color", hex(on_accent)),
+        ("menu.separator.width", "1".into()),
+        ("menu.separator.padding.width", "6".into()),
+        ("menu.separator.padding.height", "4".into()),
+        ("menu.separator.color", hex(line)),
+        ("menu.title.bg.color", hex(title)),
+        ("menu.title.text.color", hex(fg)),
+        ("osd.bg.color", hex(bg)),
+        ("osd.border.color", hex(edge)),
+        ("osd.border.width", "1".into()),
+        ("osd.label.text.color", hex(fg)),
+        (
+            "osd.window-switcher.style-classic.item.active.bg.color",
+            hex(soft_accent),
+        ),
+        (
+            "osd.window-switcher.style-classic.item.active.border.color",
+            hex(accent),
+        ),
+    ];
+    for (key, value) in lines {
+        s.push_str(&format!("{key}: {value}\n"));
+    }
+    s
+}
+
+/// `a` moved toward `b` by `amount` (0 to 1), opaque.
+fn mix(a: Color, b: Color, amount: f32) -> Color {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * amount).round() as u8;
+    Color::rgb(m(a.r, b.r), m(a.g, b.g), m(a.b, b.b))
+}
+
+/// `#rrggbb` (labwc 0.7 reads no other form of an opaque color).
+fn hex(c: Color) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
 }
 
 /// What labwc does for an action of `[keys]` (`jantar_config::KEY_ACTIONS`).
@@ -389,6 +516,35 @@ mod tests {
     }
 
     #[test]
+    fn windows_theme() {
+        let rc = render_rc(SHIPPED, &Config::default());
+        assert_eq!(rc.matches("<theme>").count(), 1);
+        assert!(rc.contains("<cornerRadius>8</cornerRadius>"));
+        assert!(rc.contains("<dropShadows>yes</dropShadows>"));
+        assert!(!rc.contains("<theme>\n    <name>"));
+        let themerc = render_themerc(&Config::default());
+        assert!(themerc.contains("window.label.text.justify: center\n"));
+        // The light scheme: its background, and white text on the blue accent.
+        assert!(themerc.contains("menu.items.bg.color: #f2f2f0\n"));
+        assert!(themerc.contains("menu.items.active.bg.color: #1f6fc4\n"));
+        assert!(themerc.contains("menu.items.active.text.color: #f2f2f0\n"));
+
+        let c = config(
+            "[windows]\ntheme = \"Nord<\"\ncorner_radius = 0\nshadows = false\ntitle_align = \"left\"\n",
+        );
+        let rc = render_rc(SHIPPED, &c);
+        assert!(rc.contains("<name>Nord&lt;</name>"));
+        assert!(rc.contains("<cornerRadius>0</cornerRadius>"));
+        assert!(rc.contains("<dropShadows>no</dropShadows>"));
+        let themerc = render_themerc(&c);
+        assert!(themerc.contains("justify: left\n"));
+        assert!(!themerc.contains("color"));
+        assert!(
+            !render_rc(SHIPPED, &config("[windows]\ntheme = \"labwc\"\n")).contains("<theme>\n    <name>")
+        );
+    }
+
+    #[test]
     fn environment_falls_back_to_the_system() {
         let env = render_environment(&Config::default());
         assert!(env.contains("XKB_DEFAULT_LAYOUT=$JANTAR_SYSTEM_XKB_LAYOUT\n"));
@@ -414,6 +570,8 @@ mod tests {
         assert!(!write(&c, &shipped, &out)?);
         assert_eq!(fs::read_to_string(out.join("menu.xml"))?, "<menu/>");
         assert!(write(&config("[keyboard]\nnumlock = false\n"), &shipped, &out)?);
+        assert!(write(&config("[theme]\nscheme = \"dark\"\n"), &shipped, &out)?);
+        assert!(fs::read_to_string(out.join("themerc-override"))?.contains("#232529"));
         fs::remove_dir_all(&root)
     }
 }

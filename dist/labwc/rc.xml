@@ -8,7 +8,8 @@
     <decoration>server</decoration>
   </core>
   <theme>
-    <cornerRadius>6</cornerRadius>
+    <!-- Written by jantar-shell from [windows] of jantar.toml (Settings, "Appearance"). -->
+    <cornerRadius>8</cornerRadius>
   </theme>
   <keyboard>
     <!-- The shortcuts are written by jantar-shell from [keys], [term.quake] key and

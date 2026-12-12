@@ -982,7 +982,7 @@ impl Shell {
         }
     }
 
-    /// Write labwc's configuration (keyboard, shortcuts, desktops) and have labwc read it
+    /// Write labwc's configuration (keyboard, shortcuts, desktops, windows) and have labwc read it
     /// again.
     pub fn sync_labwc(&mut self) {
         if crate::labwc::sync(&self.config)
@@ -1152,6 +1152,8 @@ impl Shell {
             || old.term.quake.key != self.config.term.quake.key
             || old.desktops != self.config.desktops
             || old.keys != self.config.keys
+            || old.windows != self.config.windows
+            || old.theme != self.config.theme
         {
             self.sync_labwc();
         }

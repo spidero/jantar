@@ -22,6 +22,7 @@ pub struct Config {
     pub power: Power,
     pub keyboard: Keyboard,
     pub desktops: Desktops,
+    pub windows: Windows,
     /// `[keys]`: the keyboard shortcuts of the session (written into labwc's configuration).
     pub keys: Keys,
     /// `[[display]]`: saved monitor layout, restored by the shell when no profile fits
@@ -260,6 +261,7 @@ impl Default for Config {
             power: Power::default(),
             keyboard: Keyboard::default(),
             desktops: Desktops::default(),
+            windows: Windows::default(),
             keys: Keys::default(),
             displays: Vec::new(),
             profiles: Vec::new(),
@@ -765,6 +767,70 @@ impl Default for Keyboard {
             numlock: true,
             repeat_delay: Bounded::new(600),
             repeat_rate: Bounded::new(25),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- windows
+
+/// `[windows]`: how the compositor (labwc) draws windows: title bars, borders, its menus
+/// and the window switcher.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Windows {
+    /// `"jantar"`: made from `[theme]` (scheme and accent, it follows their changes);
+    /// `"labwc"`: labwc's built-in look; any other: an installed labwc or Openbox theme of
+    /// that name (`/usr/share/themes/<name>/labwc`, `~/.local/share/themes/…`).
+    pub theme: String,
+    /// Radius of the title bar's top corners, in pixels.
+    pub corner_radius: Bounded<0, 16>,
+    /// A soft shadow behind windows.
+    pub shadows: bool,
+    /// Where the title sits in the title bar.
+    pub title_align: TitleAlign,
+}
+
+/// The theme of `[windows]` made from Jantar's colors.
+pub const WINDOWS_THEME_JANTAR: &str = "jantar";
+/// labwc's built-in look.
+pub const WINDOWS_THEME_LABWC: &str = "labwc";
+
+impl Default for Windows {
+    fn default() -> Self {
+        Self {
+            theme: WINDOWS_THEME_JANTAR.into(),
+            corner_radius: Bounded::new(8),
+            shadows: true,
+            title_align: TitleAlign::Center,
+        }
+    }
+}
+
+impl Windows {
+    /// The look is made from `[theme]`.
+    pub fn follows_theme(&self) -> bool {
+        self.theme == WINDOWS_THEME_JANTAR || self.theme.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TitleAlign {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+impl TitleAlign {
+    pub const ALL: [TitleAlign; 3] = [TitleAlign::Left, TitleAlign::Center, TitleAlign::Right];
+
+    /// The name in `jantar.toml`.
+    pub fn name(self) -> &'static str {
+        match self {
+            TitleAlign::Left => "left",
+            TitleAlign::Center => "center",
+            TitleAlign::Right => "right",
         }
     }
 }

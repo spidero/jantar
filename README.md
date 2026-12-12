@@ -44,7 +44,8 @@ What works:
   on the panel marks the desktops with windows, and the window list shows the current desktop's windows.
 - **Notifications** in the top right corner.
 - **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
-  wallpaper.
+  wallpaper. Window title bars, borders, labwc's menus and the window switcher take the same colors
+  (or an installed labwc/Openbox theme), with rounded corners and shadows.
 - **Settings:** wallpaper, displays, panel, desktops, clock, appearance, terminal, keyboard, shortcuts, power, autostart and plugins.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.

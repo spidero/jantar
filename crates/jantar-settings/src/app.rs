@@ -29,6 +29,7 @@ use crate::power_page::{self, PowerPage};
 use crate::term_page::{self, TermPage};
 use crate::thumbs::{self, Rgba};
 use crate::tr::{Msg, tr};
+use crate::windows_page::{self, WindowsPage};
 use jantar_config::edit::ConfigDoc;
 
 /// Pages of the window, listed in the sidebar.
@@ -74,6 +75,7 @@ pub struct App {
     displays: DisplaysPage,
     panel: PanelPage,
     term: TermPage,
+    windows: WindowsPage,
     power: PowerPage,
     desktops: DesktopsPage,
     keyboard: KeyboardPage,
@@ -177,6 +179,7 @@ pub enum Message {
     Displays(displays_page::Message),
     Panel(panel_page::Message),
     Term(term_page::Message),
+    Windows(windows_page::Message),
     /// The "Saved" message of this save has been shown long enough.
     SavedShown(u64),
     Power(power_page::Message),
@@ -298,6 +301,7 @@ impl App {
             displays: DisplaysPage::default(),
             panel: PanelPage::default(),
             term: TermPage::default(),
+            windows: WindowsPage::default(),
             power: PowerPage::default(),
             desktops: DesktopsPage::default(),
             keyboard: KeyboardPage::default(),
@@ -582,6 +586,11 @@ impl App {
             }
             Message::Term(m) => {
                 if let Some(w) = self.term.update(m, &self.config, lang) {
+                    self.write(|d| w.apply(d));
+                }
+            }
+            Message::Windows(m) => {
+                if let Some(w) = self.windows.update(m) {
                     self.write(|d| w.apply(d));
                 }
             }
@@ -1249,6 +1258,8 @@ impl App {
             schemes,
             labeled(t(Msg::Accent), accent.into()),
             text(t(Msg::AccentHelp)).size(12).style(text::secondary),
+            rule::horizontal(1),
+            self.windows.view(&self.config, lang).map(Message::Windows),
             space().height(Length::Fill),
             self.status_line(),
             text(self.doc.path().display().to_string())

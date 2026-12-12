@@ -13,6 +13,14 @@ scheme = "light"           # light | jantar | dark | contrast
 font = "sans-serif"
 font_size = 14             # logical pixels, 6-72
 
+# How labwc draws windows: title bars, borders, its menus and the window switcher.
+[windows]
+theme = "jantar"           # "jantar": made from [theme] (follows it), "labwc": labwc's own look,
+                           # or the name of an installed labwc/Openbox theme
+corner_radius = 8          # pixels, 0-16
+shadows = true             # a soft shadow behind windows
+title_align = "center"     # left | center | right
+
 [wallpaper]
 mode = "slideshow"         # single | slideshow | gradient
 color = "#3a2c1e"          # without an image, and around it with fit/center

@@ -23,6 +23,7 @@ mod term_page;
 mod thumbcache;
 mod thumbs;
 mod tr;
+mod windows_page;
 
 use std::process::ExitCode;
 
