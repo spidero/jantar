@@ -548,3 +548,51 @@ fn virtual_desktops() {
     }
     assert!(crate::parse(&format!("[desktops]\nnames = [\"{}\"]\n", "x".repeat(33))).is_err());
 }
+
+#[test]
+fn keys_and_custom_keys() {
+    let d = Config::default().keys;
+    assert_eq!(d.get("terminal").map(KeyCombo::as_str), Some("W-Return"));
+    assert_eq!(d.actions().count(), KEY_ACTIONS.len());
+    let l = ok("[keys]\nterminal = \"C-A-t\"\nclose = \"\"\n\
+         [[keys.custom]]\nkey = \"W-f\"\ncommand = \"firefox --new-window\"\nname = \"Firefox\"\n");
+    let k = &l.config.keys;
+    assert_eq!(k.get("terminal").map(KeyCombo::as_str), Some("C-A-t"));
+    assert_eq!(k.get("close"), None);
+    assert_eq!(k.get("lock").map(KeyCombo::as_str), Some("W-l"));
+    assert_eq!(k.custom.len(), 1);
+    assert_eq!(k.custom[0].command, "firefox --new-window");
+    for bad in [
+        "[keys]\nterminl = \"W-t\"\n",
+        "[keys]\nterminal = \"W-<\"\n",
+        "[keys]\nterminal = 5\n",
+        "[[keys.custom]]\nkey = \"W-f\"\ncommand = \" \"\n",
+        "[[keys.custom]]\nkey = \"W-f\"\n",
+        "[[keys.custom]]\nkey = \"W-f\"\ncommand = \"x\"\nicon = \"y\"\n",
+    ] {
+        assert!(crate::parse(bad).is_err(), "{bad}");
+    }
+    assert_eq!(
+        KeyCombo::try_from("S-W-R".to_owned()).map(|k| k.normalized()),
+        Ok("W-S-r".to_owned())
+    );
+    assert_eq!(KeyCombo::new_unchecked("F12").normalized(), "F12");
+}
+
+#[test]
+fn custom_keys_are_written_and_removed() {
+    let path = std::env::temp_dir().join(format!("jantar-keys-{}.toml", std::process::id()));
+    let mut doc = edit::ConfigDoc::from_text(&path, "[keys]\nlock = \"W-x\"\n").expect("doc");
+    let custom = vec![CustomKey {
+        key: KeyCombo::new_unchecked("W-f"),
+        command: "firefox".into(),
+        name: String::new(),
+    }];
+    let c = doc.change(|d| d.set_custom_keys(&custom)).expect("valid");
+    assert_eq!(c.keys.custom, custom);
+    assert_eq!(c.keys.get("lock").map(KeyCombo::as_str), Some("W-x"));
+    let c = doc.change(|d| d.set_custom_keys(&[])).expect("valid");
+    assert!(c.keys.custom.is_empty());
+    assert!(!doc.text().contains("custom"));
+    let _ = std::fs::remove_file(&path);
+}

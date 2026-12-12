@@ -13,6 +13,14 @@ scheme = "light"           # light | jantar | dark | contrast
 font = "sans-serif"
 font_size = 14             # logical pixels, 6-72
 
+# How labwc draws windows: title bars, borders, its menus and the window switcher.
+[windows]
+theme = "jantar"           # "jantar": made from [theme] (follows it), "labwc": labwc's own look,
+                           # or the name of an installed labwc/Openbox theme
+corner_radius = 8          # pixels, 0-16
+shadows = true             # a soft shadow behind windows
+title_align = "center"     # left | center | right
+
 [wallpaper]
 mode = "slideshow"         # single | slideshow | gradient
 color = "#3a2c1e"          # without an image, and around it with fit/center
@@ -99,6 +107,34 @@ keys = "ctrl"              # "ctrl": Ctrl+F1…F12 (with Shift: move the window 
                            # "super": Super+1…9, 0, or "off"
 wheel = true               # scrolling over the wallpaper switches desktops
 
+# Keyboard shortcuts (the settings' "Keyboard shortcuts" page). labwc syntax: W- Super,
+# C- Ctrl, A- Alt, S- Shift, then the key's name, e.g. "W-S-r", "C-A-Delete", "XF86_Calculator".
+# "" turns a shortcut off; a missing one keeps its default. The quake terminal's key is
+# [term.quake] key, the desktops' keys [desktops] keys.
+[keys]
+terminal = "W-Return"      # a new terminal window
+menu = "W-space"           # labwc's menu
+run = "A-F2"               # the run dialog: type a program's name or a command
+files = "W-e"              # the file manager (home folder)
+lock = "W-l"               # lock the screen
+reload = "W-S-r"           # reload jantar.toml and labwc's configuration
+next-window = "A-Tab"
+previous-window = "A-S-Tab"
+close = "A-F4"
+maximize = "W-a"           # maximize / restore
+window-menu = "A-space"
+snap-left = "W-Left"       # the window to the left half (and so on)
+snap-right = "W-Right"
+snap-up = "W-Up"
+snap-down = "W-Down"
+
+# Own shortcuts: a key that runs a command (without a shell: "sh -c '…'" for pipes). The
+# settings page offers Jantar's actions (e.g. "jantar-shell msg run") and the installed programs.
+# [[keys.custom]]
+# key = "W-f"
+# command = "firefox"
+# name = "Web browser"     # shown in the settings
+
 # Idle time and sleep.
 [power]
 screen_off_after = 5       # minutes without use until the screens go off; 0 = never
@@ -119,6 +155,7 @@ colors = "standard"        # color scheme: "standard" (desktop scheme), "green",
 cursor = "block"           # "block", "beam" or "underline"
 cursor_blink = false
 visual_bell = true         # flash the window on the bell
+tab_bar_always = true      # the tab bar with "+" also with one tab (false: from two tabs)
 autostart = true           # start with the session, minimized (the quake key and new windows are then instant)
 columns = 90               # size of a new window in characters (20-500)
 rows = 26                  # (5-200)

@@ -22,6 +22,7 @@ mod panel_edit;
 mod plugin_cli;
 mod plugins;
 mod render;
+mod runner;
 mod scale;
 mod session;
 mod shell;

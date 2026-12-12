@@ -147,6 +147,12 @@ fn list(value: Option<&str>) -> Vec<String> {
 
 /// Split an `Exec` value into arguments: spaces separate, double quotes group, and inside
 /// quotes `\"`, `` \` ``, `\$` and `\\` stand for the character.
+/// Words of a command line: spaces split, double quotes group (a backslash inside them
+/// keeps the next character). None when a quote is left open.
+pub fn split_args(line: &str) -> Option<Vec<String>> {
+    split_exec(line)
+}
+
 fn split_exec(exec: &str) -> Option<Vec<String>> {
     let mut args = Vec::new();
     let mut cur = String::new();

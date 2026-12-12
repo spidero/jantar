@@ -44,10 +44,11 @@ What works:
   on the panel marks the desktops with windows, and the window list shows the current desktop's windows.
 - **Notifications** in the top right corner.
 - **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
-  wallpaper.
-- **Settings:** wallpaper, displays, panel, desktops, clock, appearance, terminal, keyboard, power, autostart and plugins.
-- **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; the
-  drop-down terminal's key (F12 by default) can be changed too.
+  wallpaper. Window title bars, borders, labwc's menus and the window switcher take the same colors
+  (or an installed labwc/Openbox theme), with rounded corners and shadows.
+- **Settings:** wallpaper, displays, panel, desktops, clock, appearance, terminal, keyboard, shortcuts, power, autostart and plugins.
+- **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
+  shortcut can be changed or turned off, and own shortcuts run commands.
 - **Screen lock** with the session password (Super+L, the application menu).
 - **Programs at login:** the system's autostart programs (network and Bluetooth applets, KWallet or
   GNOME Keyring unlocking, your own from `~/.config/autostart`) and a polkit agent, so programs can ask for
@@ -171,11 +172,16 @@ Log out and choose **Jantar** in the session menu of GDM, SDDM or another displa
 | the **Jantar** button | the application menu: type to search; right button on a program pins it to the panel |
 | Super+Return | a terminal window |
 | F12 | the drop-down terminal ([terminal keys](docs/terminal.md)) |
+| Super+E | the file manager |
 | Super+L | lock the screen |
 | Ctrl+F1…F4 | switch desktops; with Shift take the window along (Super+1… in the settings) |
 | Ctrl+Alt+←/→ | the previous / next desktop; with Shift take the window along |
 | Super+Space | labwc's menu |
-| Alt+Tab, Alt+F4, Super+arrows | labwc's defaults: switch, close, snap windows |
+| Alt+F2 | run a program: type its name or a command |
+| Alt+Tab, Alt+F4, Super+A, Super+arrows | switch, close, maximize and snap windows |
+
+Every shortcut can be changed, turned off or added (a key that runs a command, one of Jantar's
+actions or an installed program, chosen from a list) on the settings' **Keyboard shortcuts** page, or in `[keys]` of `jantar.toml`.
 
 Right-clicking the desktop opens the desktop settings; right-clicking the panel lets you edit it.
 
@@ -228,6 +234,7 @@ A running shell takes commands; the reply is `ok` or `error: ...`, and the exit 
 jantar-shell msg reload          # re-read jantar.toml now
 jantar-shell msg lock            # lock the screen
 jantar-shell msg edit-panel      # panel edit mode on/off
+jantar-shell msg run             # the run dialog (Alt+F2) on/off
 jantar-shell msg wallpaper-next  # slideshow: next image now (also wallpaper-prev)
 jantar-shell msg version
 jantar-shell msg quit

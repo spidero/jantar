@@ -21,6 +21,7 @@ use crate::desktops_page::{self, DesktopsPage};
 use crate::displays_page::{self, DisplaysPage};
 use crate::gradient_page::{self, GradientEditor};
 use crate::keyboard_page::{self, KeyboardPage};
+use crate::keys_page::{self, KeysPage};
 use crate::panel_page::{self, PanelPage};
 use crate::plugins_page::{self, PluginsPage};
 use crate::portal::{self, Kind};
@@ -28,6 +29,7 @@ use crate::power_page::{self, PowerPage};
 use crate::term_page::{self, TermPage};
 use crate::thumbs::{self, Rgba};
 use crate::tr::{Msg, tr};
+use crate::windows_page::{self, WindowsPage};
 use jantar_config::edit::ConfigDoc;
 
 /// Pages of the window, listed in the sidebar.
@@ -41,6 +43,7 @@ pub enum Page {
     Appearance,
     Terminal,
     Keyboard,
+    Keys,
     Power,
     Autostart,
     Plugins,
@@ -72,9 +75,11 @@ pub struct App {
     displays: DisplaysPage,
     panel: PanelPage,
     term: TermPage,
+    windows: WindowsPage,
     power: PowerPage,
     desktops: DesktopsPage,
     keyboard: KeyboardPage,
+    keys: KeysPage,
     gradient: GradientEditor,
     autostart: AutostartPage,
     plugins: PluginsPage,
@@ -174,10 +179,12 @@ pub enum Message {
     Displays(displays_page::Message),
     Panel(panel_page::Message),
     Term(term_page::Message),
+    Windows(windows_page::Message),
     /// The "Saved" message of this save has been shown long enough.
     SavedShown(u64),
     Power(power_page::Message),
     Desktops(desktops_page::Message),
+    Keys(keys_page::Message),
     Keyboard(keyboard_page::Message),
     Gradient(gradient_page::Message),
     Autostart(autostart_page::Message),
@@ -294,9 +301,11 @@ impl App {
             displays: DisplaysPage::default(),
             panel: PanelPage::default(),
             term: TermPage::default(),
+            windows: WindowsPage::default(),
             power: PowerPage::default(),
             desktops: DesktopsPage::default(),
             keyboard: KeyboardPage::default(),
+            keys: KeysPage::default(),
             gradient: GradientEditor::new(&config.wallpaper.gradient),
             autostart: AutostartPage::default(),
             plugins: PluginsPage::default(),
@@ -391,6 +400,19 @@ impl App {
         let (path, generation) = (path.clone(), self.gallery.generation);
         Task::perform(async move { thumbs::make(&path) }, move |r| {
             Message::Thumb(generation, i, r)
+        })
+    }
+
+    /// The keyboard, while a shortcut waits for its new keys.
+    pub fn subscription(&self) -> iced::Subscription<Message> {
+        if self.page != Page::Keys || !self.keys.recording() {
+            return iced::Subscription::none();
+        }
+        iced::keyboard::listen().filter_map(|event| match event {
+            iced::keyboard::Event::KeyPressed { key, modifiers, .. } => {
+                Some(Message::Keys(keys_page::Message::Pressed(key, modifiers)))
+            }
+            _ => None,
         })
     }
 
@@ -492,6 +514,9 @@ impl App {
                 if page == Page::Plugins {
                     return self.plugins.ensure_loaded().map(Message::Plugins);
                 }
+                if page == Page::Keys {
+                    self.keys.load(&self.config, self.lang);
+                }
                 return Task::none();
             }
             Message::Displays(m) => {
@@ -564,6 +589,11 @@ impl App {
                     self.write(|d| w.apply(d));
                 }
             }
+            Message::Windows(m) => {
+                if let Some(w) = self.windows.update(m) {
+                    self.write(|d| w.apply(d));
+                }
+            }
             Message::Autostart(m) => self.autostart.update(m),
             Message::Plugins(m) => {
                 let (task, edit) = self.plugins.update(m, &self.config);
@@ -575,6 +605,11 @@ impl App {
             Message::Power(m) => {
                 if let Some(w) = self.power.update(m) {
                     self.write(|d| w.apply(d));
+                }
+            }
+            Message::Keys(m) => {
+                if let Some(e) = self.keys.update(m, &self.config) {
+                    self.write(|d| e.apply(d));
                 }
             }
             Message::Desktops(m) => {
@@ -821,6 +856,7 @@ impl App {
             entry(Page::Appearance, Msg::Appearance),
             entry(Page::Terminal, Msg::Terminal),
             entry(Page::Keyboard, Msg::Keyboard),
+            entry(Page::Keys, Msg::Shortcuts),
             entry(Page::Power, Msg::Power),
             entry(Page::Autostart, Msg::Autostart),
             entry(Page::Plugins, Msg::Plugins),
@@ -845,11 +881,12 @@ impl App {
                 .max_width(640);
                 container(scrollable(page)).height(Length::Fill).into()
             }
-            Page::Terminal | Page::Keyboard | Page::Power | Page::Desktops => {
+            Page::Terminal | Page::Keyboard | Page::Keys | Page::Power | Page::Desktops => {
                 let view = match self.page {
                     Page::Power => self.power.view(&self.config, self.lang).map(Message::Power),
                     Page::Desktops => self.desktops.view(&self.config, self.lang).map(Message::Desktops),
                     Page::Keyboard => self.keyboard.view(&self.config, self.lang).map(Message::Keyboard),
+                    Page::Keys => self.keys.view(&self.config, self.lang).map(Message::Keys),
                     _ => self.term.view(&self.config, self.lang).map(Message::Term),
                 };
                 let page = column![
@@ -1221,6 +1258,8 @@ impl App {
             schemes,
             labeled(t(Msg::Accent), accent.into()),
             text(t(Msg::AccentHelp)).size(12).style(text::secondary),
+            rule::horizontal(1),
+            self.windows.view(&self.config, lang).map(Message::Windows),
             space().height(Length::Fill),
             self.status_line(),
             text(self.doc.path().display().to_string())

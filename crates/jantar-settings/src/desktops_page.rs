@@ -4,9 +4,9 @@
 //!
 //! Every change becomes one `Write`; the shell rewrites labwc's configuration at once.
 
-use iced::widget::{checkbox, column, radio, row, rule, slider, text, text_input};
+use iced::widget::{checkbox, column, row, rule, slider, text, text_input};
 use iced::{Element, Length as ILength};
-use jantar_config::{Config, DesktopKeys, Lang, TaskDesktops};
+use jantar_config::{Config, Lang, TaskDesktops};
 
 use crate::panel_page::Write;
 use crate::tr::{Msg, tr};
@@ -21,7 +21,6 @@ pub enum Message {
     Count(f32),
     CountDone,
     Name(usize, String),
-    Keys(DesktopKeys),
     Popup(bool),
     Wheel(bool),
     CurrentOnly(bool),
@@ -70,15 +69,6 @@ impl DesktopsPage {
                 }
                 Some(Write::List(&["desktops", "names"], names))
             }
-            Message::Keys(keys) => Some(Write::Str(
-                &["desktops", "keys"],
-                match keys {
-                    DesktopKeys::Ctrl => "ctrl",
-                    DesktopKeys::Super => "super",
-                    DesktopKeys::Off => "off",
-                }
-                .into(),
-            )),
             Message::Popup(on) => Some(Write::Bool(&["desktops", "popup"], on)),
             Message::Wheel(on) => Some(Write::Bool(&["desktops", "wheel"], on)),
             Message::CurrentOnly(on) => Some(Write::Str(
@@ -115,12 +105,6 @@ impl DesktopsPage {
             .into()
         }))
         .spacing(6);
-        let keys = column![
-            radio(t(Msg::KeysCtrl), DesktopKeys::Ctrl, Some(d.keys), Message::Keys),
-            radio(t(Msg::KeysSuper), DesktopKeys::Super, Some(d.keys), Message::Keys),
-            radio(t(Msg::KeysOff), DesktopKeys::Off, Some(d.keys), Message::Keys),
-        ]
-        .spacing(8);
         column![
             text(t(Msg::WDesktops)).size(22),
             rule::horizontal(1),
@@ -138,7 +122,6 @@ impl DesktopsPage {
                 .into(),
             ),
             row![text(t(Msg::DesktopNames)).width(170), names].spacing(12),
-            row![text(t(Msg::DesktopKeys)).width(170), keys].spacing(12),
             checkbox(d.popup)
                 .label(t(Msg::DesktopPopup))
                 .on_toggle(Message::Popup),
@@ -158,6 +141,7 @@ impl DesktopsPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jantar_config::DesktopKeys;
 
     fn config(text: &str) -> Config {
         jantar_config::parse(text).expect("valid").config

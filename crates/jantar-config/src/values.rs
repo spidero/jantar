@@ -118,6 +118,28 @@ impl KeyCombo {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The same combination however it is written: modifiers in one order, a letter in
+    /// lower case ("S-W-R" and "W-S-r" are one key for labwc).
+    pub fn normalized(&self) -> String {
+        let (mods, key) = match self.0.rsplit_once('-') {
+            Some((mods, key)) => (mods, key),
+            None => ("", self.0.as_str()),
+        };
+        let mut out = String::new();
+        for m in ["W", "C", "A", "S", "M", "H"] {
+            if mods.split('-').any(|x| x == m) {
+                out.push_str(m);
+                out.push('-');
+            }
+        }
+        if key.len() == 1 {
+            out.push_str(&key.to_ascii_lowercase());
+        } else {
+            out.push_str(key);
+        }
+        out
+    }
 }
 
 impl TryFrom<String> for KeyCombo {
