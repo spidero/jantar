@@ -163,6 +163,10 @@ struct OutputEntry {
 const BATTERY_NOTE: u32 = u32::MAX;
 /// Notification id of the desktop's file errors (the battery takes MAX and MAX - 1).
 const DESKTOP_NOTE: u32 = u32::MAX - 2;
+/// Notification id of the question about an untrusted desktop entry.
+const TRUST_NOTE: u32 = u32::MAX - 3;
+/// The action key of its button.
+const TRUST_ACTION: &str = "trust";
 /// A failed locker is started again at most this many times in a row…
 const LOCK_RESTARTS: u32 = 5;
 /// …unless it had run this long (then the count starts over).
@@ -215,6 +219,8 @@ pub struct Shell {
     slideshow_timer: Option<RegistrationToken>,
     /// Icons on the primary output's wallpaper.
     desktop: desktop::Desktop,
+    /// The untrusted desktop entry the trust question is about.
+    trust_pending: Option<PathBuf>,
     /// Serial of the last button press (a menu opened from a menu needs it for its grab).
     last_press: u32,
     /// The application menu, when open.
@@ -460,6 +466,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         editing: false,
         bubbles,
         notifier: None,
+        trust_pending: None,
         notes_tx,
         bubbles_timer: None,
         tray: None,
@@ -2020,10 +2027,14 @@ impl Shell {
             PointerEventKind::Leave { .. } => self.bubbles.motion(&mut self.text, &self.config.theme, None),
             PointerEventKind::Press { button: 0x110, .. } => match self.bubbles.click(ev.position) {
                 Some(notifications::Reply::Action(id, key)) => {
-                    if let Some(d) = &self.notifier {
+                    self.close_note(id, notifications::Reason::Dismissed);
+                    if id == TRUST_NOTE {
+                        if key == TRUST_ACTION {
+                            self.trust_and_run();
+                        }
+                    } else if let Some(d) = &self.notifier {
                         d.reply(notifications::Reply::Action(id, key));
                     }
-                    self.close_note(id, notifications::Reason::Dismissed);
                 }
                 Some(notifications::Reply::Closed(id, reason)) => self.close_note(id, reason),
                 None => {}
@@ -2806,6 +2817,10 @@ impl Shell {
             desktop::Open::Computer => xdg_open("file:///".into()),
             desktop::Open::Trash => xdg_open("trash:///".into()),
             desktop::Open::Path(p) => xdg_open(p.clone().into_os_string()),
+            desktop::Open::Untrusted(p) => {
+                self.ask_trust(p.clone());
+                return;
+            }
             desktop::Open::Url(u) => xdg_open(u.into()),
             desktop::Open::Command { args, terminal, dir } => {
                 self.run_command(args.clone(), *terminal, dir.as_deref());
@@ -2814,6 +2829,94 @@ impl Shell {
         };
         if let Err(e) = spawn::spawn(&self.handle, Path::new(&program), &args) {
             log::warn!("cannot start {}: {e}", program.to_string_lossy());
+        }
+    }
+
+    /// An untrusted desktop entry was opened: show what it would run and offer to trust it.
+    /// Nothing else opens it (no xdg-open: its handler for `.desktop` files is whatever the
+    /// system has).
+    fn ask_trust(&mut self, path: PathBuf) {
+        use std::os::unix::fs::MetadataExt;
+        let name = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        let entry = jantar_xdg::entry::DesktopEntry::load(&path, &desktop::locale());
+        let what = entry.as_ref().and_then(|e| match e.kind {
+            jantar_xdg::entry::Kind::Application => e.command(&path).map(|args| args.join(" ")),
+            jantar_xdg::entry::Kind::Link => Some(e.url.clone()),
+            jantar_xdg::entry::Kind::Directory => None,
+        });
+        let mine = std::fs::metadata(&path).is_ok_and(|m| m.uid() == rustix::process::getuid().as_raw());
+        let (body, actions) = match (entry, what) {
+            (Some(e), Some(what)) if mine => (
+                format!("{} ({name})\n{what}", e.name),
+                vec![(
+                    TRUST_ACTION.to_string(),
+                    tr::tr(self.lang, Msg::TrustAndRun).to_string(),
+                )],
+            ),
+            (Some(_), Some(_)) => (
+                format!("{name}: {}", tr::tr(self.lang, Msg::NotYours)),
+                Vec::new(),
+            ),
+            _ => (
+                format!("{name}: {}", tr::tr(self.lang, Msg::NotLauncher)),
+                Vec::new(),
+            ),
+        };
+        log::info!("desktop: {} is not trusted, asking", path.display());
+        self.trust_pending = (!actions.is_empty()).then_some(path);
+        self.notification(notifications::Event::Show(notifications::Note {
+            id: TRUST_NOTE,
+            app: "Jantar".into(),
+            summary: tr::tr(self.lang, Msg::Untrusted).into(),
+            body,
+            icon: Some("dialog-warning".into()),
+            image: None,
+            actions,
+            // Stays until answered: a question, not a passing note.
+            timeout: Some(None),
+            critical: false,
+        }));
+    }
+
+    /// "Trust and run": make the entry executable for its owner (as a file manager's
+    /// "Allow launching" does) and start it.
+    fn trust_and_run(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(path) = self.trust_pending.take() else {
+            return;
+        };
+        let made = std::fs::metadata(&path).and_then(|m| {
+            let mut perm = m.permissions();
+            perm.set_mode(perm.mode() | 0o100);
+            std::fs::set_permissions(&path, perm)
+        });
+        if let Err(e) = made {
+            let detail = self.file_error(&path, &e);
+            self.desktop_error(Msg::NotTrusted, vec![detail]);
+            return;
+        }
+        let name = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        // Checked again: the file may have changed owner or kind since the question.
+        let item = desktop::trusted(&path)
+            .then(|| desktop::entry_item(&path, &name, &desktop::locale()))
+            .flatten();
+        match item {
+            Some(item) => {
+                log::info!("desktop: trusted {}", path.display());
+                self.open_item(&item.open);
+            }
+            None => self.desktop_error(
+                Msg::NotTrusted,
+                vec![format!("{name}: {}", tr::tr(self.lang, Msg::NotLauncher))],
+            ),
         }
     }
 

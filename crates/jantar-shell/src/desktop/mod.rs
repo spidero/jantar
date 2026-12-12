@@ -33,7 +33,7 @@ use smithay_client_toolkit::{
 use tiny_skia::{Pixmap, Transform};
 
 use items::Item;
-pub use items::{Open, locale};
+pub use items::{Open, entry_item, locale, trusted};
 use positions::Positions;
 pub use watch::DirWatch;
 
