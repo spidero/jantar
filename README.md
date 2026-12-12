@@ -25,7 +25,8 @@ Jantar runs on the [labwc](https://labwc.github.io/) compositor and is made of:
 
 What works:
 
-- **Desktop:** a single wallpaper or a slideshow, desktop icons (Computer, Trash, the Desktop folder):
+- **Desktop:** a single wallpaper, a slideshow or a gradient drawn from colors of your choice (ready-made ones
+  to start from, linear or from the middle), desktop icons (Computer, Trash, the Desktop folder):
   select several with a rectangle and drag them together, drop files on the Trash or a folder, rename in
   place, "New folder" and "Move to the trash…" from the right-click menu (the trash always asks first).
   Files drag both ways between the desktop and other programs (file managers, browsers, editors):
@@ -38,7 +39,9 @@ What works:
 - **Notifications** in the top right corner.
 - **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
   wallpaper.
-- **Settings:** wallpaper, displays, panel, clock, appearance, terminal, power and autostart.
+- **Settings:** wallpaper, displays, panel, clock, appearance, terminal, keyboard, power and autostart.
+- **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; the
+  drop-down terminal's key (F12 by default) can be changed too.
 - **Screen lock** with the session password (Super+L, the application menu).
 - **Programs at login:** the system's autostart programs (network and Bluetooth applets, KWallet or
   GNOME Keyring unlocking, your own from `~/.config/autostart`) and a polkit agent, so programs can ask for
@@ -71,10 +74,10 @@ Status: early development. A compositor of our own (**jantar-wm**, on Smithay) i
 </tr>
 <tr><td align="center">Calendar</td><td align="center">Notifications</td></tr>
 <tr>
-<td><img src="docs/screenshots/settings.png" alt="Settings: choosing a wallpaper"></td>
+<td><img src="docs/screenshots/settings-gradient.png" alt="Settings: a gradient wallpaper, its colors, shape and direction"></td>
 <td><img src="docs/screenshots/appearance.png" alt="Settings: color schemes and the accent color on the Appearance page"></td>
 </tr>
-<tr><td align="center">Settings: wallpaper</td><td align="center">Settings: appearance</td></tr>
+<tr><td align="center">Settings: gradient wallpaper</td><td align="center">Settings: appearance</td></tr>
 <tr>
 <td><img src="docs/screenshots/settings-terminal.png" alt="Settings: the terminal's size, font, opacity and color scheme"></td>
 <td><img src="docs/screenshots/settings-autostart.png" alt="Settings: programs started at login, each with a switch"></td>

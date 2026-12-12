@@ -28,6 +28,11 @@ installing the packages.
 `tools/scenarios/` drive it with a virtual pointer and keyboard (`jantar-testinput`) and write PASS / FAIL
 lines and screenshots to `target/run-nested/`.
 
+`tools/vm-test.sh` tests a release on a clean Debian 13 virtual machine (QEMU with KVM): it installs
+Jantar the way the website says, logs in through SDDM, checks the session, locks the screen and unlocks it
+with the password. `tools/vm-test.sh base` builds the machine once; then `tools/vm-test.sh test nightly`
+before merging a release, `tools/vm-test.sh test stable` after it. Results in `target/vm-test/`.
+
 ## Releases
 
 - **Stable:** a tag `vX.Y.Z` on `main`, equal to the version in `Cargo.toml`, builds the packages

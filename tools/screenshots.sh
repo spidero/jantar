@@ -7,7 +7,7 @@
 # panel.png (a close-up of the panel), terminal.png, menu.png, calendar.png,
 # tray-notifications.png (notifications), panel-edit.png, desktop-select.png, desktop-rename.png,
 # terminal-quake.png, settings.png, appearance.png, settings-terminal.png,
-# settings-autostart.png and lock.png. Needs dbus-run-session and notify-send.
+# settings-autostart.png, settings-gradient.png and lock.png. Needs dbus-run-session and notify-send.
 #
 #   tools/screenshots.sh [--no-build] [WALLPAPER]
 #
@@ -160,6 +160,18 @@ for page in wallpaper appearance terminal autostart; do
     wait "$SP" 2>/dev/null
     sleep 0.5
 done
+
+# The gradient wallpaper with its editor; the photo comes back for the rest (the config reloads live).
+sed -i 's/^mode = "single"/mode = "gradient"/' "$XDG_CONFIG_HOME/jantar/jantar.toml"
+sleep 1.5
+"$REL/jantar-settings" --page wallpaper >>"$D/settings.log" 2>&1 &
+SP=$!
+sleep 2.5
+shot "$OUT/settings-gradient.png"
+kill "$SP" 2>/dev/null
+wait "$SP" 2>/dev/null
+sed -i 's/^mode = "gradient"/mode = "single"/' "$XDG_CONFIG_HOME/jantar/jantar.toml"
+sleep 1.5
 
 # Plugins: a command's output ("up …") and the bundled cpu plugin; the config reloads live.
 cat >>"$XDG_CONFIG_HOME/jantar/jantar.toml" <<'TOML'
