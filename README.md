@@ -82,6 +82,11 @@ Status: early development. A compositor of our own (**jantar-wm**, on Smithay) i
 </tr>
 <tr><td align="center">Settings: gradient wallpaper</td><td align="center">Settings: appearance</td></tr>
 <tr>
+<td><img src="docs/screenshots/settings-desktops.png" alt="Settings: the number of virtual desktops, their names and the keys that switch them"></td>
+<td><img src="docs/screenshots/plugins.png" alt="The panel's right end: the desktop switcher, a command's output and the cpu plugin"></td>
+</tr>
+<tr><td align="center">Settings: virtual desktops</td><td align="center">Panel: desktops and plugins</td></tr>
+<tr>
 <td><img src="docs/screenshots/settings-terminal.png" alt="Settings: the terminal's size, font, opacity and color scheme"></td>
 <td><img src="docs/screenshots/settings-autostart.png" alt="Settings: programs started at login, each with a switch"></td>
 </tr>

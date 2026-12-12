@@ -6,7 +6,7 @@
 # plugins.png (the panel's right end with a command's output and the cpu plugin),
 # panel.png (a close-up of the panel), terminal.png, menu.png, calendar.png,
 # tray-notifications.png (notifications), panel-edit.png, desktop-select.png, desktop-rename.png,
-# terminal-quake.png, settings.png, appearance.png, settings-terminal.png,
+# terminal-quake.png, settings.png, appearance.png, settings-desktops.png, settings-terminal.png,
 # settings-autostart.png, settings-gradient.png and lock.png. Needs dbus-run-session and notify-send.
 #
 #   tools/screenshots.sh [--no-build] [WALLPAPER]
@@ -54,9 +54,11 @@ TOML
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=/usr/share \
         XDG_STATE_HOME=$SCRATCH/state JANTAR_LOG=debug LANG=en_US.UTF-8 OUT=$ROOT/docs/screenshots \
         SHELL=$SCRATCH/demo-shell XDG_CURRENT_DESKTOP=jantar:wlroots \
-        XDG_CONFIG_DIRS=$SCRATCH/xdg
+        XDG_CONFIG_DIRS=$SCRATCH/xdg JANTAR_LABWC_SHIPPED=$ROOT/tools/labwc JANTAR_LABWC_DIR=$SCRATCH/labwc
+    # labwc's config as the session makes it (its desktops show on the panel's switcher).
+    "$ROOT/target/release/jantar-shell" labwc-config >/dev/null || exit 1
     dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --wait 3 --timeout 120 \
-        --script "$ROOT/tools/screenshots.sh"
+        --labwc "$SCRATCH/labwc" --script "$ROOT/tools/screenshots.sh"
     exit
 fi
 
@@ -146,7 +148,7 @@ shot "$OUT/terminal-quake.png"
 sleep 0.6
 
 # Settings pages.
-for page in wallpaper appearance terminal autostart; do
+for page in wallpaper appearance desktops terminal autostart; do
     "$REL/jantar-settings" --page "$page" >>"$D/settings.log" 2>&1 &
     SP=$!
     sleep 2.5
@@ -176,7 +178,7 @@ sleep 1.5
 # Plugins: a command's output ("up …") and the bundled cpu plugin; the config reloads live.
 cat >>"$XDG_CONFIG_HOME/jantar/jantar.toml" <<'TOML'
 [panel]
-widgets = ["launcher", "pinned", "tasklist", "spacer", "uptime", "cpu", "tray", "volume", "network", "battery", "clock"]
+widgets = ["launcher", "pinned", "tasklist", "spacer", "desktops", "uptime", "cpu", "tray", "volume", "network", "battery", "clock"]
 [plugins.uptime]
 command = "uptime -p | sed 's/^up //; s/ hours\\?/h/; s/ minutes\\?/m/; s/,//; s/^/up /'"
 interval = 60
