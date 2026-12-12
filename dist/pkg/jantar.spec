@@ -27,6 +27,7 @@ Suggests:       jantar-wallpapers-minimal
 Suggests:       jantar-wallpapers-atlas
 Suggests:       jantar-wallpapers-antiqua
 Suggests:       jantar-wallpapers-caelum
+Suggests:       jantar-wallpapers-montes
 
 %description
 Jantar is a lightweight graphical shell for Wayland written in Rust: wallpaper, panel,
