@@ -68,6 +68,7 @@ titles = true
 outputs = "all"            # "all" windows on every panel, or "current": those on the panel's monitor
 max_width = 200            # widest button, px
 hide_pinned = false        # true: windows of pinned programs only at their pinned icon
+desktop = "current"        # "current": the windows of the current virtual desktop, or "all"
 
 [panel.widget.battery]       # hidden on computers without a battery
 percent = true             # the charge in percent next to the icon
@@ -88,6 +89,15 @@ options = ""               # xkb options, e.g. "grp:alt_shift_toggle"; empty = t
 numlock = true
 repeat_delay = 600         # ms before a held key repeats (100-2000)
 repeat_rate = 25           # repeats a second (1-100)
+
+# Virtual desktops, applied by the compositor at once.
+[desktops]
+count = 4                  # how many (1-12)
+names = []                 # their names in order, e.g. ["Work", "Web"]; missing = the number
+popup = true               # show the desktop's name for a moment when it changes
+keys = "ctrl"              # "ctrl": Ctrl+F1…F12 (with Shift: move the window there),
+                           # "super": Super+1…9, 0, or "off"
+wheel = true               # scrolling over the wallpaper switches desktops
 
 # Idle time and sleep.
 [power]

@@ -176,6 +176,32 @@ impl TryFrom<String> for XkbNames {
     }
 }
 
+/// The name of a virtual desktop: up to 32 characters, no control characters (it goes into
+/// labwc's rc.xml, escaped).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct DesktopName(String);
+
+impl DesktopName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for DesktopName {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        if s.chars().count() > 32 {
+            Err(format!("desktop name \"{s}\" is longer than 32 characters"))
+        } else if s.chars().any(char::is_control) {
+            Err("a desktop name must not contain control characters".into())
+        } else {
+            Ok(Self(s.trim().to_owned()))
+        }
+    }
+}
+
 /// Opacity from 0.0 (transparent) to 1.0 (opaque).
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
 #[serde(try_from = "f64")]

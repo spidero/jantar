@@ -522,3 +522,29 @@ fn gradient_wallpaper() {
     assert!(crate::parse("[wallpaper.gradient]\ncolors = [\"#000000\"]\n").is_err());
     assert!(crate::parse("[wallpaper.gradient]\nangle = 360\n").is_err());
 }
+
+#[test]
+fn virtual_desktops() {
+    let d = Config::default().desktops;
+    assert_eq!(d.count.get(), 4);
+    assert_eq!(d.keys, crate::DesktopKeys::Ctrl);
+    assert_eq!(d.name(0), None);
+    assert_eq!(
+        Config::default().panel.widget.tasklist.desktop,
+        crate::TaskDesktops::Current
+    );
+    let l =
+        ok("[desktops]\ncount = 6\nnames = [\"Praca\", \"\", \" Sieć \"]\nkeys = \"super\"\npopup = false\n");
+    let d = &l.config.desktops;
+    assert_eq!(d.count.get(), 6);
+    assert_eq!(d.keys, crate::DesktopKeys::Super);
+    assert_eq!(d.name(0), Some("Praca"));
+    assert_eq!(d.name(1), None);
+    assert_eq!(d.name(2), Some("Sieć"));
+    assert_eq!(d.name(5), None);
+    assert!(!d.popup);
+    for bad in ["count = 0", "count = 13", "keys = \"alt\"", "names = [\"a\\tb\"]"] {
+        assert!(crate::parse(&format!("[desktops]\n{bad}\n")).is_err(), "{bad}");
+    }
+    assert!(crate::parse(&format!("[desktops]\nnames = [\"{}\"]\n", "x".repeat(33))).is_err());
+}
