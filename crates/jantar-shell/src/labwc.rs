@@ -1,6 +1,6 @@
 //! The labwc configuration of the session, made from the shipped one and the settings of
-//! `jantar.toml` that labwc applies: the key of the quake terminal (`[term.quake] key`) and
-//! the keyboard (`[keyboard]`).
+//! `jantar.toml` that labwc applies: the key of the quake terminal (`[term.quake] key`), the
+//! keyboard (`[keyboard]`) and the virtual desktops with their keys (`[desktops]`).
 //!
 //! jantar-session writes it before labwc starts (`jantar-shell labwc-config`) and starts
 //! labwc on it, exporting `JANTAR_LABWC_SHIPPED` (the shipped directory). The shell writes it
@@ -8,7 +8,7 @@
 //! so a new layout or key works at once. A user's own `~/.config/jantar/labwc` is used as it
 //! is: the session exports nothing then, and nothing is written.
 //!
-//! The directory is `$XDG_RUNTIME_DIR/jantar/labwc`: `rc.xml` and `environment` are written,
+//! The directory is `$XDG_RUNTIME_DIR/jantar/labwc` (or `$JANTAR_LABWC_DIR`): `rc.xml` and `environment` are written,
 //! the other shipped files are links to the shipped ones.
 
 use std::fs;
@@ -16,7 +16,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use jantar_config::Config;
+use jantar_config::{Config, DesktopKeys, Desktops};
 
 /// Set by jantar-session when labwc runs on the generated configuration.
 const SHIPPED_ENV: &str = "JANTAR_LABWC_SHIPPED";
@@ -71,7 +71,13 @@ fn shipped_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Where to write it instead (tests: a nested labwc must not touch the session's files).
+const DIR_ENV: &str = "JANTAR_LABWC_DIR";
+
 fn dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(DIR_ENV).filter(|s| !s.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty())?;
     Some(PathBuf::from(runtime).join("jantar/labwc"))
 }
@@ -135,7 +141,82 @@ fn render_rc(template: &str, config: &Config) -> String {
     if let Some(at) = rc.find("<keyboard>") {
         rc.replace_range(at..at + "<keyboard>".len(), &settings);
     }
+    if let Some(at) = rc.find("  </keyboard>") {
+        rc.insert_str(at, &desktop_keybinds(&config.desktops));
+    }
+    if let Some(at) = rc.find("</labwc_config>") {
+        rc.insert_str(at, &desktops_section(&config.desktops));
+    }
     rc
+}
+
+/// labwc's `<desktops>`: every desktop named, by its own name or its number.
+fn desktops_section(d: &Desktops) -> String {
+    let mut out = format!(
+        "  <desktops>\n    <popupTime>{}</popupTime>\n    <names>\n",
+        if d.popup { 1000 } else { 0 }
+    );
+    for i in 0..d.count.get() as usize {
+        let number = (i + 1).to_string();
+        let name = d.name(i).unwrap_or(&number);
+        out.push_str(&format!("      <name>{}</name>\n", xml_escape(name)));
+    }
+    out.push_str("    </names>\n  </desktops>\n");
+    out
+}
+
+/// Keys of `[desktops] keys`: go to desktop n, with Shift take the focused window along
+/// (`follow`: the window stays focused, so the shell sees it on the new desktop); with Alt
+/// the previous / next one.
+fn desktop_keybinds(d: &Desktops) -> String {
+    let count = d.count.get();
+    if count < 2 {
+        return String::new();
+    }
+    let keys: Vec<(String, String)> = match d.keys {
+        DesktopKeys::Off => return String::new(),
+        DesktopKeys::Ctrl => (1..=count.min(12))
+            .map(|n| (format!("C-F{n}"), format!("C-S-F{n}")))
+            .collect(),
+        DesktopKeys::Super => (1..=count.min(10))
+            .map(|n| (format!("W-{}", n % 10), format!("W-S-{}", n % 10)))
+            .collect(),
+    };
+    let mut out = String::from("    <!-- Virtual desktops ([desktops] in jantar.toml). -->\n");
+    let bind = |out: &mut String, key: &str, action: &str, to: &str| {
+        let follow = if action == "SendToDesktop" {
+            " follow=\"yes\""
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "    <keybind key=\"{key}\"><action name=\"{action}\" to=\"{to}\"{follow} wrap=\"yes\" /></keybind>\n"
+        ));
+    };
+    for (n, (go, send)) in (1..).zip(&keys) {
+        bind(&mut out, go, "GoToDesktop", &n.to_string());
+        bind(&mut out, send, "SendToDesktop", &n.to_string());
+    }
+    for (key, to) in [("Left", "left"), ("Right", "right")] {
+        bind(&mut out, &format!("C-A-{key}"), "GoToDesktop", to);
+        bind(&mut out, &format!("C-A-S-{key}"), "SendToDesktop", to);
+    }
+    out
+}
+
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// labwc's `environment`: the xkb settings. Unset ones are the system's, which
@@ -199,6 +280,44 @@ mod tests {
         assert!(rc.contains("<numlock>off</numlock>"));
         // The other bindings stay.
         assert!(rc.contains("<keybind key=\"W-Return\">"));
+    }
+
+    #[test]
+    fn desktops_and_their_keys() {
+        let rc = render_rc(SHIPPED, &Config::default());
+        assert!(rc.contains("<popupTime>1000</popupTime>"));
+        assert!(rc.contains("<name>1</name>"));
+        assert!(rc.contains("<name>4</name>"));
+        assert!(!rc.contains("<name>5</name>"));
+        assert!(rc.contains("<keybind key=\"C-F4\"><action name=\"GoToDesktop\" to=\"4\""));
+        assert!(
+            rc.contains("<keybind key=\"C-S-F2\"><action name=\"SendToDesktop\" to=\"2\" follow=\"yes\"")
+        );
+        assert!(rc.contains("<keybind key=\"C-A-Right\"><action name=\"GoToDesktop\" to=\"right\""));
+        assert!(!rc.contains("\"C-F5\""));
+        // The bindings are inside <keyboard>, the desktops inside <labwc_config>.
+        let keyboard_end = rc.find("</keyboard>").unwrap_or(0);
+        assert!(rc.find("\"C-F1\"").is_some_and(|at| at < keyboard_end));
+        assert!(rc.find("<desktops>").is_some_and(|at| at > keyboard_end));
+        assert!(rc.trim_end().ends_with("</labwc_config>"));
+
+        let rc = render_rc(
+            SHIPPED,
+            &config("[desktops]\ncount = 10\nnames = [\"Praca & <dom>\"]\nkeys = \"super\"\npopup = false\n"),
+        );
+        assert!(rc.contains("<name>Praca &amp; &lt;dom&gt;</name>"));
+        assert!(rc.contains("<name>2</name>"));
+        assert!(rc.contains("<popupTime>0</popupTime>"));
+        assert!(rc.contains("<keybind key=\"W-1\">"));
+        assert!(rc.contains("<keybind key=\"W-0\"><action name=\"GoToDesktop\" to=\"10\""));
+        assert!(rc.contains("<keybind key=\"W-S-0\">"));
+        assert!(!rc.contains("\"C-F1\""));
+
+        let rc = render_rc(SHIPPED, &config("[desktops]\nkeys = \"off\"\n"));
+        assert!(!rc.contains("GoToDesktop"));
+        assert!(rc.contains("<name>4</name>"));
+        let rc = render_rc(SHIPPED, &config("[desktops]\ncount = 1\n"));
+        assert!(!rc.contains("GoToDesktop"));
     }
 
     #[test]

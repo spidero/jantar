@@ -3,6 +3,7 @@
 mod basic;
 mod battery;
 mod clock;
+mod desktops;
 mod network;
 mod pinned;
 mod plugin;
@@ -12,6 +13,7 @@ pub(crate) mod volume;
 
 pub use basic::{launcher_overhang, style};
 pub use battery::Bat;
+pub use desktops::{DeskState, Desks};
 pub use network::Net;
 pub use plugin::IconTheme;
 
@@ -37,6 +39,8 @@ pub struct Task {
     pub activated: bool,
     pub minimized: bool,
     pub outputs: Vec<u32>,
+    /// On the current virtual desktop (or its desktop is not known).
+    pub on_current_desktop: bool,
 }
 
 /// The windows, shared by the shell (which updates them) and the widgets.
@@ -46,6 +50,8 @@ pub type Tasks = Rc<RefCell<Vec<Task>>>;
 #[derive(Default, Clone)]
 pub struct Shared {
     pub tasks: Tasks,
+    /// The virtual desktops.
+    pub desks: Desks,
     pub net: Net,
     pub battery: Bat,
     pub volume: volume::Vol,
@@ -92,6 +98,7 @@ pub fn build(
                 shared.icons.clone(),
             ))),
             "volume" => out.push(Box::new(volume::Volume::new(shared.volume.clone()))),
+            "desktops" => out.push(Box::new(desktops::Desktops::new(shared.desks.clone()))),
             // Kept as an empty place, so the widgets stay at their indices in the list
             // (the edit mode moves and removes them by index).
             name => match shared.plugins.borrow().get(name) {

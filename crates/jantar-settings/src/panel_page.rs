@@ -456,6 +456,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
         "spacer" => Msg::WSpacer,
         "network" => Msg::WNetwork,
         "battery" => Msg::WBattery,
+        "desktops" => Msg::WDesktops,
         "volume" => Msg::WVolume,
         "tray" => Msg::WTray,
         "clock" => Msg::Clock,

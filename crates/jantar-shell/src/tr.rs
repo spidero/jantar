@@ -915,6 +915,16 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
             "Vahe",
             "Mellomrom",
         ],
+        "desktops" => [
+            "Pulpity",
+            "Desktops",
+            "Arbeitsflächen",
+            "Escritorios",
+            "Darbalaukiai",
+            "Darbvirsmas",
+            "Töölauad",
+            "Skrivebord",
+        ],
         "network" => [
             "Sieć", "Network", "Netzwerk", "Red", "Tinklas", "Tīkls", "Võrk", "Nettverk",
         ],

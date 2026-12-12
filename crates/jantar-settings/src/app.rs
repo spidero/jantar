@@ -17,6 +17,7 @@ use jantar_config::{Color, Config, Fit, Lang, Scheme, Transition, WallpaperMode}
 
 use crate::accent;
 use crate::autostart_page::{self, AutostartPage};
+use crate::desktops_page::{self, DesktopsPage};
 use crate::displays_page::{self, DisplaysPage};
 use crate::gradient_page::{self, GradientEditor};
 use crate::keyboard_page::{self, KeyboardPage};
@@ -34,6 +35,7 @@ pub enum Page {
     Wallpaper,
     Displays,
     Panel,
+    Desktops,
     Clock,
     Appearance,
     Terminal,
@@ -69,6 +71,7 @@ pub struct App {
     panel: PanelPage,
     term: TermPage,
     power: PowerPage,
+    desktops: DesktopsPage,
     keyboard: KeyboardPage,
     gradient: GradientEditor,
     autostart: AutostartPage,
@@ -171,6 +174,7 @@ pub enum Message {
     /// The "Saved" message of this save has been shown long enough.
     SavedShown(u64),
     Power(power_page::Message),
+    Desktops(desktops_page::Message),
     Keyboard(keyboard_page::Message),
     Gradient(gradient_page::Message),
     Autostart(autostart_page::Message),
@@ -287,6 +291,7 @@ impl App {
             panel: PanelPage::default(),
             term: TermPage::default(),
             power: PowerPage::default(),
+            desktops: DesktopsPage::default(),
             keyboard: KeyboardPage::default(),
             gradient: GradientEditor::new(&config.wallpaper.gradient),
             autostart: AutostartPage::default(),
@@ -557,6 +562,11 @@ impl App {
                     self.write(|d| w.apply(d));
                 }
             }
+            Message::Desktops(m) => {
+                if let Some(w) = self.desktops.update(m, &self.config) {
+                    self.write(|d| w.apply(d));
+                }
+            }
             Message::Keyboard(m) => {
                 if let Some(w) = self.keyboard.update(m) {
                     self.write(|d| w.apply(d));
@@ -791,6 +801,7 @@ impl App {
             entry(Page::Wallpaper, Msg::Wallpaper),
             entry(Page::Displays, Msg::Displays),
             entry(Page::Panel, Msg::Panel),
+            entry(Page::Desktops, Msg::WDesktops),
             entry(Page::Clock, Msg::Clock),
             entry(Page::Appearance, Msg::Appearance),
             entry(Page::Terminal, Msg::Terminal),
@@ -818,9 +829,10 @@ impl App {
                 .max_width(640);
                 container(scrollable(page)).height(Length::Fill).into()
             }
-            Page::Terminal | Page::Keyboard | Page::Power => {
+            Page::Terminal | Page::Keyboard | Page::Power | Page::Desktops => {
                 let view = match self.page {
                     Page::Power => self.power.view(&self.config, self.lang).map(Message::Power),
+                    Page::Desktops => self.desktops.view(&self.config, self.lang).map(Message::Desktops),
                     Page::Keyboard => self.keyboard.view(&self.config, self.lang).map(Message::Keyboard),
                     _ => self.term.view(&self.config, self.lang).map(Message::Term),
                 };

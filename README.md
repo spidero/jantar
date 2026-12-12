@@ -36,10 +36,13 @@ What works:
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,
   let it hide until the pointer reaches the screen edge, size the application menu's logo (it rises above the
   panel), magnify icons under the pointer. Widgets can also be [Lua plugins](docs/plugins.md).
+- **Virtual desktops:** four by default, with names of your own; Ctrl+F1…F4 switch (Super+1… or none
+  instead), Ctrl+Shift+F1… take the window along, the wheel over the wallpaper switches too. A switcher
+  on the panel marks the desktops with windows, and the window list shows the current desktop's windows.
 - **Notifications** in the top right corner.
 - **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
   wallpaper.
-- **Settings:** wallpaper, displays, panel, clock, appearance, terminal, keyboard, power and autostart.
+- **Settings:** wallpaper, displays, panel, desktops, clock, appearance, terminal, keyboard, power and autostart.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; the
   drop-down terminal's key (F12 by default) can be changed too.
 - **Screen lock** with the session password (Super+L, the application menu).
@@ -78,6 +81,11 @@ Status: early development. A compositor of our own (**jantar-wm**, on Smithay) i
 <td><img src="docs/screenshots/appearance.png" alt="Settings: color schemes and the accent color on the Appearance page"></td>
 </tr>
 <tr><td align="center">Settings: gradient wallpaper</td><td align="center">Settings: appearance</td></tr>
+<tr>
+<td><img src="docs/screenshots/settings-desktops.png" alt="Settings: the number of virtual desktops, their names and the keys that switch them"></td>
+<td><img src="docs/screenshots/plugins.png" alt="The panel's right end: the desktop switcher, a command's output and the cpu plugin"></td>
+</tr>
+<tr><td align="center">Settings: virtual desktops</td><td align="center">Panel: desktops and plugins</td></tr>
 <tr>
 <td><img src="docs/screenshots/settings-terminal.png" alt="Settings: the terminal's size, font, opacity and color scheme"></td>
 <td><img src="docs/screenshots/settings-autostart.png" alt="Settings: programs started at login, each with a switch"></td>
@@ -156,6 +164,8 @@ Log out and choose **Jantar** in the session menu of GDM, SDDM or another displa
 | Super+Return | a terminal window |
 | F12 | the drop-down terminal ([terminal keys](docs/terminal.md)) |
 | Super+L | lock the screen |
+| Ctrl+F1…F4 | switch desktops; with Shift take the window along (Super+1… in the settings) |
+| Ctrl+Alt+←/→ | the previous / next desktop; with Shift take the window along |
 | Super+Space | labwc's menu |
 | Alt+Tab, Alt+F4, Super+arrows | labwc's defaults: switch, close, snap windows |
 

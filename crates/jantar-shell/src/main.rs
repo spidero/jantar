@@ -35,6 +35,7 @@ mod volume;
 mod volume_popup;
 mod wallpaper;
 mod widgets;
+mod workspaces;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

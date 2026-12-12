@@ -3,7 +3,9 @@
 
 use serde::Deserialize;
 
-use crate::values::{Bounded, Color, Interval, KeyCombo, Length, Opacity, Scale, TimeFormat, XkbNames};
+use crate::values::{
+    Bounded, Color, DesktopName, Interval, KeyCombo, Length, Opacity, Scale, TimeFormat, XkbNames,
+};
 use crate::{BUILTIN_WIDGETS, SCHEMA_VERSION};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -19,6 +21,7 @@ pub struct Config {
     pub term: Term,
     pub power: Power,
     pub keyboard: Keyboard,
+    pub desktops: Desktops,
     /// `[[display]]`: saved monitor layout, restored by the shell when no profile fits
     /// (older files; the settings now write profiles).
     #[serde(rename = "display")]
@@ -254,6 +257,7 @@ impl Default for Config {
             term: Term::default(),
             power: Power::default(),
             keyboard: Keyboard::default(),
+            desktops: Desktops::default(),
             displays: Vec::new(),
             profiles: Vec::new(),
             plugins: toml::Table::new(),
@@ -715,6 +719,59 @@ impl Default for Keyboard {
     }
 }
 
+// ---------------------------------------------------------------- virtual desktops
+
+/// `[desktops]`: the virtual desktops (workspaces) of the compositor (labwc).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Desktops {
+    /// How many desktops.
+    pub count: Bounded<1, 12>,
+    /// Their names, in order; a missing or empty one is the desktop's number.
+    pub names: Vec<DesktopName>,
+    /// The compositor shows the desktop's name for a moment when it changes.
+    pub popup: bool,
+    /// The keys that switch desktops.
+    pub keys: DesktopKeys,
+    /// Scrolling over the wallpaper switches to the previous / next desktop.
+    pub wheel: bool,
+}
+
+impl Default for Desktops {
+    fn default() -> Self {
+        Self {
+            count: Bounded::new(4),
+            names: Vec::new(),
+            popup: true,
+            keys: DesktopKeys::Ctrl,
+            wheel: true,
+        }
+    }
+}
+
+impl Desktops {
+    /// The name of desktop `index` (from 0): its own one, or `None` for its number.
+    pub fn name(&self, index: usize) -> Option<&str> {
+        self.names
+            .get(index)
+            .map(DesktopName::as_str)
+            .filter(|n| !n.is_empty())
+    }
+}
+
+/// Keys that switch desktops (with Shift: send the focused window there).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopKeys {
+    /// Ctrl+F1…F12 (owner's choice, 2026-12-12).
+    #[default]
+    Ctrl,
+    /// Super+1…9 (and 0 for the tenth).
+    Super,
+    /// No keys.
+    Off,
+}
+
 // ---------------------------------------------------------------- terminal
 
 /// Shape of the text cursor in jantar-term (programs may change it).
@@ -935,7 +992,8 @@ impl Default for Panel {
             outputs: Outputs::Primary,
             magnify: Magnify::default(),
             widgets: [
-                "launcher", "pinned", "tasklist", "spacer", "tray", "volume", "network", "battery", "clock",
+                "launcher", "pinned", "tasklist", "spacer", "desktops", "tray", "volume", "network",
+                "battery", "clock",
             ]
             .map(String::from)
             .to_vec(),
@@ -1009,6 +1067,8 @@ pub struct TasklistSettings {
     pub max_width: Bounded<48, 600>,
     /// Windows of pinned programs only at their pinned icon, not in the list ("dock").
     pub hide_pinned: bool,
+    /// Which virtual desktops' windows a panel lists.
+    pub desktop: TaskDesktops,
 }
 
 impl Default for TasklistSettings {
@@ -1018,6 +1078,7 @@ impl Default for TasklistSettings {
             outputs: TaskOutputs::All,
             max_width: Bounded::new(200),
             hide_pinned: false,
+            desktop: TaskDesktops::Current,
         }
     }
 }
@@ -1030,6 +1091,16 @@ pub enum TaskOutputs {
     All,
     /// The windows on the panel's own monitor.
     Current,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskDesktops {
+    /// The windows of the current desktop (owner's choice, 2026-12-12).
+    #[default]
+    Current,
+    /// The windows of every desktop.
+    All,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

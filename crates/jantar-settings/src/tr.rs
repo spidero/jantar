@@ -122,6 +122,7 @@ pub enum Msg {
     WSpacer,
     WNetwork,
     WBattery,
+    WDesktops,
     WVolume,
     WTray,
     WUnknown,
@@ -186,6 +187,16 @@ pub enum Msg {
     GradientRadial,
     GradientAngle,
     GradientHelp,
+    DesktopCount,
+    DesktopNames,
+    DesktopKeys,
+    KeysCtrl,
+    KeysSuper,
+    KeysOff,
+    DesktopPopup,
+    DesktopWheel,
+    TasksCurrentOnly,
+    DesktopsHelp,
 }
 
 pub fn tr(lang: Lang, msg: Msg) -> &'static str {
@@ -327,6 +338,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
         WTasklist => ["Lista okien", "Window list", "Fensterliste", "Lista de ventanas", "Langų sąrašas", "Logu saraksts", "Akende loend", "Vindusliste"],
         WSpacer => ["Odstęp", "Spacer", "Abstand", "Espaciador", "Tarpas", "Atstarpe", "Vahe", "Mellomrom"],
         WNetwork => ["Sieć", "Network", "Netzwerk", "Red", "Tinklas", "Tīkls", "Võrk", "Nettverk"],
+        WDesktops => ["Pulpity", "Desktops", "Arbeitsflächen", "Escritorios", "Darbalaukiai", "Darbvirsmas", "Töölauad", "Skrivebord"],
         WBattery => ["Bateria", "Battery", "Akku", "Batería", "Baterija", "Akumulators", "Aku", "Batteri"],
         WVolume => ["Głośność", "Volume", "Lautstärke", "Volumen", "Garsumas", "Skaļums", "Helitugevus", "Volum"],
         WTray => ["Zasobnik systemowy", "System tray", "Systembereich", "Bandeja del sistema", "Sistemos dėklas", "Sistēmas tekne", "Süsteemisalv", "Systemkurv"],
@@ -372,5 +384,15 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
         AutostartReplaced => ["Jantar robi to sam", "Jantar does this itself", "Das erledigt Jantar selbst", "Jantar ya lo hace", "Tai atlieka pats Jantar", "To dara pats Jantar", "Jantar teeb seda ise", "Jantar gjør dette selv"],
         Remove => ["Usuń", "Remove", "Entfernen", "Quitar", "Pašalinti", "Noņemt", "Eemalda", "Fjern"],
         Loading => ["Wczytywanie…", "Loading…", "Wird geladen…", "Cargando…", "Įkeliama…", "Ielādē…", "Laadimine…", "Laster inn…"],
+        DesktopCount => ["Liczba pulpitów", "Number of desktops", "Anzahl der Arbeitsflächen", "Número de escritorios", "Darbalaukių skaičius", "Darbvirsmu skaits", "Töölaudade arv", "Antall skrivebord"],
+        DesktopNames => ["Nazwy", "Names", "Namen", "Nombres", "Pavadinimai", "Nosaukumi", "Nimed", "Navn"],
+        DesktopKeys => ["Skróty klawiszowe", "Keyboard shortcuts", "Tastenkürzel", "Atajos de teclado", "Spartieji klavišai", "Īsinājumtaustiņi", "Kiirklahvid", "Hurtigtaster"],
+        KeysCtrl => ["Ctrl+F1, Ctrl+F2…", "Ctrl+F1, Ctrl+F2…", "Strg+F1, Strg+F2…", "Ctrl+F1, Ctrl+F2…", "Ctrl+F1, Ctrl+F2…", "Ctrl+F1, Ctrl+F2…", "Ctrl+F1, Ctrl+F2…", "Ctrl+F1, Ctrl+F2…"],
+        KeysSuper => ["Super+1, Super+2…", "Super+1, Super+2…", "Super+1, Super+2…", "Super+1, Super+2…", "Super+1, Super+2…", "Super+1, Super+2…", "Super+1, Super+2…", "Super+1, Super+2…"],
+        KeysOff => ["Bez skrótów", "No shortcuts", "Keine Tastenkürzel", "Sin atajos", "Be sparčiųjų klavišų", "Bez īsinājumtaustiņiem", "Kiirklahvideta", "Ingen hurtigtaster"],
+        DesktopPopup => ["Pokazuj nazwę pulpitu przy przełączaniu", "Show the desktop's name when switching", "Beim Wechseln den Namen der Arbeitsfläche zeigen", "Mostrar el nombre del escritorio al cambiar", "Perjungiant rodyti darbalaukio pavadinimą", "Pārslēdzot rādīt darbvirsmas nosaukumu", "Vahetamisel näita töölaua nime", "Vis skrivebordets navn ved bytte"],
+        DesktopWheel => ["Kółko myszy na tapecie przełącza pulpity", "The mouse wheel over the wallpaper switches desktops", "Das Mausrad über dem Hintergrund wechselt die Arbeitsfläche", "La rueda del ratón sobre el fondo cambia de escritorio", "Pelės ratukas virš fono perjungia darbalaukius", "Peles ritenis virs fona pārslēdz darbvirsmas", "Hiireratas taustapildil vahetab töölaudu", "Musehjulet over bakgrunnen bytter skrivebord"],
+        TasksCurrentOnly => ["Lista okien pokazuje tylko okna z bieżącego pulpitu", "The window list shows only the current desktop's windows", "Die Fensterliste zeigt nur die Fenster der aktuellen Arbeitsfläche", "La lista de ventanas muestra solo las del escritorio actual", "Langų sąraše rodomi tik dabartinio darbalaukio langai", "Logu sarakstā redzami tikai pašreizējās darbvirsmas logi", "Akende loend näitab ainult praeguse töölaua aknaid", "Vinduslisten viser bare vinduene på det gjeldende skrivebordet"],
+        DesktopsHelp => ["Ze Shiftem skrót przenosi okno na dany pulpit. Ctrl+Alt+←/→ przełącza na sąsiedni pulpit, Ctrl+Alt+Shift+←/→ przenosi tam okno. Pusta nazwa to numer pulpitu.", "With Shift a shortcut moves the window to that desktop. Ctrl+Alt+←/→ switches to the next desktop, Ctrl+Alt+Shift+←/→ moves the window there. An empty name means the desktop's number.", "Mit Umschalt verschiebt ein Tastenkürzel das Fenster auf diese Arbeitsfläche. Strg+Alt+←/→ wechselt zur benachbarten Arbeitsfläche, Strg+Alt+Umschalt+←/→ verschiebt das Fenster dorthin. Ein leerer Name steht für die Nummer.", "Con Mayús un atajo mueve la ventana a ese escritorio. Ctrl+Alt+←/→ cambia al escritorio vecino, Ctrl+Alt+Mayús+←/→ mueve la ventana allí. Un nombre vacío es el número del escritorio.", "Su Shift spartusis klavišas perkelia langą į tą darbalaukį. Ctrl+Alt+←/→ perjungia į gretimą darbalaukį, Ctrl+Alt+Shift+←/→ perkelia ten langą. Tuščias pavadinimas reiškia darbalaukio numerį.", "Ar Shift īsinājumtaustiņš pārvieto logu uz šo darbvirsmu. Ctrl+Alt+←/→ pārslēdz uz blakus darbvirsmu, Ctrl+Alt+Shift+←/→ pārvieto logu uz turieni. Tukšs nosaukums nozīmē darbvirsmas numuru.", "Shiftiga viib kiirklahv akna sellele töölauale. Ctrl+Alt+←/→ vahetab naabertöölauale, Ctrl+Alt+Shift+←/→ viib akna sinna. Tühi nimi tähendab töölaua numbrit.", "Med Shift flytter en hurtigtast vinduet til det skrivebordet. Ctrl+Alt+←/→ bytter til naboskrivebordet, Ctrl+Alt+Shift+←/→ flytter vinduet dit. Et tomt navn betyr skrivebordets nummer."],
     })
 }

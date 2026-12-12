@@ -234,6 +234,7 @@ section + section { border-top: 1px solid var(--line); }
   transition: transform 0.4s cubic-bezier(0.2, 0.7, 0.1, 1);
 }
 .wall-list li:hover img { transform: translateY(-4px); }
+.walls-more { margin-top: 2rem; color: var(--muted); }
 .wall-list span { display: block; margin-top: 0.6rem; font-size: var(--step--1); color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .wall-list img { transition: none; } }
 

@@ -13,6 +13,8 @@
 #   --foot           also start a foot terminal (window mode)
 #   --wait SECS      delay before screenshot/measure/script (default 2)
 #   --timeout SECS   time allowed for the script, beyond --wait and --measure (default 30)
+#   --labwc DIR      labwc's configuration directory (default tools/labwc), e.g. one written by
+#                    `jantar-shell labwc-config` with JANTAR_LABWC_DIR set
 #   --script FILE    after the delay, source FILE inside labwc (bash). It can use
 #                    `shot FILE` (grim screenshot), $P (jantar-shell pid), $LOG and $RESULT;
 #                    e.g. edit jantar.toml under $XDG_CONFIG_HOME and take screenshots.
@@ -33,6 +35,7 @@ FOOT=0
 WAIT=2
 EXTRA=30
 SCRIPT=""
+LABWC_DIR="$ROOT/tools/labwc"
 SHELL_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -48,8 +51,9 @@ while [[ $# -gt 0 ]]; do
         --wait) WAIT=$2; shift ;;
         --timeout) EXTRA=$2; shift ;;
         --script) SCRIPT=$(realpath "$2"); shift ;;
+        --labwc) LABWC_DIR=$(realpath "$2"); shift ;;
         --) shift; SHELL_ARGS=("$@"); break ;;
-        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -125,6 +129,10 @@ IN
 } >"$INNER"
 chmod +x "$INNER"
 
+# Inside the Jantar session the shell would write the session's own labwc configuration
+# (and the test's settings would land there): only into a directory of the test's own.
+[[ -z ${JANTAR_LABWC_DIR:-} ]] && unset JANTAR_LABWC_SHIPPED
+
 ENVV=()
 if [[ $HEADLESS -eq 1 ]]; then
     ENVV=(WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS="$OUTPUTS" WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman)
@@ -134,7 +142,7 @@ TIMEOUT=()
 
 set +e
 env "${ENVV[@]+"${ENVV[@]}"}" "${TIMEOUT[@]+"${TIMEOUT[@]}"}" \
-    labwc -C "$ROOT/tools/labwc" -s "$INNER" >"$OUT/labwc.log" 2>&1
+    labwc -C "$LABWC_DIR" -s "$INNER" >"$OUT/labwc.log" 2>&1
 code=$?
 set -e
 [[ -f $RESULT ]] && cat "$RESULT"

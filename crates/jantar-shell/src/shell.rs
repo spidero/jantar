@@ -82,6 +82,7 @@ use crate::tr::{self, Lang, Msg};
 use crate::volume_popup::Press;
 use crate::wallpaper::Wallpaper;
 use crate::widgets;
+use crate::workspaces;
 use crate::{bubbles, notifications, tray, volume};
 use jantar_config::watch::ConfigWatcher;
 
@@ -178,6 +179,9 @@ const TRASH_NOTE: u32 = u32::MAX - 4;
 const TRASH_ACTION: &str = "trash";
 /// A failed locker is started again at most this many times in a row…
 const LOCK_RESTARTS: u32 = 5;
+/// How long after a desktop change the focus is let settle before the windows' desktops
+/// are worked out again.
+const DESKTOP_SETTLE: Duration = Duration::from_millis(80);
 /// …unless it had run this long (then the count starts over).
 const LOCK_STEADY: Duration = Duration::from_secs(30);
 
@@ -250,6 +254,14 @@ pub struct Shell {
     task_apps: HashMap<String, (Option<String>, Option<PathBuf>)>,
     /// A panel update for the windows is scheduled.
     windows_dirty: bool,
+    /// The compositor's virtual desktops.
+    workspaces: workspaces::Workspaces,
+    /// The desktop (from 0) of each window by key, as the shell worked it out: a window
+    /// opened or activated is on the current desktop (no protocol tells it).
+    window_desktops: HashMap<u64, usize>,
+    /// The desktop changed a moment ago: the focus may still be moving, so the windows'
+    /// desktops wait until then.
+    desktop_settling: Option<Instant>,
     /// The panels are in edit mode (new panels too).
     editing: bool,
     /// The last state NetworkManager reported.
@@ -469,6 +481,9 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         shared,
         task_apps: HashMap::new(),
         windows_dirty: false,
+        workspaces: workspaces::Workspaces::bind(&globals, &qh),
+        window_desktops: HashMap::new(),
+        desktop_settling: None,
         nm_state: network::NetState::default(),
         battery_warned: None,
         locking: false,
@@ -952,7 +967,8 @@ impl Shell {
         }
     }
 
-    /// Write labwc's configuration (keyboard, the quake key) and have labwc read it again.
+    /// Write labwc's configuration (keyboard, the quake key, desktops) and have labwc read it
+    /// again.
     pub fn sync_labwc(&mut self) {
         if crate::labwc::sync(&self.config)
             && let Err(e) =
@@ -1105,7 +1121,10 @@ impl Shell {
             return;
         }
         let old = std::mem::replace(&mut self.config, new);
-        if old.keyboard != self.config.keyboard || old.term.quake.key != self.config.term.quake.key {
+        if old.keyboard != self.config.keyboard
+            || old.term.quake.key != self.config.term.quake.key
+            || old.desktops != self.config.desktops
+        {
             self.sync_labwc();
         }
         let qh = self.qh.clone();
@@ -1402,6 +1421,8 @@ impl Shell {
                     t.send(tray::Cmd::Scroll(key, steps));
                 }
             }
+            jantar_ui::Request::Desktop(index) => self.workspaces.activate(index),
+            jantar_ui::Request::DesktopStep(steps) => self.workspaces.step(steps),
         }
     }
 
@@ -1884,6 +1905,69 @@ impl Shell {
         &mut self.toplevels
     }
 
+    pub fn workspaces_mut(&mut self) -> &mut workspaces::Workspaces {
+        &mut self.workspaces
+    }
+
+    /// The desktops or the active one changed. The windows' desktops are worked out again
+    /// a moment later, when the compositor has moved the focus to the new desktop's window
+    /// (or kept it on the window taken along).
+    pub fn desktops_changed(&mut self) {
+        let until = Instant::now() + DESKTOP_SETTLE;
+        self.desktop_settling = Some(until);
+        let timer = Timer::from_deadline(until);
+        if let Err(e) = self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
+            // A later change keeps its own, later deadline.
+            if shell.desktop_settling.is_some_and(|u| u <= Instant::now()) {
+                shell.desktop_settling = None;
+                shell.windows_changed();
+            }
+            TimeoutAction::Drop
+        }) {
+            log::warn!("desktop timer: {e}");
+            self.desktop_settling = None;
+        }
+        self.windows_changed();
+    }
+
+    /// Work out the windows' desktops (see `window_desktops`) and what the switcher shows.
+    fn update_desktops(&mut self) -> widgets::DeskState {
+        let count = self.workspaces.names().len();
+        let current = self.workspaces.active();
+        let alive: std::collections::HashSet<u64> = self.toplevels.windows().map(|w| w.key).collect();
+        self.window_desktops.retain(|k, _| alive.contains(k));
+        // labwc moves the windows of removed desktops to the first one.
+        for d in self.window_desktops.values_mut() {
+            if *d >= count.max(1) {
+                *d = 0;
+            }
+        }
+        if let Some(current) = current
+            && self.desktop_settling.is_none()
+        {
+            for w in self.toplevels.windows() {
+                if w.activated || !self.window_desktops.contains_key(&w.key) {
+                    self.window_desktops.insert(w.key, current);
+                }
+            }
+        }
+        let mut occupied = vec![false; count];
+        for w in self.toplevels.windows().filter(|w| !w.has_parent) {
+            if let Some(o) = self
+                .window_desktops
+                .get(&w.key)
+                .and_then(|&d| occupied.get_mut(d))
+            {
+                *o = true;
+            }
+        }
+        widgets::DeskState {
+            names: self.workspaces.names().to_vec(),
+            active: current,
+            occupied,
+        }
+    }
+
     /// The set of windows or one of them changed: the panels are updated once the
     /// current batch of Wayland events is handled (one redraw for many windows' `done`).
     pub fn windows_changed(&mut self) {
@@ -1896,6 +1980,8 @@ impl Shell {
 
     fn update_tasks(&mut self) {
         self.windows_dirty = false;
+        let desks = self.update_desktops();
+        let current = desks.active;
         if log::log_enabled!(log::Level::Debug) {
             let list: Vec<String> = self
                 .toplevels
@@ -1936,12 +2022,33 @@ impl Shell {
                 activated: w.activated,
                 minimized: w.minimized,
                 outputs: w.outputs.clone(),
+                on_current_desktop: current.is_none()
+                    || self
+                        .window_desktops
+                        .get(&w.key)
+                        .is_none_or(|&d| Some(d) == current),
             });
         }
-        if *self.shared.tasks.borrow() == tasks {
+        if *self.shared.tasks.borrow() == tasks && *self.shared.desks.borrow() == desks {
             return;
         }
+        if log::log_enabled!(log::Level::Debug) {
+            let mut on: Vec<_> = self
+                .window_desktops
+                .iter()
+                .map(|(k, d)| format!("{k}:{}", d + 1))
+                .collect();
+            on.sort();
+            log::debug!(
+                "desktops: {} of {} [{}]; windows on {}",
+                desks.active.map_or(0, |a| a + 1),
+                desks.names.len(),
+                desks.names.join(","),
+                on.join(" ")
+            );
+        }
         *self.shared.tasks.borrow_mut() = tasks;
+        *self.shared.desks.borrow_mut() = desks;
         let mut env = Env {
             globals: &self.globals,
             text: &mut self.text,
@@ -3863,6 +3970,17 @@ impl PointerHandler for Shell {
             }
             if self.app_menu.as_ref().is_some_and(|m| m.surface() == &ev.surface) {
                 self.app_menu_pointer(ev);
+                continue;
+            }
+            // The wheel over the wallpaper or its icons switches desktops (labwc does that
+            // on its own background, which ours covers).
+            if let PointerEventKind::Axis { vertical, .. } = ev.kind
+                && (self.desktop.owns(&ev.surface) || self.desktop.is_host(&ev.surface))
+            {
+                let steps = scroll_steps(&mut self.scroll_rest, &vertical);
+                if steps != 0 && self.config.desktops.wheel {
+                    self.workspaces.step(steps.signum());
+                }
                 continue;
             }
             if self.desktop.owns(&ev.surface) {
