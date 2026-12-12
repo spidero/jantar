@@ -96,6 +96,20 @@ pub fn parse_uri_list(list: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// A `file://` URI for an absolute `path` (bytes outside the unreserved set escaped).
+pub fn to_uri(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut uri = String::from("file://");
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            uri.push(char::from(b));
+        } else {
+            uri.push_str(&format!("%{b:02X}"));
+        }
+    }
+    uri
+}
+
 /// `%XX` escapes to bytes (None: a broken escape).
 fn percent_decode(s: &str) -> Option<Vec<u8>> {
     let b = s.as_bytes();
@@ -267,6 +281,9 @@ mod tests {
             parse_uri_list(list),
             vec![PathBuf::from("/home/a/Zdjęcie 1.jpg"), PathBuf::from("/tmp/b")]
         );
+        let odd = PathBuf::from("/home/a/Zdjęcie 1#%?.jpg");
+        assert_eq!(to_uri(&odd), "file:///home/a/Zdj%C4%99cie%201%23%25%3F.jpg");
+        assert_eq!(parse_uri_list(&to_uri(&odd)), vec![odd]);
     }
 
     #[test]

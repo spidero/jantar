@@ -17,6 +17,7 @@ use jantar_ui::{Rect, Text};
 use jantar_xdg::icons::Icons;
 use jantar_xdg::mime::MimeDb;
 use smithay_client_toolkit::{
+    compositor::Region,
     reexports::{
         client::{
             QueueHandle,
@@ -79,6 +80,13 @@ pub enum Event {
         at: (f64, f64),
         serial: u32,
     },
+    /// Icons with files started moving: drag `files` to other programs too, from the
+    /// press with `serial` on icon `surface`.
+    DragOut {
+        surface: WlSurface,
+        serial: u32,
+        files: Vec<std::path::PathBuf>,
+    },
 }
 
 struct View {
@@ -105,6 +113,7 @@ impl View {
 
 struct Press {
     index: usize,
+    serial: u32,
     /// Pointer position on the icon at the press.
     grab: (f64, f64),
     dragging: bool,
@@ -666,13 +675,18 @@ impl Desktop {
                     self.set_hovered(globals, text, config, None);
                 }
             }
-            PointerEventKind::Press { button: BTN_LEFT, .. } => {
+            PointerEventKind::Press {
+                button: BTN_LEFT,
+                serial,
+                ..
+            } => {
                 // A press on a selected icon keeps the group (to drag it).
                 if !self.selected.contains(&index) {
                     self.select(globals, text, config, Some(index));
                 }
                 self.press = Some(Press {
                     index,
+                    serial,
                     grab: ev.position,
                     dragging: false,
                     starts: Vec::new(),
@@ -700,53 +714,37 @@ impl Desktop {
                 if !press.dragging && dx.hypot(dy) < DRAG_START {
                     return None;
                 }
-                if !press.dragging {
+                let start = !press.dragging;
+                if start {
                     press.starts = self.selected.iter().map(|&i| (i, self.views[i].pos)).collect();
                 }
                 press.dragging = true;
+                let serial = press.serial;
                 // Events keep coming from the pressed icon's surface (implicit grab), in
-                // its coordinates: move it (and the rest of the selection) by the
-                // pointer's offset from the grab point.
-                let (dx, dy) = (dx.round() as i32, dy.round() as i32);
-                for &i in &self.selected {
-                    let v = &mut self.views[i];
-                    v.pos = (v.pos.0 + dx, v.pos.1 + dy);
-                    v.subsurface.set_position(v.pos.0, v.pos.1);
-                }
-                if let Some(host) = &self.host {
-                    host.parent.commit();
-                }
-                // The pointer on the wallpaper: over a trash or folder icon?
-                let p = self.views[press.index].pos;
+                // its coordinates.
+                let p = self.views[index].pos;
                 let at = (f64::from(p.0) + ev.position.0, f64::from(p.1) + ev.position.1);
-                let target = self.drop_target(config, at);
-                self.set_target(globals, text, config, target);
+                self.drag_motion(globals, text, config, Some(at));
+                // Files go to other programs too (then the compositor takes the pointer
+                // and drag and drop events drive the icons).
+                if start {
+                    let files: Vec<_> = self.selected.iter().filter_map(|&i| self.file(i)).collect();
+                    if !files.is_empty() {
+                        return Some(Event::DragOut {
+                            surface: ev.surface.clone(),
+                            serial,
+                            files,
+                        });
+                    }
+                }
             }
             PointerEventKind::Release { button: BTN_LEFT, .. } => {
-                let press = self.press.take()?;
-                if press.dragging {
-                    self.last_click = None;
-                    if let Some(target) = press.target {
-                        // Where it was let go, before the icons go back.
-                        let p = self.views[press.index].pos;
-                        let at = (f64::from(p.0) + ev.position.0, f64::from(p.1) + ev.position.1);
-                        self.draw(globals, text, config, target); // no longer highlighted
-                        // Back to their cells: the files go, and their icons with them,
-                        // only when that works (and the trash asks first).
-                        for &(i, pos) in &press.starts {
-                            let v = &mut self.views[i];
-                            v.pos = pos;
-                            v.subsurface.set_position(pos.0, pos.1);
-                        }
-                        if let Some(host) = &self.host {
-                            host.parent.commit();
-                        }
-                        let files: Vec<_> = self.selected.iter().filter_map(|&i| self.file(i)).collect();
-                        return (!files.is_empty()).then_some(Event::Drop { target, files, at });
-                    }
-                    self.drop_icons(config, press.index);
-                    return None;
+                if self.press.as_ref().is_some_and(|p| p.dragging) {
+                    let p = self.views[index].pos;
+                    let at = (f64::from(p.0) + ev.position.0, f64::from(p.1) + ev.position.1);
+                    return self.drag_end(globals, text, config, Some(at));
                 }
+                self.press.take()?;
                 // A click (no drag) in a group selects that one icon.
                 if self.selected.len() > 1 {
                     self.select(globals, text, config, Some(index));
@@ -764,6 +762,178 @@ impl Desktop {
             _ => {}
         }
         None
+    }
+
+    /// Dragged icons follow the pointer, at `at` on the wallpaper (None: it left the
+    /// desktop for another program; the icons wait in their cells).
+    pub fn drag_motion(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        config: &Config,
+        at: Option<(f64, f64)>,
+    ) {
+        let Some(press) = self.press.as_ref().filter(|p| p.dragging) else {
+            return;
+        };
+        let pressed = press.index;
+        let mut places: Vec<(usize, (i32, i32))> = press.starts.clone();
+        if let Some(at) = at {
+            // The pressed icon keeps the grab point under the pointer, the rest of the
+            // selection moves with it.
+            let start = press
+                .starts
+                .iter()
+                .find(|s| s.0 == pressed)
+                .map_or(self.views[pressed].pos, |s| s.1);
+            let dx = (at.0 - press.grab.0).round() as i32 - start.0;
+            let dy = (at.1 - press.grab.1).round() as i32 - start.1;
+            for (_, pos) in &mut places {
+                *pos = (pos.0 + dx, pos.1 + dy);
+            }
+        }
+        for (i, pos) in places {
+            if let Some(v) = self.views.get_mut(i) {
+                v.pos = pos;
+                v.subsurface.set_position(pos.0, pos.1);
+            }
+        }
+        if let Some(host) = &self.host {
+            host.parent.commit();
+        }
+        // Over a trash or folder icon?
+        let target = at.and_then(|at| self.drop_target(config, at));
+        self.set_target(globals, text, config, target);
+    }
+
+    /// Dragged icons were let go at `at` on the wallpaper (None: elsewhere, or the drag
+    /// was cancelled: they go back to their cells).
+    pub fn drag_end(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        config: &Config,
+        at: Option<(f64, f64)>,
+    ) -> Option<Event> {
+        let press = self.press.take().filter(|p| p.dragging)?;
+        self.last_click = None;
+        self.pass_through(None, &press, false);
+        if let Some(target) = press.target {
+            self.draw(globals, text, config, target); // no longer highlighted
+        }
+        let Some(at) = at else {
+            self.put_back(&press);
+            return None;
+        };
+        if let Some(target) = press.target {
+            // Back to their cells: the files go, and their icons with them, only when
+            // that works (and the trash asks first).
+            self.put_back(&press);
+            let files: Vec<_> = self.selected.iter().filter_map(|&i| self.file(i)).collect();
+            return (!files.is_empty()).then_some(Event::Drop { target, files, at });
+        }
+        self.drop_icons(config, press.index);
+        None
+    }
+
+    /// While a drag runs, the dragged icons let the pointer through to what is under
+    /// them (the drag events then name the wallpaper or an icon that stands still).
+    pub fn drag_pass_through(&self, globals: &Globals) {
+        if let Some(press) = &self.press {
+            self.pass_through(Some(globals), press, true);
+        }
+    }
+
+    fn pass_through(&self, globals: Option<&Globals>, press: &Press, on: bool) {
+        let region = match globals.filter(|_| on).map(|g| Region::new(&g.compositor)) {
+            Some(Ok(r)) => Some(r),
+            Some(Err(e)) => {
+                log::warn!("desktop: no input region: {e}");
+                return;
+            }
+            None => None,
+        };
+        for &(i, _) in &press.starts {
+            if let Some(v) = self.views.get(i) {
+                v.surface.set_input_region(region.as_ref().map(Region::wl_region));
+                v.surface.commit();
+            }
+        }
+        if let Some(host) = &self.host {
+            host.parent.commit();
+        }
+    }
+
+    fn put_back(&mut self, press: &Press) {
+        for &(i, pos) in &press.starts {
+            if let Some(v) = self.views.get_mut(i) {
+                v.pos = pos;
+                v.subsurface.set_position(pos.0, pos.1);
+            }
+        }
+        if let Some(host) = &self.host {
+            host.parent.commit();
+        }
+    }
+
+    /// The image under the pointer while icons are dragged over other programs: the
+    /// pressed icon, held where it was grabbed. Over the desktop (`show` false) nothing,
+    /// the icons themselves move there. `placed`: the grab offset was given already
+    /// (offsets add up).
+    pub fn drag_image(
+        &mut self,
+        globals: &Globals,
+        config: &Config,
+        surface: &WlSurface,
+        show: bool,
+        placed: &mut bool,
+    ) {
+        if !show {
+            surface.attach(None, 0, 0);
+            surface.commit();
+            return;
+        }
+        let (Some(host), Some(press)) = (&self.host, &self.press) else {
+            return;
+        };
+        let Some(item) = self.items.get(press.index) else {
+            return;
+        };
+        let grid = Grid::new(config, host.area);
+        let scale = host.scale120.div_ceil(120).max(1);
+        let names: Vec<&str> = item.icons.iter().map(String::as_str).collect();
+        let Some(image) = self
+            .icons
+            .lookup_any(&names, grid.icon, scale)
+            .and_then(|path| jantar_xdg::icons::render(&path, grid.icon * scale))
+        else {
+            return;
+        };
+        if !*placed && smithay_client_toolkit::reexports::client::Proxy::version(surface) >= 5 {
+            // The icon stands in its cell like on the desktop, the grab point at the pointer.
+            let x = grid.cell.0 / 2 - grid.icon as i32 / 2 - press.grab.0.round() as i32;
+            let y = 6 - press.grab.1.round() as i32;
+            surface.offset(x, y);
+        }
+        *placed = true;
+        let pool = match &mut self.pool {
+            Some(p) => p,
+            None => match SlotPool::new((image.width() * image.height() * 4) as usize, &globals.shm) {
+                Ok(p) => self.pool.insert(p),
+                Err(e) => {
+                    log::warn!("desktop: cannot create shm pool: {e}");
+                    return;
+                }
+            },
+        };
+        render::present(
+            pool,
+            self.format,
+            surface,
+            &image,
+            Target::BufferScale(scale as i32),
+            &[],
+        );
     }
 
     /// Dragged icons were let go: snap each to the nearest free cell (the pressed one

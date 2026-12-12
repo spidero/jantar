@@ -345,6 +345,7 @@ impl DataDeviceHandler for App {
             uris.join(" ")
         ));
         offer.finish();
+        let _ = conn.flush();
         self.done = true;
     }
 }

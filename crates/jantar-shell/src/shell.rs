@@ -3847,6 +3847,11 @@ impl PointerHandler for Shell {
                         self.open_icon_menu(index, at, serial)
                     }
                     Some(desktop::Event::Drop { target, files, at }) => self.drop_on_icon(target, files, at),
+                    Some(desktop::Event::DragOut {
+                        surface,
+                        serial,
+                        files,
+                    }) => self.dnd_start(&self.qh.clone(), &surface, serial, files),
                     None => {}
                 }
                 continue;

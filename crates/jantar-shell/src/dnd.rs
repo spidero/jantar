@@ -6,6 +6,11 @@
 //! do), unless the program they come from offers only one of the two. The list of files
 //! is read as soon as the drag comes over the desktop, so the program learns early which
 //! of the two will happen; copying runs in a thread, so big files never stop the shell.
+//!
+//! Desktop icons dragged out go to other programs as a real drag (the program moves or
+//! copies the files; the desktop sees the change through inotify). Over the desktop the
+//! same drag moves the icons, from the shell's own drag events: the compositor takes the
+//! pointer away for the whole drag.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -15,7 +20,7 @@ use smithay_client_toolkit::{
         DataDeviceManagerState, WritePipe,
         data_device::{DataDevice, DataDeviceHandler},
         data_offer::{DataOfferHandler, DragOffer},
-        data_source::DataSourceHandler,
+        data_source::{DataSourceHandler, DragSource},
     },
     reexports::{
         calloop::{LoopHandle, PostAction, channel},
@@ -35,6 +40,8 @@ use crate::menu::Action;
 use crate::{notifications, tr, tr::Msg};
 
 const URI_LIST: &str = "text/uri-list";
+/// Paths, one per line, for programs that take text only.
+const TEXT: &str = "text/plain;charset=utf-8";
 /// A list longer than this is not a list of files someone dragged.
 const MAX_LIST: usize = 1 << 20;
 /// File names listed in the trash question; the rest are counted.
@@ -61,6 +68,26 @@ pub struct Dnd {
     done_tx: channel::Sender<Done>,
     /// Files dropped on the trash, waiting for the answer to the question.
     pub trash_pending: Vec<PathBuf>,
+    outgoing: Option<Outgoing>,
+}
+
+/// Desktop icons being dragged (maybe out to other programs).
+struct Outgoing {
+    source: DragSource,
+    /// The image under the pointer outside the desktop.
+    icon: WlSurface,
+    /// The grab offset was set on `icon`.
+    placed: bool,
+    files: Vec<PathBuf>,
+    /// Over the desktop (the icons follow the pointer, no image); false at first, until
+    /// the first enter here.
+    over: bool,
+    /// Dropped on the desktop: the shell did what the drop asked.
+    done: bool,
+    /// The action the target chose last.
+    action: DndAction,
+    /// Counts leaves (and enters), so a late check after a leave sees one followed.
+    leaves: u64,
 }
 
 /// A drag from another program over the desktop.
@@ -97,6 +124,7 @@ impl Dnd {
             generation: 0,
             done_tx,
             trash_pending: Vec::new(),
+            outgoing: None,
         }
     }
 
@@ -131,6 +159,71 @@ fn actions(op: Op) -> (DndAction, DndAction) {
 }
 
 impl Shell {
+    /// Icons with `files` started moving on the desktop: drag them to other programs
+    /// too, from the press with `serial` on icon `origin`.
+    pub(super) fn dnd_start(
+        &mut self,
+        qh: &QueueHandle<Self>,
+        origin: &WlSurface,
+        serial: u32,
+        files: Vec<PathBuf>,
+    ) {
+        let (Some(manager), Some(device)) = (&self.dnd.manager, &self.dnd.device) else {
+            return;
+        };
+        let source =
+            manager.create_drag_and_drop_source(qh, [URI_LIST, TEXT], DndAction::Copy | DndAction::Move);
+        let icon = self.globals.compositor.create_surface(qh);
+        source.start_drag(device, origin, Some(&icon), serial);
+        self.desktop.drag_pass_through(&self.globals);
+        log::debug!("drag and drop: dragging {} file(s) from the desktop", files.len());
+        // The image shows from the start, right over the pressed icon: a quick move out to
+        // another window may bring no event here at all. Over the desktop it goes.
+        let mut placed = false;
+        self.desktop
+            .drag_image(&self.globals, &self.config, &icon, true, &mut placed);
+        if let Some(old) = self.dnd.outgoing.replace(Outgoing {
+            source,
+            icon,
+            placed,
+            files,
+            over: false,
+            done: false,
+            action: DndAction::empty(),
+            leaves: 0,
+        }) {
+            old.icon.destroy();
+        }
+    }
+
+    /// Our own drag is over `at` on the wallpaper (None: elsewhere): the icons follow,
+    /// or wait in their cells while the image of the icon is shown instead.
+    fn dnd_own_moved(&mut self, at: Option<(f64, f64)>) {
+        self.desktop
+            .drag_motion(&self.globals, &mut self.text, &self.config, at);
+        let Some(out) = self.dnd.outgoing.as_mut() else {
+            return;
+        };
+        let over = at.is_some();
+        if out.over != over {
+            out.over = over;
+            self.desktop
+                .drag_image(&self.globals, &self.config, &out.icon, !over, &mut out.placed);
+        }
+    }
+
+    /// Our own drag ended (finished elsewhere or cancelled): forget it, the icons go back.
+    fn dnd_own_end(&mut self) {
+        let Some(out) = self.dnd.outgoing.take() else {
+            return;
+        };
+        if !out.done {
+            self.desktop
+                .drag_end(&self.globals, &mut self.text, &self.config, None);
+        }
+        out.icon.destroy();
+    }
+
     /// Where the files under the pointer would go: the folder icon's folder, else the
     /// Desktop folder (the trash: None).
     fn dnd_dir(&self, target: Option<usize>) -> Option<PathBuf> {
@@ -403,6 +496,19 @@ impl DataDeviceHandler for Shell {
             return;
         };
         let at = self.desktop.dnd_point(surface, (x, y));
+        if let Some(out) = self.dnd.outgoing.as_mut() {
+            out.leaves += 1; // a pending leave is over
+            // Our own icons: over the desktop they move, a drop there places them.
+            let action = if at.is_some() {
+                DndAction::Move
+            } else {
+                DndAction::empty()
+            };
+            offer.accept_mime_type(offer.serial, at.map(|_| URI_LIST.into()));
+            offer.set_actions(action, action);
+            self.dnd_own_moved(at);
+            return;
+        }
         let files = offer.with_mime_types(|m| m.iter().any(|m| m == URI_LIST));
         if at.is_none() || !files {
             offer.accept_mime_type(offer.serial, None);
@@ -425,6 +531,23 @@ impl DataDeviceHandler for Shell {
     }
 
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
+        if let Some(out) = self.dnd.outgoing.as_mut().filter(|o| !o.done) {
+            // Between two of our surfaces a leave comes right before the next enter: the
+            // icons go back only when none follows.
+            out.leaves += 1;
+            let leave = out.leaves;
+            self.handle.insert_idle(move |shell| {
+                if shell
+                    .dnd
+                    .outgoing
+                    .as_ref()
+                    .is_some_and(|o| o.leaves == leave && !o.done)
+                {
+                    shell.dnd_own_moved(None);
+                }
+            });
+            return;
+        }
         // After a drop the list may still be on its way.
         if self.dnd.incoming.as_ref().is_some_and(|i| !i.dropped) {
             self.dnd.incoming = None;
@@ -434,20 +557,50 @@ impl DataDeviceHandler for Shell {
     }
 
     fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, device: &WlDataDevice, x: f64, y: f64) {
-        if self.dnd.incoming.is_none() {
-            return;
-        }
         let Some(offer) = self.dnd.offer(device) else {
             return;
         };
         let at = self.desktop.dnd_point(&offer.surface, (x, y));
-        self.dnd_moved(at);
+        if self.dnd.outgoing.is_some() {
+            let was = self.dnd.outgoing.as_ref().is_some_and(|o| o.over);
+            if was != at.is_some() {
+                let action = if at.is_some() {
+                    DndAction::Move
+                } else {
+                    DndAction::empty()
+                };
+                offer.accept_mime_type(offer.serial, at.map(|_| URI_LIST.into()));
+                offer.set_actions(action, action);
+            }
+            self.dnd_own_moved(at);
+        } else if self.dnd.incoming.is_some() {
+            self.dnd_moved(at);
+        }
     }
 
     fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
 
     fn drop_performed(&mut self, _: &Connection, _: &QueueHandle<Self>, device: &WlDataDevice) {
         let offer = self.dnd.offer(device);
+        if let Some(out) = self.dnd.outgoing.as_mut() {
+            // Our own icons let go on the desktop.
+            out.done = true;
+            let at = offer
+                .as_ref()
+                .and_then(|o| self.desktop.dnd_point(&o.surface, (o.x, o.y)));
+            if let Some(o) = &offer
+                && !o.selected_action.is_empty()
+            {
+                o.finish();
+            }
+            let event = self
+                .desktop
+                .drag_end(&self.globals, &mut self.text, &self.config, at);
+            if let Some(crate::desktop::Event::Drop { target, files, at }) = event {
+                self.drop_on_icon(target, files, at);
+            }
+            return;
+        }
         let Some(inc) = self.dnd.incoming.as_mut() else {
             return;
         };
@@ -467,20 +620,75 @@ impl DataOfferHandler for Shell {
     fn selected_action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &mut DragOffer, _: DndAction) {}
 }
 
-/// The shell offers no data yet (dragging icons out comes later).
+/// Desktop files dragged out to other programs.
 impl DataSourceHandler for Shell {
     fn accept_mime(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: Option<String>) {}
+
     fn send_request(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &WlDataSource,
-        _: String,
-        _: WritePipe,
+        source: &WlDataSource,
+        mime: String,
+        mut pipe: WritePipe,
     ) {
+        let Some(out) = self.dnd.outgoing.as_ref().filter(|o| o.source.inner() == source) else {
+            return;
+        };
+        let data: String = if mime == URI_LIST {
+            out.files
+                .iter()
+                .map(|f| jantar_xdg::files::to_uri(f) + "\r\n")
+                .collect()
+        } else {
+            let paths: Vec<_> = out.files.iter().map(|f| f.to_string_lossy()).collect();
+            paths.join("\n")
+        };
+        // A program slow to read must not stop the shell.
+        let spawned = std::thread::Builder::new()
+            .name("jantar-dnd-send".into())
+            .spawn(move || {
+                if let Err(e) = io::Write::write_all(&mut pipe, data.as_bytes()) {
+                    log::debug!("drag and drop: sending the files: {e}");
+                }
+            });
+        if let Err(e) = spawned {
+            log::warn!("drag and drop: {e}");
+        }
     }
-    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+
+    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        // labwc sends this after dnd_finished too: by then the drag is forgotten.
+        if self
+            .dnd
+            .outgoing
+            .as_ref()
+            .is_some_and(|o| o.source.inner() == source)
+        {
+            log::debug!("drag and drop: dragging from the desktop cancelled");
+            self.dnd_own_end();
+        }
+    }
+
     fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
-    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
-    fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: DndAction) {}
+
+    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        let Some(out) = self.dnd.outgoing.as_ref().filter(|o| o.source.inner() == source) else {
+            return;
+        };
+        if !out.done {
+            log::info!(
+                "drag and drop: {} file(s) taken by another program ({:?})",
+                out.files.len(),
+                out.action
+            );
+        }
+        self.dnd_own_end();
+    }
+
+    fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource, action: DndAction) {
+        if let Some(out) = self.dnd.outgoing.as_mut().filter(|o| o.source.inner() == source) {
+            out.action = action;
+        }
+    }
 }

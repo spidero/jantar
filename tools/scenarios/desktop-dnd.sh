@@ -3,7 +3,9 @@
 # in headless labwc: onto empty space (moved into the Desktop folder, its icon where it
 # was let go), onto a folder icon (moved into it; names with spaces and Polish letters),
 # onto the trash (a question first), from another file system (copied, the original
-# stays), from a program that offers only copying, and a web address (refused).
+# stays), from a program that offers only copying, and a web address (refused). Then
+# the other way: a desktop icon dragged into a window (the program gets the file, the
+# icon waits in its cell), let go where nothing takes it (back) and moved on the desktop.
 #
 #   tools/scenarios/desktop-dnd.sh [--no-build]
 #
@@ -105,5 +107,32 @@ before=$(ls "$DESK" | wc -l)
 drag_in "$(ix 6)" "$(iy 0)" "https://example.com/obraz.png"
 check "a web address is refused" '[[ $(out) == *CANCELLED* && $(ls "$DESK" | wc -l) == "$before" ]]'
 
-shot "$D/dnd-6-end.png"
+# 7. Desktop -> program: x.txt (3,2) into a window that takes files; a picture of the icon
+# follows the pointer over the window.
+"$REL/jantar-testinput" window target >"$D/dnd-target.out" 2>>"$D/ti.log" &
+win=$!
+sleep 0.8
+$TI move "$(ix 3)" "$(iy 2)" press left sleep 100 move $(($(ix 3) + 20)) "$(iy 2)" sleep 100 \
+    move 600 380 sleep 200 move 620 380 sleep 1500 release left sleep 800 &
+ti=$!
+sleep 1.4
+shot "$D/dnd-7-out.png"
+wait "$ti"
+sleep 0.3
+kill "$win" 2>/dev/null
+wait "$win" 2>/dev/null
+check "the program got the file" "grep -qx 'DROPPED move file://$DESK/x.txt' '$D/dnd-target.out'"
+check "the icon waits in its cell" '[[ -e $DESK/x.txt ]] && grep -qP "^3\t2\tx.txt$" "$STATE"'
+
+# 8. Let go over the panel (takes nothing): back in its cell.
+$TI move "$(ix 3)" "$(iy 2)" press left sleep 100 move $(($(ix 3) + 20)) "$(iy 2)" sleep 100 \
+    move 700 700 sleep 200 move 701 700 sleep 200 release left sleep 600
+check "let go where nothing takes it: back" '[[ -e $DESK/x.txt ]] && grep -qP "^3\t2\tx.txt$" "$STATE"'
+
+# 9. On the desktop it still moves to the cell it is let go in.
+$TI move "$(ix 3)" "$(iy 2)" press left sleep 100 move $(($(ix 3) + 20)) "$(iy 2)" sleep 100 \
+    move "$(ix 6)" "$(iy 3)" sleep 200 move $(($(ix 6) + 1)) "$(iy 3)" sleep 200 release left sleep 600
+check "moved on the desktop" 'grep -qP "^6\t3\tx.txt$" "$STATE"'
+
+shot "$D/dnd-9-end.png"
 grep -i 'panic' "$LOG" && fail "no panic" || pass "no panic"
