@@ -198,10 +198,13 @@ const SHOT_FOLDER: &str = "folder";
 const DISK_NOTE: u32 = u32::MAX - 6;
 const DISK_OPEN: &str = "open";
 const DISK_EJECT: &str = "eject";
+/// Notification id of the live system's "changes are not kept", and its help button.
+const LIVE_NOTE: u32 = u32::MAX - 7;
+const LIVE_HELP: &str = "help";
+/// How long after the start the live note comes (the desktop is drawn by then).
+const LIVE_NOTE_DELAY: Duration = Duration::from_secs(3);
 /// The Bluetooth settings program the popup offers when it is installed.
 const BT_SETTINGS: &str = "blueman-manager";
-/// The overlay is gone from the screen before grim takes the picture.
-const SHOT_DELAY: Duration = Duration::from_millis(150);
 /// A failed locker is started again at most this many times in a row…
 const LOCK_RESTARTS: u32 = 5;
 /// How long after a desktop change the focus is let settle before the windows' desktops
@@ -277,7 +280,13 @@ pub struct Shell {
     /// the last picture (for its notification's buttons).
     select: Option<crate::screenshot::Select>,
     select_timer: Option<RegistrationToken>,
+    /// Hides the thickness shown after the wheel when nothing else is drawn.
+    toast_timer: Option<RegistrationToken>,
     shot_tx: channel::Sender<Result<crate::screenshot::Shot, String>>,
+    /// The monitors' frozen pictures are being taken (grim), for these monitors.
+    grab_tx: channel::Sender<crate::screenshot::Grabbed>,
+    grabbing: Option<(u64, Vec<crate::screenshot::Monitor>)>,
+    grab_id: u64,
     last_shot: Option<PathBuf>,
     /// Removable disks: the UDisks2 thread, and the disk the notification is about.
     disks: Option<crate::disks::Control>,
@@ -521,6 +530,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch screenshots: {e}")))?;
 
+    let (grab_tx, grab_rx) = channel::channel::<crate::screenshot::Grabbed>();
+    event_loop
+        .handle()
+        .insert_source(grab_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(result) = event {
+                shell.frames_ready(result);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch screenshots: {e}")))?;
+
     let (disk_tx, disk_rx) = channel::channel::<crate::disks::Event>();
     event_loop
         .handle()
@@ -652,7 +671,11 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         saver_tick_at: Instant::now(),
         select: None,
         select_timer: None,
+        toast_timer: None,
         shot_tx,
+        grab_tx,
+        grabbing: None,
+        grab_id: 0,
         last_shot: None,
         disks,
         disk_note: None,
@@ -693,6 +716,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     shell.watch_plugins();
     shell.watch_config();
     shell.watch_time_changes();
+    shell.live_note();
     let socket = shell.listen()?;
 
     while shell.running {
@@ -788,6 +812,10 @@ impl Shell {
                 );
                 panel.set_scale120(&mut env, scale120);
             }
+        }
+        if let Some(select) = self.select.as_mut() {
+            select.fractional_scale(obj, scale120);
+            self.redraw_select();
         }
         if let Some(menu) = self.menu.as_mut().filter(|m| m.is_fractional(obj)) {
             menu.set_scale120(&self.globals, &mut self.text, &self.config.theme, scale120);
@@ -1318,7 +1346,7 @@ impl Shell {
             | ipc::Command::BrightnessUp
             | ipc::Command::BrightnessDown => self.media_key(command),
             ipc::Command::Screenshot => {
-                self.take_screenshot(None);
+                self.take_screenshot();
                 "ok".into()
             }
             ipc::Command::ScreenshotArea => self.select_area(),
@@ -2845,6 +2873,11 @@ impl Shell {
                     } else if id == SHOT_NOTE {
                         self.close_note(id, notifications::Reason::Dismissed);
                         self.open_shot(key == SHOT_FOLDER);
+                    } else if id == LIVE_NOTE {
+                        self.close_note(id, notifications::Reason::Dismissed);
+                        if key == LIVE_HELP {
+                            self.open_live_help();
+                        }
                     } else if id == TRUST_NOTE || id == TRASH_NOTE {
                         // The shell's own notes: gone before what they ask for runs.
                         self.close_note(id, notifications::Reason::Dismissed);
@@ -3853,67 +3886,196 @@ impl Shell {
         pictures.join(tr::tr(self.lang, Msg::ScreenshotsDir))
     }
 
-    /// Take a screenshot of all monitors (None) or of an area, after `delay`.
-    fn take_screenshot_after(&mut self, area: Option<crate::screenshot::Area>, delay: Duration) {
+    /// Print: a screenshot of all monitors.
+    fn take_screenshot(&mut self) {
+        // A popup of the shell itself would be in the picture.
+        self.menu = None;
         let dir = self.shots_dir();
         let tx = self.shot_tx.clone();
-        let timer = self
-            .handle
-            .insert_source(Timer::from_duration(delay), move |_, _, _: &mut Shell| {
-                crate::screenshot::take(area, dir.clone(), tx.clone());
+        // A moment for the popup to go.
+        let timer = self.handle.insert_source(
+            Timer::from_duration(Duration::ZERO),
+            move |_, _, _: &mut Shell| {
+                crate::screenshot::take(dir.clone(), tx.clone());
                 TimeoutAction::Drop
-            });
+            },
+        );
         if let Err(e) = timer {
             log::error!("screenshot: no timer: {e}");
         }
     }
 
-    fn take_screenshot(&mut self, area: Option<crate::screenshot::Area>) {
-        // A popup of the shell itself would be in the picture.
-        self.menu = None;
-        self.take_screenshot_after(area, Duration::ZERO);
-    }
-
-    /// Shift+Print: the overlay for choosing an area, on every monitor.
+    /// Shift+Print: freeze every monitor, then the editor on them (or the program
+    /// `[screenshot]` names instead).
     fn select_area(&mut self) -> String {
-        if self.select.is_some() {
+        if self.select.is_some() || self.grabbing.is_some() {
+            return "ok".into();
+        }
+        if self.screensaver.is_shown() {
             return "ok".into();
         }
         self.menu = None;
-        let outputs: Vec<_> = self
-            .outputs
-            .values()
-            .filter_map(|e| {
-                let info = self.output_state.info(&e.output)?;
-                let (w, h) = info.logical_size?;
-                let pos = info.logical_position.unwrap_or((0, 0));
-                Some((
-                    e.output.clone(),
-                    pos,
-                    (w.max(1) as u32, h.max(1) as u32),
-                    e.wallpaper.scale120(),
-                ))
-            })
-            .collect();
-        if outputs.is_empty() {
+        let shot = &self.config.screenshot;
+        if shot.editor == jantar_config::ScreenshotEditor::Command
+            && let Some(cmd) = jantar_xdg::entry::split_args(&shot.command).filter(|c| !c.is_empty())
+        {
+            log::info!("screenshot: starting {}", cmd.join(" "));
+            self.run_command(cmd, false, None);
+            return "ok".into();
+        }
+        let mut monitors = Vec::new();
+        let mut targets = Vec::new();
+        for e in self.outputs.values() {
+            let Some(info) = self.output_state.info(&e.output) else {
+                continue;
+            };
+            let Some((w, h)) = info.logical_size else {
+                continue;
+            };
+            let (x, y) = info.logical_position.unwrap_or((0, 0));
+            let (w, h) = (w.max(1) as u32, h.max(1) as u32);
+            // From the mode and the logical size (the wallpaper's own scale can lag behind).
+            let scale120 = output_scale120(&info).unwrap_or_else(|| e.wallpaper.scale120());
+            monitors.push((
+                e.output.clone(),
+                crate::screenshot::Rect::new(x, y, w, h),
+                scale120,
+            ));
+            log::debug!(
+                "screenshot: monitor {} at {x},{y} {w}x{h}, scale {}",
+                e.name,
+                scale120 as f32 / 120.0
+            );
+            targets.push(crate::screenshot::GrabTarget {
+                name: e.name.clone(),
+                x,
+                y,
+                w,
+                h,
+                scale120,
+            });
+        }
+        if monitors.is_empty() {
             return "error: no monitor".into();
         }
-        log::info!("screenshot: choosing an area on {} monitor(s)", outputs.len());
-        let hint = tr::tr(self.lang, Msg::ScreenshotHint).to_string();
-        self.select = Some(crate::screenshot::Select::new(
-            &self.globals,
-            &self.qh,
-            outputs,
-            hint,
-        ));
+        log::info!("screenshot: freezing {} monitor(s)", monitors.len());
+        self.grab_id += 1;
+        let id = self.grab_id;
+        self.grabbing = Some((id, monitors));
+        let tx = self.grab_tx.clone();
+        // A moment for the popup to go, so it is not in the pictures.
+        let timer = self.handle.insert_source(
+            Timer::from_duration(Duration::from_millis(60)),
+            move |_, _, _: &mut Shell| {
+                crate::screenshot::grab(id, targets.clone(), tx.clone());
+                TimeoutAction::Drop
+            },
+        );
+        if let Err(e) = timer {
+            log::error!("screenshot: no timer: {e}");
+            self.grabbing = None;
+        }
         "ok".into()
     }
 
-    /// Redraw the overlay after pointer motion, at most once a frame.
+    /// The monitors changed while their pictures were being taken: the editor is not
+    /// shown (the pictures that come later are dropped).
+    fn cancel_grab(&mut self) {
+        if self.grabbing.take().is_some() {
+            log::info!("screenshot: the monitors changed, cancelled");
+        }
+    }
+
+    /// The pictures of the monitors are ready (or could not be taken).
+    fn frames_ready(&mut self, (id, result): crate::screenshot::Grabbed) {
+        // Cancelled (the monitors changed meanwhile), or an earlier request's answer.
+        if self.grabbing.as_ref().is_none_or(|g| g.0 != id) {
+            log::debug!("screenshot: pictures of a cancelled request dropped");
+            return;
+        }
+        let Some((_, monitors)) = self.grabbing.take() else {
+            return;
+        };
+        match result {
+            Ok(frames) if frames.len() == monitors.len() => {
+                log::info!("screenshot: choosing an area on {} monitor(s)", monitors.len());
+                let simple = self.config.screenshot.editor == jantar_config::ScreenshotEditor::None;
+                let hint = if simple {
+                    Msg::ScreenshotHintSimple
+                } else {
+                    Msg::ScreenshotHint
+                };
+                self.select = Some(crate::screenshot::Select::new(
+                    &self.globals,
+                    &self.qh,
+                    monitors,
+                    frames,
+                    tr::tr(self.lang, hint).to_string(),
+                    self.screenshot_names(),
+                    simple,
+                ));
+            }
+            Ok(_) => self.screenshot_taken(Err("the monitors changed".into())),
+            Err(e) => self.screenshot_taken(Err(e)),
+        }
+    }
+
+    /// The editor's button names, in its order.
+    fn screenshot_names(&self) -> Vec<String> {
+        let names = [
+            Msg::ShotSelection,
+            Msg::ShotPencil,
+            Msg::ShotLine,
+            Msg::ShotArrow,
+            Msg::ShotRectangle,
+            Msg::ShotBox,
+            Msg::ShotEllipse,
+            Msg::ShotMarker,
+            Msg::ShotText,
+            Msg::ShotCounter,
+            Msg::ShotPixelate,
+            Msg::ShotBlur,
+            Msg::ShotColor,
+            Msg::ShotUndo,
+            Msg::ShotRedo,
+            Msg::ShotCopy,
+            Msg::ShotSave,
+            Msg::ShotCancel,
+        ];
+        debug_assert_eq!(names.len(), crate::screenshot::NAMES);
+        names
+            .into_iter()
+            .map(|m| tr::tr(self.lang, m).to_string())
+            .collect()
+    }
+
+    /// Redraw the editor after input, at most once a frame.
     fn redraw_select(&mut self) {
         let Some(select) = self.select.as_mut() else {
             return;
         };
+        if let Some((serial, shape)) = select.take_cursor()
+            && let Some(cursor) = &self.cursor
+        {
+            cursor.set_shape(serial, shape);
+        }
+        // The thickness shown after the wheel goes by itself.
+        if let Some(left) = select.toast_left()
+            && self.toast_timer.is_none()
+        {
+            let timer = self.handle.insert_source(
+                Timer::from_duration(left + Duration::from_millis(10)),
+                |_, _, shell: &mut Shell| {
+                    shell.toast_timer = None;
+                    if let Some(select) = shell.select.as_mut() {
+                        select.expire_toast();
+                    }
+                    shell.redraw_select();
+                    TimeoutAction::Drop
+                },
+            );
+            self.toast_timer = timer.ok();
+        }
         if self.select_timer.is_some() || select.draw_if_due(&mut self.text, &self.config.theme) {
             return;
         }
@@ -3929,13 +4091,21 @@ impl Shell {
     }
 
     fn end_select(&mut self, outcome: crate::screenshot::Outcome) {
-        if let Some(t) = self.select_timer.take() {
+        for t in [self.select_timer.take(), self.toast_timer.take()]
+            .into_iter()
+            .flatten()
+        {
             self.handle.remove(t);
         }
         // Dropping it destroys the overlays.
         self.select = None;
         match outcome {
-            crate::screenshot::Outcome::Take(area) => self.take_screenshot_after(Some(area), SHOT_DELAY),
+            crate::screenshot::Outcome::Take(job) => {
+                // Text is laid out here (the fonts live on this thread); the rest of the
+                // picture is put together and saved in a thread.
+                let p = crate::screenshot::prepare(job, &mut self.text, &self.config.theme.font);
+                crate::screenshot::finish(p, self.shots_dir(), self.shot_tx.clone());
+            }
             crate::screenshot::Outcome::Cancel => log::info!("screenshot: cancelled"),
         }
     }
@@ -3943,14 +4113,30 @@ impl Shell {
     /// grim finished: a notification with the picture.
     fn screenshot_taken(&mut self, result: Result<crate::screenshot::Shot, String>) {
         let note = match result {
+            // Only copied: nothing to open, so no buttons.
+            Ok(shot) if shot.path.is_none() => {
+                log::info!("screenshot copied to the clipboard");
+                notifications::Note {
+                    id: SHOT_NOTE,
+                    app: "Jantar".into(),
+                    summary: tr::tr(self.lang, Msg::ScreenshotClipboard).into(),
+                    body: String::new(),
+                    icon: Some("camera-photo".into()),
+                    image: shot.thumb,
+                    actions: Vec::new(),
+                    timeout: Some(Some(Duration::from_secs(4))),
+                    critical: false,
+                    transient: false,
+                }
+            }
             Ok(shot) => {
+                let path = shot.path.unwrap_or_default();
                 log::info!(
                     "screenshot saved: {} (clipboard: {})",
-                    shot.path.display(),
+                    path.display(),
                     shot.copied
                 );
-                let name = shot
-                    .path
+                let name = path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
@@ -3959,7 +4145,7 @@ impl Shell {
                 } else {
                     name
                 };
-                self.last_shot = Some(shot.path);
+                self.last_shot = Some(path);
                 notifications::Note {
                     id: SHOT_NOTE,
                     app: "Jantar".into(),
@@ -4069,6 +4255,50 @@ impl Shell {
     }
 
     /// A button of the disk's notification ("default": a click on it opens the disk).
+    /// A live system without persistence: say once per login that nothing is kept.
+    fn live_note(&mut self) {
+        if !crate::live::unsaved() || !crate::live::first_time() {
+            return;
+        }
+        log::info!("live system without persistence: the note comes in {LIVE_NOTE_DELAY:?}");
+        let shown = self.handle.insert_source(
+            Timer::from_duration(LIVE_NOTE_DELAY),
+            |_, _, shell: &mut Shell| {
+                shell.notification(notifications::Event::Show(notifications::Note {
+                    id: LIVE_NOTE,
+                    app: "Jantar".into(),
+                    summary: tr::tr(shell.lang, Msg::LiveUnsaved).into(),
+                    body: tr::tr(shell.lang, Msg::LiveUnsavedBody).into(),
+                    icon: Some("dialog-information".into()),
+                    image: None,
+                    actions: vec![(
+                        LIVE_HELP.to_string(),
+                        tr::tr(shell.lang, Msg::LiveHelp).to_string(),
+                    )],
+                    timeout: Some(None),
+                    critical: false,
+                    transient: false,
+                }));
+                TimeoutAction::Drop
+            },
+        );
+        if let Err(e) = shown {
+            log::warn!("cannot show the live note: {e}");
+        }
+    }
+
+    /// The page about keeping changes, in the browser.
+    fn open_live_help(&mut self) {
+        let url = crate::live::HELP_URL;
+        if let Err(e) = spawn::spawn(
+            &self.handle,
+            Path::new("xdg-open"),
+            &[std::ffi::OsString::from(url)],
+        ) {
+            log::warn!("cannot start xdg-open: {e}");
+        }
+    }
+
     fn disk_action(&mut self, key: &str) {
         // The note is answered: its disk going away must not close the next note.
         let (Some(disk), Some(control)) = (self.disk_note.take(), self.disks.as_ref()) else {
@@ -4868,6 +5098,25 @@ fn nearest_edge(p: (f64, f64), out: (u32, u32)) -> Edge {
 }
 
 /// Logical size of an output; falls back to the current mode divided by the scale.
+/// An output's scale in 120ths, from its mode and logical size (so a fractional scale is
+/// exact); None when either is unknown.
+fn output_scale120(info: &OutputInfo) -> Option<u32> {
+    use smithay_client_toolkit::reexports::client::protocol::wl_output::Transform;
+    let (lw, lh) = info.logical_size.filter(|&(w, h)| w > 0 && h > 0)?;
+    let mode = info.modes.iter().find(|m| m.current)?;
+    let (mut mw, mut mh) = mode.dimensions;
+    if matches!(
+        info.transform,
+        Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270
+    ) {
+        std::mem::swap(&mut mw, &mut mh);
+    }
+    let by = |m: i32, l: i32| f64::from(m) * 120.0 / f64::from(l);
+    // Width and height agree within rounding of the logical size.
+    let (a, b) = (by(mw, lw), by(mh, lh));
+    ((a - b).abs() < 3.0).then(|| (((a + b) / 2.0).round() as u32).max(120))
+}
+
 fn output_size(info: &OutputInfo) -> (u32, u32) {
     if let Some((w, h)) = info.logical_size {
         return (w.max(0) as u32, h.max(0) as u32);
@@ -4900,6 +5149,10 @@ impl CompositorHandler for Shell {
                 panel.set_scale(&mut env, factor);
             }
         }
+        if let Some(select) = self.select.as_mut() {
+            select.integer_scale(surface, factor);
+            self.redraw_select();
+        }
         if wallpaper_changed {
             self.update_wallpapers();
             self.sync_desktop();
@@ -4930,6 +5183,10 @@ impl OutputHandler for Shell {
     }
 
     fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
+        if self.select.is_some() {
+            self.end_select(crate::screenshot::Outcome::Cancel);
+        }
+        self.cancel_grab();
         self.add_output(qh, output);
         // A monitor plugged in (or back on): put it where it was saved.
         crate::displays::restore(&self.config);
@@ -4941,6 +5198,23 @@ impl OutputHandler for Shell {
             return;
         };
         log::debug!("output changed: {}", describe(&info));
+        let rect = info.logical_size.map(|(w, h)| {
+            let pos = info.logical_position.unwrap_or((0, 0));
+            crate::screenshot::Rect::new(pos.0, pos.1, w.max(1) as u32, h.max(1) as u32)
+        });
+        // The pictures being taken would no longer match the screens.
+        if let Some((_, monitors)) = &self.grabbing
+            && monitors.iter().any(|m| m.0 == output && Some(m.1) != rect)
+        {
+            self.cancel_grab();
+        }
+        // The frozen pictures no longer match the screens.
+        if let Some(select) = &self.select
+            && let Some(rect) = rect
+            && select.output_changed(&output, rect)
+        {
+            self.end_select(crate::screenshot::Outcome::Cancel);
+        }
         if let Some(panel) = self.outputs.get_mut(&info.id).and_then(|e| e.panel.as_mut()) {
             panel.set_geometry(panel::geometry(&self.config.panel, output_size(&info)));
         }
@@ -4966,6 +5240,7 @@ impl OutputHandler for Shell {
         if self.select.is_some() {
             self.end_select(crate::screenshot::Outcome::Cancel);
         }
+        self.cancel_grab();
         let removed = info.and_then(|info| self.outputs.remove(&info.id));
         match removed {
             Some(entry) => log::info!("output removed: {}", entry.name),
@@ -5213,9 +5488,10 @@ impl Shell {
             }
             return;
         }
-        if self.select.is_some() {
-            if crate::screenshot::Select::key(&ev).is_some() {
-                self.end_select(crate::screenshot::Outcome::Cancel);
+        if let Some(select) = self.select.as_mut() {
+            match select.key(&ev, self.mods) {
+                Some(outcome) => self.end_select(outcome),
+                None => self.redraw_select(),
             }
             return;
         }
@@ -5381,7 +5657,7 @@ impl PointerHandler for Shell {
                 continue;
             }
             if let Some(select) = self.select.as_mut().filter(|s| s.owns(&ev.surface)) {
-                match select.pointer(ev) {
+                match select.pointer(ev, self.mods) {
                     Some(outcome) => self.end_select(outcome),
                     None => self.redraw_select(),
                 }

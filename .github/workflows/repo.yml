@@ -40,6 +40,20 @@ jobs:
             && cp pk/wallpapers/* pk/stable/ && cp pk/wallpapers/* pk/nightly/ \
             || echo "no wallpaper packages"
           ls -l pk/*
+      - name: Live image
+        run: |
+          # The newest stable release with a live image: the website's download link.
+          for tag in $(gh release list --limit 100 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName'); do
+            iso=$(gh release view "$tag" --json assets -q '.assets[] | select(.name | endswith(".iso")) | "\(.name) \(.size)"' | head -1)
+            if [ -n "$iso" ]; then
+              read -r name size <<<"$iso"
+              echo "LIVE_ISO=https://github.com/$GH_REPO/releases/download/$tag/$name" >>"$GITHUB_ENV"
+              echo "LIVE_RELEASE=https://github.com/$GH_REPO/releases/tag/$tag" >>"$GITHUB_ENV"
+              echo "LIVE_ISO_SIZE=$(awk -v b="$size" 'BEGIN {printf "%.1f", b / 1e9}')" >>"$GITHUB_ENV"
+              echo "live image: $tag/$name ($size bytes)"
+              break
+            fi
+          done
       - name: Plugins
         run: |
           git clone --depth 1 "https://github.com/$GITHUB_REPOSITORY_OWNER/jantar-plugins" jp \

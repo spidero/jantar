@@ -506,6 +506,23 @@ fn a_monitor_with_its_own_wallpaper() {
 }
 
 #[test]
+fn screenshot() {
+    let d = Config::default();
+    assert_eq!(d.screenshot.editor, ScreenshotEditor::Builtin);
+    let l = ok("[screenshot]\neditor = \"command\"\ncommand = \"flameshot gui\"\n");
+    assert_eq!(l.config.screenshot.editor, ScreenshotEditor::Command);
+    assert_eq!(l.config.screenshot.command, "flameshot gui");
+    assert!(l.warnings.is_empty(), "{:?}", l.warnings);
+    assert_eq!(
+        ok("[screenshot]\neditor = \"none\"\n").config.screenshot.editor,
+        ScreenshotEditor::None
+    );
+    // A program without its command: reported, the built-in editor is used.
+    assert_eq!(ok("[screenshot]\neditor = \"command\"\n").warnings.len(), 1);
+    err("[screenshot]\neditor = \"gimp\"\n");
+}
+
+#[test]
 fn screensaver() {
     let d = Config::default();
     // The picture shows first, the screens go off later.

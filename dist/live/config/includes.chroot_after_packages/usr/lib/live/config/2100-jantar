@@ -1,0 +1,86 @@
+#!/bin/sh
+# Jantar's live session, set up by live-config at every live boot. Nothing of it reaches a
+# system installed from the image: the installer copies the image's file system, not the
+# running one.
+#
+# - SDDM logs the live user straight into the Jantar session (0085-sddm left the session out);
+# - the live user's jantar.toml never locks the screen (the live user has no password of
+#   their own: "live");
+# - an "Install Jantar" icon on the desktop, instead of the one of calamares-settings-debian.
+
+. /usr/lib/live/config.sh
+
+for _PARAMETER in ${LIVE_CONFIG_CMDLINE}; do
+    case "${_PARAMETER}" in
+        live-config.username=*|username=*) LIVE_USERNAME="${_PARAMETER#*username=}" ;;
+        live-config.noautologin|noautologin) LIVE_CONFIG_NOAUTOLOGIN=true ;;
+    esac
+done
+
+if component_was_executed "jantar" || [ -z "${LIVE_USERNAME}" ]; then
+    exit 0
+fi
+echo -n " jantar"
+
+if [ "${LIVE_CONFIG_NOAUTOLOGIN}" != true ] && pkg_is_installed sddm; then
+    cat >/etc/sddm.conf <<CONF
+[Autologin]
+User=${LIVE_USERNAME}
+Session=jantar
+CONF
+fi
+
+home=$(getent passwd "${LIVE_USERNAME}" | cut -d: -f6)
+if [ -n "$home" ] && [ -d "$home" ]; then
+    # The desktop folder in the boot menu's language (Pulpit, Schreibtisch...): made now by
+    # xdg-user-dirs, as the first login would, so the icon lands where the desktop looks.
+    desktop="$home/Desktop"
+    if command -v xdg-user-dirs-update >/dev/null 2>&1; then
+        lang=$(sed -n 's/^LANG=//p' /etc/default/locale 2>/dev/null | tr -d '"')
+        runuser -u "${LIVE_USERNAME}" -- env HOME="$home" LANG="${lang:-C.UTF-8}" \
+            xdg-user-dirs-update >/dev/null 2>&1 || true
+        dir=$(runuser -u "${LIVE_USERNAME}" -- env HOME="$home" xdg-user-dir DESKTOP 2>/dev/null)
+        if [ -n "$dir" ] && [ "$dir" != "$home" ]; then
+            desktop=$dir
+        fi
+    fi
+    mkdir -p "$home/.config/jantar" "$desktop"
+    if [ ! -e "$home/.config/jantar/jantar.toml" ]; then
+        cat >"$home/.config/jantar/jantar.toml" <<CONF
+version = 1
+
+# The live system: nothing to protect, no password of the user's own.
+[power]
+lock_after = 0
+lock_before_sleep = false
+CONF
+    fi
+    cat >"$desktop/install-jantar.desktop" <<CONF
+[Desktop Entry]
+Type=Application
+Name=Install Jantar
+Name[pl]=Zainstaluj Jantar
+Name[de]=Jantar installieren
+Name[es]=Instalar Jantar
+Name[fr]=Installer Jantar
+Name[lt]=Įdiegti Jantar
+Name[lv]=Instalēt Jantar
+Name[et]=Paigalda Jantar
+Name[nb]=Installer Jantar
+Comment=Install the system on this computer's disk
+Comment[pl]=Zainstaluj system na dysku tego komputera
+Exec=calamares-install-debian
+Icon=system-software-install
+Terminal=false
+CONF
+    # Trusted by the desktop: the user's own and executable.
+    chmod 755 "$desktop/install-jantar.desktop"
+    chown -R "${LIVE_USERNAME}:" "$home/.config" "$desktop"
+fi
+
+# The Debian icon of calamares-settings-debian: not on this desktop.
+if [ -e /etc/xdg/autostart/calamares-desktop-icon.desktop ]; then
+    echo "Hidden=true" >>/etc/xdg/autostart/calamares-desktop-icon.desktop
+fi
+
+touch /var/lib/live/config/jantar

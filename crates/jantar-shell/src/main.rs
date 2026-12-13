@@ -17,6 +17,7 @@ mod heap;
 mod idle;
 mod ipc;
 mod labwc;
+mod live;
 mod loader;
 mod menu;
 mod network;

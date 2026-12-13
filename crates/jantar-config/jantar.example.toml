@@ -191,6 +191,15 @@ x = 0.14
 y = 0.84
 size = "medium"
 
+# The screenshot of an area (Shift+Print, [keys] screenshot-area). Print always saves the
+# whole screen. editor = "builtin": the screens freeze, you choose an area and can draw on it
+# (arrows, text, numbers, a box or blur over secrets) before saving or copying;
+# "none": only choose the area (drag, or click a monitor), saved and copied at once;
+# "command": start another program instead, e.g. command = "flameshot gui".
+[screenshot]
+editor = "builtin"
+command = ""
+
 # Warmer screen colours in the evening, fading in and out.
 [night_light]
 enabled = false

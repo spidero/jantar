@@ -25,6 +25,8 @@ pub struct Config {
     pub night_light: NightLight,
     /// `[screensaver]`: the dimmed, blurred wallpaper shown before the screens go off.
     pub screensaver: Screensaver,
+    /// `[screenshot]`: what Shift+Print (`screenshot-area`) opens.
+    pub screenshot: Screenshot,
     pub keyboard: Keyboard,
     /// `[input]`: mice and touchpads (written into labwc's configuration).
     pub input: Input,
@@ -268,6 +270,7 @@ impl Default for Config {
             power: Power::default(),
             night_light: NightLight::default(),
             screensaver: Screensaver::default(),
+            screenshot: Screenshot::default(),
             keyboard: Keyboard::default(),
             input: Input::default(),
             desktops: Desktops::default(),
@@ -302,6 +305,9 @@ impl Config {
                     BUILTIN_WIDGETS.join(", ")
                 ));
             }
+        }
+        if self.screenshot.editor == ScreenshotEditor::Command && self.screenshot.command.trim().is_empty() {
+            out.push("screenshot.command: empty, so Shift+Print uses the built-in editor".to_owned());
         }
         for (key, value) in [
             ("wallpaper.image", &self.wallpaper.image),
@@ -781,6 +787,33 @@ impl Default for Power {
             lock_before_sleep: true,
         }
     }
+}
+
+// ---------------------------------------------------------------- screenshot
+
+/// What the screenshot of an area (`screenshot-area`, Shift+Print) opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScreenshotEditor {
+    /// The shell's editor: the screens frozen, an area chosen, then drawn on (arrows,
+    /// text, numbers, blur…) before it is saved or copied.
+    #[default]
+    Builtin,
+    /// Only the area: the screens frozen, the area dragged (or a monitor clicked) is
+    /// saved and copied at once, without the toolbars.
+    None,
+    /// Another program, `[screenshot] command` (e.g. `flameshot gui`).
+    Command,
+}
+
+/// `[screenshot]`: the screenshot of an area.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Screenshot {
+    pub editor: ScreenshotEditor,
+    /// The command started for `editor = "command"` (split into words like a `.desktop`
+    /// file's `Exec`, without a shell).
+    pub command: String,
 }
 
 // ---------------------------------------------------------------- screensaver

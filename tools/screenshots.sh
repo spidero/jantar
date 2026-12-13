@@ -6,13 +6,14 @@
 # plugins.png (the panel's right end with a command's output and the cpu plugin),
 # panel.png (a close-up of the panel), terminal.png, menu.png, calendar.png,
 # tray-notifications.png (notifications), panel-edit.png, desktop-select.png, desktop-rename.png,
-# terminal-quake.png, settings.png, appearance.png, settings-desktops.png, settings-terminal.png,
+# screenshot-editor.png (Shift+Print's editor, marked up), terminal-quake.png, settings.png, appearance.png, settings-desktops.png, settings-terminal.png,
 # settings-autostart.png, settings-gradient.png, tiles.png, settings-plugins.png, screensaver.png
 # (with the catalog's plugins from ../jantar-plugins) and lock.png. Needs dbus-run-session and notify-send.
 #
 #   tools/screenshots.sh [--no-build] [WALLPAPER]
 #
-# WALLPAPER defaults to ../jantar-wallpapers/mountains/mountains-4.webp.
+# WALLPAPER defaults to ../jantar-wallpapers/mountains/mountains-4.webp; JANTAR_PLUGINS
+# (default ../jantar-plugins) is the plugin catalog's checkout.
 set -uo pipefail
 
 if [[ -z ${RESULT:-} ]]; then
@@ -51,7 +52,7 @@ TOML
     # The catalog's plugins (../jantar-plugins) for the tiles, with recorded answers: the
     # weather from the weather plugin's test data (curl never goes out), the wireless
     # devices from a recorded upower.
-    PLUGINS=$ROOT/../jantar-plugins
+    PLUGINS=${JANTAR_PLUGINS:-$ROOT/../jantar-plugins}
     mkdir -p "$SCRATCH/bin" "$SCRATCH/data/jantar/plugins" "$SCRATCH/share/jantar"
     # The bundled plugins from this tree, not an installed Jantar's.
     cp -r "$ROOT/dist/plugins" "$SCRATCH/share/jantar/"
@@ -120,6 +121,20 @@ shot "$OUT/desktop.png"
 grim -s 2 -g "0,610 520x110" "$OUT/panel.png"
 $TI move 1100 300 sleep 400 >>"$D/ti.log" 2>&1
 shot "$OUT/terminal.png"
+
+# The screenshot editor (Shift+Print) over the terminal: the area around its window, an
+# arrow to the output, numbered marks and the marker; Esc leaves it without saving.
+"$BIN" msg screenshot-area >>"$D/msg.log" 2>&1
+sleep 0.8
+$TI move 252 72 sleep 300 press left sleep 200 move 600 300 sleep 200 move 1028 612 sleep 400 \
+    release left sleep 500 >>"$D/ti.log" 2>&1
+$TI key Shift_L sleep 400 key a sleep 300 move 760 330 sleep 200 press left sleep 200 move 680 260 \
+    sleep 200 move 600 190 sleep 300 release left sleep 300 \
+    key n sleep 300 move 448 155 sleep 200 click left sleep 300 move 930 172 sleep 200 click left sleep 300 \
+    key m sleep 300 move 280 172 sleep 200 press left sleep 200 move 600 172 sleep 200 move 912 172 sleep 300 \
+    release left sleep 300 move 820 470 sleep 700 >>"$D/ti.log" 2>&1
+shot "$OUT/screenshot-editor.png"
+$TI key Shift_L sleep 400 key Escape sleep 800 >>"$D/ti.log" 2>&1
 # Where a panel widget is (its middle on the screen): "panel layout: name:x,y,w,h ...".
 widget_x() {
     grep 'panel layout:' "$LOG" | tail -1 | tr ' ' '\n' | grep "^$1:" | awk -F'[:,]' '{print 32 + $2 + int($4 / 2)}'

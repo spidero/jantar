@@ -1,0 +1,82 @@
+# Jantar and what it recommends (the image is built without recommends).
+jantar
+jantar-wallpapers-amber
+labwc
+xwayland
+xdg-desktop-portal-wlr
+xdg-desktop-portal-gtk
+xdg-utils
+xdg-user-dirs
+grim
+wl-clipboard
+udisks2
+lxqt-policykit
+dbus-user-session
+polkitd
+pkexec
+
+# The login screen of the installed system, with Jantar's theme.
+sddm
+qml6-module-qtquick-controls
+qml6-module-qtquick-layouts
+qml6-module-qtquick-window
+
+# Graphics.
+mesa-utils-bin
+libgl1-mesa-dri
+libegl-mesa0
+mesa-vulkan-drivers
+
+# Sound, network, Bluetooth.
+pipewire
+pipewire-pulse
+pipewire-alsa
+wireplumber
+network-manager
+wpasupplicant
+bluez
+
+# Fonts and icons.
+fonts-noto-core
+fonts-noto-mono
+fonts-dejavu-core
+adwaita-icon-theme
+hicolor-icon-theme
+
+# Programs.
+firefox
+thunar
+gvfs
+tumbler
+mousepad
+ristretto
+
+# The installer.
+calamares
+calamares-settings-debian
+x11-xserver-utils
+btrfs-progs
+squashfs-tools
+dosfstools
+e2fsprogs
+ntfs-3g
+os-prober
+# The dictionary libpwquality checks passwords against (without it every password fails).
+cracklib-runtime
+
+# The base.
+linux-image-amd64
+systemd-sysv
+sudo
+locales
+console-setup
+keyboard-configuration
+tzdata
+ca-certificates
+curl
+less
+nano
+bash-completion
+man-db
+file
+unzip

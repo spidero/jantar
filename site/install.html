@@ -31,6 +31,7 @@
   <p>The packages come from signed repositories on this site and pull in the
     <a href="https://labwc.github.io/">labwc</a> compositor. Once installed, log out and choose
     <em>Jantar</em> in the session menu of the login screen.</p>
+  <p>To see it first without installing anything, start the <a href="#live">live image</a> from a USB stick.</p>
 
   <h2>Ubuntu, Debian and Armbian</h2>
   <p>Ubuntu 24.04 or newer, Debian 13, and Armbian images based on either, on x86_64 or arm64.</p>
@@ -108,6 +109,40 @@
     <a href="https://github.com/spidero/jantar/blob/main/docs/development.md">building from source</a>.</p>
   <p>On Arch Linux you can also build the package yourself from the release's source:
     <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.</p>
+
+  <h2 id="live">Try it without installing</h2>
+  <p>The live image starts Jantar from a USB stick or a DVD and leaves the computer's disk alone:
+    Debian 13 with Jantar, Firefox and a few programs, on x86_64 computers (BIOS or UEFI). The
+    <em>Install Jantar</em> icon on its desktop installs that system to the disk.</p>
+  <p><a class="button" href="@LIVE_ISO@">Download the live image</a> (ISO, about @LIVE_ISO_SIZE@ GB).
+    Its SHA-256 checksum and the checksum's signature (made with the key below) are on the
+    <a href="@LIVE_RELEASE@">release page</a>.</p>
+  <ol>
+    <li>Write the image to a USB stick of 4 GB or more; this erases the stick. Use <em>Disks</em>
+      (<em>Restore Disk Image</em>) or <a href="https://etcher.balena.io/">balenaEtcher</a>, on Windows
+      <a href="https://rufus.ie/">Rufus</a> in <em>DD Image</em> mode, or the terminal command below,
+      where <code>/dev/sdX</code> is the stick (<code>lsblk</code> shows it).</li>
+    <li>Start the computer from the stick: its boot menu key is often <kbd>F12</kbd>, <kbd>F11</kbd>,
+      <kbd>F8</kbd> or <kbd>Esc</kbd>.</li>
+    <li>Pick your language in the menu. The desktop starts by itself; the user's password is
+      <code>live</code>.</li>
+  </ol>
+  <div class="code">
+    <div class="code-bar">Write to a USB stick<button class="copy" type="button">Copy</button></div>
+    <pre><code><span class="prompt">$ </span>sudo dd if=@LIVE_ISO_NAME@ of=/dev/sdX bs=4M oflag=sync status=progress</code></pre>
+  </div>
+  <h3 id="persistence">Keeping changes on the stick</h3>
+  <p>The live system runs in memory: files you save and programs you install are gone when the
+    computer is turned off, and Jantar says so after it starts. To keep them, give the stick a
+    partition for changes, labelled <code>persistence</code>, in the free space after the image, with a
+    file <code>persistence.conf</code> saying <code>/ union</code>. Then choose
+    <em>More languages / safe mode</em> → <em>Jantar (persistence…)</em> in the boot menu.</p>
+  <div class="code">
+    <div class="code-bar">A partition for changes (after writing the image)<button class="copy" type="button">Copy</button></div>
+    <pre><code><span class="prompt">$ </span>echo ',,L' | sudo sfdisk --append /dev/sdX
+<span class="prompt">$ </span>sudo mkfs.ext4 -L persistence /dev/sdX4
+<span class="prompt">$ </span>sudo mount /dev/sdX4 /mnt &amp;&amp; echo '/ union' | sudo tee /mnt/persistence.conf &amp;&amp; sudo umount /mnt</code></pre>
+  </div>
 
   <h2>After installing</h2>
   <p>The <em>Jantar</em> button on the panel opens the application menu. <kbd>Super</kbd>+<kbd>Return</kbd>

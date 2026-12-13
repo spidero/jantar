@@ -7,6 +7,8 @@
 # DIR holds the channel's .deb, .rpm and .pkg.tar.zst (with .sig) files (all versions to
 # offer). Needs apt-ftparchive (apt-utils), createrepo_c and gpg, and repo-add (pacman) or,
 # without it, docker (repo-add then runs in an archlinux container). The site is published at BASE_URL (GitHub Pages).
+# Its live image links: LIVE_ISO (the ISO), LIVE_RELEASE (its release page; both default to
+# the latest release's page) and LIVE_ISO_SIZE (in GB).
 set -euo pipefail
 
 BASE_URL=${BASE_URL:-https://spidero.github.io/jantar}
@@ -19,7 +21,7 @@ while [[ $# -gt 0 ]]; do
         --out) OUT=$2; shift ;;
         --stable) SRC[stable]=$2; shift ;;
         --nightly) SRC[nightly]=$2; shift ;;
-        -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -125,12 +127,18 @@ for channel in stable nightly; do
 done
 
 # The website: site/ with the screenshots and the icon, its pages in every language from
-# site/i18n (tools/site-langs.py); @BASE_URL@ and @FINGERPRINT@ in them are filled in here.
+# site/i18n (tools/site-langs.py); @BASE_URL@, @FINGERPRINT@ and the live image's
+# @LIVE_ISO@, @LIVE_ISO_NAME@, @LIVE_RELEASE@ and @LIVE_ISO_SIZE@ in them are filled in here.
 cp -r "$ROOT/site/." "$OUT/"
 rm -rf "$OUT/i18n"
 python3 "$ROOT/tools/site-langs.py" build "$OUT"
 mkdir -p "$OUT/img"
 cp "$ROOT"/docs/screenshots/*.png "$ROOT/dist/icons/jantar.svg" "$OUT/img/"
 fingerprint=$(gpg --with-colons --fingerprint "$KEY" | awk -F: '/^fpr/{print $10; exit}' | sed 's/.\{4\}/& /g; s/ $//')
-sed -i "s|@BASE_URL@|$BASE_URL|g; s|@FINGERPRINT@|$fingerprint|g; s|@FPR@|${fingerprint// /}|g" "$OUT"/*.html "$OUT"/*/*.html
+latest=https://github.com/spidero/jantar/releases/latest
+live_name=jantar-live-VERSION-amd64.iso
+[[ -z ${LIVE_ISO:-} ]] || live_name=${LIVE_ISO##*/}
+sed -i "s|@BASE_URL@|$BASE_URL|g; s|@FINGERPRINT@|$fingerprint|g; s|@FPR@|${fingerprint// /}|g
+    s|@LIVE_ISO@|${LIVE_ISO:-$latest}|g; s|@LIVE_RELEASE@|${LIVE_RELEASE:-$latest}|g
+    s|@LIVE_ISO_NAME@|$live_name|g; s|@LIVE_ISO_SIZE@|${LIVE_ISO_SIZE:-1.1}|g" "$OUT"/*.html "$OUT"/*/*.html
 echo "site: $OUT"

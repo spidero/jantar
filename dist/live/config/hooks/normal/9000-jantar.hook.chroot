@@ -1,0 +1,6 @@
+#!/bin/sh
+# Start graphically, and keep the image small.
+set -e
+systemctl set-default graphical.target
+apt-get clean
+rm -f /usr/share/doc/*/changelog*

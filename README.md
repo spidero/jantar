@@ -33,8 +33,15 @@ What works:
   on the same disk they move, from another disk they are copied.
 - **Panel:** the application menu with search and categories, pinned programs, the window list, the system
   tray, volume (a slider popup on click, with the screen brightness on laptops; mute with the middle button; the volume and brightness keys show the level on screen), network (a click lists the Wi-Fi networks: connect, enter a password, disconnect, Wi-Fi on and off), Bluetooth (a click searches and lists the devices: pair and connect, disconnect, forget; it shows only when the computer has Bluetooth), battery with power profiles, and a clock with a calendar.
-- **Screenshots:** Print takes the whole screen, Shift+Print an area chosen with the mouse (a click takes
-  one monitor); the picture goes to Pictures/Screenshots and the clipboard, and its notification opens it.
+- **Screenshots:** Print takes the whole screen. Shift+Print freezes every monitor and opens an editor on it,
+  like Flameshot's: drag an area (it can start on one monitor and end on another; a click takes a monitor), drag its
+  handles or the inside to change it, arrow keys nudge it. Mark it up: pencil, line, arrow, rectangle, box, ellipse,
+  marker, text, numbered circles, and **pixelate** and **blur** to hide things (both are done on the saved picture,
+  with fresh random noise for every mark; for passwords and other secrets the filled box is the safest). Enter saves
+  and copies, Ctrl+C only copies, Ctrl+S only saves, Esc cancels; the buttons do the same. The picture goes to
+  Pictures/Screenshots and the clipboard, and its notification opens it. On monitors of different scales the
+  picture keeps the sharpest one. Settings → Keyboard shortcuts (or `[screenshot] editor`) choose what Shift+Print
+  opens: this editor, only the area (saved and copied at once) or another program, such as `flameshot gui`.
 - **Removable disks:** a notification when a USB stick or card is plugged in, with Open (mounts it and opens
   the file manager) and Eject (unmounts it and powers it off, then says it is safe to remove).
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,
@@ -117,9 +124,9 @@ Status: early development. A compositor of our own (**jantar-wm**, on Smithay) i
 <tr><td align="center">Desktop: plugin tiles</td><td align="center">Settings: plugins</td></tr>
 <tr>
 <td><img src="docs/screenshots/screensaver.png" alt="The screensaver: the blurred wallpaper with the clock, a calendar and the weather"></td>
-<td></td>
+<td><img src="docs/screenshots/screenshot-editor.png" alt="The screenshot editor: an area of the screen with an arrow, numbered circles and a marker, and the toolbar under it"></td>
 </tr>
-<tr><td align="center">Screensaver with panels</td><td></td></tr>
+<tr><td align="center">Screensaver with panels</td><td align="center">Screenshot editor (Shift+Print)</td></tr>
 </table>
 
 ## Performance
@@ -186,6 +193,27 @@ sudo pacman -Syu jantar
 Signing key fingerprint: `B8EB CD89 ABA7 8756 EE92  1A42 74B3 CA3D 8516 218A` (also in `dist/pkg/jantar.asc`).
 The `.deb` and `.rpm` files are attached to the [GitHub releases](https://github.com/spidero/jantar/releases)
 too. Building and installing from source: [docs/development.md](docs/development.md).
+
+### Try it without installing
+
+The live image (`jantar-live-VERSION-amd64.iso`, attached to the
+[releases](https://github.com/spidero/jantar/releases/latest)) starts Debian 13 with Jantar, Firefox and
+a few programs from a USB stick or a DVD, on x86_64 computers (BIOS or UEFI), in English, Polish, German,
+Spanish, French, Lithuanian, Latvian, Estonian or Norwegian. The *Install Jantar* icon on its desktop
+installs it with Calamares. Write it to a stick with GNOME Disks, balenaEtcher, Rufus (*DD Image* mode)
+or `sudo dd if=jantar-live-VERSION-amd64.iso of=/dev/sdX bs=4M oflag=sync status=progress`.
+
+It runs in memory, so changes go at power-off (the shell says so). To keep them, add a partition
+labelled `persistence` after the image with a `persistence.conf` saying `/ union`, and start the
+*persistence* entry under *More languages / safe mode*:
+
+```
+echo ',,L' | sudo sfdisk --append /dev/sdX
+sudo mkfs.ext4 -L persistence /dev/sdX4
+sudo mount /dev/sdX4 /mnt && echo '/ union' | sudo tee /mnt/persistence.conf && sudo umount /mnt
+```
+
+The image is built with live-build: `tools/live.sh build` (configuration in `dist/live`).
 
 ## Using Jantar
 
