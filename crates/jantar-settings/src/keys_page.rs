@@ -10,7 +10,7 @@ use iced::keyboard::{Key, Modifiers, key::Named};
 use iced::widget::{button, column, container, pick_list, radio, row, rule, text, text_input};
 use iced::{Element, Length as ILength};
 use jantar_config::edit::ConfigDoc;
-use jantar_config::{Config, CustomKey, DesktopKeys, KeyCombo, Lang, default_key};
+use jantar_config::{Config, CustomKey, DesktopKeys, KeyCombo, Lang, ScreenshotEditor, default_key};
 
 use crate::tr::{Msg, tr};
 
@@ -42,6 +42,9 @@ pub enum Message {
     CustomPick(usize, Pick),
     AddCustom,
     RemoveCustom(usize),
+    /// What Shift+Print opens (`[screenshot] editor`), and the program for "command".
+    ShotEditor(ScreenshotEditor),
+    ShotCommand(String),
 }
 
 /// A change of `jantar.toml`.
@@ -55,6 +58,8 @@ pub enum Edit {
     QuakeDefault,
     DesktopKeys(DesktopKeys),
     Custom(Vec<CustomKey>),
+    ShotEditor(ScreenshotEditor),
+    ShotCommand(String),
 }
 
 impl Edit {
@@ -73,6 +78,15 @@ impl Edit {
                 },
             ),
             Edit::Custom(list) => d.set_custom_keys(&list),
+            Edit::ShotEditor(editor) => d.set(
+                &["screenshot", "editor"],
+                match editor {
+                    ScreenshotEditor::Builtin => "builtin",
+                    ScreenshotEditor::None => "none",
+                    ScreenshotEditor::Command => "command",
+                },
+            ),
+            Edit::ShotCommand(command) => d.set(&["screenshot", "command"], command),
         }
     }
 }
@@ -203,6 +217,10 @@ impl KeysPage {
                 self.recording = None;
                 self.save_custom(config)
             }
+            Message::ShotEditor(editor) => Some(Edit::ShotEditor(editor)),
+            Message::ShotCommand(command) => Some(Edit::ShotCommand(
+                command.chars().filter(|c| !c.is_control()).collect(),
+            )),
         }
     }
 
@@ -328,6 +346,38 @@ impl KeysPage {
             action("screenshot-area"),
         ]
         .spacing(8);
+        let editor = config.screenshot.editor;
+        let mut shot = column![
+            text(t(Msg::ShotEditor)),
+            radio(
+                t(Msg::ShotBuiltin),
+                ScreenshotEditor::Builtin,
+                Some(editor),
+                Message::ShotEditor
+            ),
+            radio(
+                t(Msg::ShotNone),
+                ScreenshotEditor::None,
+                Some(editor),
+                Message::ShotEditor
+            ),
+            radio(
+                t(Msg::ShotCommand),
+                ScreenshotEditor::Command,
+                Some(editor),
+                Message::ShotEditor
+            ),
+        ]
+        .spacing(8);
+        if editor == ScreenshotEditor::Command {
+            shot = shot.push(
+                text_input("flameshot gui", &config.screenshot.command)
+                    .on_input(Message::ShotCommand)
+                    .size(13)
+                    .width(ILength::Fill),
+            );
+        }
+        let shot = shot.push(text(t(Msg::ShotHelp)).size(12).style(text::secondary));
         let windows = column(
             [
                 "next-window",
@@ -427,6 +477,7 @@ impl KeysPage {
             text(t(Msg::KeysHelp)).size(12).style(text::secondary),
             text(t(Msg::KeyApps)).size(18),
             apps,
+            shot,
             text(t(Msg::KeyWindows)).size(18),
             windows,
             text(t(Msg::WDesktops)).size(18),

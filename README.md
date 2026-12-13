@@ -33,8 +33,15 @@ What works:
   on the same disk they move, from another disk they are copied.
 - **Panel:** the application menu with search and categories, pinned programs, the window list, the system
   tray, volume (a slider popup on click, with the screen brightness on laptops; mute with the middle button; the volume and brightness keys show the level on screen), network (a click lists the Wi-Fi networks: connect, enter a password, disconnect, Wi-Fi on and off), Bluetooth (a click searches and lists the devices: pair and connect, disconnect, forget; it shows only when the computer has Bluetooth), battery with power profiles, and a clock with a calendar.
-- **Screenshots:** Print takes the whole screen, Shift+Print an area chosen with the mouse (a click takes
-  one monitor); the picture goes to Pictures/Screenshots and the clipboard, and its notification opens it.
+- **Screenshots:** Print takes the whole screen. Shift+Print freezes every monitor and opens an editor on it,
+  like Flameshot's: drag an area (it can start on one monitor and end on another; a click takes a monitor), drag its
+  handles or the inside to change it, arrow keys nudge it. Mark it up: pencil, line, arrow, rectangle, box, ellipse,
+  marker, text, numbered circles, and **pixelate** and **blur** to hide things (both are done on the saved picture,
+  with fresh random noise for every mark; for passwords and other secrets the filled box is the safest). Enter saves
+  and copies, Ctrl+C only copies, Ctrl+S only saves, Esc cancels; the buttons do the same. The picture goes to
+  Pictures/Screenshots and the clipboard, and its notification opens it. On monitors of different scales the
+  picture keeps the sharpest one. Settings → Keyboard shortcuts (or `[screenshot] editor`) choose what Shift+Print
+  opens: this editor, only the area (saved and copied at once) or another program, such as `flameshot gui`.
 - **Removable disks:** a notification when a USB stick or card is plugged in, with Open (mounts it and opens
   the file manager) and Eject (unmounts it and powers it off, then says it is safe to remove).
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,

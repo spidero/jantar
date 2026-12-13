@@ -59,6 +59,15 @@ shot "$D/keys-1.png"
 check "page runs" 'kill -0 $SP 2>/dev/null'
 check "default shortcuts reach labwc" 'grep -q "key=\"W-Return\"" "$RC" && grep -q "key=\"F12\"" "$RC"'
 
+# What Shift+Print opens: "Another program" is written, then Jantar's editor again.
+click 483 648
+check "the screenshot editor's choice is written" 'grep -q "^editor = \"command\"" "$TOML"'
+$TI move 700 400 sleep 200 scroll 3 sleep 600 >>"$D/ti.log" 2>&1
+shot "$D/keys-shot-editor.png"
+$TI move 700 400 sleep 200 scroll -3 sleep 600 >>"$D/ti.log" 2>&1
+click 483 591
+check "and changed back" 'grep -q "^editor = \"builtin\"" "$TOML"'
+
 # The first row's key button ("New terminal window", Super+Enter) in the 720 px wide window.
 click "${KEY_X:-700}" "${KEY_Y:-228}"
 shot "$D/keys-2-recording.png"
