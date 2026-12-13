@@ -57,4 +57,5 @@ cp -a %{staging}/. %{buildroot}/
 /usr/share/icons/hicolor/scalable/apps/jantar.svg
 /usr/share/jantar/
 /usr/share/wayland-sessions/jantar.desktop
+/usr/share/sddm/themes/jantar/
 /usr/share/xdg-desktop-portal/jantar-portals.conf

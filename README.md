@@ -21,7 +21,7 @@ Jantar runs on the [labwc](https://labwc.github.io/) compositor and is made of:
 - **jantar-settings:** the settings application.
 - **jantar-term:** a terminal with tabs, a drop-down mode and color schemes, your own too
   ([more](docs/terminal.md)).
-- **jantar-lock:** the screen locker.
+- **jantar-lock:** the screen locker; a matching login screen for SDDM.
 
 What works:
 
@@ -174,6 +174,17 @@ too. Building and installing from source: [docs/development.md](docs/development
 ## Using Jantar
 
 Log out and choose **Jantar** in the session menu of GDM, SDDM or another display manager.
+
+For SDDM there is a login screen in Jantar's style (the gradient of its wallpapers, a clock and a light
+card). It is installed but not switched on, because the login screen belongs to the whole computer;
+to use it:
+
+```sh
+sudo mkdir -p /etc/sddm.conf.d && printf '[Theme]\nCurrent=jantar\n' | sudo tee /etc/sddm.conf.d/jantar-theme.conf
+```
+
+Its colors, the dimming and an optional picture are in `/usr/share/sddm/themes/jantar/theme.conf`
+(copy the lines to `theme.conf.user` beside it to keep them across updates).
 
 | Keys | |
 |---|---|
