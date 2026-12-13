@@ -127,9 +127,11 @@ impl Drop for Panel {
 }
 
 struct Press {
-    view: usize,
+    /// The monitor's layer surface: the pointer is followed on it, which does not move
+    /// (a panel's own surface moves under the pointer while it is dragged).
+    view: WlSurface,
     panel: usize,
-    /// The pointer on the panel at the press.
+    /// The pointer from the panel's corner at the press.
     grab: (f64, f64),
 }
 
@@ -283,10 +285,12 @@ impl Screensaver {
     /// An output went away, or the compositor closed its surface.
     pub fn output_gone(&mut self, output: &WlOutput) {
         self.views.retain(|v| &v.output != output);
+        self.press = None;
     }
 
     pub fn closed(&mut self, surface: &WlSurface) {
         self.views.retain(|v| v.layer.wl_surface() != surface);
+        self.press = None;
         if self.views.is_empty() {
             self.hide();
         }
@@ -369,23 +373,33 @@ impl Screensaver {
         match ev.kind {
             PointerEventKind::Press { button, .. } if button == BTN_RIGHT => Some(Event::End),
             PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
-                self.press = self.views.iter().enumerate().find_map(|(vi, v)| {
-                    let pi = v.panels.iter().position(|p| p.surface == ev.surface)?;
-                    Some(Press {
-                        view: vi,
-                        panel: pi,
-                        grab: ev.position,
-                    })
+                let v = self.views.iter().find(|v| *v.layer.wl_surface() == ev.surface)?;
+                let (x, y) = ev.position;
+                // The top one under the pointer (later panels lie over earlier ones).
+                let panel = v.panels.iter().rposition(|p| {
+                    let (px, py) = (f64::from(p.pos.0), f64::from(p.pos.1));
+                    x >= px && y >= py && x < px + f64::from(p.dim.0) && y < py + f64::from(p.dim.1)
+                })?;
+                let p = &v.panels[panel];
+                self.press = Some(Press {
+                    view: ev.surface.clone(),
+                    panel,
+                    grab: (x - f64::from(p.pos.0), y - f64::from(p.pos.1)),
                 });
                 None
             }
             PointerEventKind::Motion { .. } => {
-                let press = self.press.as_ref()?;
-                let view = self.views.get_mut(press.view)?;
+                let press = self.press.as_ref().filter(|p| p.view == ev.surface)?;
+                let view = self
+                    .views
+                    .iter_mut()
+                    .find(|v| *v.layer.wl_surface() == press.view)?;
                 let (w, h) = (view.size.0 as i32, view.size.1 as i32);
                 let p = view.panels.get_mut(press.panel)?;
-                let (dx, dy) = (ev.position.0 - press.grab.0, ev.position.1 - press.grab.1);
-                let wanted = (p.pos.0 + dx.round() as i32, p.pos.1 + dy.round() as i32);
+                let wanted = (
+                    (ev.position.0 - press.grab.0).round() as i32,
+                    (ev.position.1 - press.grab.1).round() as i32,
+                );
                 let pos = (
                     wanted.0.clamp(0, (w - p.dim.0).max(0)),
                     wanted.1.clamp(0, (h - p.dim.1).max(0)),
@@ -399,7 +413,10 @@ impl Screensaver {
             }
             PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
                 let press = self.press.take()?;
-                let view = self.views.get_mut(press.view)?;
+                let view = self
+                    .views
+                    .iter_mut()
+                    .find(|v| *v.layer.wl_surface() == press.view)?;
                 let (w, h) = (view.size.0 as f32, view.size.1 as f32);
                 let p = view.panels.get_mut(press.panel)?;
                 let at = (
@@ -567,6 +584,10 @@ impl View {
             }
             let surface = globals.compositor.create_surface(qh);
             let sub = subcompositor.get_subsurface(&surface, &parent, qh, Ignore);
+            // The pointer goes to the monitor's layer under it (see `Press`).
+            let region = globals.compositor.wl_compositor().create_region(qh, Ignore);
+            surface.set_input_region(Some(&region));
+            region.destroy();
             self.panels.push(Panel {
                 index,
                 kind,
@@ -599,7 +620,7 @@ impl View {
             Kind::Battery => battery(text, look, f, p.size, &mut p.icon),
             Kind::Plugin(name) => plugin(text, look, f, p.size, name, &mut p.icon),
         };
-        let Some(pm) = pm else {
+        let Some(pm) = pm.and_then(|pm| whole(pm, scale)) else {
             // Nothing to show (no battery): no buffer, no room.
             p.surface.attach(None, 0, 0);
             p.surface.commit();
@@ -810,6 +831,26 @@ fn calendar(text: &mut Text, look: &Look, f: f32, size: TileSize) -> Option<Pixm
     render::fill_rounded(&mut pm, 0.0, 0.0, pw as f32, ph as f32, 12.0 * s, card);
     cal.draw(text, &theme, &mut pm, s);
     Some(pm)
+}
+
+/// `pm` grown to a whole number of logical pixels, the picture in its top left corner:
+/// the compositor refuses a buffer of scale `scale` whose size it does not divide.
+fn whole(pm: Pixmap, scale: i32) -> Option<Pixmap> {
+    let s = scale.max(1).unsigned_abs();
+    let (w, h) = (pm.width().div_ceil(s) * s, pm.height().div_ceil(s) * s);
+    if (w, h) == (pm.width(), pm.height()) {
+        return Some(pm);
+    }
+    let mut out = Pixmap::new(w, h)?;
+    out.draw_pixmap(
+        0,
+        0,
+        pm.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        None,
+    );
+    Some(out)
 }
 
 /// The battery as a tile: the charge, a bar, the state (nothing without a battery).

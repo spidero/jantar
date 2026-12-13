@@ -1047,8 +1047,10 @@ impl Host {
         };
         // A screensaver panel names a plugin when it is no built-in panel; one that is not
         // installed (the default weather panel) is left out without a word.
+        // Not while the screensaver is off: its plugins would run (and poll) for nothing.
         let on_saver = |n: &str| {
-            !jantar_config::SAVER_PANELS.contains(&n)
+            config.screensaver.after.get() > 0
+                && !jantar_config::SAVER_PANELS.contains(&n)
                 && config.screensaver.shown_panels().any(|(_, p)| p.panel == n)
                 && jantar_xdg::dirs::find_plugin(n).is_some()
         };

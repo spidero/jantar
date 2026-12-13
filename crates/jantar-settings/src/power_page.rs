@@ -69,6 +69,64 @@ const SPOTS: [(f32, f32); 6] = [
     (0.5, 0.15),
 ];
 
+/// One change to `[[screensaver.panels]]`, applied to the file as it is when written:
+/// the shell writes the places of dragged panels to the same list.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PanelEdit {
+    Size {
+        index: usize,
+        name: String,
+        size: TileSize,
+    },
+    Remove {
+        index: usize,
+        name: String,
+    },
+    Add(String),
+}
+
+impl PanelEdit {
+    /// The panels after the edit, from those `config` shows (a clock hidden by
+    /// `clock = false` of version 0.9 goes); None when the edit no longer fits them.
+    pub fn apply(&self, config: &Config) -> Option<Vec<SaverPanel>> {
+        let mut panels: Vec<SaverPanel> = config
+            .screensaver
+            .shown_panels()
+            .map(|(_, p)| p.clone())
+            .collect();
+        match self {
+            PanelEdit::Size { index, name, size } => {
+                let p = panels.get_mut(*index).filter(|p| p.panel == *name)?;
+                p.size = *size;
+            }
+            PanelEdit::Remove { index, name } => {
+                panels.get(*index).filter(|p| p.panel == *name)?;
+                panels.remove(*index);
+            }
+            PanelEdit::Add(name) => {
+                let dist = |s: &(f32, f32)| {
+                    panels
+                        .iter()
+                        .map(|p| (p.x.get() - s.0).powi(2) + (p.y.get() - s.1).powi(2))
+                        .fold(f32::MAX, f32::min)
+                };
+                let spot = SPOTS
+                    .iter()
+                    .copied()
+                    .max_by(|a, b| dist(a).total_cmp(&dist(b)))
+                    .unwrap_or((0.5, 0.5));
+                panels.push(SaverPanel {
+                    panel: name.clone(),
+                    x: Fraction::clamped(spot.0),
+                    y: Fraction::clamped(spot.1),
+                    size: TileSize::Small,
+                });
+            }
+        }
+        Some(panels)
+    }
+}
+
 impl PowerPage {
     /// Read the installed plugins that can show a tile.
     pub fn load_plugins(&mut self, lang: Lang) {
@@ -93,53 +151,24 @@ impl PowerPage {
 
     /// The write a message makes, if any.
     pub fn update(&mut self, message: Message, config: &Config) -> Option<Write> {
-        // The panels as shown (a clock hidden by `clock = false` of version 0.9 goes).
-        let mut panels: Vec<SaverPanel> = config
-            .screensaver
-            .shown_panels()
-            .map(|(_, p)| p.clone())
-            .collect();
-        let write_panels = |panels: Vec<SaverPanel>| {
-            let w = Write::SaverPanels(panels);
-            Some(if config.screensaver.clock {
-                w
-            } else {
-                Write::Batch(vec![w, Write::Bool(&["screensaver", "clock"], true)])
-            })
-        };
+        // A panel is named with its place in the list, so that an edit made against a
+        // file changed meanwhile (a panel dragged) does not touch another panel.
+        let shown: Vec<&SaverPanel> = config.screensaver.shown_panels().map(|(_, p)| p).collect();
         match message {
             Message::Arrange => {
                 tell_shell("screensaver-edit");
                 None
             }
-            Message::PanelSize(i, size) => {
-                panels.get_mut(i)?.size = size;
-                write_panels(panels)
-            }
-            Message::PanelRemove(i) => {
-                (i < panels.len()).then(|| panels.remove(i))?;
-                write_panels(panels)
-            }
-            Message::PanelAdd(name) => {
-                let dist = |s: &(f32, f32)| {
-                    panels
-                        .iter()
-                        .map(|p| (p.x.get() - s.0).powi(2) + (p.y.get() - s.1).powi(2))
-                        .fold(f32::MAX, f32::min)
-                };
-                let spot = SPOTS
-                    .iter()
-                    .copied()
-                    .max_by(|a, b| dist(a).total_cmp(&dist(b)))
-                    .unwrap_or((0.5, 0.5));
-                panels.push(SaverPanel {
-                    panel: name,
-                    x: Fraction::clamped(spot.0),
-                    y: Fraction::clamped(spot.1),
-                    size: TileSize::Small,
-                });
-                write_panels(panels)
-            }
+            Message::PanelSize(index, size) => Some(Write::SaverPanels(PanelEdit::Size {
+                index,
+                name: shown.get(index)?.panel.clone(),
+                size,
+            })),
+            Message::PanelRemove(index) => Some(Write::SaverPanels(PanelEdit::Remove {
+                index,
+                name: shown.get(index)?.panel.clone(),
+            })),
+            Message::PanelAdd(name) => Some(Write::SaverPanels(PanelEdit::Add(name))),
             Message::Animation(a) => Some(Write::Str(
                 &["screensaver", "animation"],
                 match a {
@@ -414,41 +443,50 @@ mod tests {
 
     #[test]
     fn panels_are_added_resized_and_removed() {
-        let mut page = PowerPage::default();
         let config = Config::default();
-        let names = |w: Option<Write>| match w {
-            Some(Write::SaverPanels(p)) => p.iter().map(|p| (p.panel.clone(), p.size)).collect::<Vec<_>>(),
+        let edit = |m: Message, config: &Config| match PowerPage::default().update(m, config) {
+            Some(Write::SaverPanels(e)) => e,
             other => panic!("{other:?}"),
         };
-        // The defaults (clock, weather) and the new one in a free corner.
-        let Some(Write::SaverPanels(added)) = page.update(Message::PanelAdd("calendar".into()), &config)
-        else {
-            panic!("no write");
+        let names = |p: Option<Vec<SaverPanel>>| {
+            p.unwrap_or_default()
+                .iter()
+                .map(|p| (p.panel.clone(), p.size))
+                .collect::<Vec<_>>()
         };
+        // The defaults (clock, weather) and the new one in a free corner.
+        let added = edit(Message::PanelAdd("calendar".into()), &config).apply(&config);
+        let Some(added) = added else { panic!("no panels") };
         assert_eq!(added.len(), 3);
         assert_eq!((added[2].x.get(), added[2].y.get()), (0.85, 0.8));
         assert_eq!(
-            names(page.update(Message::PanelSize(1, TileSize::Large), &config)),
+            names(edit(Message::PanelSize(1, TileSize::Large), &config).apply(&config)),
             [
                 ("clock".into(), TileSize::Large),
                 ("weather".into(), TileSize::Large)
             ]
         );
         assert_eq!(
-            names(page.update(Message::PanelRemove(0), &config)),
+            names(edit(Message::PanelRemove(0), &config).apply(&config)),
             [("weather".into(), TileSize::Medium)]
         );
-        assert!(page.update(Message::PanelRemove(5), &config).is_none());
-        // The clock hidden by `clock = false` (0.9) goes, and the switch is turned back on.
+        assert!(
+            PowerPage::default()
+                .update(Message::PanelRemove(5), &config)
+                .is_none()
+        );
+        // The list changed in the file since: the edit does not touch another panel.
+        let remove_clock = edit(Message::PanelRemove(0), &config);
+        let changed = jantar_config::parse("[[screensaver.panels]]\npanel = \"date\"\n").map(|l| l.config);
+        let Ok(changed) = changed else { panic!("parse") };
+        assert!(remove_clock.apply(&changed).is_none());
+        // The clock hidden by `clock = false` (0.9) goes.
         let old = jantar_config::parse("[screensaver]\nclock = false\n").map(|l| l.config);
         let Ok(old) = old else { panic!("parse") };
-        match page.update(Message::PanelRemove(0), &old) {
-            Some(Write::Batch(w)) => {
-                assert_eq!(w[0], Write::SaverPanels(Vec::new()));
-                assert_eq!(w[1], Write::Bool(&["screensaver", "clock"], true));
-            }
-            other => panic!("{other:?}"),
-        }
+        assert_eq!(
+            names(edit(Message::PanelRemove(0), &old).apply(&old)),
+            Vec::<(String, TileSize)>::new()
+        );
     }
 
     #[test]

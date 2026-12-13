@@ -1383,21 +1383,12 @@ impl Shell {
                 ..b.clone()
             }
         };
-        if old.screensaver != self.config.screensaver
+        // The panels changed (one was dragged, or the settings changed the list): made again
+        // where they are, below, once a newly named plugin runs.
+        let rebuild_saver_panels = old.screensaver != self.config.screensaver
             && self.screensaver.is_shown()
-            && same_but_panels(&old.screensaver, &self.config.screensaver)
-        {
-            // The panels changed (one was dragged, or the settings changed the list): made
-            // again where they are.
-            let qh = self.qh.clone();
-            with_saver_look!(self, |look| self.screensaver.rebuild_panels(
-                &self.globals,
-                &qh,
-                look,
-                &mut self.text
-            ));
-            self.arm_saver_timer();
-        } else if old.screensaver != self.config.screensaver {
+            && same_but_panels(&old.screensaver, &self.config.screensaver);
+        if old.screensaver != self.config.screensaver && !rebuild_saver_panels {
             // Shown with the old look: it goes, and comes back with the next idle time.
             self.hide_screensaver();
             if (old.screensaver.after.get() > 0) != (self.config.screensaver.after.get() > 0) {
@@ -1422,9 +1413,20 @@ impl Shell {
             || old.plugins != self.config.plugins
             || old.screensaver.panels != self.config.screensaver.panels
             || old.screensaver.clock != self.config.screensaver.clock
+            || (old.screensaver.after.get() > 0) != (self.config.screensaver.after.get() > 0)
         {
             // (The screensaver's plugin panels are loaded there too.)
             self.sync_desktop();
+        }
+        if rebuild_saver_panels {
+            let qh = self.qh.clone();
+            with_saver_look!(self, |look| self.screensaver.rebuild_panels(
+                &self.globals,
+                &qh,
+                look,
+                &mut self.text
+            ));
+            self.arm_saver_timer();
         }
         if old.theme != self.config.theme {
             self.redraw_tiles(None);
@@ -1648,12 +1650,17 @@ impl Shell {
             log::warn!("no configuration file to save the screensaver's panels to");
             return;
         };
-        let mut panels = self.config.screensaver.panels.clone();
-        let Some(p) = panels.get_mut(index) else { return };
-        (p.x, p.y) = at;
-        match jantar_config::edit::ConfigDoc::load(&path)
-            .and_then(|mut doc| doc.change(|d| d.set_saver_panels(&panels)))
-        {
+        // From the file as it is now, not from `self.config`: that is read again only
+        // after a short delay, and a second drop in it would put the first panel back.
+        let saved = jantar_config::edit::ConfigDoc::load(&path).and_then(|mut doc| {
+            let mut panels = doc.config()?.screensaver.panels;
+            let p = panels
+                .get_mut(index)
+                .ok_or("the panel is no longer in the list")?;
+            (p.x, p.y) = at;
+            doc.change(|d| d.set_saver_panels(&panels))
+        });
+        match saved {
             Ok(_) => log::info!(
                 "screensaver panel {index} placed at {:.3}, {:.3}",
                 at.0.get(),

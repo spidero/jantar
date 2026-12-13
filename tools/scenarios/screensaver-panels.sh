@@ -32,7 +32,8 @@ icons = false
 [term]
 autostart = false
 [screensaver]
-after = 0
+# Not 0: with the screensaver off its plugins do not run. Never reached here.
+after = 60
 dim = 0.4
 animation = "none"
 [[screensaver.panels]]

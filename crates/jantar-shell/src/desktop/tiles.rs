@@ -58,8 +58,8 @@ struct TileView {
     icon: IconCache,
 }
 
-/// A tile's icon: its name, device size and image (kept between draws).
-pub type IconCache = Option<(String, u32, Option<Pixmap>)>;
+/// A tile's icon: its name, device size, tint and image (kept between draws).
+pub type IconCache = Option<(String, u32, jantar_config::Color, Option<Pixmap>)>;
 
 impl TileView {
     fn destroy(self) {
@@ -429,7 +429,11 @@ pub fn paint_tile(
     let mut x = pad;
     if let Some(name) = &view.icon {
         let px = head_h.round() as u32;
-        if icon.as_ref().is_none_or(|(n, s, _)| n != name || *s != px) {
+        // (A symbolic icon takes the text's color: a new theme draws it again.)
+        if icon
+            .as_ref()
+            .is_none_or(|(n, s, c, _)| n != name || *s != px || *c != theme.foreground)
+        {
             let mut icon_theme = icons.borrow_mut();
             let image = icon_theme
                 .get_or_insert_with(Icons::new)
@@ -444,9 +448,9 @@ pub fn paint_tile(
                     }
                     Some(img)
                 });
-            *icon = Some((name.clone(), px, image));
+            *icon = Some((name.clone(), px, theme.foreground, image));
         }
-        if let Some((_, _, Some(img))) = &*icon {
+        if let Some((_, _, _, Some(img))) = &*icon {
             let paint = PixmapPaint {
                 opacity: fade,
                 ..PixmapPaint::default()
