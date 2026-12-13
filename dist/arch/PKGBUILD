@@ -3,7 +3,7 @@
 # dist/layout.txt lists it (the same files as the .deb and .rpm packages).
 # Tested by tools/vm-test.sh --arch.
 pkgname=jantar
-pkgver=0.11.0
+pkgver=0.12.0
 pkgrel=1
 pkgdesc='Lightweight graphical shell for Wayland (on labwc)'
 arch=(x86_64 aarch64)
@@ -24,7 +24,7 @@ optdepends=(
 backup=(etc/pam.d/jantar-lock)
 options=(!lto !debug)
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('91bc64b20cc824995c4d659c022d83bd31813f13ec2dbd2f1a27ac7e79e25f55')
+sha256sums=('f97301a85ab49d65505ace2fac11e9774a3fb73c57c3665492229f6aa2ef9d57')
 
 prepare() {
     cd "$pkgname-$pkgver"
