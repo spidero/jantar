@@ -7,7 +7,10 @@
 #
 #   tools/live.sh build [--channel stable|nightly] [--out DIR]
 #   tools/live.sh test [ISO]      boot it in QEMU (BIOS, then UEFI): screenshots, the
-#                                 session's processes and memory, over the serial console
+#                                 session's processes and memory, over the serial console;
+#                                 then twice from a "USB stick" made as install.html says
+#                                 (the ISO, a fourth partition labelled persistence): a
+#                                 file written in the first session is there in the second
 #   tools/live.sh clean-cache
 #
 # The ISO and its checksum go to DIR (default target/live):
@@ -103,19 +106,21 @@ stop_vm() {
 
 # Boot the ISO in a fresh machine with an empty disk. "bios": the image's kernel and boot
 # line, started directly so that a serial console can be added; "uefi": OVMF and the
-# image's own GRUB, untouched.
+# image's own GRUB, untouched; "persistence": as "bios", but with no CD: the only disk
+# is the stick $VM_DIR/stick.img (kept between boots), with the boot option "persistence".
 boot_vm() {
     local mode=$1 iso=$2 line
+    local drives=(-drive "file=$iso,media=cdrom,readonly=on" -drive "file=$VM_DIR/disk.qcow2,if=virtio")
     stop_vm
     rm -f "$VM_DIR/disk.qcow2" "$VM_DIR/serial.log"
     qemu-img create -q -f qcow2 "$VM_DIR/disk.qcow2" 20G
-    local args=(-enable-kvm -cpu host -smp 2 -m 4096 -name jantar-live
-        -drive "file=$iso,media=cdrom,readonly=on" -drive "file=$VM_DIR/disk.qcow2,if=virtio"
+    [[ $mode != persistence ]] || drives=(-drive "file=$VM_DIR/stick.img,format=raw,if=virtio")
+    local args=(-enable-kvm -cpu host -smp 2 -m 4096 -name jantar-live "${drives[@]}"
         -device virtio-vga,xres=1280,yres=800 -display none
         -netdev user,id=n0 -device virtio-net-pci,netdev=n0
         -monitor "unix:$VM_DIR/monitor.sock,server,nowait"
         -pidfile "$VM_DIR/pid" -daemonize)
-    if [[ $mode == bios ]]; then
+    if [[ $mode != uefi ]]; then
         # The first menu entry: its kernel, initrd and command line (without findiso=,
         # GRUB's variable, which is empty without GRUB).
         local cfg kernel initrd
@@ -123,6 +128,7 @@ boot_vm() {
         kernel=$(awk '$1 == "linux" {print $2; exit}' <<<"$cfg")
         initrd=$(awk '$1 == "initrd" {print $2; exit}' <<<"$cfg")
         line=$(awk '$1 == "linux" {$1 = $2 = ""; print; exit}' <<<"$cfg" | sed 's/^ *//; s/ findiso=[^ ]*//')
+        [[ $mode != persistence ]] || line+=" persistence"
         isoinfo -R -i "$iso" -x "$kernel" >"$VM_DIR/vmlinuz"
         isoinfo -R -i "$iso" -x "$initrd" >"$VM_DIR/initrd.img"
         args+=(-kernel "$VM_DIR/vmlinuz" -initrd "$VM_DIR/initrd.img"
@@ -137,10 +143,11 @@ boot_vm() {
     qemu-system-x86_64 "${args[@]}"
 }
 
-# Log in as the live user on the serial console and print the checks' output.
+# Log in as the live user on the serial console and print the checks' output; $1: more
+# commands to run (one a line).
 serial_checks() {
-    python3 -I - "$VM_DIR/serial.sock" <<'PY'
-import socket, sys, time
+    python3 -I - "$VM_DIR/serial.sock" "${1:-}" <<'PY'
+import re, socket, sys, time
 s = socket.socket(socket.AF_UNIX)
 s.connect(sys.argv[1])
 s.settimeout(1)
@@ -173,7 +180,7 @@ for p in labwc jantar-shell jantar-term xdg-desktop-portal-wlr lxqt-policykit-ag
 free -m
 u=$(id -u jantar); pss=0; for p in $(pgrep -u $u); do v=$(sudo awk '/^Pss:/{print $2}' /proc/$p/smaps_rollup 2>/dev/null); pss=$((pss + ${v:-0})); done; echo "session PSS: $((pss / 1024)) MB"
 for p in labwc jantar-shell jantar-term; do pid=$(pgrep -u $u -x $p | head -1); v=$(sudo awk '/^Pss:/{print $2}' /proc/$pid/smaps_rollup 2>/dev/null); echo "  $p: $((${v:-0} / 1024)) MB"; done
-echo "shell log warnings: $(grep -ci 'warn\|error' ~/.local/state/jantar/shell.log 2>/dev/null)"
+echo "shell log warnings: $(grep -ci 'warn\|error' ~/.local/state/jantar/jantar-shell.log 2>/dev/null)"
 ls ~/Desktop
 cat /etc/sddm.conf
 ls /etc/apt/sources.list.d /etc/apt/keyrings /etc/apt/trusted.gpg.d 2>/dev/null; cat /etc/apt/sources.list.d/*.list 2>/dev/null
@@ -183,13 +190,34 @@ dpkg-query -W jantar calamares 2>/dev/null
 ls /var/lib/live/config | tr "\n" " "; echo
 head -50 /var/log/live/config.log 2>/dev/null | grep -i jantar
 sudo journalctl -b -u sddm --no-pager | grep -i "autolog\|session\|error" | tail -8
+echo "live: $(ls /run/live | tr "\n" " ")persistence: $(ls /run/live/persistence 2>/dev/null | tr "\n" " ")"
+echo "shell's live note: $(grep -c "live system without persistence" ~/.local/state/jantar/jantar-shell.log 2>/dev/null)"
+""" + sys.argv[2] + r"""
 echo ==E""ND==
 """
 for line in checks.strip().splitlines():
     send(line)
 until(b"==BEGIN==\r\n", 30)
-print(until(b"==END==", 120).replace("\r", ""))
+# Without the terminal's escape sequences (bracketed paste) that start some lines.
+print(re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", until(b"==END==", 120).replace("\r", "")))
 PY
+}
+
+# A USB stick as install.html makes it: the ISO written to it, then a partition in the
+# free space after the image (sfdisk --append), ext4 labelled persistence, holding
+# persistence.conf with "/ union". The file system is made in the image at the
+# partition's offset, so no loop device (and no root) is needed.
+make_stick() {
+    local iso=$1 stick=$2 conf=$VM_DIR/persistence start size
+    rm -rf "$conf" "$stick"
+    mkdir -p "$conf"
+    echo "/ union" >"$conf/persistence.conf"
+    cp "$iso" "$stick"
+    truncate -s 4G "$stick"
+    echo ',,L' | sfdisk -q --append "$stick"
+    read -r start size < <(sfdisk -d "$stick" | awk -F'[=,]' '/^[^ ]*4 :/ {print $2 + 0, $4 + 0}')
+    mkfs.ext4 -q -L persistence -d "$conf" -b 4096 -E offset=$((start * 512)) "$stick" $((size / 8))
+    sfdisk -l "$stick" | tail -5 | tee -a "$REPORT/report.txt"
 }
 
 live_test() {
@@ -223,6 +251,24 @@ live_test() {
     sleep 100
     shot "$REPORT/uefi-session.png"
     stop_vm
+
+    log "== Persistence (a 4 GB stick: the ISO and a partition labelled persistence)"
+    make_stick "$iso" "$VM_DIR/stick.img"
+    local boot
+    for boot in 1 2; do
+        boot_vm persistence "$iso"
+        for _ in $(seq 120); do grep -q 'login:' "$VM_DIR/serial.log" 2>/dev/null && break; sleep 2; done
+        sleep 45
+        if [[ $boot == 1 ]]; then
+            serial_checks 'echo kept >~/kept.txt; sync; echo "written: $(cat ~/kept.txt)"' \
+                | grep -E '^(live:|shell.s live note|written)' | tee -a "$REPORT/report.txt"
+        else
+            shot "$REPORT/persistence-session.png"
+            serial_checks 'echo "after a restart: $(cat ~/kept.txt 2>&1)"' \
+                | grep -E '^(live:|shell.s live note|after a restart)' | tee -a "$REPORT/report.txt"
+        fi
+        stop_vm
+    done
     log "report: $REPORT/report.txt"
 }
 

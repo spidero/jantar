@@ -61,6 +61,8 @@ dosfstools
 e2fsprogs
 ntfs-3g
 os-prober
+# The dictionary libpwquality checks passwords against (without it every password fails).
+cracklib-runtime
 
 # The base.
 linux-image-amd64
