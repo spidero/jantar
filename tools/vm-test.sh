@@ -8,25 +8,45 @@
 #                         [--keep]        keep the machine running afterwards (ssh, shot, stop)
 #   tools/vm-test.sh start | stop | ssh [CMD] | shot FILE.png
 #
+# With --arch first: an Arch Linux machine (its own files and port), Jantar built there by
+# makepkg from dist/arch/PKGBUILD: `test` (or `test release`) from the release's source on
+# GitHub, as the AUR does; `test local` from this checkout's HEAD.
+#
 # Needs qemu-system-x86_64 with KVM, qemu-img, genisoimage, ssh. Files in $JANTAR_VM_DIR
-# (default ~/vm/jantar-clean): the cloud image, base.qcow2 (read only after `base`),
-# run.qcow2 (the overlay of the current test), an SSH key used only for this machine.
-# Results: target/vm-test/ (report.txt and screenshots).
+# (default ~/vm/jantar-clean, ~/vm/jantar-arch): the cloud image, base.qcow2 (read only after
+# `base`), run.qcow2 (the overlay of the current test), an SSH key used only for this machine.
+# Results: target/vm-test/ (target/vm-test-arch/): report.txt and screenshots.
 #
 # The machine: 2 cores, 4 GB, virtio-vga without 3D (a weak computer), 1280x800, SSH on
 # localhost:2299, user `test` with password `test` (needed by the lock screen; the machine
-# is reachable only from this computer).
+# is reachable only from this computer). The Arch one: 6 cores and 6 GB for the Rust build,
+# SSH on localhost:2297.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-DIR=${JANTAR_VM_DIR:-$HOME/vm/jantar-clean}
-IMAGE_URL=https://cloud.debian.org/images/cloud/trixie/latest
-# The generic image, not genericcloud: the cloud kernel has no graphics drivers (no /dev/dri,
-# so logind gives seat0 no graphics and SDDM waits for it forever).
-IMAGE=debian-13-generic-amd64.qcow2
+DISTRO=debian
+if [[ ${1:-} == --arch ]]; then
+    DISTRO=arch
+    shift
+fi
 SITE=https://spidero.github.io/jantar
-PORT=2299
-OUT=$ROOT/target/vm-test
+if [[ $DISTRO == arch ]]; then
+    DIR=${JANTAR_VM_DIR:-$HOME/vm/jantar-arch}
+    IMAGE_URL=https://geo.mirror.pkgbuild.com/images/latest
+    IMAGE=Arch-Linux-x86_64-cloudimg.qcow2
+    PORT=2297
+    CPUS=6 MEM=6144 DISK=32G
+    OUT=$ROOT/target/vm-test-arch
+else
+    DIR=${JANTAR_VM_DIR:-$HOME/vm/jantar-clean}
+    IMAGE_URL=https://cloud.debian.org/images/cloud/trixie/latest
+    # The generic image, not genericcloud: the cloud kernel has no graphics drivers (no
+    # /dev/dri, so logind gives seat0 no graphics and SDDM waits for it forever).
+    IMAGE=debian-13-generic-amd64.qcow2
+    PORT=2299
+    CPUS=2 MEM=4096 DISK=16G
+    OUT=$ROOT/target/vm-test
+fi
 KEY=$DIR/id_ed25519
 MONITOR=$DIR/monitor.sock
 PIDFILE=$DIR/qemu.pid
@@ -47,7 +67,7 @@ boot() {
     shift
     running && die "the machine is already running (tools/vm-test.sh stop)"
     rm -f "$MONITOR"
-    qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 4096 -name jantar-clean \
+    qemu-system-x86_64 -enable-kvm -cpu host -smp "$CPUS" -m "$MEM" -name "jantar-$DISTRO" \
         -drive "file=$disk,if=virtio" \
         -device virtio-vga,xres=1280,yres=800 -display none \
         -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:22" -device virtio-net-pci,netdev=n0 \
@@ -123,31 +143,41 @@ build_base() {
         log "downloading $IMAGE"
         curl -fsSLo "$DIR/$IMAGE" "$IMAGE_URL/$IMAGE"
     fi
-    (cd "$DIR" && curl -fsSL "$IMAGE_URL/SHA512SUMS" | grep " $IMAGE\$" | sha512sum -c - >/dev/null) \
-        || die "checksum of $IMAGE does not match"
+    if [[ $DISTRO == arch ]]; then
+        (cd "$DIR" && curl -fsSL "$IMAGE_URL/$IMAGE.SHA256" | sha256sum -c - >/dev/null)
+    else
+        (cd "$DIR" && curl -fsSL "$IMAGE_URL/SHA512SUMS" | grep " $IMAGE\$" | sha512sum -c - >/dev/null)
+    fi || die "checksum of $IMAGE does not match"
     [[ -f $KEY ]] || ssh-keygen -q -t ed25519 -N '' -C jantar-vm-test -f "$KEY"
     rm -f "$DIR/base.qcow2" "$DIR/run.qcow2"
     qemu-img convert -O qcow2 "$DIR/$IMAGE" "$DIR/base.qcow2"
-    qemu-img resize -q "$DIR/base.qcow2" 16G
+    qemu-img resize -q "$DIR/base.qcow2" "$DISK"
 
     # cloud-init: the user, the key, SDDM with automatic login into the Jantar session
     # (jantar.desktop comes with the package; until then SDDM shows its login screen).
     local seed=$DIR/seed
     rm -rf "$seed" && mkdir -p "$seed"
     printf 'instance-id: jantar-clean\nlocal-hostname: jantar-clean\n' >"$seed/meta-data"
+    # Arch: the admin group is wheel, services are not enabled on install, makepkg needs
+    # base-devel and cargo (Rust from the distribution, as an AUR helper would use).
+    local group=sudo packages="sddm, curl, ca-certificates" enable=""
+    if [[ $DISTRO == arch ]]; then
+        group=wheel packages="sddm, sudo, base-devel, git, rust"
+        enable="  - [systemctl, enable, sddm]"
+    fi
     cat >"$seed/user-data" <<EOF
 #cloud-config
 users:
   - name: test
     gecos: Test
     shell: /bin/bash
-    groups: [sudo, video, audio, input]
+    groups: [$group, video, audio, input]
     sudo: ALL=(ALL) NOPASSWD:ALL
     lock_passwd: false
     plain_text_passwd: test
     ssh_authorized_keys: ["$(cat "$KEY.pub")"]
 package_update: true
-packages: [sddm, curl, ca-certificates]
+packages: [$packages]
 write_files:
   - path: /etc/sddm.conf.d/autologin.conf
     content: |
@@ -156,6 +186,7 @@ write_files:
       Session=jantar
 runcmd:
   - [systemctl, set-default, graphical.target]
+$enable
   - [cloud-init, clean, --logs]
 power_state:
   mode: poweroff
@@ -191,7 +222,9 @@ check "labwc runs" pgrep -x labwc
 check "jantar-shell runs" pgrep -x jantar-shell
 echo "INFO version: $(jantar-shell msg version 2>&1)"
 check "jantar-term started minimized" pgrep -x jantar-term
-check "xdg-desktop-portal-wlr installed (Recommends)" dpkg -s xdg-desktop-portal-wlr
+if command -v dpkg >/dev/null; then
+    check "xdg-desktop-portal-wlr installed (Recommends)" dpkg -s xdg-desktop-portal-wlr
+fi
 check "portal config for the session" test -f /usr/share/xdg-desktop-portal/jantar-portals.conf
 check "PAM file for the lock" test -f /etc/pam.d/jantar-lock
 log=$HOME/.local/state/jantar/jantar-shell.log
@@ -207,8 +240,9 @@ for p in $(pgrep -u "$(id -u)"); do
 done
 echo "INFO memory of the user's processes: $((pss / 1024)) MB PSS"
 for p in labwc jantar-shell jantar-term; do
-    pid=$(pgrep -x "$p" | head -n 1)
-    [ -n "$pid" ] && echo "INFO   $p: $(($(awk '/^Pss:/{print $2}' /proc/$pid/smaps_rollup) / 1024)) MB PSS"
+    pid=$(pgrep -u "$(id -u)" -x "$p" | head -n 1)
+    v=$(awk '/^Pss:/{print $2}' "/proc/$pid/smaps_rollup" 2>/dev/null)
+    [ -n "$v" ] && echo "INFO   $p: $((v / 1024)) MB PSS"
 done
 EOF
 )
@@ -231,14 +265,32 @@ run_test() {
     boot "$DIR/run.qcow2"
     wait_ssh
     {
-        echo "Jantar on a clean Debian 13 ($what), $(date '+%F %T')"
-        vssh 'echo "INFO system: $(. /etc/os-release; echo $PRETTY_NAME), labwc $(dpkg-query -W -f "\${Version}" labwc 2>/dev/null || echo "not installed")"'
+        echo "Jantar on a clean $DISTRO system ($what), $(date '+%F %T')"
+        vssh 'echo "INFO system: $(. /etc/os-release; echo $PRETTY_NAME), labwc $(dpkg-query -W -f "\${Version}" labwc 2>/dev/null || pacman -Q labwc 2>/dev/null || echo "not installed")"'
     } >"$report"
     shot "$OUT/1-login-screen.png"
 
     log "installing Jantar ($what)"
-    local install
-    if [[ $what == stable || $what == nightly ]]; then
+    local install version="dpkg-query -W -f '\${Version}' jantar"
+    if [[ $DISTRO == arch ]]; then
+        # makepkg as the user, as from the AUR; `local`: this checkout's HEAD as the source
+        # tarball (its checksum then differs from the release's).
+        version="pacman -Q jantar"
+        local pkgver skip=""
+        pkgver=$(sed -n 's/^pkgver=//p' "$ROOT/dist/arch/PKGBUILD")
+        vssh 'rm -rf ~/jantar-pkg && mkdir ~/jantar-pkg'
+        scp -q -i "$KEY" -P "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            "$ROOT/dist/arch/PKGBUILD" test@localhost:jantar-pkg/PKGBUILD
+        if [[ $what == local ]]; then
+            git -C "$ROOT" archive --format=tar.gz --prefix="jantar-$pkgver/" HEAD |
+                vssh "cat > ~/jantar-pkg/jantar-$pkgver.tar.gz"
+            skip=--skipchecksums
+        elif [[ $what != stable && $what != release ]]; then
+            die "on Arch: test release (default) or test local"
+        fi
+        install="cd ~/jantar-pkg && sudo pacman -Syu --noconfirm -q &&
+            makepkg -si --noconfirm $skip && makepkg --printsrcinfo > .SRCINFO"
+    elif [[ $what == stable || $what == nightly ]]; then
         # The commands from the website (site/install.html).
         install="sudo curl -fsSLo /usr/share/keyrings/jantar.gpg $SITE/jantar.gpg &&
             sudo curl -fsSLo /etc/apt/sources.list.d/jantar.sources $SITE/apt/jantar-$what.sources &&
@@ -250,7 +302,7 @@ run_test() {
         install="sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q /tmp/jantar.deb"
     fi
     if vssh "$install" >"$OUT/install.log" 2>&1; then
-        echo "PASS install ($(vssh "dpkg-query -W -f '\${Version}' jantar"))" >>"$report"
+        echo "PASS install ($(vssh "$version"))" >>"$report"
         grep -i 'notice\|warning\|W:' "$OUT/install.log" | sed 's/^/    apt: /' >>"$report" || true
     else
         echo "FAIL install (see install.log)" >>"$report"

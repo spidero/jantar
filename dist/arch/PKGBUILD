@@ -1,0 +1,49 @@
+# Maintainer: Piotr Skwarna <piotr@skwarna.eu>
+# Jantar for Arch Linux (the AUR): built from the release's source, installed as
+# dist/layout.txt lists it (the same files as the .deb and .rpm packages).
+# Tested by tools/vm-test.sh --arch.
+pkgname=jantar
+pkgver=0.10.0
+pkgrel=1
+pkgdesc='Lightweight graphical shell for Wayland (on labwc)'
+arch=(x86_64 aarch64)
+url='https://github.com/spidero/jantar'
+license=(GPL-3.0-or-later)
+depends=(labwc glibc gcc-libs libxkbcommon pam curl gnupg ttf-font hicolor-icon-theme adwaita-icon-theme)
+makedepends=(cargo)
+optdepends=(
+    'xdg-utils: open files and folders from the desktop'
+    'grim: screenshots (Print)'
+    'wl-clipboard: screenshots to the clipboard'
+    'udisks2: disks in the panel'
+    'xdg-desktop-portal-wlr: screen sharing, screenshots for other programs'
+    'xdg-desktop-portal-gtk: file dialogs'
+    'polkit-gnome: asks for the administrator password (or mate-polkit, lxqt-policykit, polkit-kde-agent)'
+    'sddm: the Jantar login screen theme'
+)
+backup=(etc/pam.d/jantar-lock)
+options=(!lto !debug)
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('9bef8aa8c779293860d6b5bdc311c24f1a925763f540ca0274cab608b3299913')
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+    cargo build --frozen --release -p jantar-shell -p jantar-settings -p jantar-term -p jantar-lock
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    # <mode> <source> <destination>; destinations without a leading / go under /usr.
+    grep -v '^\s*\(#\|$\)' dist/layout.txt | while read -r mode from to; do
+        [[ $to == /* ]] || to=/usr/$to
+        install -Dm"$mode" "$from" "$pkgdir$to"
+    done
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

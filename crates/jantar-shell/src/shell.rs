@@ -865,7 +865,7 @@ impl Shell {
             let mut slideshow = Slideshow::new(dir, shuffle);
             match slideshow.next() {
                 Some(first) => log::info!("slideshow: {}", first.display()),
-                None => warn_no_images(slideshow.dir()),
+                None => warn_no_images(slideshow.dir(), !self.config.wallpaper.slideshow.dir.is_empty()),
             }
             self.slideshow = Some(slideshow);
         }
@@ -915,7 +915,7 @@ impl Shell {
         match path {
             Some(p) if before.as_deref() != Some(p) => log::info!("slideshow: {}", p.display()),
             Some(_) => {}
-            None => warn_no_images(slideshow.dir()),
+            None => warn_no_images(slideshow.dir(), !self.config.wallpaper.slideshow.dir.is_empty()),
         }
         self.update_wallpapers();
         name
@@ -4839,9 +4839,18 @@ enum ItemMenuOn {
     AppMenu((f64, f64)),
 }
 
-fn warn_no_images(dir: &Path) {
+/// A folder the user chose without pictures is worth a warning; the default one, with no
+/// wallpaper set installed, only means the plain color shows.
+fn warn_no_images(dir: &Path, chosen: bool) {
     let kinds = jantar_config::IMAGE_EXTENSIONS.join(", ");
-    log::warn!("slideshow: no images ({kinds}) in {}", dir.display());
+    if chosen {
+        log::warn!("slideshow: no images ({kinds}) in {}", dir.display());
+    } else {
+        log::info!(
+            "slideshow: no wallpapers installed and none in {}: the plain color shows",
+            dir.display()
+        );
+    }
 }
 
 /// The screen edge nearest to `p` on an output of size `out`.
