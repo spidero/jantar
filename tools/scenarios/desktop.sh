@@ -45,7 +45,9 @@ REL=$(dirname "$BIN")
 TI="$REL/jantar-testinput extent 2560 720"
 D=$(dirname "$LOG")
 DESK=$SCRATCH/home/Desktop
-STATE=$SCRATCH/state/jantar/desktop-icons
+STATE_FILE=$SCRATCH/state/jantar/desktop-icons
+# The saved places without the monitor ("@HEADLESS-1<tab>col<tab>row<tab>name").
+state() { sed -E 's/^@[^\t]*\t//' "$STATE_FILE" >"$SCRATCH/places" 2>/dev/null; echo "$SCRATCH/places"; }
 
 pass() { echo "PASS $1" >>"$RESULT"; }
 fail() { echo "FAIL $1" >>"$RESULT"; }
@@ -73,8 +75,8 @@ NX=$(ix 0 3); NY=$((8 + 3 * ROW + 30))
 $TI move "$NX" "$NY" press left sleep 100 move $((NX + 50)) "$NY" sleep 50 \
     move $((NX + 3 * CELL_W)) $((NY - 2 * ROW)) sleep 100 release left sleep 400
 shot "$D/desktop-2-dragged.png"
-if grep -q "notatki.txt" "$STATE" 2>/dev/null; then
-    cell=$(awk -F'\t' '$3 == "notatki.txt" { print $1 "," $2 }' "$STATE")
+if grep -q "notatki.txt" "$(state)" 2>/dev/null; then
+    cell=$(awk -F'\t' '$3 == "notatki.txt" { print $1 "," $2 }' "$(state)")
     [[ $cell == 3,1 ]] && pass "dragged icon saved at cell 3,1" || fail "dragged icon at $cell (want 3,1)"
 else
     fail "no saved position"
@@ -113,10 +115,10 @@ PX=$(ix 0 2); PY=$((8 + 2 * ROW + 30))
 $TI move "$PX" "$PY" press left sleep 100 move $((PX + 50)) "$PY" sleep 50 \
     move $((PX + 5 * CELL_W)) "$PY" sleep 100 release left sleep 400
 shot "$D/desktop-group.png"
-cells=$(awk -F'\t' '$3 == "Projekty" || $3 == "nowy.txt" { print $3 "=" $1 "," $2 }' "$STATE" | sort | xargs)
+cells=$(awk -F'\t' '$3 == "Projekty" || $3 == "nowy.txt" { print $3 "=" $1 "," $2 }' "$(state)" | LC_ALL=C sort | xargs)
 [[ $cells == "Projekty=5,2 nowy.txt=5,3" ]] && pass "rectangle selects two icons, dragged together" \
     || fail "after the group drag: $cells (want Projekty=5,2 nowy.txt=5,3)"
-cell=$(awk -F'\t' '$3 == "notatki.txt" { print $1 "," $2 }' "$STATE")
+cell=$(awk -F'\t' '$3 == "notatki.txt" { print $1 "," $2 }' "$(state)")
 [[ $cell == 3,1 ]] && pass "other icons stay" || fail "notatki.txt at $cell"
 
 # Trash (0,1): right click -> "Empty trash…" (2nd item) -> confirm (1st item).

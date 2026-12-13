@@ -43,7 +43,9 @@ D=$(dirname "$LOG")
 DESK=$SCRATCH/home/Desktop
 DOCS=$SCRATCH/home/Docs
 TRASH=$SCRATCH/data/Trash
-STATE=$SCRATCH/state/jantar/desktop-icons
+STATE_FILE=$SCRATCH/state/jantar/desktop-icons
+# The saved places without the monitor ("@HEADLESS-1<tab>col<tab>row<tab>name").
+state() { sed -E 's/^@[^\t]*\t//' "$STATE_FILE" >"$SCRATCH/places" 2>/dev/null; echo "$SCRATCH/places"; }
 
 pass() { echo "PASS $1" >>"$RESULT"; }
 fail() { echo "FAIL $1" >>"$RESULT"; }
@@ -77,7 +79,7 @@ sleep 0.5
 shot "$D/dnd-1-desktop.png"
 check "moved into the Desktop folder" '[[ -e $DESK/x.txt && ! -e $DOCS/x.txt ]]'
 check "the program was told: move" '[[ $(out) == *"FINISHED move"* ]]'
-check "its icon where it was let go" 'grep -qP "^3\t2\tx.txt$" "$STATE"'
+check "its icon where it was let go" 'grep -qP "^3\t2\tx.txt$" "$(state)"'
 
 # 2. y.txt and a folder with a space and a Polish letter onto Archiwum (0,2).
 drag_in "$(ix 0)" "$(iy 2)" "file://$DOCS/y.txt" "file://$DOCS/Zdj%C4%99cia%201"
@@ -128,17 +130,17 @@ sleep 0.3
 kill "$win" 2>/dev/null
 wait "$win" 2>/dev/null
 check "the program got the file" "grep -qx 'DROPPED move file://$DESK/x.txt' '$D/dnd-target.out'"
-check "the icon waits in its cell" '[[ -e $DESK/x.txt ]] && grep -qP "^3\t2\tx.txt$" "$STATE"'
+check "the icon waits in its cell" '[[ -e $DESK/x.txt ]] && grep -qP "^3\t2\tx.txt$" "$(state)"'
 
 # 8. Let go over the panel (takes nothing): back in its cell.
 $TI move "$(ix 3)" "$(iy 2)" press left sleep 100 move $(($(ix 3) + 20)) "$(iy 2)" sleep 100 \
     move 700 700 sleep 200 move 701 700 sleep 200 release left sleep 600
-check "let go where nothing takes it: back" '[[ -e $DESK/x.txt ]] && grep -qP "^3\t2\tx.txt$" "$STATE"'
+check "let go where nothing takes it: back" '[[ -e $DESK/x.txt ]] && grep -qP "^3\t2\tx.txt$" "$(state)"'
 
 # 9. On the desktop it still moves to the cell it is let go in.
 $TI move "$(ix 3)" "$(iy 2)" press left sleep 100 move $(($(ix 3) + 20)) "$(iy 2)" sleep 100 \
     move "$(ix 6)" "$(iy 3)" sleep 200 move $(($(ix 6) + 1)) "$(iy 3)" sleep 200 release left sleep 600
-check "moved on the desktop" 'grep -qP "^6\t3\tx.txt$" "$STATE"'
+check "moved on the desktop" 'grep -qP "^6\t3\tx.txt$" "$(state)"'
 
 shot "$D/dnd-9-end.png"
 grep -i 'panic' "$LOG" && fail "no panic" || pass "no panic"

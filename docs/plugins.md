@@ -73,11 +73,12 @@ interval = 3
 
 A plugin whose `plugin.toml` lists `"desktop"` in `places` can also stand on the desktop
 as a tile. Right-click the wallpaper and pick it under "Add a tile". Drag a tile with the
-left button to move it. Right-click a tile to change its size (small, medium, large) or
+left button to move it, also to another monitor. Right-click a tile to change its size (small, medium, large) or
 to remove it. A click with the left or middle button goes to the plugin, as on the panel.
 
 Tiles are saved in `jantar.toml`. `x` and `y` are in logical pixels from the top-left
-corner of the main monitor:
+corner of the tile's monitor: `output` (a connector name such as `HDMI-A-1`) or, without
+it, the main monitor. While that monitor is unplugged, the tile waits on the main one:
 
 ```toml
 [[desktop.tiles]]
@@ -85,6 +86,7 @@ plugin = "cpu"
 x = 900
 y = 40
 size = "medium"          # small, medium (default) or large
+output = "HDMI-A-1"      # optional; the main monitor by default
 ```
 
 A tile has more room than the panel, so `view` gets `"desktop"` and can return more:

@@ -1590,30 +1590,40 @@ impl Shell {
             .map(|i| i.id)
     }
 
-    /// Put the desktop icons on the primary output, beside its panel.
+    /// Put the desktop icons and tiles on every output (beside the panels), the primary
+    /// one first: icons without a monitor of their own stand there.
     fn sync_desktop(&mut self) {
-        let host = self.primary_output().and_then(|id| {
-            let entry = self.outputs.get(&id)?;
-            let info = self.output_state.info(&entry.output)?;
-            let (w, h) = output_size(&info);
-            let (w, h) = (w as i32, h as i32);
-            let mut area = (0, 0, w, h);
-            if entry.panel.is_some() {
-                let t = self.config.panel.size.get() as i32;
-                area = match self.config.panel.edge {
-                    Edge::Bottom => (0, 0, w, h - t),
-                    Edge::Top => (0, t, w, h - t),
-                    Edge::Left => (t, 0, w - t, h),
-                    Edge::Right => (0, 0, w - t, h),
-                };
-            }
-            Some(desktop::Host {
-                output: id,
-                parent: entry.wallpaper.layer.wl_surface().clone(),
-                area,
-                scale120: entry.wallpaper.scale120(),
+        let primary = self.primary_output();
+        let mut ids: Vec<u32> = self.outputs.keys().copied().collect();
+        ids.sort_by_key(|&id| (Some(id) != primary, id));
+        let hosts: Vec<desktop::Host> = ids
+            .into_iter()
+            .filter_map(|id| {
+                let entry = self.outputs.get(&id)?;
+                let info = self.output_state.info(&entry.output)?;
+                let (w, h) = output_size(&info);
+                let (w, h) = (w as i32, h as i32);
+                let mut area = (0, 0, w, h);
+                if entry.panel.is_some() {
+                    let t = self.config.panel.size.get() as i32;
+                    area = match self.config.panel.edge {
+                        Edge::Bottom => (0, 0, w, h - t),
+                        Edge::Top => (0, t, w, h - t),
+                        Edge::Left => (t, 0, w - t, h),
+                        Edge::Right => (0, 0, w - t, h),
+                    };
+                }
+                Some(desktop::Host {
+                    output: id,
+                    name: info.name.clone().unwrap_or_default(),
+                    parent: entry.wallpaper.layer.wl_surface().clone(),
+                    origin: info.logical_position.unwrap_or((0, 0)),
+                    size: (w, h),
+                    area,
+                    scale120: entry.wallpaper.scale120(),
+                })
             })
-        });
+            .collect();
         let restarted = self.shared.plugins.borrow_mut().sync(&self.config, self.lang);
         if restarted {
             // The panels' plugin widgets hold the old plugins.
@@ -1626,10 +1636,10 @@ impl Shell {
             &self.shared.icons,
             &self.config,
             &self.shared.plugins.borrow(),
-            host.as_ref(),
+            &hosts,
         );
         self.desktop
-            .set_host(&self.globals, &self.qh, &mut self.text, &self.config, host);
+            .set_hosts(&self.globals, &self.qh, &mut self.text, &self.config, hosts);
     }
 
     /// Redraw the tiles of `plugin` (None: all of them, e.g. the theme changed).
@@ -4188,7 +4198,7 @@ impl Shell {
     }
 
     /// Desktop files dropped on icon `target`: the trash asks first, a folder takes them.
-    fn drop_on_icon(&mut self, target: usize, files: Vec<PathBuf>, at: (f64, f64)) {
+    fn drop_on_icon(&mut self, target: usize, files: Vec<PathBuf>, at: desktop::Spot) {
         let Some((_, open, is_trash)) = self.desktop.item(target) else {
             return;
         };
@@ -4219,19 +4229,25 @@ impl Shell {
         }
     }
 
-    /// The wallpaper with the icons takes the keyboard while a name is edited, and only then.
+    /// The wallpaper with the icon whose name is edited takes the keyboard, and only then.
     fn desktop_keyboard(&self, on: bool) {
         use smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity;
-        let Some(entry) = self.desktop.host_output().and_then(|id| self.outputs.get(&id)) else {
+        let edited = if on { self.desktop.edit_output() } else { None };
+        if on && edited.is_none() {
             return;
-        };
-        let layer = &entry.wallpaper.layer;
-        layer.set_keyboard_interactivity(if on {
-            KeyboardInteractivity::Exclusive
-        } else {
-            KeyboardInteractivity::None
-        });
-        layer.commit();
+        }
+        for (&id, entry) in &self.outputs {
+            if on && Some(id) != edited {
+                continue;
+            }
+            let layer = &entry.wallpaper.layer;
+            layer.set_keyboard_interactivity(if on {
+                KeyboardInteractivity::Exclusive
+            } else {
+                KeyboardInteractivity::None
+            });
+            layer.commit();
+        }
     }
 
     /// A key while an icon's name is edited.
@@ -4273,15 +4289,13 @@ impl Shell {
     }
 
     /// The menu of desktop icon `index`.
-    fn open_icon_menu(&mut self, index: usize, at: (f64, f64), serial: u32) {
+    fn open_icon_menu(&mut self, index: usize, at: desktop::Spot, serial: u32) {
         let Some(seat) = self.seat.clone() else { return };
         let Some((_, open, is_trash)) = self.desktop.item(index) else {
             return;
         };
         let open = open.clone();
-        let Some(id) = self.desktop.host_output() else {
-            return;
-        };
+        let id = at.output;
         let lang = self.lang;
         let files: Vec<PathBuf> = self
             .desktop
@@ -4317,7 +4331,7 @@ impl Shell {
                 (jantar_ui::Item::action(label), Some(Action::EmptyTrashAsk(at)))
             });
         }
-        self.open_menu_on(id, at, &seat, serial, entries);
+        self.open_menu_on(id, at.at, &seat, serial, entries);
     }
 
     /// A menu on output `id`'s wallpaper.
@@ -4432,16 +4446,15 @@ impl Shell {
         // installed (or built next to this binary).
         let settings = tr::tr(self.lang, Msg::DesktopSettings);
         let mut entries = Vec::new();
-        // On the monitor with the icons: a new folder where the menu opened.
-        if self.desktop.is_host(surface) && self.desktop.dir().is_some() {
+        // The same on every monitor: a new folder and tiles where the menu opened.
+        let spot = desktop::Spot { output: id, at };
+        if self.desktop.dir().is_some() {
             entries.push((
                 jantar_ui::Item::action(tr::tr(self.lang, Msg::NewFolder)),
-                Some(Action::NewFolder(at)),
+                Some(Action::NewFolder(spot)),
             ));
         }
-        if self.desktop.is_host(surface) {
-            entries.extend(self.add_tile_entries(at));
-        }
+        entries.extend(self.add_tile_entries(spot));
         // With more monitors the page opens on this one: its own picture is one click away.
         let monitor = (self.outputs.len() > 1).then(|| entry.name.clone());
         entries.push(match spawn::find_own(SETTINGS) {
@@ -4476,7 +4489,7 @@ impl Shell {
     }
 
     /// "Add a tile": the installed plugins made for the desktop that are not there yet.
-    fn add_tile_entries(&self, at: (f64, f64)) -> Vec<(jantar_ui::Item, Option<Action>)> {
+    fn add_tile_entries(&self, at: desktop::Spot) -> Vec<(jantar_ui::Item, Option<Action>)> {
         let used = &self.config.desktop.tiles;
         let mut plugins: Vec<(String, String)> = jantar_xdg::dirs::list_plugins()
             .into_iter()
@@ -4513,8 +4526,8 @@ impl Shell {
     }
 
     /// Right click on a tile: its size and removal.
-    fn open_tile_menu(&mut self, index: usize, at: (f64, f64), serial: u32) {
-        let (Some(seat), Some(id)) = (self.seat.clone(), self.desktop.host_output()) else {
+    fn open_tile_menu(&mut self, index: usize, at: desktop::Spot, serial: u32) {
+        let Some(seat) = self.seat.clone() else {
             return;
         };
         let Some(tile) = self.tiles.tile(index).cloned() else {
@@ -4556,7 +4569,7 @@ impl Shell {
             ),
             None => (jantar_ui::Item::disabled(label), None),
         });
-        self.open_menu_on(id, at, &seat, serial, entries);
+        self.open_menu_on(at.output, at.at, &seat, serial, entries);
     }
 
     /// Pointer events on the open menu: hover highlight, activation on button release.
@@ -4686,17 +4699,17 @@ impl Shell {
             Action::Open(open) => self.open_item(&open),
             Action::EmptyTrashAsk(at) => {
                 // Deleting for good: one more, explicit item.
-                let (Some(seat), Some(id)) = (self.seat.clone(), self.desktop.host_output()) else {
+                let Some(seat) = self.seat.clone() else {
                     return;
                 };
                 let entries = vec![(
                     jantar_ui::Item::action(tr::tr(self.lang, Msg::EmptyTrashConfirm)),
                     Some(Action::EmptyTrash),
                 )];
-                self.open_menu_on(id, at, &seat, self.last_press, entries);
+                self.open_menu_on(at.output, at.at, &seat, self.last_press, entries);
             }
             Action::TrashAsk(files, at) => {
-                let (Some(seat), Some(id)) = (self.seat.clone(), self.desktop.host_output()) else {
+                let Some(seat) = self.seat.clone() else {
                     return;
                 };
                 let label = match files.as_slice() {
@@ -4705,7 +4718,7 @@ impl Shell {
                     many => tr::tr(self.lang, Msg::MoveToTrashMany).replace("{}", &many.len().to_string()),
                 };
                 let entries = vec![(jantar_ui::Item::action(label), Some(Action::Trash(files)))];
-                self.open_menu_on(id, at, &seat, self.last_press, entries);
+                self.open_menu_on(at.output, at.at, &seat, self.last_press, entries);
             }
             Action::Trash(files) => {
                 let mut failed = Vec::new();
@@ -4759,11 +4772,19 @@ impl Shell {
                 let mut tiles = self.config.desktop.tiles.clone();
                 let size = jantar_config::TileSize::default();
                 let (w, h) = size.size();
-                // Centred on the place the menu opened.
+                // Centred on the place the menu opened, on that monitor (the main one
+                // needs no name: the tile stays on whichever is main).
+                let hosts = self.desktop.hosts();
+                let output = hosts
+                    .iter()
+                    .position(|h| h.output == at.output)
+                    .filter(|&i| i > 0)
+                    .map(|i| hosts[i].name.clone());
                 tiles.push(jantar_config::Tile {
                     plugin,
-                    x: at.0 as i32 - w as i32 / 2,
-                    y: at.1 as i32 - h as i32 / 2,
+                    output,
+                    x: at.at.0 as i32 - w as i32 / 2,
+                    y: at.at.1 as i32 - h as i32 / 2,
                     size,
                 });
                 self.save_tiles(&tiles);
@@ -5417,10 +5438,13 @@ impl PointerHandler for Shell {
                         }
                     }
                     Some(tiles::Event::Menu { index, at, serial }) => self.open_tile_menu(index, at, serial),
-                    Some(tiles::Event::Moved { index, pos }) => {
+                    Some(tiles::Event::Moved { index, output, pos }) => {
                         let mut tiles = self.config.desktop.tiles.clone();
                         if let Some(t) = tiles.get_mut(index) {
                             (t.x, t.y) = pos;
+                            if let Some(o) = output {
+                                t.output = Some(o);
+                            }
                             self.save_tiles(&tiles);
                         }
                     }
@@ -5435,9 +5459,10 @@ impl PointerHandler for Shell {
                         log::debug!("menu closed (click outside)");
                     }
                 }
+                let qh = self.qh.clone();
                 match self
                     .desktop
-                    .pointer(&self.globals, &mut self.text, &self.config, ev)
+                    .pointer(&self.globals, &qh, &mut self.text, &self.config, ev)
                 {
                     Some(desktop::Event::Open(open)) => self.open_item(&open),
                     Some(desktop::Event::Menu { index, at, serial }) => {
