@@ -56,9 +56,10 @@ sleep 2.6
 check "the screens go off after 2 s idle" "[[ \$(count 'idle: screens off$') -eq 1 ]]"
 $TI move 610 310 sleep 300 >>"$D/ti.log" 2>&1
 check "a pointer move turns them on" "[[ \$(count 'idle: screens on') -eq 1 ]]"
-check "not locked yet" "! pgrep -x jantar-lock >/dev/null"
+# The locker is looked for among the test shell's children only: a real session may be locked too.
+check "not locked yet" "! pgrep -x -P $P jantar-lock >/dev/null"
 sleep 4.6
-check "locked after 4 s idle" "pgrep -x jantar-lock >/dev/null && grep -q 'idle: Lock' '$LOG'"
+check "locked after 4 s idle" "pgrep -x -P $P jantar-lock >/dev/null && grep -q 'idle: Lock' '$LOG'"
 timeout 5 "$REL/jantar-lock" >/dev/null 2>&1; second=$?
 check "a second locker while locked ends with 2 (exit $second)" "[[ $second -eq 2 ]]"
 

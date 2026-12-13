@@ -49,6 +49,7 @@
       <tr><th>Super+A</th><td>maximize / restore</td></tr>
       <tr><th>Super+arrows</th><td>snap the window to a half of the screen</td></tr>
       <tr><th>Super+Shift+R</th><td>reload the configuration</td></tr>
+      <tr><th>Print, Shift+Print</th><td>a screenshot of the whole screen / of an area</td></tr>
       <tr><th>Volume, brightness keys</th><td>work as marked</td></tr>
     </table>
     <p>Every shortcut can be changed or turned off on the <em>Keyboard shortcuts</em> page of the settings.
@@ -66,7 +67,8 @@
         programs.</li>
       <li>Right-click an icon: open, rename (in place), move to the trash. Right-click the empty desktop:
         new folder, desktop settings.</li>
-      <li>Wallpaper: one picture, a slideshow from a folder (with cross-fades) or a gradient of your colors.</li>
+      <li>Wallpaper: one picture, a slideshow from a folder (with cross-fades) or a gradient of your colors;
+        another picture on any monitor.</li>
       <li>A <code>.desktop</code> launcher that is not marked as trusted shows its command first, with
         <em>Trust and run</em>.</li>
     </ul>
@@ -86,8 +88,13 @@
       <li><strong>Tray</strong>: left click opens the program, middle button its second action, right button
         its menu.</li>
       <li><strong>Volume</strong>: a click shows a slider, the middle button mutes, the wheel changes it.</li>
-      <li><strong>Network</strong>, <strong>battery</strong> (with power profiles), <strong>clock</strong>
-        (a click shows the calendar).</li>
+      <li><strong>Volume</strong> also holds the screen brightness on laptops.</li>
+      <li><strong>Network</strong>: a click lists the Wi-Fi networks; connect, type a password, disconnect,
+        turn Wi-Fi off.</li>
+      <li><strong>Bluetooth</strong> (on computers that have it): search, pair, connect, forget.</li>
+      <li><strong>Notifications</strong>: the bell lists the recent ones and turns on <em>Do not disturb</em>.</li>
+      <li><strong>Battery</strong> (with power profiles), <strong>clock</strong> (a click shows the
+        calendar).</li>
       <li><strong>Editing</strong>: right-click the panel, <em>Edit the panel</em>. Drag widgets, add or remove
         them, choose the edge, thickness, length, corners, transparency, hiding and the magnifier. Widgets can
         also be <a href="plugins.html">Lua plugins</a>.</li>
@@ -105,7 +112,7 @@
     <p>jantar-term starts with the session, so windows and the drop-down terminal open at once.</p>
     <table>
       <tr><th>Ctrl+Shift+T / W / N</th><td>new tab / close tab / new window</td></tr>
-      <tr><th>Shift+&larr; / &rarr;, Ctrl+PageUp / PageDown, Ctrl+Tab</th><td>previous / next tab</td></tr>
+      <tr><th>Shift+&larr; / &rarr;, Ctrl+PageUp / PageDown, Ctrl+Tab / Ctrl+Shift+Tab</th><td>previous / next tab</td></tr>
       <tr><th>Ctrl+Shift+&larr; / &rarr;, Ctrl+Shift+PageUp / PageDown</th><td>move the tab left / right</td></tr>
       <tr><th>Ctrl+Shift+C / V, Shift+Insert</th><td>copy / paste; selecting copies, the middle button pastes</td></tr>
       <tr><th>Shift+PageUp / PageDown / Home / End</th><td>scroll the history</td></tr>
@@ -119,8 +126,10 @@
   <section id="session" aria-labelledby="h-session">
     <h2 id="h-session">Session</h2>
     <ul>
-      <li>The screen goes off and locks after a while without use (a playing video holds it back), and locks
-        before sleep. Unlock with your password.</li>
+      <li>After five minutes without use the wallpaper dims behind a clock; after ten the screens go off and
+        lock (a playing video holds it back). It also locks before sleep. Unlock with your password.</li>
+      <li>Night light makes the colors warmer in the evening; its settings page sets when.</li>
+      <li>A USB stick or card shows a notification with Open and Eject.</li>
       <li>Programs from <code>~/.config/autostart</code> start with the session; the <em>Autostart</em> settings
         page turns them on and off.</li>
       <li>Notifications show in the top right corner.</li>
