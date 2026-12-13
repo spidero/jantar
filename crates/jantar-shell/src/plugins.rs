@@ -1037,7 +1037,7 @@ impl Host {
         self.tx = Some(tx);
     }
 
-    /// Load the plugins `panel.widgets` and `[[desktop.tiles]]` name (a built-in widget's
+    /// Load the plugins `panel.widgets`, `[[desktop.tiles]]` and `[[screensaver.panels]]` name (a built-in widget's
     /// name is never a plugin), reload those whose file or settings changed, stop the others.
     /// True when a plugin was started, restarted or stopped: panel widgets hold the
     /// plugin they show, so the panels must then be built again.
@@ -1045,7 +1045,21 @@ impl Host {
         let on_panel = |n: &str| {
             !jantar_config::BUILTIN_WIDGETS.contains(&n) && config.panel.widgets.iter().any(|w| w == n)
         };
-        let on_desktop = |n: &str| config.desktop.tiles.iter().any(|t| t.plugin == n);
+        // A screensaver panel names a plugin when it is no built-in panel; one that is not
+        // installed (the default weather panel) is left out without a word.
+        let on_saver = |n: &str| {
+            !jantar_config::SAVER_PANELS.contains(&n)
+                && config.screensaver.shown_panels().any(|(_, p)| p.panel == n)
+                && jantar_xdg::dirs::find_plugin(n).is_some()
+        };
+        let saver_names: Vec<&str> = config
+            .screensaver
+            .shown_panels()
+            .map(|(_, p)| p.panel.as_str())
+            .filter(|n| on_saver(n))
+            .collect();
+        // The screensaver shows the plugin's tile, as the desktop does.
+        let on_desktop = |n: &str| config.desktop.tiles.iter().any(|t| t.plugin == n) || on_saver(n);
         let mut wanted: Vec<&str> = config
             .panel
             .widgets
@@ -1055,6 +1069,7 @@ impl Host {
             // have no built-ins.
             .filter(|n| !jantar_config::BUILTIN_WIDGETS.contains(n))
             .chain(config.desktop.tiles.iter().map(|t| t.plugin.as_str()))
+            .chain(saver_names)
             .filter(|n| jantar_config::is_plugin_name(n))
             .collect();
         wanted.sort_unstable();

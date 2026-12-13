@@ -257,6 +257,8 @@ jantar-shell msg lock            # lock the screen
 jantar-shell msg edit-panel      # panel edit mode on/off
 jantar-shell msg run             # the run dialog (Alt+F2) on/off
 jantar-shell msg wallpaper-next  # slideshow: next image now (also wallpaper-prev)
+jantar-shell msg screensaver     # show the screensaver now (a preview)
+jantar-shell msg screensaver-edit  # show it to drag its panels with the mouse
 jantar-shell msg version
 jantar-shell msg quit
 ```

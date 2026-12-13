@@ -519,6 +519,31 @@ fn screensaver() {
     assert_eq!(s.animation, ScreensaverAnimation::Drift);
     err("[screensaver]\ndim = 1.5\n");
     err("[screensaver]\nanimation = \"fireworks\"\n");
+    // The default panels: the clock and the weather; the old switch hides the clock.
+    let names: Vec<_> = d
+        .screensaver
+        .shown_panels()
+        .map(|(_, p)| p.panel.as_str())
+        .collect();
+    assert_eq!(names, ["clock", "weather"]);
+    let names: Vec<_> = s.shown_panels().map(|(_, p)| p.panel.as_str()).collect();
+    assert_eq!(names, ["weather"]);
+    let l = ok("[[screensaver.panels]]\npanel = \"calendar\"\nx = 0.9\nsize = \"small\"\n");
+    let p = &l.config.screensaver.panels;
+    assert_eq!(p.len(), 1);
+    assert_eq!(
+        (p[0].x.get(), p[0].y.get(), p[0].size),
+        (0.9, 0.5, TileSize::Small)
+    );
+    assert!(
+        ok("[screensaver]\npanels = []\n")
+            .config
+            .screensaver
+            .panels
+            .is_empty()
+    );
+    err("[[screensaver.panels]]\npanel = \"clock\"\nx = 1.5\n");
+    err("[[screensaver.panels]]\npanel = \"clock\"\nwhere = 1\n");
 }
 
 #[test]

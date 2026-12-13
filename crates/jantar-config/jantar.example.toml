@@ -171,8 +171,25 @@ lock_before_sleep = true   # lock before the computer sleeps
 [screensaver]
 after = 5                  # minutes without use until it shows; 0 = never
 dim = 0.45                 # how much darker the picture gets, 0.0-1.0
-clock = true               # the time and the date in the middle
+clock = true               # false hides the "clock" panel
 animation = "none"         # "none" or "drift" (soft lights drifting slowly)
+
+# Panels on the screensaver, placed freely: x and y are the panel's center as a part of the
+# monitor's width and height (0.0-1.0); "Arrange panels..." in the settings (or
+# `jantar-shell msg screensaver-edit`) lets you drag them with the mouse. Built in: "clock",
+# "date", "calendar", "battery"; any other name is a plugin with a desktop tile (shown when
+# installed). size = "small" | "medium" | "large". No panels at all: panels = [].
+[[screensaver.panels]]
+panel = "clock"
+x = 0.5
+y = 0.45
+size = "large"
+
+[[screensaver.panels]]
+panel = "weather"
+x = 0.14
+y = 0.84
+size = "medium"
 
 # Warmer screen colours in the evening, fading in and out.
 [night_light]

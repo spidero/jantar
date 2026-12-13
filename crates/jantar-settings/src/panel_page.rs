@@ -57,6 +57,8 @@ pub enum Write {
     Strs(Vec<(&'static [&'static str], String)>),
     /// Several writes of any kind at once.
     Batch(Vec<Write>),
+    /// `[[screensaver.panels]]`, all of them.
+    SaverPanels(Vec<jantar_config::SaverPanel>),
     /// The user's own terminal scheme `[term.schemes.<id>]` (None removes it), and the
     /// scheme to use afterwards.
     TermScheme {
@@ -84,6 +86,7 @@ impl Write {
                     d.set(k, v);
                 }
             }
+            Write::SaverPanels(panels) => d.set_saver_panels(&panels),
             Write::TermScheme { id, scheme, select } => {
                 d.set_term_scheme(&id, scheme.as_ref());
                 if let Some(select) = select {

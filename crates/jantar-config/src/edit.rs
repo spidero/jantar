@@ -216,6 +216,37 @@ impl ConfigDoc {
         }
     }
 
+    /// Replace `[[screensaver.panels]]`; none is written as `panels = []` (no key would
+    /// mean the default panels).
+    pub fn set_saver_panels(&mut self, panels: &[crate::SaverPanel]) {
+        // Two decimals: a pixel or so on any screen.
+        let frac = |f: crate::Fraction| (f64::from(f.get()) * 1000.0).round() / 1000.0;
+        let tables: ArrayOfTables = panels
+            .iter()
+            .map(|p| {
+                let mut table = Table::new();
+                table.insert("panel", value(p.panel.as_str()));
+                table.insert("x", value(frac(p.x)));
+                table.insert("y", value(frac(p.y)));
+                table.insert("size", value(p.size.name()));
+                table
+            })
+            .collect();
+        let saver = self.doc.entry("screensaver").or_insert_with(|| {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            Item::Table(t)
+        });
+        let Some(saver) = saver.as_table_like_mut() else {
+            return;
+        };
+        if tables.is_empty() {
+            saver.insert("panels", value(Array::new()));
+        } else {
+            saver.insert("panels", Item::ArrayOfTables(tables));
+        }
+    }
+
     /// Replace the `[[keys.custom]]` entries (removed when empty).
     pub fn set_custom_keys(&mut self, keys: &[crate::CustomKey]) {
         let tables: ArrayOfTables = keys
@@ -362,6 +393,36 @@ image = \"~/a.jpg\"
 
     fn doc(text: &str) -> ConfigDoc {
         ConfigDoc::from_text(Path::new("/nonexistent/jantar.toml"), text).expect("parses")
+    }
+
+    #[test]
+    fn saver_panels_round_trip() {
+        let mut d = ConfigDoc::from_text(Path::new("j.toml"), "[screensaver]\ndim = 0.5\n").expect("doc");
+        let panels = vec![
+            crate::SaverPanel {
+                panel: "calendar".into(),
+                x: crate::Fraction::new_unchecked(0.25),
+                y: crate::Fraction::new_unchecked(0.75),
+                size: crate::TileSize::Small,
+            },
+            crate::SaverPanel {
+                panel: "weather".into(),
+                x: crate::Fraction::new_unchecked(0.123_456),
+                y: crate::Fraction::new_unchecked(1.0),
+                size: crate::TileSize::Large,
+            },
+        ];
+        d.set_saver_panels(&panels);
+        let c = d.config().expect("valid");
+        assert_eq!(c.screensaver.panels.len(), 2);
+        assert_eq!(c.screensaver.panels[0], panels[0]);
+        assert!((c.screensaver.panels[1].x.get() - 0.123).abs() < 1e-6);
+        assert!((c.screensaver.dim.get() - 0.5).abs() < 1e-6);
+        // None at all stays none (not the default panels).
+        d.set_saver_panels(&[]);
+        assert!(d.config().expect("valid").screensaver.panels.is_empty());
+        d.set_saver_panels(&panels[..1]);
+        assert_eq!(d.config().expect("valid").screensaver.panels, panels[..1]);
     }
 
     #[test]

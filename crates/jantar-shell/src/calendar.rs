@@ -33,6 +33,9 @@ pub struct Calendar {
     hovered: Option<Spot>,
     /// Left edge of the grid (logical): centred when the date line is wider.
     left: u32,
+    /// Only the text (the screensaver's panel draws its own card): no background, arrows
+    /// or border.
+    plain: bool,
 }
 
 impl Calendar {
@@ -44,7 +47,14 @@ impl Calendar {
             month: first_of(today),
             hovered: None,
             left: PAD,
+            plain: false,
         }
+    }
+
+    /// Without background, arrows and border.
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
+        self
     }
 
     fn date_line_h(theme: &Theme) -> u32 {
@@ -134,8 +144,10 @@ impl Calendar {
     pub fn draw(&self, text: &mut Text, theme: &Theme, pm: &mut Pixmap, scale: f32) {
         let px = |v: u32| (v as f32 * scale).round() as u32;
         let (pw, ph) = (pm.width(), pm.height());
-        let bg = theme.background;
-        pm.fill(tiny_skia::Color::from_rgba8(bg.r, bg.g, bg.b, 255));
+        if !self.plain {
+            let bg = theme.background;
+            pm.fill(tiny_skia::Color::from_rgba8(bg.r, bg.g, bg.b, 255));
+        }
         let font = theme.font_size.get() as f32;
         let style = |size: f32, color: Color| Style {
             font: &theme.font,
@@ -194,26 +206,29 @@ impl Calendar {
                 text.draw(pm, s, st, x, y, full);
             };
         let head = style(font, theme.foreground);
-        center(
-            text,
-            pm,
-            "‹",
-            &style(font * 1.4, theme.foreground),
-            left,
-            CELL_W,
-            hy,
-            HEADER,
-        );
-        center(
-            text,
-            pm,
-            "›",
-            &style(font * 1.4, theme.foreground),
-            left + CELL_W * 6,
-            CELL_W,
-            hy,
-            HEADER,
-        );
+        let arrows = !self.plain;
+        if arrows {
+            center(
+                text,
+                pm,
+                "‹",
+                &style(font * 1.4, theme.foreground),
+                left,
+                CELL_W,
+                hy,
+                HEADER,
+            );
+            center(
+                text,
+                pm,
+                "›",
+                &style(font * 1.4, theme.foreground),
+                left + CELL_W * 6,
+                CELL_W,
+                hy,
+                HEADER,
+            );
+        }
         let title = format!(
             "{} {}",
             month_name(self.lang, self.month.month0()),
@@ -267,6 +282,9 @@ impl Calendar {
             );
         }
 
+        if self.plain {
+            return;
+        }
         // Border, as the menus have.
         let b = scale.round().max(1.0) as u32;
         let border = with_alpha(theme.accent, 160);

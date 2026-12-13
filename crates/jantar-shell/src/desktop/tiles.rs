@@ -3,7 +3,7 @@
 //! A tile is dragged with the left button (its place is saved), clicked like the plugin's
 //! panel widget, and has a menu on the right button.
 
-use jantar_config::{Color, Config, Tile, TileSize};
+use jantar_config::{Color, Config, Theme, Tile, TileSize};
 use jantar_ui::{Rect, Style, Text, line_height};
 use jantar_xdg::icons::Icons;
 use smithay_client_toolkit::{
@@ -55,9 +55,11 @@ struct TileView {
     viewport: Option<WpViewport>,
     /// Top-left corner on the wallpaper (logical px).
     pos: (i32, i32),
-    /// The plugin's icon: name, device size and image.
-    icon: Option<(String, u32, Option<Pixmap>)>,
+    icon: IconCache,
 }
+
+/// A tile's icon: its name, device size and image (kept between draws).
+pub type IconCache = Option<(String, u32, Option<Pixmap>)>;
 
 impl TileView {
     fn destroy(self) {
@@ -249,7 +251,20 @@ impl Tiles {
                 view.tile.plugin.clone(),
             ),
         };
-        paint_tile(&mut pixmap, text, config, &tile, &title, view, icons, f);
+        let theme = &config.theme;
+        let card = faded(theme.background, 0.82);
+        paint_tile(
+            &mut pixmap,
+            text,
+            theme,
+            card,
+            &tile,
+            &title,
+            view.tile.size,
+            &mut view.icon,
+            icons,
+            f,
+        );
         let pool = match &mut self.pool {
             Some(p) => p,
             None => match SlotPool::new((w * h * 4) as usize * 2, &globals.shm) {
@@ -359,7 +374,18 @@ fn clamp((x, y): (i32, i32), size: TileSize, area: Option<(i32, i32, i32, i32)>)
     )
 }
 
-fn faded(c: Color, alpha: f32) -> Color {
+/// Every pixel in color `c`, keeping its coverage.
+fn tint(img: &mut Pixmap, c: Color) {
+    for px in img.pixels_mut() {
+        let a = px.alpha();
+        let m = |v: u8| ((u16::from(v) * u16::from(a) + 127) / 255) as u8;
+        if let Some(p) = tiny_skia::PremultipliedColorU8::from_rgba(m(c.r), m(c.g), m(c.b), a) {
+            *px = p;
+        }
+    }
+}
+
+pub fn faded(c: Color, alpha: f32) -> Color {
     Color {
         a: (f32::from(c.a) * alpha) as u8,
         ..c
@@ -369,19 +395,20 @@ fn faded(c: Color, alpha: f32) -> Color {
 /// Draw a tile: a rounded card, the plugin's icon and title, its text large with the meter
 /// beside it, its lines, and its graph along the bottom.
 #[allow(clippy::too_many_arguments)]
-fn paint_tile(
+pub fn paint_tile(
     pm: &mut Pixmap,
     text: &mut Text,
-    config: &Config,
+    theme: &Theme,
+    card: Color,
     view: &View,
     title: &str,
-    tile: &mut TileView,
+    size: TileSize,
+    icon: &mut IconCache,
     icons: &IconTheme,
     f: f32,
 ) {
-    let theme = &config.theme;
     let (w, h) = (pm.width() as f32, pm.height() as f32);
-    render::fill_rounded(pm, 0.0, 0.0, w, h, 12.0 * f, faded(theme.background, 0.82));
+    render::fill_rounded(pm, 0.0, 0.0, w, h, 12.0 * f, card);
     let fade = if view.dim || view.hidden { 0.5 } else { 1.0 };
     let fg = faded(theme.foreground, fade);
     let pad = PAD * f;
@@ -402,15 +429,24 @@ fn paint_tile(
     let mut x = pad;
     if let Some(name) = &view.icon {
         let px = head_h.round() as u32;
-        if tile.icon.as_ref().is_none_or(|(n, s, _)| n != name || *s != px) {
-            let mut theme = icons.borrow_mut();
-            let image = theme
+        if icon.as_ref().is_none_or(|(n, s, _)| n != name || *s != px) {
+            let mut icon_theme = icons.borrow_mut();
+            let image = icon_theme
                 .get_or_insert_with(Icons::new)
                 .lookup_or_symbolic(name, px, 1)
-                .and_then(|p| jantar_xdg::icons::render(&p, px));
-            tile.icon = Some((name.clone(), px, image));
+                .and_then(|p| {
+                    let mut img = jantar_xdg::icons::render(&p, px)?;
+                    // Symbolic icons are drawn dark, for light backgrounds: in the text's color.
+                    if p.file_stem()
+                        .is_some_and(|s| s.to_string_lossy().ends_with("-symbolic"))
+                    {
+                        tint(&mut img, theme.foreground);
+                    }
+                    Some(img)
+                });
+            *icon = Some((name.clone(), px, image));
         }
-        if let Some((_, _, Some(img))) = &tile.icon {
+        if let Some((_, _, Some(img))) = &*icon {
             let paint = PixmapPaint {
                 opacity: fade,
                 ..PixmapPaint::default()
@@ -449,12 +485,7 @@ fn paint_tile(
     let main = if view.hidden { "—" } else { view.text.as_str() };
     let mut meter_done = view.value.is_none();
     if !main.is_empty() {
-        let mut px =
-            font * if tile.tile.size == TileSize::Small {
-                1.6
-            } else {
-                2.1
-            } * f;
+        let mut px = font * if size == TileSize::Small { 1.6 } else { 2.1 } * f;
         let max_w = (w - 2.0 * pad) as u32;
         let mut big = Style {
             font: &theme.font,

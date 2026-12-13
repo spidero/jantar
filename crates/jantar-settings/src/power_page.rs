@@ -1,13 +1,13 @@
-//! The "Power" page: the screensaver (when, how dim, the clock, the animation, a preview),
+//! The "Power" page: the screensaver (when, how dim, the animation, its panels, a preview),
 //! when the screens go off and the screen locks after no use, locking before sleep, and
 //! the battery (the percentage on the panel, the warning levels).
 //!
 //! Like the terminal page it keeps only slider positions while they are dragged, and
 //! every change becomes one `Write`; the shell applies it at once.
 
-use iced::widget::{button, checkbox, column, radio, row, rule, slider, text};
+use iced::widget::{button, checkbox, column, pick_list, radio, row, rule, slider, text};
 use iced::{Element, Length as ILength};
-use jantar_config::{Config, Lang, ScreensaverAnimation};
+use jantar_config::{Config, Fraction, Lang, SaverPanel, ScreensaverAnimation, TileSize};
 
 use crate::panel_page::Write;
 use crate::tr::{Msg, tr};
@@ -22,12 +22,29 @@ pub enum Slider {
     Critical,
 }
 
+/// A choice of a pick list: a value and what the user reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice<T> {
+    pub value: T,
+    pub label: String,
+}
+
+impl<T> std::fmt::Display for Choice<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
-    Clock(bool),
     Animation(ScreensaverAnimation),
     /// Show the screensaver now, full screen.
     Preview,
+    /// Show it to place the panels with the mouse.
+    Arrange,
+    PanelSize(usize, TileSize),
+    PanelRemove(usize),
+    PanelAdd(String),
     LockBeforeSleep(bool),
     Percent(bool),
     Drag(Slider, f32),
@@ -37,13 +54,92 @@ pub enum Message {
 #[derive(Default)]
 pub struct PowerPage {
     dragged: Option<(Slider, f32)>,
+    /// Installed plugins with a desktop view (they can stand on the screensaver): name and
+    /// title, read when the page opens.
+    plugins: Vec<(String, String)>,
 }
 
+/// Where a new panel goes: the free corner farthest from the others.
+const SPOTS: [(f32, f32); 6] = [
+    (0.85, 0.2),
+    (0.15, 0.2),
+    (0.85, 0.8),
+    (0.15, 0.8),
+    (0.5, 0.85),
+    (0.5, 0.15),
+];
+
 impl PowerPage {
+    /// Read the installed plugins that can show a tile.
+    pub fn load_plugins(&mut self, lang: Lang) {
+        use jantar_config::plugin_manifest::{Manifest, Place};
+        self.plugins = jantar_xdg::catalog::installed()
+            .into_iter()
+            .filter_map(|p| {
+                let file = jantar_xdg::dirs::plugin_manifest(&p.path)?;
+                let m = Manifest::parse(&std::fs::read_to_string(file).ok()?).ok()?;
+                m.shows_on(Place::Desktop).then(|| {
+                    let title = m.title.get(lang);
+                    let title = if title.is_empty() {
+                        p.name.clone()
+                    } else {
+                        title.to_owned()
+                    };
+                    (p.name, title)
+                })
+            })
+            .collect();
+    }
+
     /// The write a message makes, if any.
-    pub fn update(&mut self, message: Message) -> Option<Write> {
+    pub fn update(&mut self, message: Message, config: &Config) -> Option<Write> {
+        // The panels as shown (a clock hidden by `clock = false` of version 0.9 goes).
+        let mut panels: Vec<SaverPanel> = config
+            .screensaver
+            .shown_panels()
+            .map(|(_, p)| p.clone())
+            .collect();
+        let write_panels = |panels: Vec<SaverPanel>| {
+            let w = Write::SaverPanels(panels);
+            Some(if config.screensaver.clock {
+                w
+            } else {
+                Write::Batch(vec![w, Write::Bool(&["screensaver", "clock"], true)])
+            })
+        };
         match message {
-            Message::Clock(on) => Some(Write::Bool(&["screensaver", "clock"], on)),
+            Message::Arrange => {
+                tell_shell("screensaver-edit");
+                None
+            }
+            Message::PanelSize(i, size) => {
+                panels.get_mut(i)?.size = size;
+                write_panels(panels)
+            }
+            Message::PanelRemove(i) => {
+                (i < panels.len()).then(|| panels.remove(i))?;
+                write_panels(panels)
+            }
+            Message::PanelAdd(name) => {
+                let dist = |s: &(f32, f32)| {
+                    panels
+                        .iter()
+                        .map(|p| (p.x.get() - s.0).powi(2) + (p.y.get() - s.1).powi(2))
+                        .fold(f32::MAX, f32::min)
+                };
+                let spot = SPOTS
+                    .iter()
+                    .copied()
+                    .max_by(|a, b| dist(a).total_cmp(&dist(b)))
+                    .unwrap_or((0.5, 0.5));
+                panels.push(SaverPanel {
+                    panel: name,
+                    x: Fraction::clamped(spot.0),
+                    y: Fraction::clamped(spot.1),
+                    size: TileSize::Small,
+                });
+                write_panels(panels)
+            }
             Message::Animation(a) => Some(Write::Str(
                 &["screensaver", "animation"],
                 match a {
@@ -53,7 +149,7 @@ impl PowerPage {
                 .into(),
             )),
             Message::Preview => {
-                tell_shell();
+                tell_shell("screensaver");
                 None
             }
             Message::LockBeforeSleep(on) => Some(Write::Bool(&["power", "lock_before_sleep"], on)),
@@ -133,9 +229,6 @@ impl PowerPage {
                 t(Msg::ScreensaverDim),
                 with_value(Slider::Dim, 0.0..=0.9, saver.dim.get()),
             ),
-            checkbox(saver.clock)
-                .label(t(Msg::ScreensaverClock))
-                .on_toggle(Message::Clock),
             labeled(
                 t(Msg::ScreensaverAnimation),
                 row![
@@ -154,6 +247,8 @@ impl PowerPage {
             ]
             .spacing(16)
             .align_y(iced::Center),
+            text(t(Msg::SaverPanels)).size(18),
+            self.panels_view(config, lang),
             text(t(Msg::ScreenAndLock)).size(18),
             labeled(
                 t(Msg::ScreenOffAfter),
@@ -185,15 +280,101 @@ impl PowerPage {
     }
 }
 
-/// Ask the running shell to show the screensaver (the preview).
-fn tell_shell() {
+impl PowerPage {
+    /// The screensaver's panels: each with its size and Remove, then Add and Arrange.
+    fn panels_view<'a>(&self, config: &'a Config, lang: Lang) -> Element<'a, Message> {
+        let t = |m| tr(lang, m);
+        let sizes: Vec<Choice<TileSize>> = [
+            (TileSize::Small, Msg::SizeSmall),
+            (TileSize::Medium, Msg::SizeMedium),
+            (TileSize::Large, Msg::SizeLarge),
+        ]
+        .into_iter()
+        .map(|(value, m)| Choice {
+            value,
+            label: t(m).to_owned(),
+        })
+        .collect();
+        let shown: Vec<&SaverPanel> = config.screensaver.shown_panels().map(|(_, p)| p).collect();
+        let mut list = column![].spacing(8);
+        for (i, p) in shown.iter().enumerate() {
+            let mut label = self.panel_label(lang, &p.panel);
+            if !jantar_config::SAVER_PANELS.contains(&p.panel.as_str())
+                && !self.plugins.iter().any(|(n, _)| *n == p.panel)
+            {
+                label = format!("{label} ({})", t(Msg::NotInstalled));
+            }
+            let now = sizes.iter().find(|c| c.value == p.size).cloned();
+            list = list.push(
+                row![
+                    text(label).width(ILength::Fill),
+                    pick_list(sizes.clone(), now, move |c: Choice<TileSize>| Message::PanelSize(
+                        i, c.value
+                    ))
+                    .width(140),
+                    button(text(t(Msg::Remove)).size(12))
+                        .style(button::text)
+                        .on_press(Message::PanelRemove(i)),
+                ]
+                .spacing(12)
+                .align_y(iced::Center),
+            );
+        }
+        let unused: Vec<Choice<String>> = jantar_config::SAVER_PANELS
+            .iter()
+            .map(|n| (*n).to_owned())
+            .chain(self.plugins.iter().map(|(n, _)| n.clone()))
+            .filter(|n| !shown.iter().any(|p| p.panel == *n))
+            .map(|n| Choice {
+                label: self.panel_label(lang, &n),
+                value: n,
+            })
+            .collect();
+        column![
+            list,
+            row![
+                pick_list(unused, None::<Choice<String>>, |c: Choice<String>| {
+                    Message::PanelAdd(c.value)
+                })
+                .placeholder(t(Msg::AddPanel)),
+                button(text(t(Msg::ArrangePanels))).on_press(Message::Arrange),
+            ]
+            .spacing(12)
+            .align_y(iced::Center),
+            text(t(Msg::SaverPanelsHelp)).size(12).style(text::secondary),
+        ]
+        .spacing(12)
+        .into()
+    }
+
+    fn panel_label(&self, lang: Lang, name: &str) -> String {
+        let m = match name {
+            "clock" => Msg::Clock,
+            "date" => Msg::PanelDate,
+            "calendar" => Msg::PanelCalendar,
+            "battery" => Msg::WBattery,
+            _ => {
+                return self
+                    .plugins
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map_or_else(|| name.to_owned(), |(_, title)| title.clone());
+            }
+        };
+        tr(lang, m).to_owned()
+    }
+}
+
+/// Ask the running shell to show the screensaver: `command` is "screensaver" (the
+/// preview) or "screensaver-edit" (to place the panels).
+fn tell_shell(command: &str) {
     use std::io::Write as _;
     let Some(path) = jantar_config::runtime_file("jantar", "sock") else {
         return;
     };
     if let Ok(mut s) = std::os::unix::net::UnixStream::connect(path) {
         let _ = s.set_write_timeout(Some(std::time::Duration::from_secs(2)));
-        let _ = s.write_all(b"screensaver\n");
+        let _ = s.write_all(format!("{command}\n").as_bytes());
     }
 }
 
@@ -204,29 +385,70 @@ mod tests {
     #[test]
     fn changes_become_writes() {
         let mut page = PowerPage::default();
+        let config = Config::default();
+        let mut page_update = |m| page.update(m, &config);
         assert_eq!(
-            page.update(Message::LockBeforeSleep(false)),
+            page_update(Message::LockBeforeSleep(false)),
             Some(Write::Bool(&["power", "lock_before_sleep"], false))
         );
-        assert_eq!(page.update(Message::Drag(Slider::Lock, 0.3)), None);
+        assert_eq!(page_update(Message::Drag(Slider::Lock, 0.3)), None);
         assert_eq!(
-            page.update(Message::Release),
+            page_update(Message::Release),
             Some(Write::Int(&["power", "lock_after"], 0))
         );
-        page.update(Message::Drag(Slider::Dim, 0.6000001));
+        page_update(Message::Drag(Slider::Dim, 0.6000001));
         assert_eq!(
-            page.update(Message::Release),
+            page_update(Message::Release),
             Some(Write::Float(&["screensaver", "dim"], 0.6))
         );
         assert_eq!(
-            page.update(Message::Animation(ScreensaverAnimation::Drift)),
+            page_update(Message::Animation(ScreensaverAnimation::Drift)),
             Some(Write::Str(&["screensaver", "animation"], "drift".into()))
         );
-        page.update(Message::Drag(Slider::Critical, 7.0));
+        page_update(Message::Drag(Slider::Critical, 7.0));
         assert_eq!(
-            page.update(Message::Release),
+            page_update(Message::Release),
             Some(Write::Int(&["panel", "widget", "battery", "critical"], 7))
         );
+    }
+
+    #[test]
+    fn panels_are_added_resized_and_removed() {
+        let mut page = PowerPage::default();
+        let config = Config::default();
+        let names = |w: Option<Write>| match w {
+            Some(Write::SaverPanels(p)) => p.iter().map(|p| (p.panel.clone(), p.size)).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        // The defaults (clock, weather) and the new one in a free corner.
+        let Some(Write::SaverPanels(added)) = page.update(Message::PanelAdd("calendar".into()), &config)
+        else {
+            panic!("no write");
+        };
+        assert_eq!(added.len(), 3);
+        assert_eq!((added[2].x.get(), added[2].y.get()), (0.85, 0.8));
+        assert_eq!(
+            names(page.update(Message::PanelSize(1, TileSize::Large), &config)),
+            [
+                ("clock".into(), TileSize::Large),
+                ("weather".into(), TileSize::Large)
+            ]
+        );
+        assert_eq!(
+            names(page.update(Message::PanelRemove(0), &config)),
+            [("weather".into(), TileSize::Medium)]
+        );
+        assert!(page.update(Message::PanelRemove(5), &config).is_none());
+        // The clock hidden by `clock = false` (0.9) goes, and the switch is turned back on.
+        let old = jantar_config::parse("[screensaver]\nclock = false\n").map(|l| l.config);
+        let Ok(old) = old else { panic!("parse") };
+        match page.update(Message::PanelRemove(0), &old) {
+            Some(Write::Batch(w)) => {
+                assert_eq!(w[0], Write::SaverPanels(Vec::new()));
+                assert_eq!(w[1], Write::Bool(&["screensaver", "clock"], true));
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
