@@ -2,6 +2,7 @@
 # its SHA-256 and a signature of that, attached to the release. The image takes Jantar
 # from the apt repository, so it runs after repo.yml has published the release there:
 #   gh workflow run live.yml -f tag=vX.Y.Z      (or -f tag=nightly)
+# A stable release's image then updates the website's download link (repo.yml again).
 name: Live image
 
 on:
@@ -13,6 +14,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   iso:
@@ -46,3 +48,6 @@ jobs:
           rm -rf "$GNUPGHOME"
       - name: Attach to the release
         run: gh release upload "$TAG" out/* --clobber
+      - name: Update the website's download link
+        if: inputs.tag != 'nightly'
+        run: gh workflow run repo.yml --ref main

@@ -194,6 +194,27 @@ Signing key fingerprint: `B8EB CD89 ABA7 8756 EE92  1A42 74B3 CA3D 8516 218A` (a
 The `.deb` and `.rpm` files are attached to the [GitHub releases](https://github.com/spidero/jantar/releases)
 too. Building and installing from source: [docs/development.md](docs/development.md).
 
+### Try it without installing
+
+The live image (`jantar-live-VERSION-amd64.iso`, attached to the
+[releases](https://github.com/spidero/jantar/releases/latest)) starts Debian 13 with Jantar, Firefox and
+a few programs from a USB stick or a DVD, on x86_64 computers (BIOS or UEFI), in English, Polish, German,
+Spanish, French, Lithuanian, Latvian, Estonian or Norwegian. The *Install Jantar* icon on its desktop
+installs it with Calamares. Write it to a stick with GNOME Disks, balenaEtcher, Rufus (*DD Image* mode)
+or `sudo dd if=jantar-live-VERSION-amd64.iso of=/dev/sdX bs=4M oflag=sync status=progress`.
+
+It runs in memory, so changes go at power-off (the shell says so). To keep them, add a partition
+labelled `persistence` after the image with a `persistence.conf` saying `/ union`, and start the
+*persistence* entry under *More languages / safe mode*:
+
+```
+echo ',,L' | sudo sfdisk --append /dev/sdX
+sudo mkfs.ext4 -L persistence /dev/sdX4
+sudo mount /dev/sdX4 /mnt && echo '/ union' | sudo tee /mnt/persistence.conf && sudo umount /mnt
+```
+
+The image is built with live-build: `tools/live.sh build` (configuration in `dist/live`).
+
 ## Using Jantar
 
 Log out and choose **Jantar** in the session menu of GDM, SDDM or another display manager.
