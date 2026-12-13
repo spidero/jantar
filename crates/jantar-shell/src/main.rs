@@ -26,6 +26,7 @@ mod plugins;
 mod render;
 mod runner;
 mod scale;
+mod screenshot;
 mod session;
 mod shell;
 mod sleep;

@@ -974,6 +974,8 @@ pub const KEY_ACTIONS: &[(&str, &str)] = &[
     ("files", "W-e"),
     ("lock", "W-l"),
     ("reload", "W-S-r"),
+    ("screenshot", "Print"),
+    ("screenshot-area", "S-Print"),
     ("next-window", "A-Tab"),
     ("previous-window", "A-S-Tab"),
     ("close", "A-F4"),

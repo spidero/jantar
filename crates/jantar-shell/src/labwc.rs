@@ -308,6 +308,8 @@ fn action_xml(id: &str) -> Option<&'static str> {
         "run" => r#"<action name="Execute" command="jantar-shell msg run" />"#,
         "files" => r#"<action name="Execute" command="xdg-open ." />"#,
         "lock" => r#"<action name="Execute" command="jantar-shell msg lock" />"#,
+        "screenshot" => r#"<action name="Execute" command="jantar-shell msg screenshot" />"#,
+        "screenshot-area" => r#"<action name="Execute" command="jantar-shell msg screenshot-area" />"#,
         "reload" => {
             r#"<action name="Execute" command="jantar-shell msg reload" /><action name="Reconfigure" />"#
         }

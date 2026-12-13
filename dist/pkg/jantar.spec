@@ -17,6 +17,8 @@ Requires:       labwc
 Requires:       curl
 Requires:       gnupg2
 Recommends:     xdg-utils
+Recommends:     grim
+Recommends:     wl-clipboard
 Recommends:     xdg-desktop-portal-wlr
 Recommends:     xdg-desktop-portal-gtk
 # A polkit agent asks for the administrator password; any of these (jantar-shell autostart).

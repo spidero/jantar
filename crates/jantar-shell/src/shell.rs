@@ -190,6 +190,12 @@ const TRUST_ACTION: &str = "trust";
 /// Notification id of the question about files dropped on the trash, and its button.
 const TRASH_NOTE: u32 = u32::MAX - 4;
 const TRASH_ACTION: &str = "trash";
+/// Notification id of a screenshot taken, and its "show in folder" button (a click on
+/// the note opens the picture).
+const SHOT_NOTE: u32 = u32::MAX - 5;
+const SHOT_FOLDER: &str = "folder";
+/// The overlay is gone from the screen before grim takes the picture.
+const SHOT_DELAY: Duration = Duration::from_millis(150);
 /// A failed locker is started again at most this many times in a row…
 const LOCK_RESTARTS: u32 = 5;
 /// How long after a desktop change the focus is let settle before the windows' desktops
@@ -248,6 +254,12 @@ pub struct Shell {
     osd: crate::osd::Osd,
     osd_timer: Option<RegistrationToken>,
     osd_waits: Option<OsdWait>,
+    /// Choosing an area for a screenshot, its redraw timer, where results arrive, and
+    /// the last picture (for its notification's buttons).
+    select: Option<crate::screenshot::Select>,
+    select_timer: Option<RegistrationToken>,
+    shot_tx: channel::Sender<Result<crate::screenshot::Shot, String>>,
+    last_shot: Option<PathBuf>,
     config_path: Option<PathBuf>,
     watcher: Option<ConfigWatcher>,
     /// A reload is scheduled (editors write in several steps; wait for them to finish).
@@ -476,6 +488,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         crate::brightness::start(light, bright_tx)
     });
 
+    let (shot_tx, shot_rx) = channel::channel::<Result<crate::screenshot::Shot, String>>();
+    event_loop
+        .handle()
+        .insert_source(shot_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(result) = event {
+                shell.screenshot_taken(result);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch screenshots: {e}")))?;
+
     let (wifi_tx, wifi_rx) = channel::channel::<crate::wifi::WifiState>();
     event_loop
         .handle()
@@ -575,6 +597,10 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         osd,
         osd_timer: None,
         osd_waits: None,
+        select: None,
+        select_timer: None,
+        shot_tx,
+        last_shot: None,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
@@ -1194,6 +1220,11 @@ impl Shell {
             | ipc::Command::VolumeMute
             | ipc::Command::BrightnessUp
             | ipc::Command::BrightnessDown => self.media_key(command),
+            ipc::Command::Screenshot => {
+                self.take_screenshot(None);
+                "ok".into()
+            }
+            ipc::Command::ScreenshotArea => self.select_area(),
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
             ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
                 if self.slideshow.is_none() {
@@ -2374,7 +2405,10 @@ impl Shell {
             PointerEventKind::Leave { .. } => self.bubbles.motion(&mut self.text, &self.config.theme, None),
             PointerEventKind::Press { button: 0x110, .. } => match self.bubbles.click(ev.position) {
                 Some(notifications::Reply::Action(id, key)) => {
-                    if id == TRUST_NOTE || id == TRASH_NOTE {
+                    if id == SHOT_NOTE {
+                        self.close_note(id, notifications::Reason::Dismissed);
+                        self.open_shot(key == SHOT_FOLDER);
+                    } else if id == TRUST_NOTE || id == TRASH_NOTE {
                         // The shell's own notes: gone before what they ask for runs.
                         self.close_note(id, notifications::Reason::Dismissed);
                         if id == TRUST_NOTE && key == TRUST_ACTION {
@@ -3363,6 +3397,173 @@ impl Shell {
     /// An untrusted desktop entry was opened: show what it would run and offer to trust it.
     /// Nothing else opens it (no xdg-open: its handler for `.desktop` files is whatever the
     /// system has).
+    /// The folder screenshots go to: `$XDG_PICTURES_DIR/<"Screenshots" in the language>`.
+    fn shots_dir(&self) -> PathBuf {
+        let pictures = jantar_config::pictures_dir()
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Pictures")))
+            .unwrap_or_else(std::env::temp_dir);
+        pictures.join(tr::tr(self.lang, Msg::ScreenshotsDir))
+    }
+
+    /// Take a screenshot of all monitors (None) or of an area, after `delay`.
+    fn take_screenshot_after(&mut self, area: Option<crate::screenshot::Area>, delay: Duration) {
+        let path = crate::screenshot::next_path(&self.shots_dir(), chrono::Local::now().naive_local());
+        log::info!("screenshot: {area:?} to {}", path.display());
+        let tx = self.shot_tx.clone();
+        let timer = self
+            .handle
+            .insert_source(Timer::from_duration(delay), move |_, _, _: &mut Shell| {
+                crate::screenshot::take(area, path.clone(), tx.clone());
+                TimeoutAction::Drop
+            });
+        if let Err(e) = timer {
+            log::error!("screenshot: no timer: {e}");
+        }
+    }
+
+    fn take_screenshot(&mut self, area: Option<crate::screenshot::Area>) {
+        // A popup of the shell itself would be in the picture.
+        self.menu = None;
+        self.take_screenshot_after(area, Duration::ZERO);
+    }
+
+    /// Shift+Print: the overlay for choosing an area, on every monitor.
+    fn select_area(&mut self) -> String {
+        if self.select.is_some() {
+            return "ok".into();
+        }
+        self.menu = None;
+        let outputs: Vec<_> = self
+            .outputs
+            .values()
+            .filter_map(|e| {
+                let info = self.output_state.info(&e.output)?;
+                let (w, h) = info.logical_size?;
+                let pos = info.logical_position.unwrap_or((0, 0));
+                Some((
+                    e.output.clone(),
+                    pos,
+                    (w.max(1) as u32, h.max(1) as u32),
+                    e.wallpaper.scale120(),
+                ))
+            })
+            .collect();
+        if outputs.is_empty() {
+            return "error: no monitor".into();
+        }
+        log::info!("screenshot: choosing an area on {} monitor(s)", outputs.len());
+        let hint = tr::tr(self.lang, Msg::ScreenshotHint).to_string();
+        self.select = Some(crate::screenshot::Select::new(
+            &self.globals,
+            &self.qh,
+            outputs,
+            hint,
+        ));
+        "ok".into()
+    }
+
+    /// Redraw the overlay after pointer motion, at most once a frame.
+    fn redraw_select(&mut self) {
+        let Some(select) = self.select.as_mut() else {
+            return;
+        };
+        if self.select_timer.is_some() || select.draw_if_due(&mut self.text, &self.config.theme) {
+            return;
+        }
+        let timer = self.handle.insert_source(
+            Timer::from_duration(crate::screenshot::FRAME),
+            |_, _, shell: &mut Shell| {
+                shell.select_timer = None;
+                shell.redraw_select();
+                TimeoutAction::Drop
+            },
+        );
+        self.select_timer = timer.ok();
+    }
+
+    fn end_select(&mut self, outcome: crate::screenshot::Outcome) {
+        if let Some(t) = self.select_timer.take() {
+            self.handle.remove(t);
+        }
+        // Dropping it destroys the overlays.
+        self.select = None;
+        match outcome {
+            crate::screenshot::Outcome::Take(area) => self.take_screenshot_after(Some(area), SHOT_DELAY),
+            crate::screenshot::Outcome::Cancel => log::info!("screenshot: cancelled"),
+        }
+    }
+
+    /// grim finished: a notification with the picture.
+    fn screenshot_taken(&mut self, result: Result<crate::screenshot::Shot, String>) {
+        let note = match result {
+            Ok(shot) => {
+                log::info!(
+                    "screenshot saved: {} (clipboard: {})",
+                    shot.path.display(),
+                    shot.copied
+                );
+                let name = shot
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let body = if shot.copied {
+                    format!("{name}\n{}", tr::tr(self.lang, Msg::ScreenshotCopied))
+                } else {
+                    name
+                };
+                self.last_shot = Some(shot.path);
+                notifications::Note {
+                    id: SHOT_NOTE,
+                    app: "Jantar".into(),
+                    summary: tr::tr(self.lang, Msg::ScreenshotSaved).into(),
+                    body,
+                    icon: Some("camera-photo".into()),
+                    image: shot.thumb,
+                    actions: vec![
+                        ("default".into(), String::new()),
+                        (
+                            SHOT_FOLDER.into(),
+                            tr::tr(self.lang, Msg::ScreenshotFolder).into(),
+                        ),
+                    ],
+                    timeout: None,
+                    critical: false,
+                }
+            }
+            Err(e) => {
+                log::warn!("screenshot failed: {e}");
+                notifications::Note {
+                    id: SHOT_NOTE,
+                    app: "Jantar".into(),
+                    summary: tr::tr(self.lang, Msg::ScreenshotFailed).into(),
+                    body: e,
+                    icon: Some("dialog-error".into()),
+                    image: None,
+                    actions: Vec::new(),
+                    timeout: None,
+                    critical: false,
+                }
+            }
+        };
+        self.notification(notifications::Event::Show(note));
+    }
+
+    /// The screenshot's note was clicked: open the picture, or its folder.
+    fn open_shot(&mut self, folder: bool) {
+        let Some(path) = self.last_shot.clone() else {
+            return;
+        };
+        let target = if folder {
+            path.parent().map(Path::to_path_buf).unwrap_or(path)
+        } else {
+            path
+        };
+        if let Err(e) = spawn::spawn(&self.handle, Path::new("xdg-open"), &[target.into_os_string()]) {
+            log::warn!("cannot start xdg-open: {e}");
+        }
+    }
+
     fn ask_trust(&mut self, path: PathBuf) {
         use std::os::unix::fs::MetadataExt;
         let name = path
@@ -4182,6 +4383,9 @@ impl OutputHandler for Shell {
         if self.osd.is_on(&output) {
             self.osd.closed();
         }
+        if self.select.is_some() {
+            self.end_select(crate::screenshot::Outcome::Cancel);
+        }
         let removed = info.and_then(|info| self.outputs.remove(&info.id));
         match removed {
             Some(entry) => log::info!("output removed: {}", entry.name),
@@ -4208,6 +4412,10 @@ impl LayerShellHandler for Shell {
         }
         if self.osd.owns(surface) {
             self.osd.closed();
+            return;
+        }
+        if self.select.as_ref().is_some_and(|s| s.owns(surface)) {
+            self.end_select(crate::screenshot::Outcome::Cancel);
             return;
         }
         if self.bubbles.owns(surface) {
@@ -4270,6 +4478,10 @@ impl LayerShellHandler for Shell {
         }
         if self.osd.owns(surface) {
             self.osd.configure(env.text, &self.config.theme);
+            return;
+        }
+        if let Some(select) = self.select.as_mut().filter(|s| s.owns(surface)) {
+            select.configure(&self.globals, env.text, &self.config.theme, surface, cfg.new_size);
             return;
         }
         if let Some(runner) = self.runner.as_mut().filter(|r| r.surface() == surface) {
@@ -4387,6 +4599,12 @@ impl Shell {
 
     /// A key pressed (or repeated) while one of our surfaces has the keyboard.
     fn key(&mut self, ev: KeyEvent) {
+        if self.select.is_some() {
+            if crate::screenshot::Select::key(&ev).is_some() {
+                self.end_select(crate::screenshot::Outcome::Cancel);
+            }
+            return;
+        }
         if let Some(runner) = self.runner.as_mut() {
             let icons = self.desktop.icons_mut();
             let mods = self.mods;
@@ -4522,7 +4740,19 @@ impl PointerHandler for Shell {
             if let PointerEventKind::Enter { serial } = ev.kind
                 && let Some(cursor) = &self.cursor
             {
-                cursor.set_shape(serial, Shape::Default);
+                let shape = if self.select.as_ref().is_some_and(|s| s.owns(&ev.surface)) {
+                    Shape::Crosshair
+                } else {
+                    Shape::Default
+                };
+                cursor.set_shape(serial, shape);
+            }
+            if let Some(select) = self.select.as_mut().filter(|s| s.owns(&ev.surface)) {
+                match select.pointer(ev) {
+                    Some(outcome) => self.end_select(outcome),
+                    None => self.redraw_select(),
+                }
+                continue;
             }
             // Every press, menus included: a menu opened from a menu item grabs with it.
             if let PointerEventKind::Press { serial, .. } = ev.kind {

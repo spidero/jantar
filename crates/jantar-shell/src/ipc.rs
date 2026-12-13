@@ -41,10 +41,14 @@ pub enum Command {
     VolumeMute,
     BrightnessUp,
     BrightnessDown,
+    /// Print and Shift+Print: a screenshot of the whole screen, or of an area chosen
+    /// with the mouse.
+    Screenshot,
+    ScreenshotArea,
 }
 
 impl Command {
-    pub const ALL: [&str; 18] = [
+    pub const ALL: [&str; 20] = [
         "reload",
         "run",
         "plugins",
@@ -63,6 +67,8 @@ impl Command {
         "volume-mute",
         "brightness-up",
         "brightness-down",
+        "screenshot",
+        "screenshot-area",
     ];
 
     pub fn parse(line: &str) -> Result<Self, String> {
@@ -85,6 +91,8 @@ impl Command {
             "volume-mute" => Ok(Self::VolumeMute),
             "brightness-up" => Ok(Self::BrightnessUp),
             "brightness-down" => Ok(Self::BrightnessDown),
+            "screenshot" => Ok(Self::Screenshot),
+            "screenshot-area" => Ok(Self::ScreenshotArea),
             "" => Err("empty command".into()),
             other => Err(format!(
                 "unknown command \"{other}\" (known: {})",
