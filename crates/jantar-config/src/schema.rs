@@ -522,6 +522,28 @@ pub struct Wallpaper {
     pub fit: Fit,
     pub slideshow: Slideshow,
     pub gradient: crate::Gradient,
+    /// `[wallpaper.monitors.<output>]`: a monitor (by connector name) with its own
+    /// picture; the others follow the settings above.
+    pub monitors: std::collections::BTreeMap<String, MonitorWallpaper>,
+}
+
+/// One monitor's own wallpaper.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MonitorWallpaper {
+    /// Image path; empty = the same wallpaper as the other monitors.
+    pub image: String,
+    /// How the picture fits; None = `wallpaper.fit`.
+    pub fit: Option<Fit>,
+}
+
+impl Wallpaper {
+    /// The monitor's own picture and fit, when it has one.
+    pub fn own(&self, output: &str) -> Option<(&str, Fit)> {
+        let m = self.monitors.get(output)?;
+        let image = m.image.trim();
+        (!image.is_empty()).then(|| (image, m.fit.unwrap_or(self.fit)))
+    }
 }
 
 /// `[wallpaper]` as written: without `mode`, a file that names an image keeps showing it
@@ -536,6 +558,7 @@ struct RawWallpaper {
     fit: Fit,
     slideshow: Slideshow,
     gradient: crate::Gradient,
+    monitors: std::collections::BTreeMap<String, MonitorWallpaper>,
 }
 
 impl Default for RawWallpaper {
@@ -548,6 +571,7 @@ impl Default for RawWallpaper {
             fit: w.fit,
             slideshow: w.slideshow,
             gradient: w.gradient,
+            monitors: w.monitors,
         }
     }
 }
@@ -566,6 +590,7 @@ impl From<RawWallpaper> for Wallpaper {
             fit: raw.fit,
             slideshow: raw.slideshow,
             gradient: raw.gradient,
+            monitors: raw.monitors,
         }
     }
 }
@@ -579,6 +604,7 @@ impl Default for Wallpaper {
             fit: Fit::Fill,
             slideshow: Slideshow::default(),
             gradient: crate::Gradient::default(),
+            monitors: Default::default(),
         }
     }
 }

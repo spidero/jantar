@@ -41,6 +41,12 @@ colors = ["#1f1a2e", "#5a2a3c", "#c0622f", "#f2b25c"]   # 2-8, blended smoothly 
 kind = "linear"            # linear | radial (from the middle out to the corners)
 angle = 160                # linear: 0 = upwards, 90 = to the right, 180 = downwards
 
+# A monitor with its own picture (by connector name, see `wlr-randr`); the others
+# follow the settings above.
+# [wallpaper.monitors.HDMI-A-1]
+# image = "~/Pictures/mountains.jpg"
+# fit = "fit"              # optional; default = wallpaper.fit
+
 [desktop]
 icons = true
 system_icons = ["computer", "trash"]

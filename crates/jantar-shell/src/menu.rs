@@ -41,6 +41,8 @@ use crate::wifi_popup::{self, WifiPopup};
 pub enum Action {
     /// Start the settings program found when the menu opened, on this page.
     Settings(std::path::PathBuf, &'static str),
+    /// The wallpaper page, with this monitor's own picture chosen.
+    MonitorWallpaper(std::path::PathBuf, String),
     /// Open a desktop item.
     Open(crate::desktop::Open),
     /// Ask before emptying the trash (a second menu at this place).

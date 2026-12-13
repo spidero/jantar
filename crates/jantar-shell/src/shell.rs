@@ -899,6 +899,7 @@ impl Shell {
     /// request images that are not shown or loading yet, or fall back to the color.
     fn update_wallpapers(&mut self) {
         let image = self.wallpaper_image();
+        let config_dir = self.config_dir();
         let cfg = &self.config.wallpaper;
         // Outputs of the same size share one job.
         let mut jobs: Vec<(u64, loader::Key)> = self
@@ -907,6 +908,15 @@ impl Shell {
             .filter_map(|e| e.wallpaper.pending_job().cloned())
             .collect();
         for entry in self.outputs.values_mut() {
+            // A monitor with its own picture shows it in every mode.
+            let own = cfg.own(&entry.name).and_then(|(path, fit)| {
+                let file = jantar_config::resolve_path(path, config_dir.as_deref()?)?;
+                Some((loader::Source::File(file), fit))
+            });
+            let (image, fit) = match &own {
+                Some((source, fit)) => (Some(source), *fit),
+                None => (image.as_ref(), cfg.fit),
+            };
             let wallpaper = &mut entry.wallpaper;
             wallpaper.note_color(cfg.color);
             if image.is_none() {
@@ -915,7 +925,7 @@ impl Shell {
                 continue;
             }
             let blur = self.config.panel.blur.get() > 0;
-            let Some(key) = wallpaper.want(image.as_ref(), cfg.fit, cfg.color, blur) else {
+            let Some(key) = wallpaper.want(image, fit, cfg.color, blur) else {
                 continue;
             };
             let id = match jobs.iter().find(|(_, k)| *k == key) {
@@ -4251,10 +4261,15 @@ impl Shell {
         if self.desktop.is_host(surface) {
             entries.extend(self.add_tile_entries(at));
         }
+        // With more monitors the page opens on this one: its own picture is one click away.
+        let monitor = (self.outputs.len() > 1).then(|| entry.name.clone());
         entries.push(match spawn::find_own(SETTINGS) {
             Some(path) => (
                 jantar_ui::Item::action(settings),
-                Some(Action::Settings(path, "wallpaper")),
+                Some(match monitor {
+                    Some(name) => Action::MonitorWallpaper(path, name),
+                    None => Action::Settings(path, "wallpaper"),
+                }),
             ),
             None => (jantar_ui::Item::disabled(settings), None),
         });
@@ -4478,6 +4493,12 @@ impl Shell {
         match action {
             Action::Settings(path, page) => {
                 if let Err(e) = spawn::spawn(&self.handle, &path, &["--page", page]) {
+                    log::warn!("cannot start {}: {e}", path.display());
+                }
+            }
+            Action::MonitorWallpaper(path, name) => {
+                let args = ["--page", "wallpaper", "--monitor", name.as_str()];
+                if let Err(e) = spawn::spawn(&self.handle, &path, &args) {
                     log::warn!("cannot start {}: {e}", path.display());
                 }
             }

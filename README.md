@@ -26,7 +26,7 @@ Jantar runs on the [labwc](https://labwc.github.io/) compositor and is made of:
 What works:
 
 - **Desktop:** a single wallpaper, a slideshow or a gradient drawn from colors of your choice (ready-made ones
-  to start from, linear or from the middle), desktop icons (Computer, Trash, the Desktop folder):
+  to start from, linear or from the middle), or a picture of its own on any monitor, desktop icons (Computer, Trash, the Desktop folder):
   select several with a rectangle and drag them together, drop files on the Trash or a folder, rename in
   place, "New folder" and "Move to the trash…" from the right-click menu (the trash always asks first).
   Files drag both ways between the desktop and other programs (file managers, browsers, editors):

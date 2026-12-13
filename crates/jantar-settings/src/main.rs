@@ -41,6 +41,7 @@ fn main() -> ExitCode {
     heap::fix_mmap_threshold();
     let mut args = std::env::args().skip(1);
     let mut page = Page::Wallpaper;
+    let mut monitor = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--page" => match args.next().as_deref() {
@@ -62,13 +63,14 @@ fn main() -> ExitCode {
                 Some("plugins") => page = Page::Plugins,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
+            "--monitor" => monitor = args.next().filter(|m| !m.is_empty()),
             "--version" => {
                 println!("jantar-settings {}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|plugins] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|plugins] [--monitor OUTPUT] [--version]"
                 );
                 return ExitCode::from(2);
             }
@@ -122,7 +124,7 @@ fn main() -> ExitCode {
         ..Default::default()
     };
     let result = iced::application(
-        move || App::boot(doc.clone(), config.clone(), lang, page),
+        move || App::boot(doc.clone(), config.clone(), lang, page, monitor.clone()),
         App::update,
         App::view,
     )

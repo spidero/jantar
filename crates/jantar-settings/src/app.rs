@@ -134,6 +134,11 @@ pub struct App {
     gallery: Gallery,
     /// Transition time while the slider is dragged; written when it is released.
     dragged_ms: Option<u32>,
+    /// The monitor whose own wallpaper the page edits; None = all monitors.
+    monitor: Option<String>,
+    /// Connected monitors: connector name and description.
+    monitors: Vec<(String, String)>,
+    monitors_asked: bool,
 }
 
 /// Thumbnails of the slideshow directory: pick a wallpaper by clicking it.
@@ -236,10 +241,29 @@ pub enum Message {
     Shuffle(bool),
     /// A thumbnail was clicked: use that image as the single wallpaper.
     Pick(PathBuf),
+    /// The connected monitors (connector name, description).
+    Monitors(Result<Vec<(String, String)>, String>),
+    /// The monitor picked above the wallpaper settings.
+    Monitor(MonitorChoice),
+    /// "Same as the other monitors": drop the monitor's own picture.
+    MonitorReset,
     Thumb(u64, usize, Result<Rgba, String>),
     /// "Choose…": open the portal's file dialog.
     Browse(Kind),
     Chosen(Kind, Result<Option<PathBuf>, String>),
+}
+
+/// A monitor in the wallpaper page's list; `name` None = all monitors.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MonitorChoice {
+    name: Option<String>,
+    label: String,
+}
+
+impl fmt::Display for MonitorChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.label)
+    }
 }
 
 /// A value with its translated label, for pick lists.
@@ -302,8 +326,16 @@ fn icolor(c: Color) -> IColor {
 
 impl App {
     /// The initial state and the task that loads the thumbnails.
-    pub fn boot(doc: ConfigDoc, config: Config, lang: Lang, page: Page) -> (Self, Task<Message>) {
+    /// `monitor`: open the wallpaper page on that monitor's own picture.
+    pub fn boot(
+        doc: ConfigDoc,
+        config: Config,
+        lang: Lang,
+        page: Page,
+        monitor: Option<String>,
+    ) -> (Self, Task<Message>) {
         let mut app = Self::new(doc, config, lang);
+        app.monitor = monitor;
         let gallery = app.load_gallery();
         let page = app.update(Message::Page(page));
         (app, Task::batch([gallery, page]))
@@ -357,6 +389,9 @@ impl App {
             saved_timer: false,
             gallery: Gallery::default(),
             dragged_ms: None,
+            monitor: None,
+            monitors: Vec::new(),
+            monitors_asked: false,
         }
     }
 
@@ -531,6 +566,24 @@ impl App {
                 if page == Page::Displays {
                     return self.displays.ensure_loaded().map(Message::Displays);
                 }
+                if page == Page::Wallpaper && !self.monitors_asked {
+                    self.monitors_asked = true;
+                    // A short-lived connection of our own, like the displays page's.
+                    return Task::perform(
+                        async {
+                            jantar_displays::Displays::connect()
+                                .map(|d| {
+                                    d.list()
+                                        .into_iter()
+                                        .filter(|d| d.enabled)
+                                        .map(|d| (d.name, d.description))
+                                        .collect()
+                                })
+                                .map_err(|e| e.to_string())
+                        },
+                        Message::Monitors,
+                    );
+                }
                 if page == Page::Clock {
                     let time = self.time.ensure_loaded().map(Message::Time);
                     return Task::batch([self.tick(), time]);
@@ -580,7 +633,7 @@ impl App {
                 let (title, folder) = match kind {
                     Kind::Image => (
                         Msg::ChooseImage,
-                        self.resolve(&self.config.wallpaper.image)
+                        self.resolve(self.shown_image())
                             .and_then(|p| p.parent().map(Path::to_path_buf))
                             .or_else(|| self.gallery.dir.clone()),
                     ),
@@ -600,6 +653,19 @@ impl App {
                 return self.update(Message::Dir(jantar_config::portable_path(&dir)));
             }
             Message::Chosen(Kind::Image, Ok(Some(path))) => return self.update(Message::Pick(path)),
+            Message::Monitors(Ok(list)) => self.monitors = list,
+            Message::Monitors(Err(e)) => eprintln!("jantar-settings: monitors: {e}"),
+            Message::Monitor(choice) => self.monitor = choice.name,
+            Message::MonitorReset => {
+                if let Some(name) = self.monitor.clone() {
+                    self.write(|d| d.remove(&["wallpaper", "monitors", &name]));
+                }
+            }
+            Message::Pick(path) if self.monitor.is_some() => {
+                let value = jantar_config::portable_path(&path);
+                let name = self.monitor.clone().unwrap_or_default();
+                self.write(|d| d.set(&["wallpaper", "monitors", &name, "image"], value));
+            }
             Message::Pick(path) => {
                 let value = jantar_config::portable_path(&path);
                 self.image = value.clone();
@@ -609,7 +675,12 @@ impl App {
                 });
             }
             Message::Mode(m) => self.write(|d| d.set(&["wallpaper", "mode"], m.as_str())),
-            Message::Fit(c) => self.write(|d| d.set(&["wallpaper", "fit"], c.value.as_str())),
+            Message::Fit(c) => match self.monitor.clone() {
+                Some(name) => {
+                    self.write(|d| d.set(&["wallpaper", "monitors", &name, "fit"], c.value.as_str()))
+                }
+                None => self.write(|d| d.set(&["wallpaper", "fit"], c.value.as_str())),
+            },
             Message::Swatch(c) => {
                 self.color = c.to_string();
                 self.write(|d| d.set(&["wallpaper", "color"], c.to_string()));
@@ -827,11 +898,60 @@ impl App {
         Task::none()
     }
 
-    /// Thumbnails; in single mode they are buttons and the current image is outlined.
+    /// The picture the page edits: the chosen monitor's own, else the common one.
+    fn shown_image(&self) -> &str {
+        let w = &self.config.wallpaper;
+        match &self.monitor {
+            Some(name) => w.monitors.get(name).map_or("", |m| m.image.as_str()),
+            None => &w.image,
+        }
+    }
+
+    /// The monitor list above the wallpaper settings: all monitors, each connected one,
+    /// and any other with its own picture saved. None with one monitor and nothing saved.
+    fn monitor_choices(&self) -> Option<(Vec<MonitorChoice>, MonitorChoice)> {
+        let saved = &self.config.wallpaper.monitors;
+        if self.monitors.len() < 2 && saved.is_empty() && self.monitor.is_none() {
+            return None;
+        }
+        let all = MonitorChoice {
+            name: None,
+            label: tr(self.lang, Msg::WallAllMonitors).to_string(),
+        };
+        let mut list = vec![all.clone()];
+        for (name, description) in &self.monitors {
+            let label = if description.is_empty() || description == name {
+                name.clone()
+            } else {
+                format!("{name}: {description}")
+            };
+            list.push(MonitorChoice {
+                name: Some(name.clone()),
+                label,
+            });
+        }
+        for name in saved.keys().chain(self.monitor.iter()) {
+            if !list.iter().any(|c| c.name.as_ref() == Some(name)) {
+                list.push(MonitorChoice {
+                    name: Some(name.clone()),
+                    label: name.clone(),
+                });
+            }
+        }
+        let chosen = list
+            .iter()
+            .find(|c| c.name == self.monitor)
+            .cloned()
+            .unwrap_or(all);
+        Some((list, chosen))
+    }
+
+    /// Thumbnails; in single mode (or for one monitor's own picture) they are buttons
+    /// and the current image is outlined.
     fn gallery(&self) -> Element<'_, Message> {
         let w = &self.config.wallpaper;
-        let pickable = w.mode == WallpaperMode::Single;
-        let current = self.resolve(&w.image);
+        let pickable = w.mode == WallpaperMode::Single || self.monitor.is_some();
+        let current = self.resolve(self.shown_image());
         if self.gallery.items.is_empty() {
             let dir = self
                 .gallery
@@ -1152,17 +1272,47 @@ impl App {
         ]
         .spacing(8);
 
-        let page = column![
-            text(t(Msg::Wallpaper)).size(22),
-            rule::horizontal(1),
-            labeled(t(Msg::Mode), mode.into()),
-            source,
-        ]
-        .spacing(16);
-        // A gradient fills the screen: no pictures to fit, no color around them.
-        let page = if w.mode == WallpaperMode::Gradient {
-            page
+        let mut page = column![text(t(Msg::Wallpaper)).size(22), rule::horizontal(1)].spacing(16);
+        if let Some((list, chosen)) = self.monitor_choices() {
+            page = page.push(labeled(
+                t(Msg::WallMonitor),
+                pick_list(list, Some(chosen), Message::Monitor).into(),
+            ));
+        }
+        let page = if let Some(name) = &self.monitor {
+            // One monitor: its own picture (or the common wallpaper) and its fit.
+            let own = w.monitors.get(name).filter(|m| !m.image.trim().is_empty());
+            let shown = own.map_or_else(|| t(Msg::WallSame).to_string(), |m| m.image.clone());
+            let fit_now = own.and_then(|m| m.fit).unwrap_or(w.fit);
+            let own_row = column![
+                row![
+                    text(shown).width(Length::Fill),
+                    button(text(t(Msg::Choose))).on_press(Message::Browse(Kind::Image)),
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+                button(text(t(Msg::WallSame)))
+                    .style(button::secondary)
+                    .on_press_maybe(own.is_some().then_some(Message::MonitorReset)),
+            ]
+            .spacing(8);
+            page.push(labeled(t(Msg::WallOwn), own_row.into()))
+                .push(text(t(Msg::WallMonitorHelp)).style(text::secondary))
+                .push(self.gallery())
+                .push(labeled(
+                    t(Msg::Fit),
+                    pick_list(
+                        fits,
+                        fits.iter().copied().find(|c| c.value == fit_now),
+                        Message::Fit,
+                    )
+                    .into(),
+                ))
+        } else if w.mode == WallpaperMode::Gradient {
+            // A gradient fills the screen: no pictures to fit, no color around them.
+            page.push(labeled(t(Msg::Mode), mode.into())).push(source)
         } else {
+            let page = page.push(labeled(t(Msg::Mode), mode.into())).push(source);
             page.push(self.gallery())
                 .push(labeled(t(Msg::Fit), pick_list(fits, fit, Message::Fit).into()))
                 .push(labeled(t(Msg::Color), color.into()))

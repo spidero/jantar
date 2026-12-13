@@ -490,6 +490,22 @@ fn wallpaper_mode_of_older_files() {
 }
 
 #[test]
+fn a_monitor_with_its_own_wallpaper() {
+    let l = ok(
+        "[wallpaper]\nfit = \"fill\"\n\n[wallpaper.monitors.HDMI-A-1]\nimage = \"~/a.jpg\"\n\n\
+                [wallpaper.monitors.DP-2]\nimage = \"~/b.png\"\nfit = \"center\"\n\n\
+                [wallpaper.monitors.DP-3]\nfit = \"tile\"\n",
+    );
+    let w = &l.config.wallpaper;
+    assert_eq!(w.own("HDMI-A-1"), Some(("~/a.jpg", Fit::Fill)));
+    assert_eq!(w.own("DP-2"), Some(("~/b.png", Fit::Center)));
+    // Without a picture it follows the others, as does a monitor not named.
+    assert_eq!(w.own("DP-3"), None);
+    assert_eq!(w.own("eDP-1"), None);
+    err("[wallpaper.monitors.DP-1]\npicture = \"x.jpg\"\n");
+}
+
+#[test]
 fn keyboard_and_quake_key() {
     let l = ok(
         "[keyboard]\nlayout = \"pl,us\"\noptions = \"grp:alt_shift_toggle\"\nnumlock = false\n\
