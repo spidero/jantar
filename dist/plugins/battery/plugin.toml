@@ -1,5 +1,5 @@
 version = "1.1.0"
-title = { en = "Battery", pl = "Bateria", de = "Akku", es = "Batería", lt = "Baterija", lv = "Akumulators", et = "Aku", nb = "Batteri" }
+title = { en = "Battery", pl = "Bateria", de = "Akku", es = "Batería", lt = "Baterija", lv = "Akumulators", et = "Aku", nb = "Batteri", fr = "Batterie" }
 description = { en = "The laptop battery's charge (hidden without a battery).", pl = "Naładowanie baterii laptopa (ukryte bez baterii)." }
 author = "Jantar"
 license = "GPL-3.0-or-later"

@@ -352,7 +352,7 @@ impl TermPage {
             None => Space::new().into(),
         };
         let chars = lang.pick([
-            " zn.", " ch.", " Z.", " car.", " simb.", " rakstz.", " märki", " tegn",
+            " zn.", " ch.", " Z.", " car.", " simb.", " rakstz.", " märki", " tegn", " car.",
         ]);
         let q = &term.quake;
         column![
@@ -410,10 +410,41 @@ impl TermPage {
                 .label(t(Msg::QuakeHide))
                 .on_toggle(Message::HideOnFocusLoss),
             text(t(Msg::TermHelp)).size(12).style(text::secondary),
+            text(t(Msg::TermKeys)).size(18),
+            keys_table(lang),
+            text(t(Msg::TermKeyMouse)).size(12).style(text::secondary),
         ]
         .spacing(16)
         .into()
     }
+}
+
+/// jantar-term's own keys (fixed in the terminal, not in `[keys]`), as on the docs page.
+const TERM_KEYS: [(&str, Msg); 6] = [
+    ("Ctrl+Shift+T / W / N", Msg::TermKeyTabs),
+    (
+        "Shift+← / →, Ctrl+PageUp / PageDown, Ctrl+Tab / Ctrl+Shift+Tab",
+        Msg::TermKeySwitch,
+    ),
+    ("Ctrl+Shift+← / →, Ctrl+Shift+PageUp / PageDown", Msg::TermKeyMove),
+    ("Ctrl+Shift+C / V, Shift+Insert", Msg::TermKeyCopy),
+    ("Shift+PageUp / PageDown / Home / End", Msg::TermKeyScroll),
+    ("Ctrl++ / Ctrl+- / Ctrl+0", Msg::TermKeyFont),
+];
+
+fn keys_table<'a>(lang: Lang) -> Element<'a, Message> {
+    column(TERM_KEYS.iter().map(|&(keys, what)| {
+        row![
+            text(keys).width(ILength::FillPortion(3)),
+            text(tr(lang, what))
+                .style(text::secondary)
+                .width(ILength::FillPortion(2)),
+        ]
+        .spacing(12)
+        .into()
+    }))
+    .spacing(8)
+    .into()
 }
 
 fn labeled_el<'a>(label: &'a str, content: Element<'a, Message>) -> Element<'a, Message> {

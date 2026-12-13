@@ -154,7 +154,39 @@ fn render_rc(template: &str, config: &Config) -> String {
     if let Some(at) = rc.find("</labwc_config>") {
         rc.insert_str(at, &desktops_section(&config.desktops));
     }
+    if let Some(at) = rc.find("</labwc_config>") {
+        rc.insert_str(at, &libinput_section(&config.input));
+    }
     rc
+}
+
+/// `<libinput>`: mice ("non-touch") and touchpads. Touchscreens and tablets keep libinput's
+/// defaults.
+fn libinput_section(input: &jantar_config::Input) -> String {
+    let yes = |b: bool| if b { "yes" } else { "no" };
+    let accel = |b: bool| if b { "adaptive" } else { "flat" };
+    let m = &input.mouse;
+    let t = &input.touchpad;
+    format!(
+        "  <libinput>\n    <device category=\"non-touch\">\n      <leftHanded>{lh}</leftHanded>\n      \
+         <pointerSpeed>{:.2}</pointerSpeed>\n      <accelProfile>{}</accelProfile>\n      \
+         <naturalScroll>{}</naturalScroll>\n      <scrollFactor>{:.2}</scrollFactor>\n    </device>\n    \
+         <device category=\"touchpad\">\n      <leftHanded>{lh}</leftHanded>\n      \
+         <pointerSpeed>{:.2}</pointerSpeed>\n      <accelProfile>{}</accelProfile>\n      <tap>{}</tap>\n      \
+         <naturalScroll>{}</naturalScroll>\n      <disableWhileTyping>{}</disableWhileTyping>\n      \
+         <scrollFactor>{:.2}</scrollFactor>\n    </device>\n  </libinput>\n",
+        m.speed.get(),
+        accel(m.acceleration),
+        yes(m.natural_scroll),
+        m.scroll_speed.get(),
+        t.speed.get(),
+        accel(t.acceleration),
+        yes(t.tap),
+        yes(t.natural_scroll),
+        yes(t.disable_while_typing),
+        t.scroll_speed.get(),
+        lh = yes(input.left_handed),
+    )
 }
 
 /// `<theme>` of `rc.xml`: the installed theme chosen in `[windows]`, corners and shadows.
@@ -276,6 +308,8 @@ fn action_xml(id: &str) -> Option<&'static str> {
         "run" => r#"<action name="Execute" command="jantar-shell msg run" />"#,
         "files" => r#"<action name="Execute" command="xdg-open ." />"#,
         "lock" => r#"<action name="Execute" command="jantar-shell msg lock" />"#,
+        "screenshot" => r#"<action name="Execute" command="jantar-shell msg screenshot" />"#,
+        "screenshot-area" => r#"<action name="Execute" command="jantar-shell msg screenshot-area" />"#,
         "reload" => {
             r#"<action name="Execute" command="jantar-shell msg reload" /><action name="Reconfigure" />"#
         }
@@ -475,6 +509,33 @@ mod tests {
         assert!(rc.contains(
             "<keybind key=\"W-f\"><action name=\"Execute\" command=\"sh -c &apos;a &amp;&amp; b&apos;\" />"
         ));
+    }
+
+    #[test]
+    fn mice_and_touchpads() {
+        let rc = render_rc(SHIPPED, &Config::default());
+        assert!(rc.contains("<device category=\"non-touch\">"));
+        assert!(rc.contains("<tap>yes</tap>"));
+        assert!(rc.contains("<disableWhileTyping>yes</disableWhileTyping>"));
+        assert!(rc.contains("<accelProfile>adaptive</accelProfile>"));
+        assert!(
+            rc.trim_end().ends_with("</libinput>\n</labwc_config>")
+                || rc.trim_end().ends_with("</labwc_config>")
+        );
+        let rc = render_rc(
+            SHIPPED,
+            &config(
+                "[input]\nleft_handed = true\n[input.mouse]\nspeed = -0.5\nacceleration = false\n\
+                 [input.touchpad]\ntap = false\nnatural_scroll = true\nscroll_speed = 2.0\n",
+            ),
+        );
+        assert!(rc.contains("<pointerSpeed>-0.50</pointerSpeed>"));
+        assert!(rc.contains("<accelProfile>flat</accelProfile>"));
+        assert!(rc.contains("<leftHanded>yes</leftHanded>"));
+        assert!(rc.contains("<tap>no</tap>"));
+        assert!(rc.contains("<naturalScroll>yes</naturalScroll>"));
+        assert!(rc.contains("<scrollFactor>2.00</scrollFactor>"));
+        assert!(jantar_config::parse("[input.mouse]\nspeed = 2.0\n").is_err());
     }
 
     #[test]

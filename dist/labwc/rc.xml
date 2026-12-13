@@ -13,11 +13,12 @@
   </theme>
   <keyboard>
     <!-- The shortcuts are written by jantar-shell from [keys], [term.quake] key and
-         [desktops] keys of jantar.toml (Settings, "Keyboard shortcuts"). Media keys: -->
-    <keybind key="XF86_AudioLowerVolume"><action name="Execute" command="amixer sset Master 5%-" /></keybind>
-    <keybind key="XF86_AudioRaiseVolume"><action name="Execute" command="amixer sset Master 5%+" /></keybind>
-    <keybind key="XF86_AudioMute"><action name="Execute" command="amixer sset Master toggle" /></keybind>
-    <keybind key="XF86_MonBrightnessUp"><action name="Execute" command="brightnessctl set +10%" /></keybind>
-    <keybind key="XF86_MonBrightnessDown"><action name="Execute" command="brightnessctl set 10%-" /></keybind>
+         [desktops] keys of jantar.toml (Settings, "Keyboard shortcuts"). Media keys (the
+         shell changes the level and shows it on screen): -->
+    <keybind key="XF86_AudioLowerVolume"><action name="Execute" command="jantar-shell msg volume-down" /></keybind>
+    <keybind key="XF86_AudioRaiseVolume"><action name="Execute" command="jantar-shell msg volume-up" /></keybind>
+    <keybind key="XF86_AudioMute"><action name="Execute" command="jantar-shell msg volume-mute" /></keybind>
+    <keybind key="XF86_MonBrightnessUp"><action name="Execute" command="jantar-shell msg brightness-up" /></keybind>
+    <keybind key="XF86_MonBrightnessDown"><action name="Execute" command="jantar-shell msg brightness-down" /></keybind>
   </keyboard>
 </labwc_config>

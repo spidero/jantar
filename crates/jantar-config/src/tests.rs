@@ -490,6 +490,38 @@ fn wallpaper_mode_of_older_files() {
 }
 
 #[test]
+fn a_monitor_with_its_own_wallpaper() {
+    let l = ok(
+        "[wallpaper]\nfit = \"fill\"\n\n[wallpaper.monitors.HDMI-A-1]\nimage = \"~/a.jpg\"\n\n\
+                [wallpaper.monitors.DP-2]\nimage = \"~/b.png\"\nfit = \"center\"\n\n\
+                [wallpaper.monitors.DP-3]\nfit = \"tile\"\n",
+    );
+    let w = &l.config.wallpaper;
+    assert_eq!(w.own("HDMI-A-1"), Some(("~/a.jpg", Fit::Fill)));
+    assert_eq!(w.own("DP-2"), Some(("~/b.png", Fit::Center)));
+    // Without a picture it follows the others, as does a monitor not named.
+    assert_eq!(w.own("DP-3"), None);
+    assert_eq!(w.own("eDP-1"), None);
+    err("[wallpaper.monitors.DP-1]\npicture = \"x.jpg\"\n");
+}
+
+#[test]
+fn screensaver() {
+    let d = Config::default();
+    // The picture shows first, the screens go off later.
+    assert!(d.screensaver.after.get() < d.power.screen_off_after.get());
+    assert_eq!(d.screensaver.animation, ScreensaverAnimation::None);
+    let l = ok("[screensaver]\nafter = 0\ndim = 0.8\nclock = false\nanimation = \"drift\"\n");
+    let s = &l.config.screensaver;
+    assert_eq!(s.after.get(), 0);
+    assert!((s.dim.get() - 0.8).abs() < 1e-6);
+    assert!(!s.clock);
+    assert_eq!(s.animation, ScreensaverAnimation::Drift);
+    err("[screensaver]\ndim = 1.5\n");
+    err("[screensaver]\nanimation = \"fireworks\"\n");
+}
+
+#[test]
 fn keyboard_and_quake_key() {
     let l = ok(
         "[keyboard]\nlayout = \"pl,us\"\noptions = \"grp:alt_shift_toggle\"\nnumlock = false\n\

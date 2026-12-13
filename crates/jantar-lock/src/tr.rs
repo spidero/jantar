@@ -1,4 +1,4 @@
-//! The locker's texts, one per language in the order of [`Lang`]: `[pl, en, de, es, lt, lv, et, nb]`.
+//! The locker's texts, one per language in the order of [`Lang`]: `[pl, en, de, es, lt, lv, et, nb, fr]`.
 
 pub use jantar_config::Lang;
 
@@ -21,6 +21,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Ievadiet paroli",
             "Sisestage parool",
             "Skriv inn passordet",
+            "Saisissez votre mot de passe",
         ],
         Checking => [
             "Sprawdzanie…",
@@ -31,6 +32,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Pārbauda…",
             "Kontrollimine…",
             "Kontrollerer…",
+            "Vérification…",
         ],
         Wrong => [
             "Złe hasło, spróbuj jeszcze raz",
@@ -41,6 +43,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Nepareiza parole, mēģiniet vēlreiz",
             "Vale parool, proovige uuesti",
             "Feil passord, prøv igjen",
+            "Mot de passe incorrect, réessayez",
         ],
     })
 }

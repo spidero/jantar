@@ -41,6 +41,12 @@ colors = ["#1f1a2e", "#5a2a3c", "#c0622f", "#f2b25c"]   # 2-8, blended smoothly 
 kind = "linear"            # linear | radial (from the middle out to the corners)
 angle = 160                # linear: 0 = upwards, 90 = to the right, 180 = downwards
 
+# A monitor with its own picture (by connector name, see `wlr-randr`); the others
+# follow the settings above.
+# [wallpaper.monitors.HDMI-A-1]
+# image = "~/Pictures/mountains.jpg"
+# fit = "fit"              # optional; default = wallpaper.fit
+
 [desktop]
 icons = true
 system_icons = ["computer", "trash"]
@@ -58,7 +64,7 @@ line = false               # accent line on the side facing the screen
 autohide = false           # fade out when the pointer leaves, come back at the screen edge
 outputs = "primary"        # "primary", "all" or a list of names, e.g. ["DP-1", "HDMI-A-1"]
 magnify = { enabled = true, scale = 1.6, range = 3 }
-widgets = ["launcher", "pinned", "tasklist", "spacer", "desktops", "tray", "volume", "network", "battery", "clock"]
+widgets = ["launcher", "pinned", "tasklist", "spacer", "desktops", "tray", "volume", "bluetooth", "network", "battery", "clock", "notifications"]
 
 [panel.widget.launcher]
 size = 52                  # logo, px (16-128); bigger than the panel, it sticks out above it
@@ -88,6 +94,8 @@ enabled = true             # false: leave notifications to another daemon (mako,
 corner = "top-right"       # "top-right", "top-left", "bottom-right" or "bottom-left" of the main monitor
 timeout = 5                # seconds, when the program does not say (1-120)
 max_visible = 4            # shown at once (1-10); the others wait
+do_not_disturb = false     # true: notifications only go to the list (urgent ones still show)
+history = 50               # notifications kept for the list of the panel's bell (0-200, in memory only)
 
 # The keyboard, applied by the compositor at once (Num Lock when a keyboard appears).
 [keyboard]
@@ -97,6 +105,24 @@ options = ""               # xkb options, e.g. "grp:alt_shift_toggle"; empty = t
 numlock = true
 repeat_delay = 600         # ms before a held key repeats (100-2000)
 repeat_rate = 25           # repeats a second (1-100)
+
+# Mice and touchpads, applied by the compositor at once.
+[input]
+left_handed = false        # swap the left and right buttons
+
+[input.mouse]
+speed = 0.0                # -1.0 (slowest) to 1.0 (fastest); 0.0 the default
+acceleration = true        # faster movements take the pointer further; false: "flat"
+natural_scroll = false     # the content follows the wheel, as on a phone
+scroll_speed = 1.0         # how far a step of the wheel scrolls (0.2-5.0)
+
+[input.touchpad]
+speed = 0.0
+acceleration = true
+tap = true                 # a tap is a click (two fingers: right, three: middle)
+natural_scroll = false
+disable_while_typing = true
+scroll_speed = 1.0
 
 # Virtual desktops, applied by the compositor at once.
 [desktops]
@@ -137,9 +163,27 @@ snap-down = "W-Down"
 
 # Idle time and sleep.
 [power]
-screen_off_after = 5       # minutes without use until the screens go off; 0 = never
+screen_off_after = 10      # minutes without use until the screens go off; 0 = never
 lock_after = 10            # minutes without use until the screen locks; 0 = never
 lock_before_sleep = true   # lock before the computer sleeps
+
+# Before the screens go off: the wallpaper, blurred and dimmed, until the computer is used.
+[screensaver]
+after = 5                  # minutes without use until it shows; 0 = never
+dim = 0.45                 # how much darker the picture gets, 0.0-1.0
+clock = true               # the time and the date in the middle
+animation = "none"         # "none" or "drift" (soft lights drifting slowly)
+
+# Warmer screen colours in the evening, fading in and out.
+[night_light]
+enabled = false
+temperature = 4000         # kelvin at night, 1500-6500 (lower = warmer, 6500 = no change)
+schedule = "sunset"        # sunset (to sunrise) | times (from-to) | always
+from = "21:00"             # for "times"
+to = "07:00"
+# latitude = 52.23         # for "sunset"; without them, the place of the time zone
+# longitude = 21.01
+fade = 30                  # minutes to fade in and out (0-120)
 
 # jantar-term, the terminal.
 [term]

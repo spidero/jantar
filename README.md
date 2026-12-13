@@ -21,18 +21,22 @@ Jantar runs on the [labwc](https://labwc.github.io/) compositor and is made of:
 - **jantar-settings:** the settings application.
 - **jantar-term:** a terminal with tabs, a drop-down mode and color schemes, your own too
   ([more](docs/terminal.md)).
-- **jantar-lock:** the screen locker.
+- **jantar-lock:** the screen locker; a matching login screen for SDDM.
 
 What works:
 
 - **Desktop:** a single wallpaper, a slideshow or a gradient drawn from colors of your choice (ready-made ones
-  to start from, linear or from the middle), desktop icons (Computer, Trash, the Desktop folder):
+  to start from, linear or from the middle), or a picture of its own on any monitor, desktop icons (Computer, Trash, the Desktop folder):
   select several with a rectangle and drag them together, drop files on the Trash or a folder, rename in
   place, "New folder" and "Move to the trash…" from the right-click menu (the trash always asks first).
   Files drag both ways between the desktop and other programs (file managers, browsers, editors):
   on the same disk they move, from another disk they are copied.
 - **Panel:** the application menu with search and categories, pinned programs, the window list, the system
-  tray, volume (a slider popup on click, mute with the middle button), network, battery with power profiles, and a clock with a calendar.
+  tray, volume (a slider popup on click, with the screen brightness on laptops; mute with the middle button; the volume and brightness keys show the level on screen), network (a click lists the Wi-Fi networks: connect, enter a password, disconnect, Wi-Fi on and off), Bluetooth (a click searches and lists the devices: pair and connect, disconnect, forget; it shows only when the computer has Bluetooth), battery with power profiles, and a clock with a calendar.
+- **Screenshots:** Print takes the whole screen, Shift+Print an area chosen with the mouse (a click takes
+  one monitor); the picture goes to Pictures/Screenshots and the clipboard, and its notification opens it.
+- **Removable disks:** a notification when a USB stick or card is plugged in, with Open (mounts it and opens
+  the file manager) and Eject (unmounts it and powers it off, then says it is safe to remove).
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,
   let it hide until the pointer reaches the screen edge, size the application menu's logo (it rises above the
   panel), magnify icons under the pointer. Widgets can also be [Lua plugins](docs/plugins.md).
@@ -42,21 +46,27 @@ What works:
 - **Virtual desktops:** four by default, with names of your own; Ctrl+F1…F4 switch (Super+1… or none
   instead), Ctrl+Shift+F1… take the window along, the wheel over the wallpaper switches too. A switcher
   on the panel marks the desktops with windows, and the window list shows the current desktop's windows.
-- **Notifications** in the top right corner.
+- **Notifications** in the top right corner, and a bell on the panel with the list of recent ones and **Do not disturb**
+  (urgent ones still show; the list is kept in memory only).
 - **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
   wallpaper. Window title bars, borders, labwc's menus and the window switcher take the same colors
   (or an installed labwc/Openbox theme), with rounded corners and shadows.
-- **Settings:** wallpaper, displays, panel, desktops, clock, appearance, terminal, keyboard, shortcuts, power, autostart and plugins.
+- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart and plugins.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.
+- **Screensaver:** instead of a black screen, the wallpaper blurred and dimmed with the time and the date,
+  optionally with softly drifting lights; a preview in the settings. The screens go off later.
 - **Screen lock** with the session password (Super+L, the application menu).
 - **Programs at login:** the system's autostart programs (network and Bluetooth applets, KWallet or
   GNOME Keyring unlocking, your own from `~/.config/autostart`) and a polkit agent, so programs can ask for
   the administrator password.
+- **Night light:** warmer colours from sunset to sunrise (worked out for your time zone's main city, with no
+  internet), between two times of your choice, or always, fading in and out; `jantar-shell msg night-light-toggle`
+  for a key of your own.
 - **Power:** the screens go off and the screen locks after a while without use (a playing video holds it
   back); the screen locks before the computer sleeps.
-- **Languages:** English, Polish, German, Spanish, Lithuanian, Latvian, Estonian and Norwegian (Bokmål),
-  chosen from the system's language (`LANG`).
+- **Languages:** English, Polish, German, Spanish, Lithuanian, Latvian, Estonian, Norwegian (Bokmål) and
+  French, chosen from the system's language (`LANG`).
 - **Safe launchers:** a `.desktop` file on the desktop that is not marked as executable asks first:
   it shows the command it would run and offers "Trust and run".
 
@@ -166,6 +176,17 @@ too. Building and installing from source: [docs/development.md](docs/development
 ## Using Jantar
 
 Log out and choose **Jantar** in the session menu of GDM, SDDM or another display manager.
+
+For SDDM there is a login screen in Jantar's style (the gradient of its wallpapers, a clock and a light
+card). It is installed but not switched on, because the login screen belongs to the whole computer;
+to use it:
+
+```sh
+sudo mkdir -p /etc/sddm.conf.d && printf '[Theme]\nCurrent=jantar\n' | sudo tee /etc/sddm.conf.d/jantar-theme.conf
+```
+
+Its colors, the dimming and an optional picture are in `/usr/share/sddm/themes/jantar/theme.conf`
+(copy the lines to `theme.conf.user` beside it to keep them across updates).
 
 | Keys | |
 |---|---|

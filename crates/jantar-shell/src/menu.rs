@@ -25,18 +25,24 @@ use smithay_client_toolkit::{
 };
 use tiny_skia::Pixmap;
 
+use crate::bt_popup::{self, BtPopup};
 use crate::calendar::Calendar;
+use crate::notes_popup::{self, NotesPopup};
 use crate::render::{self};
 use crate::scale::SurfaceScale;
 use crate::shell::{Globals, Shell};
 use crate::volume::VolState;
 use crate::volume_popup::{Press, VolumePopup};
+use crate::wifi::WifiState;
+use crate::wifi_popup::{self, WifiPopup};
 
 /// What a menu item does.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     /// Start the settings program found when the menu opened, on this page.
     Settings(std::path::PathBuf, &'static str),
+    /// The wallpaper page, with this monitor's own picture chosen.
+    MonitorWallpaper(std::path::PathBuf, String),
     /// Open a desktop item.
     Open(crate::desktop::Open),
     /// Ask before emptying the trash (a second menu at this place).
@@ -91,6 +97,8 @@ pub enum Opener {
     Network,
     Battery,
     Clock,
+    Bluetooth,
+    Notifications,
 }
 
 /// What the popup shows.
@@ -102,6 +110,9 @@ enum Body {
     },
     Calendar(Calendar),
     Volume(VolumePopup),
+    Wifi(WifiPopup),
+    Bluetooth(BtPopup),
+    Notes(NotesPopup),
 }
 
 pub struct ContextMenu {
@@ -173,6 +184,42 @@ impl ContextMenu {
     ) -> Option<Self> {
         let size = popup.size();
         Self::create(globals, qh, place, Some(beside), Body::Volume(popup), size)
+    }
+
+    /// The Wi-Fi popup, placed like the calendar.
+    pub fn open_wifi(
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        place: Placement,
+        beside: ((f64, f64, f64, f64), Edge),
+        popup: WifiPopup,
+    ) -> Option<Self> {
+        let size = popup.size();
+        Self::create(globals, qh, place, Some(beside), Body::Wifi(popup), size)
+    }
+
+    /// The Bluetooth popup, placed like the calendar.
+    pub fn open_bluetooth(
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        place: Placement,
+        beside: ((f64, f64, f64, f64), Edge),
+        popup: BtPopup,
+    ) -> Option<Self> {
+        let size = popup.size();
+        Self::create(globals, qh, place, Some(beside), Body::Bluetooth(popup), size)
+    }
+
+    /// The notification history, placed like the calendar.
+    pub fn open_notes(
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        place: Placement,
+        beside: ((f64, f64, f64, f64), Edge),
+        popup: NotesPopup,
+    ) -> Option<Self> {
+        let size = popup.size();
+        Self::create(globals, qh, place, Some(beside), Body::Notes(popup), size)
     }
 
     fn create(
@@ -290,6 +337,18 @@ impl ContextMenu {
                 let spot = pos.and_then(|(x, y)| v.spot_at(x, y));
                 v.hover(spot)
             }
+            Body::Wifi(w) => {
+                let spot = pos.and_then(|(x, y)| w.spot_at(x, y));
+                w.hover(spot)
+            }
+            Body::Bluetooth(b) => {
+                let spot = pos.and_then(|(x, y)| b.spot_at(x, y));
+                b.hover(spot)
+            }
+            Body::Notes(n) => {
+                let spot = pos.and_then(|(x, y)| n.spot_at(x, y));
+                n.hover(spot)
+            }
         };
         if changed && self.configured {
             self.draw(globals, text, theme);
@@ -309,17 +368,37 @@ impl ContextMenu {
         matches!(self.body, Body::Volume(_))
     }
 
-    /// The pointer moved to logical `x` with the volume slider held: the new level, if
-    /// it changed (the popup shows it at once, the server follows).
-    pub fn volume_drag(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, x: f64) -> Option<u32> {
+    /// The pointer moved to logical `x` with a slider of the volume popup held: what to
+    /// set, if it changed (the popup shows it at once, the server follows).
+    pub fn volume_drag(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        x: f64,
+    ) -> Option<Press> {
         let Body::Volume(v) = &mut self.body else {
             return None;
         };
-        let level = v.drag(x)?;
+        let press = v.drag(x)?;
         if self.configured {
             self.draw(globals, text, theme);
         }
-        Some(level)
+        Some(press)
+    }
+
+    /// Whether logical `y` is on the volume popup's brightness row.
+    pub fn on_brightness(&self, y: f64) -> bool {
+        matches!(&self.body, Body::Volume(v) if v.on_brightness(y))
+    }
+
+    /// The backlight's level, for an open volume popup (a popup opened without the
+    /// row keeps its size).
+    pub fn set_brightness(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, level: u32) {
+        let Body::Volume(v) = &mut self.body else { return };
+        if v.has_brightness() && v.set_brightness(level) && self.configured {
+            self.draw(globals, text, theme);
+        }
     }
 
     /// A press on the volume popup at `pos`.
@@ -356,6 +435,119 @@ impl ContextMenu {
         }
     }
 
+    pub fn is_wifi(&self) -> bool {
+        matches!(self.body, Body::Wifi(_))
+    }
+
+    /// Change the Wi-Fi popup with `f` (true: it shows something else now) and redraw it
+    /// then; what `f` answers besides. None when this is no Wi-Fi popup.
+    pub fn wifi<R>(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        f: impl FnOnce(&mut WifiPopup) -> (bool, R),
+    ) -> Option<R> {
+        let Body::Wifi(w) = &mut self.body else {
+            return None;
+        };
+        let (changed, answer) = f(w);
+        if changed && self.configured {
+            self.draw(globals, text, theme);
+        }
+        Some(answer)
+    }
+
+    /// NetworkManager's Wi-Fi state, for an open Wi-Fi popup.
+    pub fn set_wifi_state(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, state: WifiState) {
+        self.wifi(globals, text, theme, |w| (w.set_state(state), ()));
+    }
+
+    /// A press on the Wi-Fi popup at `pos`.
+    pub fn wifi_press(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        pos: (f64, f64),
+    ) -> Option<wifi_popup::Press> {
+        self.wifi(globals, text, theme, |w| {
+            let press = w.press(pos.0, pos.1);
+            (press == Some(wifi_popup::Press::Redraw), press)
+        })
+        .flatten()
+    }
+
+    pub fn is_notes(&self) -> bool {
+        matches!(self.body, Body::Notes(_))
+    }
+
+    /// Change the notification history's popup with `f` (true: it shows something else
+    /// now) and redraw it then; what `f` answers besides. None for another popup.
+    pub fn notes<R>(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        f: impl FnOnce(&mut NotesPopup) -> (bool, R),
+    ) -> Option<R> {
+        let Body::Notes(n) = &mut self.body else {
+            return None;
+        };
+        let (changed, answer) = f(n);
+        if changed && self.configured {
+            self.draw(globals, text, theme);
+        }
+        Some(answer)
+    }
+
+    /// A press on the notification history at `pos`.
+    pub fn notes_press(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        pos: (f64, f64),
+    ) -> Option<notes_popup::Press> {
+        self.notes(globals, text, theme, |n| n.press(pos.0, pos.1))
+            .flatten()
+    }
+
+    pub fn is_bluetooth(&self) -> bool {
+        matches!(self.body, Body::Bluetooth(_))
+    }
+
+    /// Change the Bluetooth popup with `f` (true: it shows something else now) and redraw
+    /// it then; what `f` answers besides. None when this is no Bluetooth popup.
+    pub fn bluetooth<R>(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        f: impl FnOnce(&mut BtPopup) -> (bool, R),
+    ) -> Option<R> {
+        let Body::Bluetooth(b) = &mut self.body else {
+            return None;
+        };
+        let (changed, answer) = f(b);
+        if changed && self.configured {
+            self.draw(globals, text, theme);
+        }
+        Some(answer)
+    }
+
+    /// A press on the Bluetooth popup at `pos`.
+    pub fn bluetooth_press(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        pos: (f64, f64),
+    ) -> Option<bt_popup::Press> {
+        self.bluetooth(globals, text, theme, |b| (false, b.press(pos.0, pos.1)))
+            .flatten()
+    }
+
     /// A press on the calendar at `pos` (arrows, the month's name).
     pub fn calendar_click(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, pos: (f64, f64)) {
         let Body::Calendar(c) = &mut self.body else { return };
@@ -386,6 +578,9 @@ impl ContextMenu {
             Body::Menu { menu, .. } => menu.draw(text, theme, &mut pm, scale),
             Body::Calendar(c) => c.draw(text, theme, &mut pm, scale),
             Body::Volume(v) => v.draw(text, theme, &mut pm, scale),
+            Body::Wifi(w) => w.draw(text, theme, &mut pm, scale),
+            Body::Bluetooth(b) => b.draw(text, theme, &mut pm, scale),
+            Body::Notes(n) => n.draw(text, theme, &mut pm, scale),
         }
 
         let len = pm.data().len();

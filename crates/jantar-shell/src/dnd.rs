@@ -474,6 +474,7 @@ impl Shell {
             )],
             timeout: Some(None),
             critical: false,
+            transient: false,
         }));
     }
 

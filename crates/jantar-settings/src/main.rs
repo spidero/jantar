@@ -1,7 +1,7 @@
 //! jantar-settings: the settings window of the Jantar desktop.
 //!
 //!   jantar-settings [--page wallpaper|displays|panel|desktops|clock|appearance|terminal|
-//!                    keyboard|keys|power|autostart|plugins]
+//!                    keyboard|mouse|keys|power|autostart|plugins]
 //!
 //! Changes are written to `jantar.toml` immediately; the shell reloads it on its own.
 //! Only one instance runs per Wayland display.
@@ -9,12 +9,17 @@
 mod accent;
 mod app;
 mod autostart_page;
+mod datetime_page;
+mod defaults_page;
 mod desktops_page;
 mod displays_page;
 mod gradient_page;
 mod heap;
 mod keyboard_page;
 mod keys_page;
+mod mouse_page;
+mod night_page;
+mod notes_page;
 mod panel_page;
 mod plugins_page;
 mod portal;
@@ -36,30 +41,36 @@ fn main() -> ExitCode {
     heap::fix_mmap_threshold();
     let mut args = std::env::args().skip(1);
     let mut page = Page::Wallpaper;
+    let mut monitor = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--page" => match args.next().as_deref() {
                 Some("wallpaper") => page = Page::Wallpaper,
                 Some("displays") => page = Page::Displays,
-                Some("clock") => page = Page::Clock,
+                Some("clock" | "date-time") => page = Page::Clock,
                 Some("panel") => page = Page::Panel,
                 Some("desktops") => page = Page::Desktops,
                 Some("appearance") => page = Page::Appearance,
                 Some("terminal") => page = Page::Terminal,
                 Some("power") => page = Page::Power,
+                Some("night-light") => page = Page::NightLight,
+                Some("notifications") => page = Page::Notifications,
+                Some("default-apps") => page = Page::DefaultApps,
                 Some("keyboard") => page = Page::Keyboard,
+                Some("mouse") => page = Page::Mouse,
                 Some("keys") => page = Page::Keys,
                 Some("autostart") => page = Page::Autostart,
                 Some("plugins") => page = Page::Plugins,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
+            "--monitor" => monitor = args.next().filter(|m| !m.is_empty()),
             "--version" => {
                 println!("jantar-settings {}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|keys|power|autostart|plugins] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|plugins] [--monitor OUTPUT] [--version]"
                 );
                 return ExitCode::from(2);
             }
@@ -113,7 +124,7 @@ fn main() -> ExitCode {
         ..Default::default()
     };
     let result = iced::application(
-        move || App::boot(doc.clone(), config.clone(), lang, page),
+        move || App::boot(doc.clone(), config.clone(), lang, page, monitor.clone()),
         App::update,
         App::view,
     )

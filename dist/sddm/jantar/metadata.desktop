@@ -1,0 +1,14 @@
+[SddmGreeterTheme]
+Name=Jantar
+Description=The login screen in the style of the Jantar desktop
+Author=Jantar
+License=GPL-3.0-or-later
+Type=sddm-theme
+Version=1.0
+Website=https://github.com/spidero/jantar
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=jantar
+Theme-API=2.0
+QtVersion=6
+Screenshot=preview.jpg

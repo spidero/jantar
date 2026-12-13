@@ -91,6 +91,18 @@ use jantar_config::watch::ConfigWatcher;
 mod dnd;
 
 /// The mixer the volume popup opens (when it is installed).
+/// The brightness keys' and the wheel's step (percent).
+const BRIGHT_STEP: i32 = 5;
+/// How long the on-screen display stays after the last key.
+const OSD_TIME: Duration = Duration::from_millis(1500);
+
+/// Which worker's answer the on-screen display is waiting for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OsdWait {
+    Volume,
+    Brightness,
+}
+
 const MIXER: &str = "org.pulseaudio.pavucontrol.desktop";
 
 /// Error shown when the compositor lacks something we cannot work without.
@@ -178,6 +190,18 @@ const TRUST_ACTION: &str = "trust";
 /// Notification id of the question about files dropped on the trash, and its button.
 const TRASH_NOTE: u32 = u32::MAX - 4;
 const TRASH_ACTION: &str = "trash";
+/// Notification id of a screenshot taken, and its "show in folder" button (a click on
+/// the note opens the picture).
+const SHOT_NOTE: u32 = u32::MAX - 5;
+const SHOT_FOLDER: &str = "folder";
+/// Notification id of a removable disk plugged in (or ejected), and its buttons.
+const DISK_NOTE: u32 = u32::MAX - 6;
+const DISK_OPEN: &str = "open";
+const DISK_EJECT: &str = "eject";
+/// The Bluetooth settings program the popup offers when it is installed.
+const BT_SETTINGS: &str = "blueman-manager";
+/// The overlay is gone from the screen before grim takes the picture.
+const SHOT_DELAY: Duration = Duration::from_millis(150);
 /// A failed locker is started again at most this many times in a row…
 const LOCK_RESTARTS: u32 = 5;
 /// How long after a desktop change the focus is let settle before the windows' desktops
@@ -207,6 +231,12 @@ pub struct Shell {
     handle: LoopHandle<'static, Shell>,
     /// The widget timer; re-armed when panels or widgets change.
     timer: Option<RegistrationToken>,
+    /// The night light: the gamma tables, where the sun is watched from, a choice made
+    /// over IPC (None: the schedule) and the timer of the next change.
+    night: crate::night::Night,
+    night_place: Option<(f64, f64)>,
+    night_override: Option<bool>,
+    night_timer: Option<RegistrationToken>,
     /// Notifications on screen, the daemon (None: off or not started) and the expiry timer.
     bubbles: bubbles::Bubbles,
     notifier: Option<notifications::Daemon>,
@@ -220,6 +250,38 @@ pub struct Shell {
     /// The volume threads (None: no "volume" widget) and their events.
     volume: Option<volume::Backend>,
     vol_tx: channel::Sender<volume::VolState>,
+    wifi_tx: channel::Sender<crate::wifi::WifiState>,
+    /// The Bluetooth thread (None: no "bluetooth" widget) and its states.
+    bluetooth: Option<crate::bluetooth::Control>,
+    bt_tx: channel::Sender<crate::bluetooth::BtState>,
+    /// NetworkManager has used Wi-Fi (the Wi-Fi popup is shown even without a Wi-Fi
+    /// interface in /sys, e.g. a USB adapter just unplugged, or a test's stand-in).
+    nm_wifi: bool,
+    /// The output whose panel holds the keyboard for the Wi-Fi popup's password field.
+    wifi_keyboard: Option<u32>,
+    /// The backlight's worker (None: no backlight) and its last level (percent).
+    brightness: Option<crate::brightness::Control>,
+    bright_level: Option<u32>,
+    /// A volume key was pressed: the sound threads run even without the widget.
+    volume_keys: bool,
+    /// The on-screen display for the media keys, its hide timer, and the kind of
+    /// answer it waits for (the level the worker settled on replaces the guess).
+    osd: crate::osd::Osd,
+    osd_timer: Option<RegistrationToken>,
+    osd_waits: Option<OsdWait>,
+    /// The screensaver and its timer (the lights' frames, or the clock's minute).
+    screensaver: crate::screensaver::Screensaver,
+    saver_timer: Option<RegistrationToken>,
+    saver_tick_at: Instant,
+    /// Choosing an area for a screenshot, its redraw timer, where results arrive, and
+    /// the last picture (for its notification's buttons).
+    select: Option<crate::screenshot::Select>,
+    select_timer: Option<RegistrationToken>,
+    shot_tx: channel::Sender<Result<crate::screenshot::Shot, String>>,
+    last_shot: Option<PathBuf>,
+    /// Removable disks: the UDisks2 thread, and the disk the notification is about.
+    disks: Option<crate::disks::Control>,
+    disk_note: Option<crate::disks::Disk>,
     config_path: Option<PathBuf>,
     watcher: Option<ConfigWatcher>,
     /// A reload is scheduled (editors write in several steps; wait for them to finish).
@@ -329,6 +391,7 @@ fn bind_globals(globals: &GlobalList, qh: &QueueHandle<Shell>) -> Result<Globals
 }
 
 pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartError> {
+    let night_place = crate::night::place(&config.night_light);
     let conn = Connection::connect_to_env()
         .map_err(|e| StartError(format!("cannot connect to the Wayland compositor: {e}")))?;
     let (globals, event_queue) = registry_queue_init::<Shell>(&conn)
@@ -433,6 +496,62 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the volume: {e}")))?;
 
+    // The backlight, when the computer has one: its worker waits for commands.
+    let (bright_tx, bright_rx) = channel::channel::<u32>();
+    event_loop
+        .handle()
+        .insert_source(bright_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(level) = event {
+                shell.brightness_changed(level);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the brightness: {e}")))?;
+    let brightness = crate::brightness::Backlight::find().and_then(|light| {
+        log::info!("backlight: {}", light.name);
+        crate::brightness::start(light, bright_tx)
+    });
+
+    let (shot_tx, shot_rx) = channel::channel::<Result<crate::screenshot::Shot, String>>();
+    event_loop
+        .handle()
+        .insert_source(shot_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(result) = event {
+                shell.screenshot_taken(result);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch screenshots: {e}")))?;
+
+    let (disk_tx, disk_rx) = channel::channel::<crate::disks::Event>();
+    event_loop
+        .handle()
+        .insert_source(disk_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(event) = event {
+                shell.disk_event(event);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the disks: {e}")))?;
+    let disks = crate::disks::start(disk_tx);
+
+    let (bt_tx, bt_rx) = channel::channel::<crate::bluetooth::BtState>();
+    event_loop
+        .handle()
+        .insert_source(bt_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(state) = event {
+                shell.bluetooth_changed(state);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch Bluetooth: {e}")))?;
+
+    let (wifi_tx, wifi_rx) = channel::channel::<crate::wifi::WifiState>();
+    event_loop
+        .handle()
+        .insert_source(wifi_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(state) = event {
+                shell.wifi_changed(state);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch Wi-Fi: {e}")))?;
+
     let (plugin_tx, plugin_rx) = channel::channel::<plugins::Event>();
     event_loop
         .handle()
@@ -456,6 +575,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     let tiles = desktop::tiles::Tiles::new(&bound);
     let shared = widgets::Shared::default();
     let bubbles = bubbles::Bubbles::new(&bound, shared.icons.clone());
+    let osd = crate::osd::Osd::new(&bound);
     let mut shell = Shell {
         registry_state: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),
@@ -489,6 +609,10 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         apps: Vec::new(),
         keyboard: None,
         toplevels: toplevels::Toplevels::bind(&globals, &qh),
+        night: crate::night::Night::bind(&globals, &qh),
+        night_place,
+        night_override: None,
+        night_timer: None,
         shared,
         task_apps: HashMap::new(),
         windows_dirty: false,
@@ -512,11 +636,32 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         tray_menu: None,
         volume: None,
         vol_tx,
+        wifi_tx,
+        bluetooth: None,
+        bt_tx,
+        nm_wifi: false,
+        wifi_keyboard: None,
+        brightness,
+        bright_level: None,
+        volume_keys: false,
+        osd,
+        osd_timer: None,
+        osd_waits: None,
+        screensaver: crate::screensaver::Screensaver::default(),
+        saver_timer: None,
+        saver_tick_at: Instant::now(),
+        select: None,
+        select_timer: None,
+        shot_tx,
+        last_shot: None,
+        disks,
+        disk_note: None,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
     };
     shell.shared.plugins.borrow_mut().set_sender(plugin_tx);
+    shell.sync_notes();
     shell.sync_notifier();
     shell.sync_tray();
     // After a restart with a changed jantar.toml, or an update of the shipped rc.xml.
@@ -524,6 +669,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     shell.tell_toolkits();
     shell.autostart_terminal();
     shell.sync_volume();
+    shell.sync_bluetooth();
+    shell.update_night();
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
     // the panel follows its main monitor.
@@ -553,6 +700,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
             remove_socket(socket.as_ref());
             return Err(StartError(format!("event loop failed: {e}")));
         }
+        shell.sync_wifi_keyboard();
     }
     log::info!("exiting");
     remove_socket(socket.as_ref());
@@ -758,6 +906,7 @@ impl Shell {
     /// request images that are not shown or loading yet, or fall back to the color.
     fn update_wallpapers(&mut self) {
         let image = self.wallpaper_image();
+        let config_dir = self.config_dir();
         let cfg = &self.config.wallpaper;
         // Outputs of the same size share one job.
         let mut jobs: Vec<(u64, loader::Key)> = self
@@ -766,6 +915,15 @@ impl Shell {
             .filter_map(|e| e.wallpaper.pending_job().cloned())
             .collect();
         for entry in self.outputs.values_mut() {
+            // A monitor with its own picture shows it in every mode.
+            let own = cfg.own(&entry.name).and_then(|(path, fit)| {
+                let file = jantar_config::resolve_path(path, config_dir.as_deref()?)?;
+                Some((loader::Source::File(file), fit))
+            });
+            let (image, fit) = match &own {
+                Some((source, fit)) => (Some(source), *fit),
+                None => (image.as_ref(), cfg.fit),
+            };
             let wallpaper = &mut entry.wallpaper;
             wallpaper.note_color(cfg.color);
             if image.is_none() {
@@ -773,8 +931,9 @@ impl Shell {
                 entry.backdrop = None;
                 continue;
             }
-            let blur = self.config.panel.blur.get() > 0;
-            let Some(key) = wallpaper.want(image.as_ref(), cfg.fit, cfg.color, blur) else {
+            // The small copy is for the panel's blur and the screensaver.
+            let blur = self.config.panel.blur.get() > 0 || self.config.screensaver.after.get() > 0;
+            let Some(key) = wallpaper.want(image, fit, cfg.color, blur) else {
                 continue;
             };
             let id = match jobs.iter().find(|(_, k)| *k == key) {
@@ -961,6 +1120,7 @@ impl Shell {
             panel.time_changed(&mut env, now);
         }
         self.arm_timer();
+        self.update_night();
     }
 
     fn on_config_event(&mut self) {
@@ -1121,9 +1281,38 @@ impl Shell {
                 self.lock_screen();
                 "ok".into()
             }
+            ipc::Command::Screensaver => {
+                self.show_screensaver(true);
+                "ok".into()
+            }
             ipc::Command::Session(action) => {
                 self.session(action);
                 "ok".into()
+            }
+            ipc::Command::VolumeUp
+            | ipc::Command::VolumeDown
+            | ipc::Command::VolumeMute
+            | ipc::Command::BrightnessUp
+            | ipc::Command::BrightnessDown => self.media_key(command),
+            ipc::Command::Screenshot => {
+                self.take_screenshot(None);
+                "ok".into()
+            }
+            ipc::Command::ScreenshotArea => self.select_area(),
+            ipc::Command::NightLight(on) => {
+                self.night_override = on;
+                self.update_night();
+                format!("ok: {} K", self.night.kelvin())
+            }
+            ipc::Command::Quiet(on) => {
+                let on = on.unwrap_or(!self.shared.notes.borrow().quiet);
+                self.set_quiet(on);
+                format!("ok: do not disturb {}", if on { "on" } else { "off" })
+            }
+            ipc::Command::NightLightToggle => {
+                self.night_override = Some(self.night.kelvin() >= crate::night::NEUTRAL);
+                self.update_night();
+                format!("ok: {} K", self.night.kelvin())
             }
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
             ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
@@ -1152,13 +1341,31 @@ impl Shell {
             || old.term.quake.key != self.config.term.quake.key
             || old.desktops != self.config.desktops
             || old.keys != self.config.keys
+            || old.input != self.config.input
             || old.windows != self.config.windows
             || old.theme != self.config.theme
         {
             self.sync_labwc();
         }
+        if old.night_light != self.config.night_light {
+            self.night_place = crate::night::place(&self.config.night_light);
+            self.update_night();
+        }
+        if old.screensaver != self.config.screensaver {
+            // Shown with the old look: it goes, and comes back with the next idle time.
+            self.hide_screensaver();
+            if (old.screensaver.after.get() > 0) != (self.config.screensaver.after.get() > 0) {
+                // The small copy of the wallpaper is made (or no longer) for it.
+                self.update_wallpapers();
+            }
+        }
         let qh = self.qh.clone();
-        self.idle.arm(&self.config.power, self.seat.as_ref(), &qh);
+        self.idle.arm(
+            &self.config.power,
+            self.config.screensaver.after.get(),
+            self.seat.as_ref(),
+            &qh,
+        );
         if old.displays != self.config.displays || old.profiles != self.config.profiles {
             crate::displays::restore(&self.config);
             // The primary monitor (where the panel stands) may have changed.
@@ -1187,10 +1394,12 @@ impl Shell {
         }
         self.sync_tray();
         self.sync_volume();
+        self.sync_bluetooth();
         if old.theme.scheme.is_light() != self.config.theme.scheme.is_light() {
             self.tell_toolkits();
         }
         if old.notifications != self.config.notifications {
+            self.sync_notes();
             self.sync_notifier();
             // Corner and number shown apply to the notifications on screen too.
             self.bubbles.closed();
@@ -1468,11 +1677,20 @@ impl Shell {
             jantar_ui::Request::NetworkMenu { x, y } => {
                 self.open_network_menu(output, (f64::from(x), f64::from(y)));
             }
+            jantar_ui::Request::Wifi { x, y } => {
+                if self.nm_wifi || network::has_wifi() {
+                    self.open_wifi(output, r.widget);
+                } else {
+                    self.open_network_menu(output, (f64::from(x), f64::from(y)));
+                }
+            }
             jantar_ui::Request::BatteryMenu { x, y } => {
                 self.open_battery_menu(output, (f64::from(x), f64::from(y)));
             }
             jantar_ui::Request::Calendar => self.open_calendar(output, r.widget),
             jantar_ui::Request::Volume => self.open_volume(output, r.widget),
+            jantar_ui::Request::Bluetooth => self.open_bluetooth(output, r.widget),
+            jantar_ui::Request::Notifications => self.open_notes(output, r.widget),
             jantar_ui::Request::PanelMenu { x, y } => {
                 self.open_panel_menu(output, (f64::from(x), f64::from(y)))
             }
@@ -1510,7 +1728,7 @@ impl Shell {
 
     /// Start the volume threads when a panel shows the widget, stop them when none does.
     fn sync_volume(&mut self) {
-        let wanted = self.config.panel.widgets.iter().any(|w| w == "volume");
+        let wanted = self.volume_keys || self.config.panel.widgets.iter().any(|w| w == "volume");
         match (wanted, self.volume.is_some()) {
             (true, false) => {
                 if let Some((backend, control)) = volume::start(self.vol_tx.clone()) {
@@ -1526,22 +1744,250 @@ impl Shell {
         }
     }
 
+    pub fn night_mut(&mut self) -> &mut crate::night::Night {
+        &mut self.night
+    }
+
+    /// Set the night light's colours for now and arm the timer of the next change.
+    fn update_night(&mut self) {
+        let mut cfg = self.config.night_light.clone();
+        match self.night_override {
+            Some(true) => {
+                cfg.enabled = true;
+                cfg.schedule = jantar_config::NightSchedule::Always;
+            }
+            Some(false) => cfg.enabled = false,
+            None => {}
+        }
+        let (kelvin, wait) = crate::night::temperature(&cfg, self.night_place, chrono::Local::now());
+        let outputs: Vec<WlOutput> = self.output_state.outputs().collect();
+        let qh = self.qh.clone();
+        self.night.set(kelvin, &outputs, &qh);
+        if let Some(token) = self.night_timer.take() {
+            self.handle.remove(token);
+        }
+        if !cfg.enabled {
+            return;
+        }
+        log::debug!("night light: {kelvin} K, next check in {}s", wait.as_secs());
+        let timer = Timer::from_duration(wait);
+        match self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
+            shell.night_timer = None;
+            shell.update_night();
+            TimeoutAction::Drop
+        }) {
+            Ok(token) => self.night_timer = Some(token),
+            Err(e) => log::warn!("night light timer: {e}"),
+        }
+    }
+
+    /// Start the Bluetooth thread when a panel shows the widget, stop it when none does.
+    fn sync_bluetooth(&mut self) {
+        let wanted = self.config.panel.widgets.iter().any(|w| w == "bluetooth");
+        match (wanted, self.bluetooth.is_some()) {
+            (true, false) => self.bluetooth = crate::bluetooth::start(self.bt_tx.clone()),
+            (false, true) => {
+                self.bluetooth = None;
+                *self.shared.bluetooth.borrow_mut() = crate::bluetooth::BtState::default();
+                self.refresh_panels();
+            }
+            _ => {}
+        }
+    }
+
+    /// BlueZ's state: the widget (when what it shows changed) and the open popup.
+    fn bluetooth_changed(&mut self, state: crate::bluetooth::BtState) {
+        let shown = |s: &crate::bluetooth::BtState| (s.adapter, s.powered, s.powered && s.connected());
+        let redraw = shown(&self.shared.bluetooth.borrow()) != shown(&state);
+        *self.shared.bluetooth.borrow_mut() = state.clone();
+        if redraw {
+            self.refresh_panels();
+        }
+        if let Some(menu) = self.menu.as_mut() {
+            menu.bluetooth(&self.globals, &mut self.text, &self.config.theme, |b| {
+                (b.set_state(state), ())
+            });
+        }
+    }
+
+    /// The history from `[notifications]`: its length and "do not disturb".
+    fn sync_notes(&mut self) {
+        let cfg = &self.config.notifications;
+        let mut log = self.shared.notes.borrow_mut();
+        log.trim(cfg.history.get() as usize);
+        log.quiet = cfg.do_not_disturb;
+        drop(log);
+        self.notes_changed();
+    }
+
+    /// The history changed: the bells, and the list when it is open.
+    fn notes_changed(&mut self) {
+        self.refresh_panels();
+        if let Some(menu) = self.menu.as_mut() {
+            menu.notes(&self.globals, &mut self.text, &self.config.theme, |n| {
+                (n.refresh(), ())
+            });
+        }
+    }
+
+    /// Turn "do not disturb" on or off and save it in jantar.toml.
+    fn set_quiet(&mut self, on: bool) {
+        self.shared.notes.borrow_mut().quiet = on;
+        self.notes_changed();
+        if self.config.notifications.do_not_disturb == on {
+            return;
+        }
+        let Some(path) = self.config_path.clone() else {
+            log::warn!("no configuration file to save \"do not disturb\" to");
+            return;
+        };
+        match jantar_config::edit::ConfigDoc::load(&path)
+            .and_then(|mut doc| doc.change(|d| d.set(&["notifications", "do_not_disturb"], on)))
+        {
+            Ok(_) => log::info!("do not disturb: {}", if on { "on" } else { "off" }),
+            Err(e) => log::warn!("cannot save \"do not disturb\": {e}"),
+        }
+    }
+
+    /// The notification history beside the widget of the panel on `output`.
+    fn open_notes(&mut self, output: u32, widget: (f64, f64, f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        self.menu = None;
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at: (widget.0, widget.1),
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        let popup = crate::notes_popup::NotesPopup::new(self.lang, self.shared.notes.clone());
+        let beside = (widget, self.config.panel.edge);
+        self.menu = ContextMenu::open_notes(&self.globals, &self.qh, place, beside, popup);
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Notifications);
+        }
+        // The dot on the bells goes.
+        self.refresh_panels();
+    }
+
+    /// The Bluetooth popup beside the widget of the panel on `output`.
+    fn open_bluetooth(&mut self, output: u32, widget: (f64, f64, f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        self.menu = None;
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at: (widget.0, widget.1),
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        let has_settings = spawn::find_own(BT_SETTINGS).is_some();
+        let state = self.shared.bluetooth.borrow().clone();
+        let popup = crate::bt_popup::BtPopup::new(self.lang, state, self.bluetooth.clone(), has_settings);
+        let beside = (widget, self.config.panel.edge);
+        self.menu = ContextMenu::open_bluetooth(&self.globals, &self.qh, place, beside, popup);
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Bluetooth);
+            log::debug!("bluetooth popup opened beside {widget:?}");
+        }
+    }
+
     /// No use for a while (see `idle`).
     pub fn idled(&mut self, kind: idle::Kind) {
         log::info!("idle: {kind:?}");
         match kind {
+            idle::Kind::Screensaver => self.show_screensaver(false),
             idle::Kind::ScreenOff => {
+                // Nothing moves on screens that are off.
+                self.screensaver.pause();
                 let outputs: Vec<WlOutput> = self.output_state.outputs().collect();
                 self.idle.screens_off(outputs.into_iter(), &self.qh);
             }
-            idle::Kind::Lock => self.lock_screen(),
+            idle::Kind::Lock => {
+                // Under the lock it is not seen.
+                self.screensaver.pause();
+                self.lock_screen();
+            }
         }
     }
 
     /// In use again.
     pub fn resumed(&mut self, kind: idle::Kind) {
-        if kind == idle::Kind::ScreenOff {
-            self.idle.screens_on();
+        match kind {
+            idle::Kind::ScreenOff => self.idle.screens_on(),
+            idle::Kind::Screensaver => self.hide_screensaver(),
+            idle::Kind::Lock => {}
+        }
+    }
+
+    /// Cover the screens with the screensaver (`preview`: from the settings; any use
+    /// ends it, after a moment).
+    pub fn show_screensaver(&mut self, preview: bool) {
+        let outputs: Vec<_> = self
+            .outputs
+            .values()
+            .map(|e| (e.output.clone(), e.wallpaper.scale120(), e.backdrop.clone()))
+            .collect();
+        if outputs.is_empty() {
+            return;
+        }
+        self.screensaver.show(&self.globals, &self.qh, outputs, preview);
+        self.screensaver.note_minute();
+        self.saver_tick_at = Instant::now();
+        self.arm_saver_timer();
+    }
+
+    pub fn hide_screensaver(&mut self) {
+        self.screensaver.hide();
+        if let Some(token) = self.saver_timer.take() {
+            self.handle.remove(token);
+        }
+    }
+
+    /// (Re)start the screensaver's timer for its next frame or minute.
+    fn arm_saver_timer(&mut self) {
+        if let Some(token) = self.saver_timer.take() {
+            self.handle.remove(token);
+        }
+        let Some(wait) = self.screensaver.next_tick(&self.config.screensaver) else {
+            return;
+        };
+        let inserted = self
+            .handle
+            .insert_source(Timer::from_duration(wait), |_, _, shell: &mut Shell| {
+                let now = Instant::now();
+                let dt = now - shell.saver_tick_at;
+                shell.saver_tick_at = now;
+                let look = crate::screensaver::Look {
+                    cfg: &shell.config.screensaver,
+                    theme: &shell.config.theme,
+                    color: shell.config.wallpaper.color,
+                    lang: shell.lang,
+                };
+                shell.screensaver.tick(&shell.globals, look, &mut shell.text, dt);
+                match shell.screensaver.next_tick(&shell.config.screensaver) {
+                    Some(next) => TimeoutAction::ToDuration(next),
+                    None => {
+                        shell.saver_timer = None;
+                        TimeoutAction::Drop
+                    }
+                }
+            });
+        match inserted {
+            Ok(token) => self.saver_timer = Some(token),
+            Err(e) => log::error!("screensaver: cannot create a timer: {e}"),
         }
     }
 
@@ -2206,6 +2652,13 @@ impl Shell {
     fn notification(&mut self, event: notifications::Event) {
         match event {
             notifications::Event::Show(note) => {
+                let max = self.config.notifications.history.get() as usize;
+                self.shared.notes.borrow_mut().add(&note, max);
+                self.notes_changed();
+                if self.shared.notes.borrow().quiet && !note.critical {
+                    log::debug!("notification {} only in the history (do not disturb)", note.id);
+                    return;
+                }
                 let Some(entry) = self.primary_output().and_then(|id| self.outputs.get(&id)) else {
                     log::debug!("notification {} not shown: no monitor", note.id);
                     return;
@@ -2297,7 +2750,13 @@ impl Shell {
             PointerEventKind::Leave { .. } => self.bubbles.motion(&mut self.text, &self.config.theme, None),
             PointerEventKind::Press { button: 0x110, .. } => match self.bubbles.click(ev.position) {
                 Some(notifications::Reply::Action(id, key)) => {
-                    if id == TRUST_NOTE || id == TRASH_NOTE {
+                    if id == DISK_NOTE {
+                        self.close_note(id, notifications::Reason::Dismissed);
+                        self.disk_action(&key);
+                    } else if id == SHOT_NOTE {
+                        self.close_note(id, notifications::Reason::Dismissed);
+                        self.open_shot(key == SHOT_FOLDER);
+                    } else if id == TRUST_NOTE || id == TRASH_NOTE {
                         // The shell's own notes: gone before what they ask for runs.
                         self.close_note(id, notifications::Reason::Dismissed);
                         if id == TRUST_NOTE && key == TRUST_ACTION {
@@ -2377,10 +2836,16 @@ impl Shell {
         if let Some(menu) = self.menu.as_mut() {
             menu.set_volume_state(&self.globals, &mut self.text, &self.config.theme, state);
         }
+        if self.osd_waits == Some(OsdWait::Volume)
+            && let Some(level) = state.level
+        {
+            self.show_osd(crate::osd::Kind::Volume { muted: state.muted }, level);
+        }
     }
 
     /// NetworkManager's state changed.
     fn network_changed(&mut self, state: network::NetState) {
+        self.nm_wifi |= state.kind == network::Kind::Wifi;
         self.nm_state = state;
         self.update_network();
     }
@@ -2445,6 +2910,7 @@ impl Shell {
                 actions: Vec::new(),
                 timeout: critical.then_some(None),
                 critical,
+                transient: false,
             }));
         }
         // On the charger: the warnings are out of date.
@@ -2597,12 +3063,176 @@ impl Shell {
         };
         let has_mixer = self.apps.iter().any(|a| a.id == MIXER);
         let state = self.shared.volume.borrow().state;
-        let popup = crate::volume_popup::VolumePopup::new(self.lang, state, has_mixer);
+        // The backlight may have been changed by the firmware's own keys meanwhile.
+        self.brightness_cmd(crate::brightness::Cmd::Refresh);
+        let popup = crate::volume_popup::VolumePopup::new(self.lang, state, has_mixer, self.bright_level);
         let beside = (widget, self.config.panel.edge);
         self.menu = ContextMenu::open_volume(&self.globals, &self.qh, place, beside, popup);
         if let Some(m) = self.menu.as_mut() {
             m.opener = Some(Opener::Volume);
             log::debug!("volume popup opened beside {widget:?}");
+        }
+    }
+
+    /// The Wi-Fi popup (networks, password, switch) beside the network widget of the
+    /// panel on `output`; it talks to NetworkManager while it is open.
+    fn open_wifi(&mut self, output: u32, widget: (f64, f64, f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        self.menu = None;
+        // The panel takes the keyboard first (for the password): the grab keeps it there.
+        if let Some(panel) = self.outputs.get_mut(&output).and_then(|e| e.panel.as_mut()) {
+            panel.set_keyboard(true);
+            self.wifi_keyboard = Some(output);
+        }
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at: (widget.0, widget.1),
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        let control = crate::wifi::start(self.wifi_tx.clone());
+        let has_editor = spawn::find_own("nm-connection-editor").is_some();
+        let popup = crate::wifi_popup::WifiPopup::new(self.lang, control, has_editor);
+        let beside = (widget, self.config.panel.edge);
+        self.menu = ContextMenu::open_wifi(&self.globals, &self.qh, place, beside, popup);
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Network);
+            log::debug!("wifi popup opened beside {widget:?}");
+        }
+    }
+
+    /// NetworkManager's Wi-Fi networks, for the open Wi-Fi popup.
+    fn wifi_changed(&mut self, state: crate::wifi::WifiState) {
+        if let Some(menu) = self.menu.as_mut() {
+            menu.set_wifi_state(&self.globals, &mut self.text, &self.config.theme, state);
+        }
+    }
+
+    /// Give the panel's keyboard back once the Wi-Fi popup has closed (it closes in many
+    /// ways: a click elsewhere, Escape, another popup).
+    fn sync_wifi_keyboard(&mut self) {
+        let Some(output) = self.wifi_keyboard else { return };
+        if self.menu.as_ref().is_some_and(|m| m.is_wifi()) {
+            return;
+        }
+        self.wifi_keyboard = None;
+        if self.app_menu.as_ref().is_some_and(|m| m.output == output) {
+            return;
+        }
+        if let Some(panel) = self.outputs.get_mut(&output).and_then(|e| e.panel.as_mut()) {
+            panel.set_keyboard(false);
+        }
+    }
+
+    /// A media key: change the level, show it on screen at once (a guess from the last
+    /// known level), and correct it when the worker answers.
+    fn media_key(&mut self, command: ipc::Command) -> String {
+        use crate::osd::Kind;
+        match command {
+            ipc::Command::BrightnessUp | ipc::Command::BrightnessDown => {
+                let Some(control) = &self.brightness else {
+                    return "error: no backlight".into();
+                };
+                let step = if command == ipc::Command::BrightnessUp {
+                    BRIGHT_STEP
+                } else {
+                    -BRIGHT_STEP
+                };
+                control.send(crate::brightness::Cmd::Change(step));
+                let guess = self.bright_level.map(|l| crate::brightness::step(l, step));
+                if let Some(level) = guess {
+                    self.bright_level = Some(level);
+                    self.show_osd(Kind::Brightness, level);
+                }
+                self.osd_waits = Some(OsdWait::Brightness);
+                "ok".into()
+            }
+            _ => {
+                if !self.volume_keys {
+                    self.volume_keys = true;
+                    self.sync_volume();
+                }
+                let state = self.shared.volume.borrow().state;
+                let (cmd, guess) = match command {
+                    ipc::Command::VolumeMute => (
+                        volume::Cmd::ToggleMute,
+                        volume::VolState {
+                            muted: !state.muted,
+                            ..state
+                        },
+                    ),
+                    _ => {
+                        let step = if command == ipc::Command::VolumeUp { 5 } else { -5 };
+                        let level = state.level.map(|l| (l as i32 + step).clamp(0, 100) as u32);
+                        (volume::Cmd::Change(step), volume::VolState { level, ..state })
+                    }
+                };
+                if self.shared.volume.borrow().control.is_none() {
+                    return "error: no sound server".into();
+                }
+                self.volume_cmd(cmd);
+                if let Some(level) = guess.level {
+                    self.show_osd(Kind::Volume { muted: guess.muted }, level);
+                }
+                self.osd_waits = Some(OsdWait::Volume);
+                "ok".into()
+            }
+        }
+    }
+
+    /// Show the on-screen display on the main monitor for a moment.
+    fn show_osd(&mut self, kind: crate::osd::Kind, level: u32) {
+        let output = self
+            .primary_output()
+            .and_then(|id| self.outputs.get(&id))
+            .map(|e| (e.output.clone(), e.wallpaper.scale120()));
+        self.osd.show(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            (kind, level),
+            output.as_ref().map(|(o, s)| (o, *s)),
+        );
+        if let Some(token) = self.osd_timer.take() {
+            self.handle.remove(token);
+        }
+        let inserted =
+            self.handle
+                .insert_source(Timer::from_duration(OSD_TIME), |_, _, shell: &mut Shell| {
+                    shell.osd_timer = None;
+                    shell.osd_waits = None;
+                    shell.osd.hide();
+                    TimeoutAction::Drop
+                });
+        match inserted {
+            Ok(token) => self.osd_timer = Some(token),
+            Err(e) => log::error!("osd: cannot create a timer: {e}"),
+        }
+    }
+
+    /// The backlight's worker settled on `level`.
+    fn brightness_changed(&mut self, level: u32) {
+        self.bright_level = Some(level);
+        if let Some(menu) = self.menu.as_mut() {
+            menu.set_brightness(&self.globals, &mut self.text, &self.config.theme, level);
+        }
+        if self.osd_waits == Some(OsdWait::Brightness) {
+            self.show_osd(crate::osd::Kind::Brightness, level);
+        }
+    }
+
+    /// Send a command to the backlight's worker (nothing when there is none).
+    fn brightness_cmd(&self, cmd: crate::brightness::Cmd) {
+        if let Some(control) = &self.brightness {
+            control.send(cmd);
         }
     }
 
@@ -3116,6 +3746,241 @@ impl Shell {
     /// An untrusted desktop entry was opened: show what it would run and offer to trust it.
     /// Nothing else opens it (no xdg-open: its handler for `.desktop` files is whatever the
     /// system has).
+    /// The folder screenshots go to: `$XDG_PICTURES_DIR/<"Screenshots" in the language>`.
+    fn shots_dir(&self) -> PathBuf {
+        let pictures = jantar_config::pictures_dir()
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Pictures")))
+            .unwrap_or_else(std::env::temp_dir);
+        pictures.join(tr::tr(self.lang, Msg::ScreenshotsDir))
+    }
+
+    /// Take a screenshot of all monitors (None) or of an area, after `delay`.
+    fn take_screenshot_after(&mut self, area: Option<crate::screenshot::Area>, delay: Duration) {
+        let dir = self.shots_dir();
+        let tx = self.shot_tx.clone();
+        let timer = self
+            .handle
+            .insert_source(Timer::from_duration(delay), move |_, _, _: &mut Shell| {
+                crate::screenshot::take(area, dir.clone(), tx.clone());
+                TimeoutAction::Drop
+            });
+        if let Err(e) = timer {
+            log::error!("screenshot: no timer: {e}");
+        }
+    }
+
+    fn take_screenshot(&mut self, area: Option<crate::screenshot::Area>) {
+        // A popup of the shell itself would be in the picture.
+        self.menu = None;
+        self.take_screenshot_after(area, Duration::ZERO);
+    }
+
+    /// Shift+Print: the overlay for choosing an area, on every monitor.
+    fn select_area(&mut self) -> String {
+        if self.select.is_some() {
+            return "ok".into();
+        }
+        self.menu = None;
+        let outputs: Vec<_> = self
+            .outputs
+            .values()
+            .filter_map(|e| {
+                let info = self.output_state.info(&e.output)?;
+                let (w, h) = info.logical_size?;
+                let pos = info.logical_position.unwrap_or((0, 0));
+                Some((
+                    e.output.clone(),
+                    pos,
+                    (w.max(1) as u32, h.max(1) as u32),
+                    e.wallpaper.scale120(),
+                ))
+            })
+            .collect();
+        if outputs.is_empty() {
+            return "error: no monitor".into();
+        }
+        log::info!("screenshot: choosing an area on {} monitor(s)", outputs.len());
+        let hint = tr::tr(self.lang, Msg::ScreenshotHint).to_string();
+        self.select = Some(crate::screenshot::Select::new(
+            &self.globals,
+            &self.qh,
+            outputs,
+            hint,
+        ));
+        "ok".into()
+    }
+
+    /// Redraw the overlay after pointer motion, at most once a frame.
+    fn redraw_select(&mut self) {
+        let Some(select) = self.select.as_mut() else {
+            return;
+        };
+        if self.select_timer.is_some() || select.draw_if_due(&mut self.text, &self.config.theme) {
+            return;
+        }
+        let timer = self.handle.insert_source(
+            Timer::from_duration(crate::screenshot::FRAME),
+            |_, _, shell: &mut Shell| {
+                shell.select_timer = None;
+                shell.redraw_select();
+                TimeoutAction::Drop
+            },
+        );
+        self.select_timer = timer.ok();
+    }
+
+    fn end_select(&mut self, outcome: crate::screenshot::Outcome) {
+        if let Some(t) = self.select_timer.take() {
+            self.handle.remove(t);
+        }
+        // Dropping it destroys the overlays.
+        self.select = None;
+        match outcome {
+            crate::screenshot::Outcome::Take(area) => self.take_screenshot_after(Some(area), SHOT_DELAY),
+            crate::screenshot::Outcome::Cancel => log::info!("screenshot: cancelled"),
+        }
+    }
+
+    /// grim finished: a notification with the picture.
+    fn screenshot_taken(&mut self, result: Result<crate::screenshot::Shot, String>) {
+        let note = match result {
+            Ok(shot) => {
+                log::info!(
+                    "screenshot saved: {} (clipboard: {})",
+                    shot.path.display(),
+                    shot.copied
+                );
+                let name = shot
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let body = if shot.copied {
+                    format!("{name}\n{}", tr::tr(self.lang, Msg::ScreenshotCopied))
+                } else {
+                    name
+                };
+                self.last_shot = Some(shot.path);
+                notifications::Note {
+                    id: SHOT_NOTE,
+                    app: "Jantar".into(),
+                    summary: tr::tr(self.lang, Msg::ScreenshotSaved).into(),
+                    body,
+                    icon: Some("camera-photo".into()),
+                    image: shot.thumb,
+                    actions: vec![
+                        ("default".into(), String::new()),
+                        (
+                            SHOT_FOLDER.into(),
+                            tr::tr(self.lang, Msg::ScreenshotFolder).into(),
+                        ),
+                    ],
+                    timeout: None,
+                    critical: false,
+                    transient: false,
+                }
+            }
+            Err(e) => {
+                log::warn!("screenshot failed: {e}");
+                notifications::Note {
+                    id: SHOT_NOTE,
+                    app: "Jantar".into(),
+                    summary: tr::tr(self.lang, Msg::ScreenshotFailed).into(),
+                    body: e,
+                    icon: Some("dialog-error".into()),
+                    image: None,
+                    actions: Vec::new(),
+                    timeout: None,
+                    critical: false,
+                    transient: false,
+                }
+            }
+        };
+        self.notification(notifications::Event::Show(note));
+    }
+
+    /// The screenshot's note was clicked: open the picture, or its folder.
+    fn open_shot(&mut self, folder: bool) {
+        let Some(path) = self.last_shot.clone() else {
+            return;
+        };
+        let target = if folder {
+            path.parent().map(Path::to_path_buf).unwrap_or(path)
+        } else {
+            path
+        };
+        if let Err(e) = spawn::spawn(&self.handle, Path::new("xdg-open"), &[target.into_os_string()]) {
+            log::warn!("cannot start xdg-open: {e}");
+        }
+    }
+
+    /// News from the UDisks2 thread.
+    fn disk_event(&mut self, event: crate::disks::Event) {
+        use crate::disks::Event;
+        let t = |m| tr::tr(self.lang, m).to_string();
+        let note =
+            |summary: String, body: String, icon: &str, actions: Vec<(String, String)>| notifications::Note {
+                id: DISK_NOTE,
+                app: "Jantar".into(),
+                summary,
+                body,
+                icon: Some(icon.into()),
+                image: None,
+                actions,
+                timeout: None,
+                critical: false,
+                transient: false,
+            };
+        let shown = match event {
+            Event::Added(disk) => {
+                let body = format!("{} ({})", disk.name, crate::disks::human_size(disk.size));
+                let n = note(
+                    t(Msg::DiskAdded),
+                    body,
+                    "drive-removable-media",
+                    vec![
+                        ("default".into(), String::new()),
+                        (DISK_OPEN.into(), t(Msg::DiskOpen)),
+                        (DISK_EJECT.into(), t(Msg::DiskEject)),
+                    ],
+                );
+                self.disk_note = Some(disk);
+                n
+            }
+            Event::Removed(disk) => {
+                if self.disk_note.as_ref().is_some_and(|d| d.block == disk.block) {
+                    self.disk_note = None;
+                    self.close_note(DISK_NOTE, notifications::Reason::Closed);
+                }
+                return;
+            }
+            Event::Opened(path) => {
+                if let Err(e) = spawn::spawn(&self.handle, Path::new("xdg-open"), &[path]) {
+                    log::warn!("cannot start xdg-open: {e}");
+                }
+                return;
+            }
+            Event::Ejected(Ok(name)) => note(t(Msg::DiskSafe), name, "drive-removable-media", Vec::new()),
+            Event::Ejected(Err(e)) | Event::Failed(e) => {
+                log::warn!("disks: {e}");
+                note(t(Msg::DiskError), e, "dialog-error", Vec::new())
+            }
+        };
+        self.notification(notifications::Event::Show(shown));
+    }
+
+    /// A button of the disk's notification ("default": a click on it opens the disk).
+    fn disk_action(&mut self, key: &str) {
+        // The note is answered: its disk going away must not close the next note.
+        let (Some(disk), Some(control)) = (self.disk_note.take(), self.disks.as_ref()) else {
+            return;
+        };
+        match key {
+            DISK_EJECT => control.send(crate::disks::Cmd::Eject(disk.drive)),
+            _ => control.send(crate::disks::Cmd::Open(disk.block)),
+        }
+    }
+
     fn ask_trust(&mut self, path: PathBuf) {
         use std::os::unix::fs::MetadataExt;
         let name = path
@@ -3160,6 +4025,7 @@ impl Shell {
             // Stays until answered: a question, not a passing note.
             timeout: Some(None),
             critical: false,
+            transient: false,
         }));
     }
 
@@ -3228,6 +4094,7 @@ impl Shell {
             actions: Vec::new(),
             timeout: None,
             critical: false,
+            transient: false,
         }));
     }
 
@@ -3486,10 +4353,15 @@ impl Shell {
         if self.desktop.is_host(surface) {
             entries.extend(self.add_tile_entries(at));
         }
+        // With more monitors the page opens on this one: its own picture is one click away.
+        let monitor = (self.outputs.len() > 1).then(|| entry.name.clone());
         entries.push(match spawn::find_own(SETTINGS) {
             Some(path) => (
                 jantar_ui::Item::action(settings),
-                Some(Action::Settings(path, "wallpaper")),
+                Some(match monitor {
+                    Some(name) => Action::MonitorWallpaper(path, name),
+                    None => Action::Settings(path, "wallpaper"),
+                }),
             ),
             None => (jantar_ui::Item::disabled(settings), None),
         });
@@ -3605,15 +4477,67 @@ impl Shell {
         match ev.kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                 menu.hover(&self.globals, &mut self.text, theme, Some(ev.position));
-                if let Some(level) = menu.volume_drag(&self.globals, &mut self.text, theme, ev.position.0) {
-                    self.volume_cmd(volume::Cmd::Set(level));
+                match menu.volume_drag(&self.globals, &mut self.text, theme, ev.position.0) {
+                    Some(Press::Set(level)) => self.volume_cmd(volume::Cmd::Set(level)),
+                    Some(Press::SetBrightness(level)) => {
+                        self.brightness_cmd(crate::brightness::Cmd::Set(level));
+                    }
+                    _ => {}
                 }
             }
             PointerEventKind::Leave { .. } => menu.hover(&self.globals, &mut self.text, theme, None),
+            PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_wifi() => {
+                if menu.wifi_press(&self.globals, &mut self.text, theme, ev.position)
+                    == Some(crate::wifi_popup::Press::OpenEditor)
+                {
+                    self.menu = None;
+                    if let Some(editor) = spawn::find_own("nm-connection-editor") {
+                        self.run_action(Action::Run(editor));
+                    }
+                }
+            }
+            PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_bluetooth() => {
+                if menu.bluetooth_press(&self.globals, &mut self.text, theme, ev.position)
+                    == Some(crate::bt_popup::Press::OpenSettings)
+                {
+                    self.menu = None;
+                    if let Some(program) = spawn::find_own(BT_SETTINGS) {
+                        self.run_action(Action::Run(program));
+                    }
+                }
+            }
+            PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_notes() => {
+                match menu.notes_press(&self.globals, &mut self.text, theme, ev.position) {
+                    Some(crate::notes_popup::Press::Quiet(on)) => self.set_quiet(on),
+                    Some(crate::notes_popup::Press::Changed) => self.refresh_panels(),
+                    None => {}
+                }
+            }
+            PointerEventKind::Axis { vertical, .. } if menu.is_notes() => {
+                let steps = scroll_steps(&mut self.scroll_rest, &vertical);
+                if steps != 0 {
+                    menu.notes(&self.globals, &mut self.text, theme, |n| (n.scroll(steps), ()));
+                }
+            }
+            PointerEventKind::Axis { vertical, .. } if menu.is_bluetooth() => {
+                let steps = scroll_steps(&mut self.scroll_rest, &vertical);
+                if steps != 0 {
+                    menu.bluetooth(&self.globals, &mut self.text, theme, |b| (b.scroll(steps), ()));
+                }
+            }
+            PointerEventKind::Axis { vertical, .. } if menu.is_wifi() => {
+                let steps = scroll_steps(&mut self.scroll_rest, &vertical);
+                if steps != 0 {
+                    menu.wifi(&self.globals, &mut self.text, theme, |w| (w.scroll(steps), ()));
+                }
+            }
             PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_volume() => {
                 match menu.volume_press(&self.globals, &mut self.text, theme, ev.position) {
                     Some(Press::ToggleMute) => self.volume_cmd(volume::Cmd::ToggleMute),
                     Some(Press::Set(level)) => self.volume_cmd(volume::Cmd::Set(level)),
+                    Some(Press::SetBrightness(level)) => {
+                        self.brightness_cmd(crate::brightness::Cmd::Set(level));
+                    }
                     Some(Press::OpenMixer) => {
                         self.menu = None;
                         if let Some(app) = self.apps.iter().find(|a| a.id == MIXER).cloned() {
@@ -3631,7 +4555,9 @@ impl Shell {
             }
             PointerEventKind::Axis { vertical, .. } if menu.is_volume() => {
                 let steps = scroll_steps(&mut self.scroll_rest, &vertical);
-                if steps != 0 {
+                if steps != 0 && menu.on_brightness(ev.position.1) {
+                    self.brightness_cmd(crate::brightness::Cmd::Change(-steps * BRIGHT_STEP));
+                } else if steps != 0 {
                     self.volume_cmd(volume::Cmd::Change(-steps * 5));
                 }
             }
@@ -3659,6 +4585,12 @@ impl Shell {
         match action {
             Action::Settings(path, page) => {
                 if let Err(e) = spawn::spawn(&self.handle, &path, &["--page", page]) {
+                    log::warn!("cannot start {}: {e}", path.display());
+                }
+            }
+            Action::MonitorWallpaper(path, name) => {
+                let args = ["--page", "wallpaper", "--monitor", name.as_str()];
+                if let Err(e) = spawn::spawn(&self.handle, &path, &args) {
                     log::warn!("cannot start {}: {e}", path.display());
                 }
             }
@@ -3882,6 +4814,7 @@ impl OutputHandler for Shell {
         self.add_output(qh, output);
         // A monitor plugged in (or back on): put it where it was saved.
         crate::displays::restore(&self.config);
+        self.update_night();
     }
 
     fn update_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
@@ -3907,11 +4840,19 @@ impl OutputHandler for Shell {
         if self.bubbles.is_on(&output) {
             self.bubbles.closed();
         }
+        if self.osd.is_on(&output) {
+            self.osd.closed();
+        }
+        self.screensaver.output_gone(&output);
+        if self.select.is_some() {
+            self.end_select(crate::screenshot::Outcome::Cancel);
+        }
         let removed = info.and_then(|info| self.outputs.remove(&info.id));
         match removed {
             Some(entry) => log::info!("output removed: {}", entry.name),
             None => log::debug!("unknown output removed (wl_output {id})"),
         }
+        self.update_night();
         // The panel may have to move to another (new primary) output.
         self.sync_panels(qh);
         self.reshow_notes();
@@ -3929,6 +4870,18 @@ impl LayerShellHandler for Shell {
         let surface = layer.wl_surface();
         if self.runner.as_ref().is_some_and(|r| r.surface() == surface) {
             self.runner = None;
+            return;
+        }
+        if self.osd.owns(surface) {
+            self.osd.closed();
+            return;
+        }
+        if self.screensaver.owns(surface) {
+            self.screensaver.closed(surface);
+            return;
+        }
+        if self.select.as_ref().is_some_and(|s| s.owns(surface)) {
+            self.end_select(crate::screenshot::Outcome::Cancel);
             return;
         }
         if self.bubbles.owns(surface) {
@@ -3989,6 +4942,25 @@ impl LayerShellHandler for Shell {
             self.bubbles.configure(env.text, &self.config.theme, cfg.new_size);
             return;
         }
+        if self.osd.owns(surface) {
+            self.osd.configure(env.text, &self.config.theme);
+            return;
+        }
+        if self.screensaver.owns(surface) {
+            let look = crate::screensaver::Look {
+                cfg: &self.config.screensaver,
+                theme: &self.config.theme,
+                color: self.config.wallpaper.color,
+                lang: self.lang,
+            };
+            self.screensaver
+                .configure(&self.globals, qh, surface, cfg.new_size, look, &mut self.text);
+            return;
+        }
+        if let Some(select) = self.select.as_mut().filter(|s| s.owns(surface)) {
+            select.configure(&self.globals, env.text, &self.config.theme, surface, cfg.new_size);
+            return;
+        }
         if let Some(runner) = self.runner.as_mut().filter(|r| r.surface() == surface) {
             let icons = self.desktop.icons_mut();
             runner.configure(
@@ -4024,7 +4996,12 @@ impl SeatHandler for Shell {
     }
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
     fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: WlSeat, cap: Capability) {
-        self.idle.arm(&self.config.power, Some(&seat), qh);
+        self.idle.arm(
+            &self.config.power,
+            self.config.screensaver.after.get(),
+            Some(&seat),
+            qh,
+        );
         if cap == Capability::Keyboard && self.keyboard.is_none() {
             // Only the application menu takes the keyboard (while open, through its grab).
             match self.seat_state.get_keyboard(qh, &seat, None) {
@@ -4104,6 +5081,19 @@ impl Shell {
 
     /// A key pressed (or repeated) while one of our surfaces has the keyboard.
     fn key(&mut self, ev: KeyEvent) {
+        if self.screensaver.is_shown() {
+            // The key only wakes the computer (it reaches no window).
+            if self.screensaver.settled() {
+                self.hide_screensaver();
+            }
+            return;
+        }
+        if self.select.is_some() {
+            if crate::screenshot::Select::key(&ev).is_some() {
+                self.end_select(crate::screenshot::Outcome::Cancel);
+            }
+            return;
+        }
         if let Some(runner) = self.runner.as_mut() {
             let icons = self.desktop.icons_mut();
             let mods = self.mods;
@@ -4121,6 +5111,18 @@ impl Shell {
         }
         if self.desktop.editing() {
             self.desktop_key(&ev);
+            return;
+        }
+        if let Some(menu) = self.menu.as_mut().filter(|m| m.is_wifi()) {
+            let press = menu
+                .wifi(&self.globals, &mut self.text, &self.config.theme, |w| {
+                    let press = w.key(&ev);
+                    (press == Some(crate::wifi_popup::Press::Redraw), press)
+                })
+                .flatten();
+            if press == Some(crate::wifi_popup::Press::Close) {
+                self.menu = None;
+            }
             return;
         }
         let Some(menu) = self.app_menu.as_mut() else {
@@ -4218,7 +5220,7 @@ impl PointerHandler for Shell {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &WlPointer,
+        pointer: &WlPointer,
         events: &[PointerEvent],
     ) {
         for ev in events {
@@ -4226,8 +5228,31 @@ impl PointerHandler for Shell {
             // Without this the cursor keeps whatever shape it had (e.g. a resize arrow).
             if let PointerEventKind::Enter { serial } = ev.kind
                 && let Some(cursor) = &self.cursor
+                && !self.screensaver.owns(&ev.surface)
             {
-                cursor.set_shape(serial, Shape::Default);
+                let shape = if self.select.as_ref().is_some_and(|s| s.owns(&ev.surface)) {
+                    Shape::Crosshair
+                } else {
+                    Shape::Default
+                };
+                cursor.set_shape(serial, shape);
+            }
+            if self.screensaver.owns(&ev.surface) {
+                match ev.kind {
+                    // No pointer over the picture.
+                    PointerEventKind::Enter { serial } => pointer.set_cursor(serial, None, 0, 0),
+                    PointerEventKind::Leave { .. } => {}
+                    _ if self.screensaver.settled() => self.hide_screensaver(),
+                    _ => {}
+                }
+                continue;
+            }
+            if let Some(select) = self.select.as_mut().filter(|s| s.owns(&ev.surface)) {
+                match select.pointer(ev) {
+                    Some(outcome) => self.end_select(outcome),
+                    None => self.redraw_select(),
+                }
+                continue;
             }
             // Every press, menus included: a menu opened from a menu item grabs with it.
             if let PointerEventKind::Press { serial, .. } = ev.kind {
@@ -4399,7 +5424,11 @@ fn opener_of(id: u32, request: &jantar_ui::Request) -> Option<(u32, Opener)> {
     match request {
         jantar_ui::Request::Calendar => Some((id, Opener::Calendar)),
         jantar_ui::Request::Volume => Some((id, Opener::Volume)),
-        jantar_ui::Request::NetworkMenu { .. } => Some((id, Opener::Network)),
+        jantar_ui::Request::Bluetooth => Some((id, Opener::Bluetooth)),
+        jantar_ui::Request::Notifications => Some((id, Opener::Notifications)),
+        jantar_ui::Request::NetworkMenu { .. } | jantar_ui::Request::Wifi { .. } => {
+            Some((id, Opener::Network))
+        }
         jantar_ui::Request::BatteryMenu { .. } => Some((id, Opener::Battery)),
         jantar_ui::Request::ClockMenu { .. } => Some((id, Opener::Clock)),
         _ => None,
@@ -4450,10 +5479,19 @@ impl PopupHandler for Shell {
                     cfg.height,
                     panel.map(|p| p.logical_size()),
                 );
-            } else if menu.is_volume() {
+            } else if menu.is_volume() || menu.is_wifi() || menu.is_bluetooth() || menu.is_notes() {
                 let panel = self.outputs.get(&menu.output).and_then(|e| e.panel.as_ref());
                 log::debug!(
-                    "volume popup placed at {} {} {} {} on a panel {:?}",
+                    "{} popup placed at {} {} {} {} on a panel {:?}",
+                    if menu.is_wifi() {
+                        "wifi"
+                    } else if menu.is_bluetooth() {
+                        "bluetooth"
+                    } else if menu.is_notes() {
+                        "notifications"
+                    } else {
+                        "volume"
+                    },
                     cfg.position.0,
                     cfg.position.1,
                     cfg.width,

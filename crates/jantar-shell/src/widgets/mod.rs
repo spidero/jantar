@@ -2,10 +2,12 @@
 
 mod basic;
 mod battery;
+pub(crate) mod bluetooth;
 pub(crate) mod chart;
 mod clock;
 mod desktops;
-mod network;
+pub(crate) mod network;
+mod notifications;
 mod pinned;
 mod plugin;
 mod tasklist;
@@ -14,6 +16,7 @@ pub(crate) mod volume;
 
 pub use basic::{launcher_overhang, style};
 pub use battery::Bat;
+pub use bluetooth::Bt;
 pub use desktops::{DeskState, Desks};
 pub use network::Net;
 pub use plugin::IconTheme;
@@ -55,6 +58,9 @@ pub struct Shared {
     pub desks: Desks,
     pub net: Net,
     pub battery: Bat,
+    pub bluetooth: Bt,
+    /// The notification history and "do not disturb".
+    pub notes: crate::notes_popup::Log,
     pub volume: volume::Vol,
     pub tray: tray::Items,
     pub plugins: Rc<RefCell<crate::plugins::Host>>,
@@ -99,6 +105,8 @@ pub fn build(
                 shared.icons.clone(),
             ))),
             "volume" => out.push(Box::new(volume::Volume::new(shared.volume.clone()))),
+            "bluetooth" => out.push(Box::new(bluetooth::Bluetooth::new(shared.bluetooth.clone()))),
+            "notifications" => out.push(Box::new(notifications::Bell::new(shared.notes.clone()))),
             "desktops" => out.push(Box::new(desktops::Desktops::new(shared.desks.clone()))),
             // Kept as an empty place, so the widgets stay at their indices in the list
             // (the edit mode moves and removes them by index).

@@ -86,14 +86,16 @@ impl Widget for Network {
             PointerEvent::Enter | PointerEvent::Motion { .. } => self.hovered = true,
             PointerEvent::Leave => (self.hovered, self.pressed) = (false, false),
             PointerEvent::Press {
-                button: Button::Left | Button::Right,
+                button: button @ (Button::Left | Button::Right),
                 x,
                 y,
             } => {
                 self.pressed = true;
-                request = Some(Request::NetworkMenu {
-                    x: x / ctx.scale,
-                    y: y / ctx.scale,
+                let (x, y) = (x / ctx.scale, y / ctx.scale);
+                request = Some(if button == Button::Left {
+                    Request::Wifi { x, y }
+                } else {
+                    Request::NetworkMenu { x, y }
                 });
             }
             PointerEvent::Release { .. } => self.pressed = false,
@@ -107,7 +109,7 @@ impl Widget for Network {
 }
 
 /// A dot and three arcs above it; arcs above the signal strength are faint.
-fn wifi(pm: &mut Pixmap, cx: f32, cy: f32, u: f32, strength: u8, on: Color, off: Color) {
+pub(crate) fn wifi(pm: &mut Pixmap, cx: f32, cy: f32, u: f32, strength: u8, on: Color, off: Color) {
     let base = (cx, cy + 4.5 * u);
     if let Some(dot) = PathBuilder::from_circle(base.0, base.1, 1.3 * u) {
         pm.fill_path(&dot, &paint(on), FillRule::Winding, Transform::identity(), None);

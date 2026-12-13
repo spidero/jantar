@@ -5,6 +5,7 @@
 pub mod apps;
 pub mod autostart;
 pub mod catalog;
+pub mod defaults;
 pub mod dirs;
 pub mod entry;
 pub mod files;

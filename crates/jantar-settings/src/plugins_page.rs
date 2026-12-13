@@ -25,7 +25,15 @@ use crate::autostart_page::render_icon;
 use crate::tr::{Msg, tr};
 
 /// Panel widgets a new plugin is put in front of (the right end of the panel).
-const RIGHT_END: [&str; 5] = ["tray", "volume", "network", "battery", "clock"];
+const RIGHT_END: [&str; 7] = [
+    "tray",
+    "volume",
+    "bluetooth",
+    "network",
+    "battery",
+    "clock",
+    "notifications",
+];
 
 #[derive(Debug, Clone)]
 pub enum Message {

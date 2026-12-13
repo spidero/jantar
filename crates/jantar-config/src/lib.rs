@@ -33,7 +33,8 @@ pub use term_schemes::{
     BUILTIN_TERM_SCHEMES, DEFAULT_TERM_SCHEME, TermScheme, builtin_term_scheme, luma, mix, shade,
 };
 pub use values::{
-    Bounded, Color, DesktopName, Interval, KeyCombo, Length, Opacity, Scale, TimeFormat, XkbNames,
+    Bounded, Color, DayTime, DesktopName, Interval, KeyCombo, Latitude, Length, Longitude, Opacity, Scale,
+    ScrollFactor, Speed, TimeFormat, XkbNames,
 };
 pub use wallpapers::{
     DEFAULT_SET, SLIDESHOW_SUBDIR, SlideshowSource, WallpaperSet, slideshow_source, slideshow_source_among,
@@ -45,7 +46,18 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 /// Widgets built into the shell. Other names are Lua plugins.
 pub const BUILTIN_WIDGETS: &[&str] = &[
-    "launcher", "pinned", "tasklist", "spacer", "desktops", "tray", "network", "volume", "battery", "clock",
+    "launcher",
+    "pinned",
+    "tasklist",
+    "spacer",
+    "desktops",
+    "tray",
+    "network",
+    "volume",
+    "bluetooth",
+    "battery",
+    "clock",
+    "notifications",
 ];
 
 /// A plugin name: 1-64 ASCII letters, digits, `-` and `_` (`<name>.lua`).

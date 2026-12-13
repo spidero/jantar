@@ -16,6 +16,10 @@
 644 dist/labwc/autostart              share/jantar/labwc/autostart
 644 dist/session/jantar.desktop       /usr/share/wayland-sessions/jantar.desktop
 644 dist/pam/jantar-lock              /etc/pam.d/jantar-lock
+644 dist/sddm/jantar/Main.qml         /usr/share/sddm/themes/jantar/Main.qml
+644 dist/sddm/jantar/metadata.desktop /usr/share/sddm/themes/jantar/metadata.desktop
+644 dist/sddm/jantar/theme.conf       /usr/share/sddm/themes/jantar/theme.conf
+644 dist/sddm/jantar/preview.jpg      /usr/share/sddm/themes/jantar/preview.jpg
 644 dist/portals/jantar-portals.conf share/xdg-desktop-portal/jantar-portals.conf
 644 dist/plugins/cpu/plugin.lua       share/jantar/plugins/cpu/plugin.lua
 644 dist/plugins/cpu/plugin.toml      share/jantar/plugins/cpu/plugin.toml

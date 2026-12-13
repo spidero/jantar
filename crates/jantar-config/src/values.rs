@@ -372,6 +372,61 @@ impl<const MIN: u32, const MAX: u32> TryFrom<i64> for Bounded<MIN, MAX> {
     }
 }
 
+/// Pointer speed of a mouse or touchpad, -1.0 (slowest) to 1.0 (fastest), 0.0 the
+/// device's default (libinput).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct Speed(f32);
+
+impl Speed {
+    pub const fn new_unchecked(v: f32) -> Self {
+        Self(v)
+    }
+
+    pub fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for Speed {
+    type Error = String;
+
+    fn try_from(v: f64) -> Result<Self, String> {
+        if (-1.0..=1.0).contains(&v) {
+            Ok(Self(v as f32))
+        } else {
+            Err(format!("speed {v} out of range, expected -1.0 to 1.0"))
+        }
+    }
+}
+
+/// How far one step of the wheel or the fingers scrolls, 0.2 to 5.0 times the usual.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct ScrollFactor(f32);
+
+impl ScrollFactor {
+    pub const fn new_unchecked(v: f32) -> Self {
+        Self(v)
+    }
+
+    pub fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for ScrollFactor {
+    type Error = String;
+
+    fn try_from(v: f64) -> Result<Self, String> {
+        if (0.2..=5.0).contains(&v) {
+            Ok(Self(v as f32))
+        } else {
+            Err(format!("scroll speed {v} out of range, expected 0.2 to 5.0"))
+        }
+    }
+}
+
 /// Magnification factor for the panel icon zoom, 1.0 to 3.0.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
 #[serde(try_from = "f64")]
@@ -395,6 +450,92 @@ impl TryFrom<f64> for Scale {
             Ok(Self(v as f32))
         } else {
             Err(format!("scale {v} out of range, expected 1.0 to 3.0"))
+        }
+    }
+}
+
+/// A time of day, "HH:MM" (24-hour) in jantar.toml; minutes after midnight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(try_from = "String")]
+pub struct DayTime(u16);
+
+impl DayTime {
+    /// Panics at compile time (in const contexts) if past 23:59.
+    pub const fn new(hour: u16, minute: u16) -> Self {
+        assert!(hour < 24 && minute < 60);
+        Self(hour * 60 + minute)
+    }
+
+    /// Minutes after midnight.
+    pub fn minutes(self) -> u16 {
+        self.0
+    }
+}
+
+impl std::fmt::Display for DayTime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:02}:{:02}", self.0 / 60, self.0 % 60)
+    }
+}
+
+impl TryFrom<String> for DayTime {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        let bad = || format!("time {s:?} is not HH:MM (00:00 to 23:59)");
+        let (h, m) = s.trim().split_once(':').ok_or_else(bad)?;
+        let h: u16 = h.parse().map_err(|_| bad())?;
+        let m: u16 = m.parse().map_err(|_| bad())?;
+        if h < 24 && m < 60 && s.trim().len() <= 5 {
+            Ok(Self(h * 60 + m))
+        } else {
+            Err(bad())
+        }
+    }
+}
+
+/// A place's latitude, -90.0 (south) to 90.0 (north).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct Latitude(f64);
+
+impl Latitude {
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for Latitude {
+    type Error = String;
+
+    fn try_from(v: f64) -> Result<Self, String> {
+        if (-90.0..=90.0).contains(&v) {
+            Ok(Self(v))
+        } else {
+            Err(format!("latitude {v} out of range, expected -90.0 to 90.0"))
+        }
+    }
+}
+
+/// A place's longitude, -180.0 (west) to 180.0 (east).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct Longitude(f64);
+
+impl Longitude {
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for Longitude {
+    type Error = String;
+
+    fn try_from(v: f64) -> Result<Self, String> {
+        if (-180.0..=180.0).contains(&v) {
+            Ok(Self(v))
+        } else {
+            Err(format!("longitude {v} out of range, expected -180.0 to 180.0"))
         }
     }
 }

@@ -297,7 +297,8 @@ fn weekday_short(lang: Lang, wd: u32) -> &'static str {
     const LV: [&str; 7] = ["Pr", "Ot", "Tr", "Ce", "Pk", "Se", "Sv"];
     const ET: [&str; 7] = ["E", "T", "K", "N", "R", "L", "P"];
     const NB: [&str; 7] = ["ma", "ti", "on", "to", "fr", "lø", "sø"];
-    lang.pick([PL, EN, DE, ES, LT, LV, ET, NB])[wd as usize % 7]
+    const FR: [&str; 7] = ["lu", "ma", "me", "je", "ve", "sa", "di"];
+    lang.pick([PL, EN, DE, ES, LT, LV, ET, NB, FR])[wd as usize % 7]
 }
 
 fn with_alpha(c: Color, a: u8) -> Color {

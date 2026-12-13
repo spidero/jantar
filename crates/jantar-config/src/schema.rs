@@ -4,7 +4,8 @@
 use serde::Deserialize;
 
 use crate::values::{
-    Bounded, Color, DesktopName, Interval, KeyCombo, Length, Opacity, Scale, TimeFormat, XkbNames,
+    Bounded, Color, DayTime, DesktopName, Interval, KeyCombo, Latitude, Length, Longitude, Opacity, Scale,
+    ScrollFactor, Speed, TimeFormat, XkbNames,
 };
 use crate::{BUILTIN_WIDGETS, SCHEMA_VERSION};
 
@@ -20,7 +21,13 @@ pub struct Config {
     pub notifications: Notifications,
     pub term: Term,
     pub power: Power,
+    /// `[night_light]`: warmer colours in the evening.
+    pub night_light: NightLight,
+    /// `[screensaver]`: the dimmed, blurred wallpaper shown before the screens go off.
+    pub screensaver: Screensaver,
     pub keyboard: Keyboard,
+    /// `[input]`: mice and touchpads (written into labwc's configuration).
+    pub input: Input,
     pub desktops: Desktops,
     pub windows: Windows,
     /// `[keys]`: the keyboard shortcuts of the session (written into labwc's configuration).
@@ -259,7 +266,10 @@ impl Default for Config {
             notifications: Notifications::default(),
             term: Term::default(),
             power: Power::default(),
+            night_light: NightLight::default(),
+            screensaver: Screensaver::default(),
             keyboard: Keyboard::default(),
+            input: Input::default(),
             desktops: Desktops::default(),
             windows: Windows::default(),
             keys: Keys::default(),
@@ -515,6 +525,28 @@ pub struct Wallpaper {
     pub fit: Fit,
     pub slideshow: Slideshow,
     pub gradient: crate::Gradient,
+    /// `[wallpaper.monitors.<output>]`: a monitor (by connector name) with its own
+    /// picture; the others follow the settings above.
+    pub monitors: std::collections::BTreeMap<String, MonitorWallpaper>,
+}
+
+/// One monitor's own wallpaper.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MonitorWallpaper {
+    /// Image path; empty = the same wallpaper as the other monitors.
+    pub image: String,
+    /// How the picture fits; None = `wallpaper.fit`.
+    pub fit: Option<Fit>,
+}
+
+impl Wallpaper {
+    /// The monitor's own picture and fit, when it has one.
+    pub fn own(&self, output: &str) -> Option<(&str, Fit)> {
+        let m = self.monitors.get(output)?;
+        let image = m.image.trim();
+        (!image.is_empty()).then(|| (image, m.fit.unwrap_or(self.fit)))
+    }
 }
 
 /// `[wallpaper]` as written: without `mode`, a file that names an image keeps showing it
@@ -529,6 +561,7 @@ struct RawWallpaper {
     fit: Fit,
     slideshow: Slideshow,
     gradient: crate::Gradient,
+    monitors: std::collections::BTreeMap<String, MonitorWallpaper>,
 }
 
 impl Default for RawWallpaper {
@@ -541,6 +574,7 @@ impl Default for RawWallpaper {
             fit: w.fit,
             slideshow: w.slideshow,
             gradient: w.gradient,
+            monitors: w.monitors,
         }
     }
 }
@@ -559,6 +593,7 @@ impl From<RawWallpaper> for Wallpaper {
             fit: raw.fit,
             slideshow: raw.slideshow,
             gradient: raw.gradient,
+            monitors: raw.monitors,
         }
     }
 }
@@ -572,6 +607,7 @@ impl Default for Wallpaper {
             fit: Fit::Fill,
             slideshow: Slideshow::default(),
             gradient: crate::Gradient::default(),
+            monitors: Default::default(),
         }
     }
 }
@@ -701,6 +737,10 @@ pub struct Notifications {
     pub timeout: Bounded<1, 120>,
     /// Shown at once; older ones wait.
     pub max_visible: Bounded<1, 10>,
+    /// Do not disturb: notifications go straight to the history (urgent ones still show).
+    pub do_not_disturb: bool,
+    /// Notifications kept for the panel's list (in memory only); 0 = none.
+    pub history: Bounded<0, 200>,
 }
 
 impl Default for Notifications {
@@ -710,6 +750,8 @@ impl Default for Notifications {
             corner: Corner::TopRight,
             timeout: Bounded::new(5),
             max_visible: Bounded::new(4),
+            do_not_disturb: false,
+            history: Bounded::new(50),
         }
     }
 }
@@ -730,9 +772,99 @@ pub struct Power {
 impl Default for Power {
     fn default() -> Self {
         Self {
-            screen_off_after: Bounded::new(5),
+            screen_off_after: Bounded::new(10),
             lock_after: Bounded::new(10),
             lock_before_sleep: true,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- screensaver
+
+/// What moves on the screensaver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScreensaverAnimation {
+    /// Nothing: the picture stays still (no work at all while it is shown).
+    #[default]
+    None,
+    /// Soft lights drifting slowly over the picture.
+    Drift,
+}
+
+/// `[screensaver]`: after `after` idle minutes the wallpaper, blurred and dimmed, covers
+/// the screens (with the time, if wanted) until the computer is used again; the screens
+/// go off later, after `[power] screen_off_after`. A video playing holds it off.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Screensaver {
+    /// Idle minutes until it shows; 0 = never.
+    pub after: Bounded<0, 240>,
+    /// How much darker the picture gets (0 = not at all, 1 = black).
+    pub dim: Opacity,
+    /// The time and the date in the middle.
+    pub clock: bool,
+    pub animation: ScreensaverAnimation,
+}
+
+impl Default for Screensaver {
+    fn default() -> Self {
+        Self {
+            after: Bounded::new(5),
+            dim: Opacity::new_unchecked(0.45),
+            clock: true,
+            animation: ScreensaverAnimation::None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- night light
+
+/// When the night light is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NightSchedule {
+    /// From sunset to sunrise, at the place given by `latitude` and `longitude` or else
+    /// the place of the time zone (its main city).
+    #[default]
+    Sunset,
+    /// From `from` to `to`.
+    Times,
+    /// All the time.
+    Always,
+}
+
+/// `[night_light]`: warmer screen colours in the evening and at night (the compositor's
+/// gamma tables), fading in and out.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NightLight {
+    pub enabled: bool,
+    /// The colour temperature at night, in kelvin: lower is warmer (6500 = no change).
+    pub temperature: Bounded<1500, 6500>,
+    pub schedule: NightSchedule,
+    /// Start and end for `schedule = "times"`.
+    pub from: DayTime,
+    pub to: DayTime,
+    /// Where the sun is watched for `schedule = "sunset"`; without them, the place of
+    /// the time zone.
+    pub latitude: Option<Latitude>,
+    pub longitude: Option<Longitude>,
+    /// Minutes it takes to fade in (from the start) and out (until the end).
+    pub fade: Bounded<0, 120>,
+}
+
+impl Default for NightLight {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            temperature: Bounded::new(4000),
+            schedule: NightSchedule::Sunset,
+            from: DayTime::new(21, 0),
+            to: DayTime::new(7, 0),
+            latitude: None,
+            longitude: None,
+            fade: Bounded::new(30),
         }
     }
 }
@@ -767,6 +899,77 @@ impl Default for Keyboard {
             numlock: true,
             repeat_delay: Bounded::new(600),
             repeat_rate: Bounded::new(25),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- input
+
+/// `[input]`: mice and touchpads, applied by the compositor (labwc, libinput).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Input {
+    /// Swap the left and right buttons (mice and touchpads).
+    pub left_handed: bool,
+    /// `[input.mouse]`: mice, trackballs and the like.
+    pub mouse: Mouse,
+    /// `[input.touchpad]`: a laptop's touchpad.
+    pub touchpad: Touchpad,
+}
+
+/// `[input.mouse]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Mouse {
+    /// Pointer speed, -1.0 to 1.0 (0.0: the default).
+    pub speed: Speed,
+    /// Faster movements take the pointer further (libinput's "adaptive" profile);
+    /// off: the pointer moves as far as the hand ("flat").
+    pub acceleration: bool,
+    /// The content follows the wheel, as on a phone.
+    pub natural_scroll: bool,
+    /// How far one step of the wheel scrolls (1.0 the usual).
+    pub scroll_speed: ScrollFactor,
+}
+
+impl Default for Mouse {
+    fn default() -> Self {
+        Self {
+            speed: Speed::new_unchecked(0.0),
+            acceleration: true,
+            natural_scroll: false,
+            scroll_speed: ScrollFactor::new_unchecked(1.0),
+        }
+    }
+}
+
+/// `[input.touchpad]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Touchpad {
+    /// Pointer speed, -1.0 to 1.0 (0.0: the default).
+    pub speed: Speed,
+    /// Faster movements take the pointer further.
+    pub acceleration: bool,
+    /// A tap is a click (two fingers: the right button, three: the middle one).
+    pub tap: bool,
+    /// The content follows the fingers, as on a phone.
+    pub natural_scroll: bool,
+    /// The touchpad ignores the fingers for a moment while you type.
+    pub disable_while_typing: bool,
+    /// How far the fingers scroll (1.0 the usual).
+    pub scroll_speed: ScrollFactor,
+}
+
+impl Default for Touchpad {
+    fn default() -> Self {
+        Self {
+            speed: Speed::new_unchecked(0.0),
+            acceleration: true,
+            tap: true,
+            natural_scroll: false,
+            disable_while_typing: true,
+            scroll_speed: ScrollFactor::new_unchecked(1.0),
         }
     }
 }
@@ -899,6 +1102,8 @@ pub const KEY_ACTIONS: &[(&str, &str)] = &[
     ("files", "W-e"),
     ("lock", "W-l"),
     ("reload", "W-S-r"),
+    ("screenshot", "Print"),
+    ("screenshot-area", "S-Print"),
     ("next-window", "A-Tab"),
     ("previous-window", "A-S-Tab"),
     ("close", "A-F4"),
@@ -1228,8 +1433,18 @@ impl Default for Panel {
             outputs: Outputs::Primary,
             magnify: Magnify::default(),
             widgets: [
-                "launcher", "pinned", "tasklist", "spacer", "desktops", "tray", "volume", "network",
-                "battery", "clock",
+                "launcher",
+                "pinned",
+                "tasklist",
+                "spacer",
+                "desktops",
+                "tray",
+                "volume",
+                "bluetooth",
+                "network",
+                "battery",
+                "clock",
+                "notifications",
             ]
             .map(String::from)
             .to_vec(),

@@ -12,6 +12,7 @@ pub enum Lang {
     Lv,
     Et,
     Nb,
+    Fr,
 }
 
 impl Lang {
@@ -36,19 +37,20 @@ impl Lang {
             "et" => Lang::Et,
             // Bokmål for every Norwegian locale ("no" is the old code, Nynorsk has no texts).
             "nb" | "no" | "nn" => Lang::Nb,
+            "fr" => Lang::Fr,
             _ => Lang::En,
         }
     }
 
-    /// Pick this language's text from `[pl, en, de, es, lt, lv, et, nb]` (the order of
+    /// Pick this language's text from `[pl, en, de, es, lt, lv, et, nb, fr]` (the order of
     /// the variants).
-    pub fn pick<T: Copy>(self, texts: [T; 8]) -> T {
+    pub fn pick<T: Copy>(self, texts: [T; 9]) -> T {
         texts[self as usize]
     }
 
     /// The language's ISO 639-1 code.
     pub fn code(self) -> &'static str {
-        self.pick(["pl", "en", "de", "es", "lt", "lv", "et", "nb"])
+        self.pick(["pl", "en", "de", "es", "lt", "lv", "et", "nb", "fr"])
     }
 }
 
@@ -165,7 +167,21 @@ pub fn month_name(lang: Lang, m0: u32) -> &'static str {
         "November",
         "Desember",
     ];
-    lang.pick([PL, EN, DE, ES, LT, LV, ET, NB])[m0 as usize % 12]
+    const FR: [&str; 12] = [
+        "Janvier",
+        "Février",
+        "Mars",
+        "Avril",
+        "Mai",
+        "Juin",
+        "Juillet",
+        "Août",
+        "Septembre",
+        "Octobre",
+        "Novembre",
+        "Décembre",
+    ];
+    lang.pick([PL, EN, DE, ES, LT, LV, ET, NB, FR])[m0 as usize % 12]
 }
 
 /// "sobota, 5 grudnia 2026", "Saturday, 5 December 2026", "Samstag, 5. Dezember 2026",
@@ -267,6 +283,9 @@ pub fn full_date(lang: Lang, d: chrono::NaiveDate) -> String {
     const NB_DAYS: [&str; 7] = [
         "mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag", "søndag",
     ];
+    const FR_DAYS: [&str; 7] = [
+        "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche",
+    ];
     let wd = d.weekday().num_days_from_monday() as usize;
     match lang {
         Lang::Pl => format!(
@@ -325,6 +344,15 @@ pub fn full_date(lang: Lang, d: chrono::NaiveDate) -> String {
             month_name(lang, d.month0()).to_lowercase(),
             d.year()
         ),
+        // "1er" for the first of the month, as French writes it.
+        Lang::Fr => format!(
+            "{} {}{} {} {}",
+            FR_DAYS[wd],
+            d.day(),
+            if d.day() == 1 { "er" } else { "" },
+            month_name(lang, d.month0()).to_lowercase(),
+            d.year()
+        ),
     }
 }
 
@@ -342,6 +370,9 @@ mod tests {
         assert_eq!(full_date(Lang::Lv, d), "sestdiena, 2026. gada 5. decembris");
         assert_eq!(full_date(Lang::Et, d), "laupäev, 5. detsember 2026");
         assert_eq!(full_date(Lang::Nb, d), "lørdag 5. desember 2026");
+        assert_eq!(full_date(Lang::Fr, d), "samedi 5 décembre 2026");
+        let first = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).expect("date");
+        assert_eq!(full_date(Lang::Fr, first), "mardi 1er décembre 2026");
     }
 
     #[test]
@@ -360,5 +391,6 @@ mod tests {
         assert_eq!(Lang::from_locale("et_EE.UTF-8"), Lang::Et);
         assert_eq!(Lang::from_locale("nb_NO.UTF-8"), Lang::Nb);
         assert_eq!(Lang::from_locale("no_NO"), Lang::Nb);
+        assert_eq!(Lang::from_locale("fr_CA.UTF-8"), Lang::Fr);
     }
 }

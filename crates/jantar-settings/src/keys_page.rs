@@ -324,6 +324,8 @@ impl KeysPage {
             action("files"),
             action("lock"),
             action("reload"),
+            action("screenshot"),
+            action("screenshot-area"),
         ]
         .spacing(8);
         let windows = column(
@@ -547,6 +549,8 @@ fn action_label(id: &str, lang: Lang) -> &'static str {
         "files" => Msg::KeyFiles,
         "lock" => Msg::KeyLock,
         "reload" => Msg::KeyReload,
+        "screenshot" => Msg::KeyScreenshot,
+        "screenshot-area" => Msg::KeyScreenshotArea,
         "next-window" => Msg::KeyNextWindow,
         "previous-window" => Msg::KeyPreviousWindow,
         "close" => Msg::KeyClose,

@@ -28,16 +28,35 @@ pub enum Command {
     WallpaperPrev,
     /// Lock the screen (jantar-lock).
     Lock,
+    /// Show the screensaver now (the settings' preview).
+    Screensaver,
     /// Open the run dialog (Alt+F2).
     Run,
     /// Plugins were installed, updated or removed: load them again.
     Plugins,
     /// Sleep, log out, restart, power off: at once, without asking.
     Session(crate::session::Action),
+    /// The media keys: change the volume or the brightness by a step (or mute), with
+    /// the on-screen display.
+    VolumeUp,
+    VolumeDown,
+    VolumeMute,
+    BrightnessUp,
+    BrightnessDown,
+    /// Print and Shift+Print: a screenshot of the whole screen, or of an area chosen
+    /// with the mouse.
+    Screenshot,
+    ScreenshotArea,
+    /// The night light now: on, off, or back to its schedule (until the shell restarts);
+    /// toggle switches between on and off from what is shown.
+    NightLight(Option<bool>),
+    NightLightToggle,
+    /// "Do not disturb": on, off, or switched (saved in jantar.toml).
+    Quiet(Option<bool>),
 }
 
 impl Command {
-    pub const ALL: [&str; 13] = [
+    pub const ALL: [&str; 28] = [
         "reload",
         "run",
         "plugins",
@@ -47,10 +66,25 @@ impl Command {
         "wallpaper-next",
         "wallpaper-prev",
         "lock",
+        "screensaver",
         "sleep",
         "logout",
         "restart",
         "poweroff",
+        "volume-up",
+        "volume-down",
+        "volume-mute",
+        "brightness-up",
+        "brightness-down",
+        "screenshot",
+        "screenshot-area",
+        "night-light-on",
+        "night-light-off",
+        "night-light-auto",
+        "night-light-toggle",
+        "do-not-disturb-on",
+        "do-not-disturb-off",
+        "do-not-disturb-toggle",
     ];
 
     pub fn parse(line: &str) -> Result<Self, String> {
@@ -64,10 +98,25 @@ impl Command {
             "wallpaper-next" => Ok(Self::WallpaperNext),
             "wallpaper-prev" => Ok(Self::WallpaperPrev),
             "lock" => Ok(Self::Lock),
+            "screensaver" => Ok(Self::Screensaver),
             "sleep" => Ok(Self::Session(crate::session::Action::Sleep)),
             "logout" => Ok(Self::Session(crate::session::Action::LogOut)),
             "restart" => Ok(Self::Session(crate::session::Action::Restart)),
             "poweroff" => Ok(Self::Session(crate::session::Action::PowerOff)),
+            "volume-up" => Ok(Self::VolumeUp),
+            "volume-down" => Ok(Self::VolumeDown),
+            "volume-mute" => Ok(Self::VolumeMute),
+            "brightness-up" => Ok(Self::BrightnessUp),
+            "brightness-down" => Ok(Self::BrightnessDown),
+            "screenshot" => Ok(Self::Screenshot),
+            "screenshot-area" => Ok(Self::ScreenshotArea),
+            "night-light-on" => Ok(Self::NightLight(Some(true))),
+            "night-light-off" => Ok(Self::NightLight(Some(false))),
+            "night-light-auto" => Ok(Self::NightLight(None)),
+            "night-light-toggle" => Ok(Self::NightLightToggle),
+            "do-not-disturb-on" => Ok(Self::Quiet(Some(true))),
+            "do-not-disturb-off" => Ok(Self::Quiet(Some(false))),
+            "do-not-disturb-toggle" => Ok(Self::Quiet(None)),
             "" => Err("empty command".into()),
             other => Err(format!(
                 "unknown command \"{other}\" (known: {})",

@@ -171,3 +171,27 @@ pub(crate) fn cross(pm: &mut Pixmap, cx: f32, cy: f32, u: f32, color: Color) {
         );
     }
 }
+
+/// Brightness: a sun (a disc and eight rays) centred at (`cx`, `cy`), about 12 `u` across.
+pub(crate) fn sun(pm: &mut Pixmap, cx: f32, cy: f32, u: f32, color: Color) {
+    if let Some(path) = PathBuilder::from_circle(cx, cy, 2.6 * u) {
+        pm.fill_path(
+            &path,
+            &paint(color),
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    let mut pb = PathBuilder::new();
+    for i in 0..8 {
+        let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+        pb.move_to(cx + c * 4.2 * u, cy + s * 4.2 * u);
+        pb.line_to(cx + c * 5.8 * u, cy + s * 5.8 * u);
+    }
+    if let Some(path) = pb.finish() {
+        let mut st = stroke(1.4 * u);
+        st.line_cap = tiny_skia::LineCap::Round;
+        pm.stroke_path(&path, &paint(color), &st, Transform::identity(), None);
+    }
+}
