@@ -202,7 +202,6 @@
  "af74f7c5": "Kopiuj",
  "8477952c": "Tapety",
  "383efed0": "Jantar przychodzi z zestawem Bursztyn. Polecenie powyżej dodaje wszystkie dziesięć; jeśli chcesz tylko jeden zestaw, podaj jego nazwę: <code>jantar-wallpapers-mountains</code>, <code>-baltic</code>, <code>-atlas</code>… (<a href=\"install.html#wallpapers\">lista</a>). Na Fedorze: <code>sudo dnf install jantar-wallpapers-all</code>.",
- "1f552eb7": "Zainstaluj Jantar z podpisanych repozytoriów apt i dnf: Ubuntu, Debian, Armbian i Fedora, stable i nightly.",
  "247d58d2": "Paczki pochodzą z podpisanych repozytoriów na tej stronie i dociągają kompozytor <a href=\"https://labwc.github.io/\">labwc</a>. Po instalacji wyloguj się i wybierz <em>Jantar</em> w menu sesji na ekranie logowania.",
  "18a4cf0c": "Ubuntu, Debian i Armbian",
  "42f25852": "Ubuntu 24.04 lub nowsze, Debian 13 i obrazy Armbiana oparte na jednym z nich, na x86_64 albo arm64.",
@@ -216,7 +215,6 @@
  "d96e5b2d": "Stable",
  "8b841bbc": "Wydania. Użyj poleceń powyżej.",
  "c9e429b1": "Nightly",
- "f4ceaf9b": "Budowane co noc z gałęzi <code>dev</code>, gdy coś się w niej zmieniło. W poleceniach powyżej wpisz <code>jantar-nightly</code> zamiast <code>jantar-stable</code>. Wydanie stabilne tej samej wersji je zastępuje.",
  "6a9927fb": "Klucz podpisu",
  "b38741e2": "Repozytoria są podpisane <a href=\"jantar.asc\">tym kluczem</a>, odcisk <code>@FINGERPRINT@</code>.",
  "dd705eff": "Inne sposoby",
@@ -298,5 +296,16 @@
  "b03be5c4": "Ikony pogody i inne ikony symboliczne na ciemnych kafelkach są jasne, dobrze widoczne.",
  "10a2d166": "Wygaszacz: rozmyta tapeta z zegarem, kalendarzem i pogodą",
  "c2dd7903": "Wygaszacz, który układasz sam",
- "82f7be26": "Zamiast czarnego ekranu tapeta przyciemnia się i rozmywa za wybranymi panelami: zegarem, datą, kalendarzem, baterią albo kafelkiem dowolnego pluginu, np. pogody. Przeciągnij je, gdzie chcesz; pasują do każdego ekranu."
+ "82f7be26": "Zamiast czarnego ekranu tapeta przyciemnia się i rozmywa za wybranymi panelami: zegarem, datą, kalendarzem, baterią albo kafelkiem dowolnego pluginu, np. pogody. Przeciągnij je, gdzie chcesz; pasują do każdego ekranu.",
+ "b93b920a": "Zainstaluj Jantar z podpisanych repozytoriów apt, dnf i pacmana: Ubuntu, Debian, Armbian, Fedora i Arch Linux, stable i nightly.",
+ "3ab04b37": "Na x86_64: polecenia ufają kluczowi, dopisują repozytorium do <code>/etc/pacman.conf</code> i instalują.",
+ "3e0be762": "Budowane co noc z gałęzi <code>dev</code>, gdy się zmieniła. W poleceniach powyżej wpisz <code>nightly</code> zamiast <code>stable</code>. Wydanie stabilne tej samej wersji ją zastępuje.",
+ "9476ae2a": "Na Arch Linuksie możesz też sam zbudować paczkę ze źródeł wydania: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">13 grudnia 2026</time>",
+ "854fe177": "<strong>Jantar dla Arch Linuksa</strong> z własnego, podpisanego repozytorium pacmana, stable i nightly, albo zbudowany samodzielnie przez <code>makepkg</code>. Zobacz <a href=\"install.html#arch\">Instalacja</a>.",
+ "30640350": "Ekran blokady odblokowuje się teraz także na Arch Linuksie i Fedorze.",
+ "03a162c4": "<strong>Ikony i kafelki na każdym monitorze</strong>: przeciągaj je z jednego monitora na drugi; menu pulpitu działa tak samo na każdym.",
+ "2fa016d0": "Strona <strong>O programie</strong>: wersja, licencja i odnośniki do strony, zmian, kodu źródłowego i zgłaszania błędów.",
+ "5935c35c": "Większe okno na start, a lista stron przewija się, gdy się nie mieści.",
+ "d7cd4eb2": "Strona Tapeta nazywa monitory ich producentem i modelem."
 }

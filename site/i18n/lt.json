@@ -202,7 +202,6 @@
  "af74f7c5": "Kopijuoti",
  "8477952c": "Fono paveikslėliai",
  "383efed0": "Jantar pateikiamas su rinkiniu Gintaras. Aukščiau esanti komanda prideda visus dešimt; vienam rinkiniui nurodykite jį: <code>jantar-wallpapers-mountains</code>, <code>-baltic</code>, <code>-atlas</code>… (<a href=\"install.html#wallpapers\">sąrašas</a>). Fedora: <code>sudo dnf install jantar-wallpapers-all</code>.",
- "1f552eb7": "Įdiekite Jantar iš pasirašytų apt ir dnf saugyklų: Ubuntu, Debian, Armbian ir Fedora, stable ir nightly.",
  "247d58d2": "Paketai yra pasirašytose saugyklose šioje svetainėje ir kartu įdiegia kompozitorių <a href=\"https://labwc.github.io/\">labwc</a>. Įdiegę atsijunkite ir prisijungimo ekrano seansų meniu pasirinkite <em>Jantar</em>.",
  "18a4cf0c": "Ubuntu, Debian ir Armbian",
  "42f25852": "Ubuntu 24.04 ar naujesnė, Debian 13 ir jomis paremti Armbian atvaizdai, x86_64 arba arm64.",
@@ -216,7 +215,6 @@
  "d96e5b2d": "Stable",
  "8b841bbc": "Išleistos versijos. Naudokite aukščiau esančias komandas.",
  "c9e429b1": "Nightly",
- "f4ceaf9b": "Kompiliuojama kas naktį iš šakos <code>dev</code>, jei ji pasikeitė. Aukščiau esančiose komandose vietoj <code>jantar-stable</code> rašykite <code>jantar-nightly</code>. Stabili versija tuo pačiu numeriu ją pakeičia.",
  "6a9927fb": "Pasirašymo raktas",
  "b38741e2": "Saugyklos pasirašytos <a href=\"jantar.asc\">šiuo raktu</a>, kontrolinis kodas <code>@FINGERPRINT@</code>.",
  "dd705eff": "Kiti būdai",
@@ -298,5 +296,16 @@
  "b03be5c4": "Orų ir kitos simbolinės piktogramos ant tamsių plytelių piešiamos šviesiai, todėl gerai matomos.",
  "10a2d166": "Ekrano užsklanda: sulietas fonas su laikrodžiu, kalendoriumi ir orais",
  "c2dd7903": "Ekrano užsklanda, kurią išdėstote patys",
- "82f7be26": "Vietoj juodo ekrano fonas pritemsta ir susilieja už jūsų pasirinktų skydelių: laikrodžio, datos, kalendoriaus, baterijos ar bet kurio papildinio plytelės, pvz., orų. Nutempkite juos, kur norite; jie tinka bet kuriam ekranui."
+ "82f7be26": "Vietoj juodo ekrano fonas pritemsta ir susilieja už jūsų pasirinktų skydelių: laikrodžio, datos, kalendoriaus, baterijos ar bet kurio papildinio plytelės, pvz., orų. Nutempkite juos, kur norite; jie tinka bet kuriam ekranui.",
+ "b93b920a": "Įdiekite Jantar iš pasirašytų apt, dnf ir pacman saugyklų: Ubuntu, Debian, Armbian, Fedora ir Arch Linux, stable ir nightly.",
+ "3ab04b37": "x86_64 sistemoje: komandos patvirtina raktą, įrašo saugyklą į <code>/etc/pacman.conf</code> ir įdiegia.",
+ "3e0be762": "Kuriama kiekvieną naktį iš šakos <code>dev</code>, jei ji pasikeitė. Aukščiau esančiose komandose vietoj <code>stable</code> parašykite <code>nightly</code>. Tos pačios versijos stabilus leidimas ją pakeičia.",
+ "9476ae2a": "Arch Linux sistemoje paketą galite susikurti ir patys iš leidimo šaltinio kodo: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">2026 m. gruodžio 13 d.</time>",
+ "854fe177": "<strong>Jantar, skirtas Arch Linux</strong>, iš savos pasirašytos pacman saugyklos, stable ir nightly, arba susikurtas patiems su <code>makepkg</code>. Žr. <a href=\"install.html#arch\">Įdiegimas</a>.",
+ "30640350": "Užrakinimo ekranas dabar atrakinamas ir Arch Linux bei Fedora sistemose.",
+ "03a162c4": "<strong>Piktogramos ir plytelės kiekviename monitoriuje</strong>: tempkite jas iš vieno monitoriaus į kitą; darbalaukio meniu visur veikia vienodai.",
+ "2fa016d0": "Puslapis <strong>Apie</strong>: versija, licencija ir nuorodos į svetainę, pakeitimus, šaltinio kodą ir pranešimus apie klaidas.",
+ "5935c35c": "Didesnis langas iš pradžių, o puslapių sąrašas slenka, kai netelpa.",
+ "d7cd4eb2": "Puslapis „Darbalaukio fonas“ monitorius vadina pagal gamintoją ir modelį."
 }

@@ -1,5 +1,7 @@
-//! Desktop icons (stage 3): the system icons and the XDG desktop directory, on the main
-//! monitor, in a grid of cells filled column by column from the top left.
+//! Desktop icons (stage 3): the system icons and the XDG desktop directory, in a grid of
+//! cells filled column by column from the top left. Every monitor has its grid; an icon
+//! stands on the monitor it was dragged to (the main one at first), and while that
+//! monitor is away it waits on the main one.
 //!
 //! Each icon is a `wl_subsurface` of that monitor's wallpaper with a small buffer of its
 //! own: moving an icon only changes the subsurface position, selecting one redraws one
@@ -53,32 +55,63 @@ pub(crate) const DRAG_START: f64 = 4.0;
 pub(crate) const BTN_LEFT: u32 = 0x110;
 pub(crate) const BTN_RIGHT: u32 = 0x111;
 
-/// The monitor that shows the icons.
+/// A monitor that shows icons (and tiles).
+#[derive(Debug, Clone, PartialEq)]
 pub struct Host {
     /// Registry id of the output.
     pub output: u32,
+    /// Its connector name (where icons and tiles remember to stand).
+    pub name: String,
     /// Its wallpaper surface (the icons' parent).
     pub parent: WlSurface,
+    /// Its top-left corner in the layout of all monitors (logical px).
+    pub origin: (i32, i32),
+    /// The whole wallpaper (logical px).
+    pub size: (i32, i32),
     /// Where icons may stand, in the wallpaper's coordinates (logical px): the output
     /// without the panel.
     pub area: (i32, i32, i32, i32),
     pub scale120: u32,
 }
 
+impl Host {
+    /// Whether `p` (layout coordinates) is on this monitor.
+    fn contains(&self, p: (f64, f64)) -> bool {
+        let (x, y) = (p.0 - f64::from(self.origin.0), p.1 - f64::from(self.origin.1));
+        x >= 0.0 && y >= 0.0 && x < f64::from(self.size.0) && y < f64::from(self.size.1)
+    }
+}
+
+/// A point on the wallpaper of output `output` (its coordinates, logical px).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spot {
+    pub output: u32,
+    pub at: (f64, f64),
+}
+
+/// The monitor among `hosts` under `p` (layout coordinates).
+pub(crate) fn spot_at(hosts: &[Host], p: (f64, f64)) -> Option<Spot> {
+    let h = hosts.iter().find(|h| h.contains(p))?;
+    Some(Spot {
+        output: h.output,
+        at: (p.0 - f64::from(h.origin.0), p.1 - f64::from(h.origin.1)),
+    })
+}
+
 /// What the shell should do after a pointer event on an icon.
 pub enum Event {
     Open(Open),
     /// Selected icons dropped on icon `target` (the trash or a folder): `files` are their
-    /// files; the icons are back in their cells. `at`: the pointer on the wallpaper.
+    /// files; the icons are back in their cells. `at`: the pointer.
     Drop {
         target: usize,
         files: Vec<std::path::PathBuf>,
-        at: (f64, f64),
+        at: Spot,
     },
-    /// Right button on icon `index` at `at` (wallpaper coordinates).
+    /// Right button on icon `index` at `at`.
     Menu {
         index: usize,
-        at: (f64, f64),
+        at: Spot,
         serial: u32,
     },
     /// Icons with files started moving: drag `files` to other programs too, from the
@@ -96,6 +129,10 @@ struct View {
     viewport: Option<WpViewport>,
     /// Top-left corner on the parent (logical px).
     pos: (i32, i32),
+    /// The monitor it stands on (an index in `Desktop::hosts`).
+    host: usize,
+    /// Its own monitor is away: it waits on the main one (its saved place is kept).
+    away: bool,
     /// The icon image at the current device size, drawn once.
     image: Option<Pixmap>,
     /// Drawn wider than its cell (its name is being edited).
@@ -128,6 +165,8 @@ struct Press {
 /// pointer. Drawn with 1x1 buffers stretched by viewports (a fill and four edges), so
 /// moving it redraws nothing.
 struct Band {
+    /// The monitor it is drawn on (an index in `Desktop::hosts`).
+    host: usize,
     start: (f64, f64),
     parts: Vec<View>,
     buffers: Vec<WlBuffer>,
@@ -146,9 +185,10 @@ impl Band {
 
 pub struct Desktop {
     items: Vec<Item>,
-    /// Parallel to `items` while a host is set.
+    /// Parallel to `items` while there is a host.
     views: Vec<View>,
-    host: Option<Host>,
+    /// The monitors, the main one first (none: icons nowhere).
+    hosts: Vec<Host>,
     positions: Positions,
     /// Selected icons, in selection order.
     selected: Vec<usize>,
@@ -264,7 +304,7 @@ impl Desktop {
         Self {
             items: Vec::new(),
             views: Vec::new(),
-            host: None,
+            hosts: Vec::new(),
             positions: Positions::load(),
             selected: Vec::new(),
             band: None,
@@ -296,8 +336,24 @@ impl Desktop {
         &mut self.icons
     }
 
-    pub fn host_output(&self) -> Option<u32> {
-        self.host.as_ref().map(|h| h.output)
+    /// The monitors showing icons, the main one first.
+    pub fn hosts(&self) -> &[Host] {
+        &self.hosts
+    }
+
+    fn host_index(&self, output: u32) -> Option<usize> {
+        self.hosts.iter().position(|h| h.output == output)
+    }
+
+    /// The host of the wallpaper `surface`.
+    fn host_of_surface(&self, surface: &WlSurface) -> Option<usize> {
+        self.hosts.iter().position(|h| h.parent == *surface)
+    }
+
+    /// The output of the icon whose name is edited.
+    pub fn edit_output(&self) -> Option<u32> {
+        let v = self.views.get(self.edit.as_ref()?.index)?;
+        Some(self.hosts.get(v.host)?.output)
     }
 
     pub fn owns(&self, surface: &WlSurface) -> bool {
@@ -373,36 +429,38 @@ impl Desktop {
         config: &Config,
         old_items: Vec<Item>,
     ) {
-        let Some(host) = &self.host else { return };
+        if self.hosts.is_empty() {
+            return;
+        }
         if self.views.len() != old_items.len() {
             self.rebuild(globals, qh, text, config);
             return;
         }
-        let grid = Grid::new(config, host.area);
         let mut old: Vec<Option<(Item, View)>> = old_items
             .into_iter()
             .zip(self.views.drain(..))
             .map(Some)
             .collect();
+        let grids: Vec<Grid> = self.hosts.iter().map(|h| Grid::new(config, h.area)).collect();
         let current = |id: &str| {
             old.iter()
                 .flatten()
                 .find(|(item, _)| item.id == id)
                 .map(|(_, v)| {
-                    let (c, r) = grid.cell_at(v.pos);
-                    (c as u32, r as u32)
+                    let (c, r) = grids[v.host].cell_at(v.pos);
+                    (v.host, v.away, (c as u32, r as u32))
                 })
         };
-        let cells = grid.assign_with(&self.items, |id| current(id).or_else(|| self.positions.get(id)));
+        let places = self.layout(config, current);
         let mut redraw = Vec::new();
-        for (i, (item, cell)) in self.items.iter().zip(cells).enumerate() {
-            let pos = grid.origin(cell);
+        for (i, (item, (host, away, cell))) in self.items.iter().zip(places).enumerate() {
+            let pos = grids[host].origin(cell);
             let reused = old
                 .iter_mut()
                 .find(|o| o.as_ref().is_some_and(|(it, _)| it.id == item.id))
                 .and_then(Option::take);
             let view = match reused {
-                Some((before, mut view)) => {
+                Some((before, mut view)) if view.host == host => {
                     if before != *item {
                         view.image = None;
                         redraw.push(i);
@@ -411,12 +469,19 @@ impl Desktop {
                         view.pos = pos;
                         view.subsurface.set_position(pos.0, pos.1);
                     }
+                    view.away = away;
                     view
                 }
-                None => {
+                reused => {
+                    if let Some((_, v)) = reused {
+                        v.destroy();
+                    }
                     redraw.push(i);
-                    match self.new_view(globals, qh, &host.parent, pos) {
-                        Some(v) => v,
+                    match self.new_view(globals, qh, host, pos) {
+                        Some(mut v) => {
+                            v.away = away;
+                            v
+                        }
                         None => return,
                     }
                 }
@@ -426,62 +491,92 @@ impl Desktop {
         for (_, view) in old.into_iter().flatten() {
             view.destroy();
         }
-        let parent = host.parent.clone();
         for i in redraw {
             self.draw(globals, text, config, i);
         }
-        parent.commit();
+        self.commit_hosts();
+    }
+
+    /// Where every item stands: its monitor (an index in `hosts`), whether it waits
+    /// away from its own, and its cell. `current` gives the place an item has now (kept
+    /// over the saved one); the others go where they were saved, on the main monitor
+    /// when theirs is away (in free cells, the saved place kept for its return).
+    fn layout(
+        &self,
+        config: &Config,
+        current: impl Fn(&str) -> Option<(usize, bool, (u32, u32))>,
+    ) -> Vec<(usize, bool, (i32, i32))> {
+        let wanted: Vec<Wanted> = self
+            .items
+            .iter()
+            .map(|item| {
+                if let Some((h, away, cell)) = current(&item.id) {
+                    return (h, away, Some(cell));
+                }
+                match self.positions.get(&item.id) {
+                    None => (0, false, None),
+                    Some(p) => match &p.output {
+                        None => (0, false, Some(p.cell)),
+                        Some(name) => match self.hosts.iter().position(|h| h.name == *name) {
+                            Some(h) => (h, false, Some(p.cell)),
+                            None => (0, true, None),
+                        },
+                    },
+                }
+            })
+            .collect();
+        let mut out = vec![(0, false, (0, 0)); self.items.len()];
+        for (h, host) in self.hosts.iter().enumerate() {
+            let grid = Grid::new(config, host.area);
+            let on: Vec<usize> = (0..wanted.len()).filter(|&i| wanted[i].0 == h).collect();
+            let cells = grid.assign(&on.iter().map(|&i| wanted[i].2).collect::<Vec<_>>());
+            for (&i, cell) in on.iter().zip(cells) {
+                out[i] = (h, wanted[i].1, cell);
+            }
+        }
+        out
     }
 
     fn new_view(
         &self,
         globals: &Globals,
         qh: &QueueHandle<Shell>,
-        parent: &WlSurface,
+        host: usize,
         pos: (i32, i32),
     ) -> Option<View> {
-        let Some(subcompositor) = &globals.subcompositor else {
-            log::warn!("desktop icons need wl_subcompositor");
-            return None;
-        };
-        let surface = globals.compositor.create_surface(qh);
-        let subsurface = subcompositor.get_subsurface(&surface, parent, qh, Ignore);
-        subsurface.set_desync();
-        subsurface.set_position(pos.0, pos.1);
-        let viewport = globals
-            .viewporter
-            .as_ref()
-            .map(|v| v.get_viewport(&surface, qh, Ignore));
-        Some(View {
-            surface,
-            subsurface,
-            viewport,
-            pos,
-            image: None,
-            wide: false,
-        })
+        let parent = &self.hosts.get(host)?.parent;
+        let mut view = new_surface(globals, qh, parent, pos)?;
+        view.host = host;
+        Some(view)
     }
 
-    /// Show the icons on `host` (None: nowhere).
-    pub fn set_host(
+    /// Commit every wallpaper with icons (new subsurfaces and positions take effect then).
+    fn commit_hosts(&self) {
+        for h in &self.hosts {
+            h.parent.commit();
+        }
+    }
+
+    /// Show the icons on `hosts`, the main monitor first (empty: nowhere).
+    pub fn set_hosts(
         &mut self,
         globals: &Globals,
         qh: &QueueHandle<Shell>,
         text: &mut Text,
         config: &Config,
-        host: Option<Host>,
+        hosts: Vec<Host>,
     ) {
-        let same = match (&self.host, &host) {
-            (Some(a), Some(b)) => {
-                a.output == b.output && a.parent == b.parent && a.area == b.area && a.scale120 == b.scale120
-            }
-            (None, None) => true,
-            _ => false,
-        };
-        if same {
+        if self.hosts == hosts {
             return;
         }
-        self.host = host;
+        // A drag or a rectangle on the old surfaces ends.
+        if let Some(press) = self.press.take() {
+            self.pass_through(Some(globals), &press, false);
+        }
+        if let Some(band) = self.band.take() {
+            band.destroy();
+        }
+        self.hosts = hosts;
         self.rebuild(globals, qh, text, config);
     }
 
@@ -490,26 +585,49 @@ impl Desktop {
         for v in self.views.drain(..) {
             v.destroy();
         }
-        let Some(host) = &self.host else { return };
-        let grid = Grid::new(config, host.area);
-        let cells = grid.assign(&self.items, &self.positions);
-        let parent = host.parent.clone();
-        for cell in cells {
-            let Some(view) = self.new_view(globals, qh, &parent, grid.origin(cell)) else {
+        if self.hosts.is_empty() {
+            return;
+        }
+        let places = self.layout(config, |_| None);
+        let grids: Vec<Grid> = self.hosts.iter().map(|h| Grid::new(config, h.area)).collect();
+        for (host, away, cell) in places {
+            let Some(mut view) = self.new_view(globals, qh, host, grids[host].origin(cell)) else {
                 return;
             };
+            view.away = away;
             self.views.push(view);
         }
         for i in 0..self.views.len() {
             self.draw(globals, text, config, i);
         }
-        // New subsurfaces and positions take effect with the parent's commit.
-        parent.commit();
+        self.commit_hosts();
+        self.log_layout();
+    }
+
+    /// How many icons each monitor shows (for the logs the scenarios read).
+    fn log_layout(&self) {
+        if !log::log_enabled!(log::Level::Debug) {
+            return;
+        }
+        let per: Vec<String> = self
+            .hosts
+            .iter()
+            .enumerate()
+            .map(|(h, host)| {
+                let on = self.views.iter().filter(|v| v.host == h);
+                let away = on.clone().filter(|v| v.away).count();
+                format!("{} {} ({away} away)", host.name, on.count())
+            })
+            .collect();
+        log::debug!("desktop: icons on {}", per.join(", "));
     }
 
     /// Draw icon `index` (selection, hover, the name being edited) and commit it.
     fn draw(&mut self, globals: &Globals, text: &mut Text, config: &Config, index: usize) {
-        let (Some(host), Some(item)) = (&self.host, self.items.get(index)) else {
+        let Some(item) = self.items.get(index) else {
+            return;
+        };
+        let Some(host) = self.views.get(index).and_then(|v| self.hosts.get(v.host)) else {
             return;
         };
         let grid = Grid::new(config, host.area);
@@ -668,11 +786,13 @@ impl Desktop {
     pub fn pointer(
         &mut self,
         globals: &Globals,
+        qh: &QueueHandle<Shell>,
         text: &mut Text,
         config: &Config,
         ev: &PointerEvent,
     ) -> Option<Event> {
         let index = self.views.iter().position(|v| v.surface == ev.surface)?;
+        let spot = |d: &Self| d.pointer_spot(index, ev.position);
         match ev.kind {
             PointerEventKind::Enter { .. } => self.set_hovered(globals, text, config, Some(index)),
             PointerEventKind::Leave { .. } => {
@@ -685,8 +805,12 @@ impl Desktop {
                 serial,
                 ..
             } => {
-                // A press on a selected icon keeps the group (to drag it).
-                if !self.selected.contains(&index) {
+                // A press on a selected icon keeps the group (to drag it), when it is all
+                // on this monitor.
+                let host = self.views[index].host;
+                if !self.selected.contains(&index)
+                    || self.selected.iter().any(|&i| self.views[i].host != host)
+                {
                     self.select(globals, text, config, Some(index));
                 }
                 self.press = Some(Press {
@@ -706,10 +830,9 @@ impl Desktop {
                 if !self.selected.contains(&index) {
                     self.select(globals, text, config, Some(index));
                 }
-                let pos = self.views[index].pos;
                 return Some(Event::Menu {
                     index,
-                    at: (f64::from(pos.0) + ev.position.0, f64::from(pos.1) + ev.position.1),
+                    at: spot(self)?,
                     serial,
                 });
             }
@@ -725,11 +848,8 @@ impl Desktop {
                 }
                 press.dragging = true;
                 let serial = press.serial;
-                // Events keep coming from the pressed icon's surface (implicit grab), in
-                // its coordinates.
-                let p = self.views[index].pos;
-                let at = (f64::from(p.0) + ev.position.0, f64::from(p.1) + ev.position.1);
-                self.drag_motion(globals, text, config, Some(at));
+                let at = spot(self);
+                self.drag_motion(globals, text, config, at);
                 // Files go to other programs too (then the compositor takes the pointer
                 // and drag and drop events drive the icons).
                 if start {
@@ -745,9 +865,8 @@ impl Desktop {
             }
             PointerEventKind::Release { button: BTN_LEFT, .. } => {
                 if self.press.as_ref().is_some_and(|p| p.dragging) {
-                    let p = self.views[index].pos;
-                    let at = (f64::from(p.0) + ev.position.0, f64::from(p.1) + ev.position.1);
-                    return self.drag_end(globals, text, config, Some(at));
+                    let at = spot(self);
+                    return self.drag_end(globals, qh, text, config, at);
                 }
                 self.press.take()?;
                 // A click (no drag) in a group selects that one icon.
@@ -769,21 +888,39 @@ impl Desktop {
         None
     }
 
-    /// Dragged icons follow the pointer, at `at` on the wallpaper (None: it left the
-    /// desktop for another program; the icons wait in their cells).
-    pub fn drag_motion(
-        &mut self,
-        globals: &Globals,
-        text: &mut Text,
-        config: &Config,
-        at: Option<(f64, f64)>,
-    ) {
+    /// Where the pointer at `position` on icon `index` is, on whichever monitor: events
+    /// keep coming from the pressed icon's surface (implicit grab), in its coordinates,
+    /// also beyond its monitor.
+    fn pointer_spot(&self, index: usize, position: (f64, f64)) -> Option<Spot> {
+        let v = self.views.get(index)?;
+        let h = self.hosts.get(v.host)?;
+        let at = (f64::from(v.pos.0) + position.0, f64::from(v.pos.1) + position.1);
+        let layout = (at.0 + f64::from(h.origin.0), at.1 + f64::from(h.origin.1));
+        Some(spot_at(&self.hosts, layout).unwrap_or(Spot { output: h.output, at }))
+    }
+
+    /// Whether `at` is on the monitor of the icons being dragged (there they follow the
+    /// pointer; elsewhere they wait in their cells).
+    pub fn on_drag_host(&self, at: Option<Spot>) -> bool {
+        let Some((press, at)) = self.press.as_ref().zip(at) else {
+            return false;
+        };
+        let host = self.views.get(press.index).map(|v| v.host);
+        host.and_then(|h| self.hosts.get(h))
+            .is_some_and(|h| h.output == at.output)
+    }
+
+    /// Dragged icons follow the pointer at `at` on their monitor (None: it left the
+    /// desktop for another program; on another monitor: the icons wait in their cells
+    /// and go there when let go).
+    pub fn drag_motion(&mut self, globals: &Globals, text: &mut Text, config: &Config, at: Option<Spot>) {
         let Some(press) = self.press.as_ref().filter(|p| p.dragging) else {
             return;
         };
         let pressed = press.index;
+        let own = self.on_drag_host(at);
         let mut places: Vec<(usize, (i32, i32))> = press.starts.clone();
-        if let Some(at) = at {
+        if let Some(at) = at.filter(|_| own).map(|s| s.at) {
             // The pressed icon keeps the grab point under the pointer, the rest of the
             // selection moves with it.
             let start = press
@@ -803,23 +940,23 @@ impl Desktop {
                 v.subsurface.set_position(pos.0, pos.1);
             }
         }
-        if let Some(host) = &self.host {
-            host.parent.commit();
-        }
-        // Over a trash or folder icon?
+        self.commit_hosts();
+        // Over a trash or folder icon (on any monitor)?
         let target = at.and_then(|at| self.drop_target(config, at));
         self.set_target(globals, text, config, target);
     }
 
-    /// Dragged icons were let go at `at` on the wallpaper (None: elsewhere, or the drag
-    /// was cancelled: they go back to their cells).
+    /// Dragged icons were let go at `at` (None: elsewhere, or the drag was cancelled:
+    /// they go back to their cells).
     pub fn drag_end(
         &mut self,
         globals: &Globals,
+        qh: &QueueHandle<Shell>,
         text: &mut Text,
         config: &Config,
-        at: Option<(f64, f64)>,
+        at: Option<Spot>,
     ) -> Option<Event> {
+        let own = self.on_drag_host(at);
         let press = self.press.take().filter(|p| p.dragging)?;
         self.last_click = None;
         self.pass_through(None, &press, false);
@@ -837,8 +974,65 @@ impl Desktop {
             let files: Vec<_> = self.selected.iter().filter_map(|&i| self.file(i)).collect();
             return (!files.is_empty()).then_some(Event::Drop { target, files, at });
         }
-        self.drop_icons(config, press.index);
+        if own {
+            self.drop_icons(config, press.index);
+        } else {
+            self.put_back(&press);
+            self.move_icons(globals, qh, text, config, &press, at);
+        }
         None
+    }
+
+    /// Dragged icons were let go on another monitor: they move there, to the free cells
+    /// nearest to the pointer (the pressed one where it was let go).
+    fn move_icons(
+        &mut self,
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        text: &mut Text,
+        config: &Config,
+        press: &Press,
+        at: Spot,
+    ) {
+        let Some(to) = self.host_index(at.output) else {
+            return;
+        };
+        let grid = Grid::new(config, self.hosts[to].area);
+        let mut moving: Vec<usize> = vec![press.index];
+        moving.extend(press.starts.iter().map(|s| s.0).filter(|&i| i != press.index));
+        let mut taken: Vec<(i32, i32)> = self
+            .views
+            .iter()
+            .enumerate()
+            .filter(|(i, v)| v.host == to && !moving.contains(i))
+            .map(|(_, v)| grid.cell_at(v.pos))
+            .collect();
+        // The pressed icon's cell under the grab point, the others keep their offsets.
+        let first = self.views[press.index].pos;
+        let corner = (
+            (at.at.0 - press.grab.0).round() as i32,
+            (at.at.1 - press.grab.1).round() as i32,
+        );
+        let name = self.hosts[to].name.clone();
+        for &i in &moving {
+            let p = self.views[i].pos;
+            let wanted = (corner.0 + p.0 - first.0, corner.1 + p.1 - first.1);
+            let cell = grid.nearest_free(wanted, &taken);
+            taken.push(cell);
+            let pos = grid.origin(cell);
+            let Some(mut view) = self.new_view(globals, qh, to, pos) else {
+                return;
+            };
+            std::mem::swap(&mut self.views[i], &mut view);
+            view.destroy();
+            self.positions
+                .set(&self.items[i].id, &name, (cell.0 as u32, cell.1 as u32));
+            self.draw(globals, text, config, i);
+        }
+        self.commit_hosts();
+        self.save_positions(config);
+        log::debug!("desktop: {} icon(s) moved to {name}", moving.len());
+        self.log_layout();
     }
 
     /// While a drag runs, the dragged icons let the pointer through to what is under
@@ -864,9 +1058,7 @@ impl Desktop {
                 v.surface.commit();
             }
         }
-        if let Some(host) = &self.host {
-            host.parent.commit();
-        }
+        self.commit_hosts();
     }
 
     fn put_back(&mut self, press: &Press) {
@@ -876,9 +1068,7 @@ impl Desktop {
                 v.subsurface.set_position(pos.0, pos.1);
             }
         }
-        if let Some(host) = &self.host {
-            host.parent.commit();
-        }
+        self.commit_hosts();
     }
 
     /// The image under the pointer while icons are dragged over other programs: the
@@ -898,7 +1088,10 @@ impl Desktop {
             surface.commit();
             return;
         }
-        let (Some(host), Some(press)) = (&self.host, &self.press) else {
+        let Some(press) = &self.press else {
+            return;
+        };
+        let Some(host) = self.views.get(press.index).and_then(|v| self.hosts.get(v.host)) else {
             return;
         };
         let Some(item) = self.items.get(press.index) else {
@@ -944,7 +1137,10 @@ impl Desktop {
     /// Dragged icons were let go: snap each to the nearest free cell (the pressed one
     /// first, so it lands where it was dropped) and remember the places.
     fn drop_icons(&mut self, config: &Config, pressed: usize) {
-        let Some(host) = &self.host else { return };
+        let Some(h) = self.views.get(pressed).map(|v| v.host) else {
+            return;
+        };
+        let Some(host) = self.hosts.get(h) else { return };
         let grid = Grid::new(config, host.area);
         let mut moving: Vec<usize> = vec![pressed];
         moving.extend(self.selected.iter().copied().filter(|&i| i != pressed));
@@ -952,7 +1148,7 @@ impl Desktop {
             .views
             .iter()
             .enumerate()
-            .filter(|(i, _)| !moving.contains(i))
+            .filter(|(i, v)| v.host == h && !moving.contains(i))
             .map(|(_, v)| grid.cell_at(v.pos))
             .collect();
         for &i in &moving {
@@ -962,37 +1158,52 @@ impl Desktop {
             let v = &mut self.views[i];
             v.pos = pos;
             v.subsurface.set_position(pos.0, pos.1);
+            // Moved on purpose: this is its place now, even away from its own monitor.
+            v.away = false;
         }
+        let name = host.name.clone();
         host.parent.commit();
-        // Saved positions of all icons: the ones never moved keep their current cells, so
-        // a later change of the item list does not shuffle them.
-        for (item, view) in self.items.iter().zip(&self.views) {
-            let (c, r) = grid.cell_at(view.pos);
-            self.positions.set(&item.id, (c as u32, r as u32));
-        }
-        self.positions.save();
+        self.save_positions(config);
         log::debug!(
-            "desktop: {} moved to cell {:?}",
+            "desktop: {} moved to cell {:?} on {name}",
             self.items[pressed].id,
-            grid.cell_at(self.views[pressed].pos)
+            grid.cell_at(self.views[pressed].pos),
         );
     }
 
-    /// The icon at `at` (wallpaper coordinates) that can take the dragged icons: the trash
-    /// or a folder, not one of the dragged ones.
-    fn drop_target(&self, config: &Config, at: (f64, f64)) -> Option<usize> {
+    /// Save the places of all icons: the ones never moved keep their current cells, so a
+    /// later change of the item list does not shuffle them. Icons waiting for their own
+    /// monitor keep its place.
+    fn save_positions(&mut self, config: &Config) {
+        let grids: Vec<Grid> = self.hosts.iter().map(|h| Grid::new(config, h.area)).collect();
+        for (item, view) in self.items.iter().zip(&self.views) {
+            if view.away {
+                continue;
+            }
+            let (Some(host), Some(grid)) = (self.hosts.get(view.host), grids.get(view.host)) else {
+                continue;
+            };
+            let (c, r) = grid.cell_at(view.pos);
+            self.positions.set(&item.id, &host.name, (c as u32, r as u32));
+        }
+        self.positions.save();
+    }
+
+    /// The icon at `at` that can take the dragged icons: the trash or a folder, not one
+    /// of the dragged ones.
+    fn drop_target(&self, config: &Config, at: Spot) -> Option<usize> {
         self.icon_at(config, at, &self.selected)
     }
 
-    /// The trash or folder icon at `at` (wallpaper coordinates), but none of `skip`.
-    fn icon_at(&self, config: &Config, at: (f64, f64), skip: &[usize]) -> Option<usize> {
-        let host = self.host.as_ref()?;
-        let grid = Grid::new(config, host.area);
-        let (x, y) = (at.0 as i32, at.1 as i32);
+    /// The trash or folder icon at `at`, but none of `skip`.
+    fn icon_at(&self, config: &Config, at: Spot, skip: &[usize]) -> Option<usize> {
+        let h = self.host_index(at.output)?;
+        let grid = Grid::new(config, self.hosts[h].area);
+        let (x, y) = (at.at.0 as i32, at.at.1 as i32);
         self.views
             .iter()
             .enumerate()
-            .filter(|(i, _)| !skip.contains(i))
+            .filter(|(i, v)| v.host == h && !skip.contains(i))
             .find(|(_, v)| overlaps((x, y, 1, 1), (v.pos.0, v.pos.1, grid.cell.0, grid.cell.1)))
             .map(|(i, _)| i)
             .filter(|&i| self.takes_drops(i))
@@ -1020,14 +1231,20 @@ impl Desktop {
         }
     }
 
-    /// Where a drag from another program is over the desktop, in wallpaper coordinates:
-    /// `pos` is on `surface`, the wallpaper or one of the icons (None: neither).
-    pub fn dnd_point(&self, surface: &WlSurface, pos: (f64, f64)) -> Option<(f64, f64)> {
-        if self.is_host(surface) {
-            return Some(pos);
+    /// Where a drag is over the desktop: `pos` is on `surface`, a wallpaper or one of the
+    /// icons (None: neither).
+    pub fn dnd_point(&self, surface: &WlSurface, pos: (f64, f64)) -> Option<Spot> {
+        if let Some(h) = self.host_of_surface(surface) {
+            return Some(Spot {
+                output: self.hosts[h].output,
+                at: pos,
+            });
         }
         let v = self.views.iter().find(|v| v.surface == *surface)?;
-        Some((f64::from(v.pos.0) + pos.0, f64::from(v.pos.1) + pos.1))
+        Some(Spot {
+            output: self.hosts.get(v.host)?.output,
+            at: (f64::from(v.pos.0) + pos.0, f64::from(v.pos.1) + pos.1),
+        })
     }
 
     /// Files from another program are dragged over `at` (None: gone): the trash or a
@@ -1037,7 +1254,7 @@ impl Desktop {
         globals: &Globals,
         text: &mut Text,
         config: &Config,
-        at: Option<(f64, f64)>,
+        at: Option<Spot>,
     ) -> Option<usize> {
         let target = at.and_then(|at| self.icon_at(config, at, &[]));
         if target != self.dnd_target {
@@ -1049,18 +1266,18 @@ impl Desktop {
         target
     }
 
-    /// The trash or folder icon at `at` (wallpaper coordinates) for dropped files.
-    pub fn dnd_target_at(&self, config: &Config, at: (f64, f64)) -> Option<usize> {
+    /// The trash or folder icon at `at` for dropped files.
+    pub fn dnd_target_at(&self, config: &Config, at: Spot) -> Option<usize> {
         self.icon_at(config, at, &[])
     }
 
-    /// Whether `surface` is the wallpaper the icons stand on.
+    /// Whether `surface` is a wallpaper the icons stand on.
     pub fn is_host(&self, surface: &WlSurface) -> bool {
-        self.host.as_ref().is_some_and(|h| h.parent == *surface)
+        self.host_of_surface(surface).is_some()
     }
 
-    /// A pointer event on the host's wallpaper (between icons): the left button drags
-    /// a selection rectangle; a click without dragging clears the selection.
+    /// A pointer event on a host's wallpaper (between icons): the left button drags a
+    /// selection rectangle; a click without dragging clears the selection.
     pub fn wallpaper_pointer(
         &mut self,
         globals: &Globals,
@@ -1069,24 +1286,29 @@ impl Desktop {
         config: &Config,
         ev: &PointerEvent,
     ) {
+        let Some(h) = self.host_of_surface(&ev.surface) else {
+            return;
+        };
         match ev.kind {
             PointerEventKind::Press { button: BTN_LEFT, .. } => {
                 self.select(globals, text, config, None);
                 if let Some(old) = self.band.take() {
                     old.destroy();
                 }
-                self.band = self.new_band(globals, qh, config, ev.position);
+                self.band = self.new_band(globals, qh, config, h, ev.position);
             }
             PointerEventKind::Motion { .. } => {
-                let Some(band) = &self.band else { return };
+                let Some(band) = self.band.as_ref().filter(|b| b.host == h) else {
+                    return;
+                };
                 let rect = band_rect(band.start, ev.position);
                 self.place_band(rect);
-                let grid = self.host.as_ref().map(|h| Grid::new(config, h.area));
-                let Some(grid) = grid else { return };
+                let grid = Grid::new(config, self.hosts[h].area);
                 let hit: Vec<usize> = self
                     .views
                     .iter()
                     .enumerate()
+                    .filter(|(_, v)| v.host == h)
                     .filter(|(_, v)| overlaps(rect, (v.pos.0, v.pos.1, grid.cell.0, grid.cell.1)))
                     .map(|(i, _)| i)
                     .collect();
@@ -1095,24 +1317,22 @@ impl Desktop {
             PointerEventKind::Release { button: BTN_LEFT, .. } => {
                 if let Some(band) = self.band.take() {
                     band.destroy();
-                    if let Some(host) = &self.host {
-                        host.parent.commit();
-                    }
+                    self.commit_hosts();
                 }
             }
             _ => {}
         }
     }
 
-    /// The rectangle's surfaces, not shown until the pointer moves.
+    /// The rectangle's surfaces on host `h`, not shown until the pointer moves.
     fn new_band(
         &self,
         globals: &Globals,
         qh: &QueueHandle<Shell>,
         config: &Config,
+        h: usize,
         start: (f64, f64),
     ) -> Option<Band> {
-        let host = self.host.as_ref()?;
         let spb = globals.single_pixel.as_ref()?;
         globals.viewporter.as_ref()?;
         let accent = config.theme.accent;
@@ -1131,10 +1351,11 @@ impl Desktop {
         let buffers = vec![pixel(0x40), pixel(0xd0)];
         let mut parts = Vec::new();
         for _ in 0..5 {
-            let view = self.new_view(globals, qh, &host.parent, (start.0 as i32, start.1 as i32))?;
+            let view = self.new_view(globals, qh, h, (start.0 as i32, start.1 as i32))?;
             parts.push(view);
         }
         Some(Band {
+            host: h,
             start,
             parts,
             buffers,
@@ -1143,7 +1364,8 @@ impl Desktop {
 
     /// Show the rectangle at `rect` (x, y, w, h).
     fn place_band(&self, (x, y, w, h): (i32, i32, i32, i32)) {
-        let (Some(band), Some(host)) = (&self.band, &self.host) else {
+        let Some(band) = &self.band else { return };
+        let Some(host) = self.hosts.get(band.host) else {
             return;
         };
         let edges = [
@@ -1282,17 +1504,21 @@ impl Desktop {
             .is_some_and(|v| v.surface == *surface)
     }
 
-    /// A file was renamed from `old` to `new`: its icon keeps its cell.
+    /// A file was renamed from `old` to `new`: its icon keeps its place.
     pub fn renamed(&mut self, config: &Config, old: &str, new: &str) {
-        // Its current cell, saved or not.
-        let shown = self.index_of(old).zip(self.host.as_ref()).map(|(i, host)| {
-            let (c, r) = Grid::new(config, host.area).cell_at(self.views[i].pos);
-            (c as u32, r as u32)
+        // Its current cell, saved or not (but an icon waiting for its monitor keeps the
+        // saved place).
+        let shown = self.index_of(old).and_then(|i| {
+            let v = self.views.get(i).filter(|v| !v.away)?;
+            let host = self.hosts.get(v.host)?;
+            let (c, r) = Grid::new(config, host.area).cell_at(v.pos);
+            Some((host.name.clone(), (c as u32, r as u32)))
         });
-        if let Some(cell) = shown.or_else(|| self.positions.get(old)) {
-            self.positions.set(new, cell);
-            self.positions.save();
+        match shown {
+            Some((name, cell)) => self.positions.set(new, &name, cell),
+            None => self.positions.copy(old, new),
         }
+        self.positions.save();
     }
 
     /// The icon of the item with this id (file name).
@@ -1305,23 +1531,31 @@ impl Desktop {
         &self.selected
     }
 
-    /// Put the item with file name `id` (made just now) in the cell at `at` on the
-    /// wallpaper, before the rescan that shows it.
-    pub fn place_new(&mut self, config: &Config, id: &str, at: (f64, f64)) {
+    /// Put the item with file name `id` (made just now) in the cell at `at`, before the
+    /// rescan that shows it.
+    pub fn place_new(&mut self, config: &Config, id: &str, at: Spot) {
         self.place_new_many(config, &[id], at);
     }
 
     /// `place_new` for several new items: the first in the cell at `at`, the others in
     /// the free cells nearest to it.
-    pub fn place_new_many(&mut self, config: &Config, ids: &[&str], at: (f64, f64)) {
-        let Some(host) = &self.host else { return };
+    pub fn place_new_many(&mut self, config: &Config, ids: &[&str], at: Spot) {
+        let Some(h) = self.host_index(at.output) else {
+            return;
+        };
+        let host = &self.hosts[h];
         let grid = Grid::new(config, host.area);
-        let (x, y) = (at.0 as i32 - grid.cell.0 / 2, at.1 as i32 - grid.cell.1 / 2);
-        let mut taken: Vec<(i32, i32)> = self.views.iter().map(|v| grid.cell_at(v.pos)).collect();
+        let (x, y) = (at.at.0 as i32 - grid.cell.0 / 2, at.at.1 as i32 - grid.cell.1 / 2);
+        let mut taken: Vec<(i32, i32)> = self
+            .views
+            .iter()
+            .filter(|v| v.host == h)
+            .map(|v| grid.cell_at(v.pos))
+            .collect();
         for id in ids {
             let (c, r) = grid.nearest_free((x, y), &taken);
             taken.push((c, r));
-            self.positions.set(id, (c as u32, r as u32));
+            self.positions.set(id, &host.name, (c as u32, r as u32));
         }
         self.positions.save();
     }
@@ -1417,6 +1651,41 @@ fn draw_field(
     text.draw(pixmap, &edit.text, &dark, x0, top, field);
 }
 
+/// Where an icon wants to stand: its host, whether it waits away from its own monitor,
+/// and its cell (None: any free one).
+type Wanted = (usize, bool, Option<(u32, u32)>);
+
+/// A subsurface of `parent` at `pos`, not drawn yet.
+fn new_surface(
+    globals: &Globals,
+    qh: &QueueHandle<Shell>,
+    parent: &WlSurface,
+    pos: (i32, i32),
+) -> Option<View> {
+    let Some(subcompositor) = &globals.subcompositor else {
+        log::warn!("desktop icons need wl_subcompositor");
+        return None;
+    };
+    let surface = globals.compositor.create_surface(qh);
+    let subsurface = subcompositor.get_subsurface(&surface, parent, qh, Ignore);
+    subsurface.set_desync();
+    subsurface.set_position(pos.0, pos.1);
+    let viewport = globals
+        .viewporter
+        .as_ref()
+        .map(|v| v.get_viewport(&surface, qh, Ignore));
+    Some(View {
+        surface,
+        subsurface,
+        viewport,
+        pos,
+        host: 0,
+        away: false,
+        image: None,
+        wide: false,
+    })
+}
+
 /// The rectangle between two points (x, y, w, h), at least 1x1.
 fn band_rect(a: (f64, f64), b: (f64, f64)) -> (i32, i32, i32, i32) {
     let (x0, x1) = (a.0.min(b.0).round() as i32, a.0.max(b.0).round() as i32);
@@ -1488,18 +1757,13 @@ impl Grid {
         best
     }
 
-    /// A cell for every item: its saved one when inside the grid and free, else the
-    /// first free cell, column by column.
-    fn assign(&self, items: &[Item], positions: &Positions) -> Vec<(i32, i32)> {
-        self.assign_with(items, |id| positions.get(id))
-    }
-
-    /// [`Grid::assign`] with the wanted cells from `wanted`.
-    fn assign_with(&self, items: &[Item], wanted: impl Fn(&str) -> Option<(u32, u32)>) -> Vec<(i32, i32)> {
-        let mut out: Vec<Option<(i32, i32)>> = vec![None; items.len()];
+    /// A cell for every item, from the cells they want (in order): its wanted one when
+    /// inside the grid and free, else the first free cell, column by column.
+    fn assign(&self, wanted: &[Option<(u32, u32)>]) -> Vec<(i32, i32)> {
+        let mut out: Vec<Option<(i32, i32)>> = vec![None; wanted.len()];
         let mut taken: Vec<(i32, i32)> = Vec::new();
-        for (i, item) in items.iter().enumerate() {
-            if let Some((c, r)) = wanted(&item.id) {
+        for (i, w) in wanted.iter().enumerate() {
+            if let Some((c, r)) = *w {
                 let cell = (c as i32, r as i32);
                 if cell.0 < self.cols && cell.1 < self.rows && !taken.contains(&cell) {
                     out[i] = Some(cell);
@@ -1526,25 +1790,13 @@ impl Grid {
 mod tests {
     use super::*;
 
-    fn item(id: &str) -> Item {
-        Item {
-            id: id.into(),
-            label: id.into(),
-            icons: Vec::new(),
-            open: Open::Computer,
-        }
-    }
-
     #[test]
     fn cells_fill_columns_and_keep_saved_places() {
         let config = Config::default();
         let grid = Grid::new(&config, (0, 0, 1920, 1040));
         assert!(grid.rows > 5 && grid.cols > 10, "{} x {}", grid.cols, grid.rows);
-        let mut positions = Positions::default();
-        positions.set("b", (3, 2));
-        positions.set("c", (3, 2)); // taken by b: c gets a free cell
-        positions.set("far", (500, 0)); // outside the grid
-        let cells = grid.assign(&[item("a"), item("b"), item("c"), item("far")], &positions);
+        // a: nothing saved; c wants b's cell; far is outside the grid.
+        let cells = grid.assign(&[None, Some((3, 2)), Some((3, 2)), Some((500, 0))]);
         assert_eq!(cells, vec![(0, 0), (3, 2), (0, 1), (0, 2)]);
         assert_eq!(grid.cell_at(grid.origin((3, 2))), (3, 2));
         // Dropped on a taken cell: a neighbour.
@@ -1555,14 +1807,10 @@ mod tests {
     #[test]
     fn a_new_item_does_not_move_the_others() {
         let grid = Grid::new(&Config::default(), (0, 0, 1920, 1040));
-        let before = grid.assign(&[item("a"), item("c")], &Positions::default());
-        // "b" sorts between them; the icons there keep their current cells.
-        let now = |id: &str| match id {
-            "a" => Some((before[0].0 as u32, before[0].1 as u32)),
-            "c" => Some((before[1].0 as u32, before[1].1 as u32)),
-            _ => None,
-        };
-        let cells = grid.assign_with(&[item("a"), item("b"), item("c")], now);
+        let before = grid.assign(&[None, None]);
+        let now = |i: usize| Some((before[i].0 as u32, before[i].1 as u32));
+        // A new item sorts between them; the icons there keep their current cells.
+        let cells = grid.assign(&[now(0), None, now(1)]);
         assert_eq!((cells[0], cells[2]), (before[0], before[1]));
         assert!(cells[1] != cells[0] && cells[1] != cells[2]);
     }

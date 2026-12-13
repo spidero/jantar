@@ -39,6 +39,9 @@ version = 1
 [wallpaper]
 mode = "single"
 image = "$WALL"
+[panel]
+# A little more see-through than the default (0.7): the wallpaper shows under the panel.
+opacity = 0.55
 [panel.widget.pinned]
 apps = ["brave-browser.desktop", "org.gnome.Nautilus.desktop", "libreoffice-writer.desktop", "vlc.desktop", "org.kde.kate.desktop"]
 [term]
@@ -204,9 +207,9 @@ sed -i 's/^mode = "gradient"/mode = "single"/' "$XDG_CONFIG_HOME/jantar/jantar.t
 sleep 1.5
 
 # Plugins: a command's output ("up …") and the bundled cpu plugin; the config reloads live.
+sed -i '/^opacity = 0.55$/a widgets = ["launcher", "pinned", "tasklist", "spacer", "desktops", "uptime", "cpu", "tray", "volume", "network", "battery", "clock"]' \
+    "$XDG_CONFIG_HOME/jantar/jantar.toml"
 cat >>"$XDG_CONFIG_HOME/jantar/jantar.toml" <<'TOML'
-[panel]
-widgets = ["launcher", "pinned", "tasklist", "spacer", "desktops", "uptime", "cpu", "tray", "volume", "network", "battery", "clock"]
 [plugins.uptime]
 command = "uptime -p | sed 's/^up //; s/ hours\\?/h/; s/ minutes\\?/m/; s/,//; s/^/up /'"
 interval = 60
@@ -220,7 +223,7 @@ grim -s 2 -g "640,610 640x110" "$OUT/plugins.png"
 if [[ -d $XDG_DATA_HOME/jantar/plugins/weather ]]; then
     cat >>"$XDG_CONFIG_HOME/jantar/jantar.toml" <<'TOML'
 [plugins.weather]
-city = "Kraków"
+city = "Cisna"
 [[desktop.tiles]]
 plugin = "weather"
 x = 1030

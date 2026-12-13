@@ -339,12 +339,14 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 /// Polkit authentication agents, most fitting first: the one that asks for the
 /// administrator password when a program needs it. `{libexec}` stands for the
 /// directories such agents are installed in.
-pub const POLKIT_AGENTS: [&str; 6] = [
+pub const POLKIT_AGENTS: [&str; 7] = [
     "{libexec}/polkit-kde-authentication-agent-1",
     "{libexec}/polkit-gnome-authentication-agent-1",
     // Debian and Ubuntu (policykit-1-gnome).
     "/usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1",
     "{libexec}/polkit-mate-authentication-agent-1",
+    // Arch Linux (mate-polkit).
+    "/usr/lib/mate-polkit/polkit-mate-authentication-agent-1",
     "lxqt-policykit-agent",
     "{libexec}/polkit-gnome/polkit-gnome-authentication-agent-1",
 ];

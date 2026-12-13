@@ -56,6 +56,7 @@ pub enum Page {
     DefaultApps,
     Autostart,
     Plugins,
+    About,
 }
 
 /// Accent swatches on the appearance page.
@@ -196,6 +197,7 @@ enum Field {
 #[derive(Debug, Clone)]
 pub enum Message {
     Page(Page),
+    About(crate::about_page::Message),
     Displays(displays_page::Message),
     Panel(panel_page::Message),
     Term(term_page::Message),
@@ -557,6 +559,7 @@ impl App {
                 }
                 return Task::none();
             }
+            Message::About(m) => crate::about_page::update(m),
             Message::Page(page) => {
                 self.page = page;
                 // "Saved" belongs to the page it was made on.
@@ -576,7 +579,18 @@ impl App {
                                     d.list()
                                         .into_iter()
                                         .filter(|d| d.enabled)
-                                        .map(|d| (d.name, d.description))
+                                        .map(|d| {
+                                            // Make and model: the description also holds the
+                                            // serial and the connector, too long for the list.
+                                            let short = [d.make.as_str(), d.model.as_str()]
+                                                .iter()
+                                                .filter(|s| !s.trim().is_empty())
+                                                .copied()
+                                                .collect::<Vec<_>>()
+                                                .join(" ");
+                                            let label = if short.is_empty() { d.description } else { short };
+                                            (d.name, label)
+                                        })
                                         .collect()
                                 })
                                 .map_err(|e| e.to_string())
@@ -1041,6 +1055,7 @@ impl App {
             entry(Page::DefaultApps, Msg::DefaultApps),
             entry(Page::Autostart, Msg::Autostart),
             entry(Page::Plugins, Msg::Plugins),
+            entry(Page::About, Msg::About),
         ]
         .spacing(4)
         .padding(12)
@@ -1106,6 +1121,13 @@ impl App {
             ))
             .height(Length::Fill)
             .into(),
+            Page::About => container(scrollable(
+                container(crate::about_page::view(self.lang).map(Message::About))
+                    .padding(24)
+                    .max_width(640),
+            ))
+            .height(Length::Fill)
+            .into(),
             Page::Plugins => container(scrollable(
                 column![
                     self.plugins.view(&self.config, self.lang).map(Message::Plugins),
@@ -1129,11 +1151,15 @@ impl App {
         // color per surface, not per buffer, so after a theme change the second buffer would
         // repaint only the changed widgets and keep the old background around them. A quad
         // in the theme's color changes with it and damages the whole window in every buffer.
-        container(row![sidebar, rule::vertical(1), content])
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(|theme: &Theme| container::Style::default().background(theme.palette().background))
-            .into()
+        container(row![
+            scrollable(sidebar).height(Length::Fill),
+            rule::vertical(1),
+            content
+        ])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(|theme: &Theme| container::Style::default().background(theme.palette().background))
+        .into()
     }
 
     fn wallpaper_page(&self) -> Element<'_, Message> {
@@ -1279,7 +1305,9 @@ impl App {
         if let Some((list, chosen)) = self.monitor_choices() {
             page = page.push(labeled(
                 t(Msg::WallMonitor),
-                pick_list(list, Some(chosen), Message::Monitor).into(),
+                pick_list(list, Some(chosen), Message::Monitor)
+                    .width(Length::Fill)
+                    .into(),
             ));
         }
         let page = if let Some(name) = &self.monitor {

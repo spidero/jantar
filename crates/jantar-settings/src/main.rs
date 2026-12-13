@@ -6,6 +6,7 @@
 //! Changes are written to `jantar.toml` immediately; the shell reloads it on its own.
 //! Only one instance runs per Wayland display.
 
+mod about_page;
 mod accent;
 mod app;
 mod autostart_page;
@@ -61,6 +62,7 @@ fn main() -> ExitCode {
                 Some("keys") => page = Page::Keys,
                 Some("autostart") => page = Page::Autostart,
                 Some("plugins") => page = Page::Plugins,
+                Some("about") => page = Page::About,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
             "--monitor" => monitor = args.next().filter(|m| !m.is_empty()),
@@ -70,7 +72,7 @@ fn main() -> ExitCode {
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|plugins] [--monitor OUTPUT] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|plugins|about] [--monitor OUTPUT] [--version]"
                 );
                 return ExitCode::from(2);
             }
@@ -115,7 +117,7 @@ fn main() -> ExitCode {
     let lang = Lang::detect();
 
     let window = iced::window::Settings {
-        size: iced::Size::new(720.0, 620.0),
+        size: window_size(),
         min_size: Some(iced::Size::new(560.0, 420.0)),
         platform_specific: iced::window::settings::PlatformSpecific {
             application_id: "jantar-settings".into(),
@@ -165,4 +167,16 @@ fn single_instance() -> Result<Option<std::fs::File>, Lock> {
         Err(rustix::io::Errno::WOULDBLOCK) => Err(Lock::Taken),
         Err(e) => Err(Lock::Unavailable(format!("{}: {e}", path.display()))),
     }
+}
+
+/// The window's first size: roomy enough for the widest pages; the scenarios keep the
+/// old, smaller one (`JANTAR_SETTINGS_SIZE=WxH`) so their clicks land where they did.
+fn window_size() -> iced::Size {
+    std::env::var("JANTAR_SETTINGS_SIZE")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some(iced::Size::new(w.parse().ok()?, h.parse().ok()?))
+        })
+        .unwrap_or(iced::Size::new(940.0, 680.0))
 }

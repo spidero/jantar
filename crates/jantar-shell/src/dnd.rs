@@ -36,6 +36,7 @@ use smithay_client_toolkit::{
 };
 
 use super::{Shell, TRASH_ACTION, TRASH_NOTE};
+use crate::desktop::Spot;
 use crate::menu::Action;
 use crate::{notifications, tr, tr::Msg};
 
@@ -79,9 +80,11 @@ struct Outgoing {
     /// The grab offset was set on `icon`.
     placed: bool,
     files: Vec<PathBuf>,
-    /// Over the desktop (the icons follow the pointer, no image); false at first, until
-    /// the first enter here.
+    /// Over the dragged icons' monitor (the icons follow the pointer, no image); false at
+    /// first, until the first enter here.
     over: bool,
+    /// Over the desktop on any monitor (a drop there is taken).
+    desk: bool,
     /// Dropped on the desktop: the shell did what the drop asked.
     done: bool,
     /// The action the target chose last.
@@ -96,8 +99,8 @@ struct Incoming {
     offer: DragOffer,
     /// The local files it carries, once read (empty: nothing we take).
     files: Option<Vec<PathBuf>>,
-    /// The pointer on the wallpaper (None: over another surface of ours).
-    at: Option<(f64, f64)>,
+    /// The pointer on the desktop (None: over another surface of ours).
+    at: Option<Spot>,
     /// The icon under the pointer that takes files (trash or folder).
     target: Option<usize>,
     dropped: bool,
@@ -188,6 +191,7 @@ impl Shell {
             placed,
             files,
             over: false,
+            desk: false,
             done: false,
             action: DndAction::empty(),
             leaves: 0,
@@ -196,15 +200,16 @@ impl Shell {
         }
     }
 
-    /// Our own drag is over `at` on the wallpaper (None: elsewhere): the icons follow,
-    /// or wait in their cells while the image of the icon is shown instead.
-    fn dnd_own_moved(&mut self, at: Option<(f64, f64)>) {
+    /// Our own drag is over `at` on the desktop (None: elsewhere): on the icons' own
+    /// monitor they follow, elsewhere they wait in their cells while the image of the
+    /// icon is shown instead.
+    fn dnd_own_moved(&mut self, at: Option<Spot>) {
         self.desktop
             .drag_motion(&self.globals, &mut self.text, &self.config, at);
+        let over = self.desktop.on_drag_host(at);
         let Some(out) = self.dnd.outgoing.as_mut() else {
             return;
         };
-        let over = at.is_some();
         if out.over != over {
             out.over = over;
             self.desktop
@@ -218,8 +223,9 @@ impl Shell {
             return;
         };
         if !out.done {
+            let qh = self.qh.clone();
             self.desktop
-                .drag_end(&self.globals, &mut self.text, &self.config, None);
+                .drag_end(&self.globals, &qh, &mut self.text, &self.config, None);
         }
         out.icon.destroy();
     }
@@ -327,8 +333,8 @@ impl Shell {
         }
     }
 
-    /// The pointer moved to `at` on the wallpaper (None: elsewhere).
-    fn dnd_moved(&mut self, at: Option<(f64, f64)>) {
+    /// The pointer moved to `at` on the desktop (None: elsewhere).
+    fn dnd_moved(&mut self, at: Option<Spot>) {
         let target = self
             .desktop
             .dnd_hover(&self.globals, &mut self.text, &self.config, at);
@@ -511,6 +517,7 @@ impl DataDeviceHandler for Shell {
         let at = self.desktop.dnd_point(surface, (x, y));
         if let Some(out) = self.dnd.outgoing.as_mut() {
             out.leaves += 1; // a pending leave is over
+            out.desk = at.is_some();
             // Our own icons: over the desktop they move, a drop there places them.
             let action = if at.is_some() {
                 DndAction::Move
@@ -575,8 +582,12 @@ impl DataDeviceHandler for Shell {
         };
         let at = self.desktop.dnd_point(&offer.surface, (x, y));
         if self.dnd.outgoing.is_some() {
-            let was = self.dnd.outgoing.as_ref().is_some_and(|o| o.over);
-            if was != at.is_some() {
+            let was = self
+                .dnd
+                .outgoing
+                .as_mut()
+                .map(|o| std::mem::replace(&mut o.desk, at.is_some()));
+            if was != Some(at.is_some()) {
                 let action = if at.is_some() {
                     DndAction::Move
                 } else {
@@ -606,9 +617,10 @@ impl DataDeviceHandler for Shell {
             {
                 o.finish();
             }
+            let qh = self.qh.clone();
             let event = self
                 .desktop
-                .drag_end(&self.globals, &mut self.text, &self.config, at);
+                .drag_end(&self.globals, &qh, &mut self.text, &self.config, at);
             if let Some(crate::desktop::Event::Drop { target, files, at }) = event {
                 self.drop_on_icon(target, files, at);
             }

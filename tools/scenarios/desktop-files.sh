@@ -35,7 +35,9 @@ TI="$REL/jantar-testinput extent 1280 720"
 D=$(dirname "$LOG")
 DESK=$SCRATCH/home/Desktop
 TRASH=$SCRATCH/data/Trash
-STATE=$SCRATCH/state/jantar/desktop-icons
+STATE_FILE=$SCRATCH/state/jantar/desktop-icons
+# The saved places without the monitor ("@HEADLESS-1<tab>col<tab>row<tab>name").
+state() { sed -E 's/^@[^\t]*\t//' "$STATE_FILE" >"$SCRATCH/places" 2>/dev/null; echo "$SCRATCH/places"; }
 
 pass() { echo "PASS $1" >>"$RESULT"; }
 fail() { echo "FAIL $1" >>"$RESULT"; }
@@ -90,12 +92,12 @@ check "new folder made" '[[ -d "$DESK/New folder" ]]'
 keys type Photos sleep 200 key Return sleep 600
 shot "$D/files-6-named.png"
 check "new folder named in place" '[[ -d $DESK/Photos && ! -e "$DESK/New folder" ]]'
-check "it stays where the menu opened" 'awk -F"\t" "\$3 == \"Photos\" && \$1 >= 4" "$STATE" | grep -q .'
+check "it stays where the menu opened" 'awk -F"\t" "\$3 == \"Photos\" && \$1 >= 4" "$(state)" | grep -q .'
 
 # 5. Rename e.txt (the selection is the name without .txt): Enter saves.
 touch "$DESK/e.txt" "$DESK/g.txt"
 sleep 0.6
-E=$(awk -F'\t' '$3 == "e.txt" { print $1 " " $2 }' "$STATE")
+E=$(awk -F'\t' '$3 == "e.txt" { print $1 " " $2 }' "$(state)")
 read -r EC ER <<<"${E:-0 3}"
 X=$(ix "$EC"); Y=$(iy "$ER")
 $TI move "$X" "$Y" click right sleep 500

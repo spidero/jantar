@@ -41,7 +41,9 @@ TOML
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput -p jantar-settings || exit 1
     fi
-    export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_STATE_HOME=$SCRATCH/state XDG_CACHE_HOME=$SCRATCH/cache \
+    # No installed plugins: the desktop menu then starts with "Desktop settings…".
+    export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=$SCRATCH/none \
+        XDG_STATE_HOME=$SCRATCH/state XDG_CACHE_HOME=$SCRATCH/cache \
         LANG=${LANG_TEST:-en_US.UTF-8} SCRATCH JANTAR_LOG=debug
     "$ROOT/tools/run-nested.sh" --release --no-build --headless --outputs 2 --timeout 50 \
         --script "$ROOT/tools/scenarios/wallpaper-monitors.sh"

@@ -2,6 +2,7 @@
 # Build Jantar packages (.deb and .rpm) from the files in dist/layout.txt, installed under /usr.
 #
 #   tools/package.sh [--channel stable|nightly] [--no-build] [--out DIR] [--deb-only|--rpm-only]
+#   tools/package.sh [--channel stable|nightly] --version    only print the version
 #
 # stable:  version from Cargo.toml (a release tag must match it).
 # nightly: <next version>~nightly.<commit date>.<commit>, so the next stable release replaces
@@ -20,6 +21,7 @@ BUILD=1
 OUT=$ROOT/target/packages
 DEB=1
 RPM=1
+PRINT_VERSION=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --channel) CHANNEL=$2; shift ;;
@@ -27,7 +29,8 @@ while [[ $# -gt 0 ]]; do
         --out) OUT=$2; shift ;;
         --deb-only) RPM=0 ;;
         --rpm-only) DEB=0 ;;
-        -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+        --version) PRINT_VERSION=1 ;;
+        -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -45,6 +48,11 @@ else
     fi
     stamp=$(TZ=UTC git -C "$ROOT" log -1 --date=format-local:%Y%m%d%H%M --format=%cd)
     VERSION=$base~nightly.$stamp.$(git -C "$ROOT" rev-parse --short=7 HEAD)
+fi
+# --version: only print it (tools/arch-package.sh builds with the same version).
+if [[ $PRINT_VERSION -eq 1 ]]; then
+    echo "$VERSION"
+    exit 0
 fi
 
 if [[ $BUILD -eq 1 ]]; then

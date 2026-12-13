@@ -202,7 +202,6 @@
  "af74f7c5": "Kopier",
  "8477952c": "Bakgrunnsbilder",
  "383efed0": "Jantar kommer med settet Rav. Kommandoen over legger til alle ti; for bare ett sett, angi det: <code>jantar-wallpapers-mountains</code>, <code>-baltic</code>, <code>-atlas</code>… (<a href=\"install.html#wallpapers\">listen</a>). På Fedora: <code>sudo dnf install jantar-wallpapers-all</code>.",
- "1f552eb7": "Installer Jantar fra de signerte apt- og dnf-arkivene: Ubuntu, Debian, Armbian og Fedora, stable og nightly.",
  "247d58d2": "Pakkene kommer fra signerte arkiver på dette nettstedet og tar med komponisten <a href=\"https://labwc.github.io/\">labwc</a>. Etter installasjonen logger du ut og velger <em>Jantar</em> i øktmenyen på innloggingsskjermen.",
  "18a4cf0c": "Ubuntu, Debian og Armbian",
  "42f25852": "Ubuntu 24.04 eller nyere, Debian 13 og Armbian-bilder basert på dem, på x86_64 eller arm64.",
@@ -216,7 +215,6 @@
  "d96e5b2d": "Stable",
  "8b841bbc": "Utgitte versjoner. Bruk kommandoene over.",
  "c9e429b1": "Nightly",
- "f4ceaf9b": "Bygges hver natt fra grenen <code>dev</code> når den har endret seg. Skriv <code>jantar-nightly</code> i stedet for <code>jantar-stable</code> i kommandoene over. En stabil versjon med samme nummer erstatter den.",
  "6a9927fb": "Signeringsnøkkel",
  "b38741e2": "Arkivene er signert med <a href=\"jantar.asc\">denne nøkkelen</a>, fingeravtrykk <code>@FINGERPRINT@</code>.",
  "dd705eff": "Andre måter",
@@ -298,5 +296,16 @@
  "b03be5c4": "Værikoner og andre symbolske ikoner på mørke fliser tegnes lyse, så de er lette å se.",
  "10a2d166": "Skjermspareren: det uskarpe bakgrunnsbildet med klokken, en kalender og været",
  "c2dd7903": "En skjermsparer du ordner selv",
- "82f7be26": "I stedet for en svart skjerm blir bakgrunnsbildet mørkere og uskarpt bak paneler du velger: klokken, datoen, en kalender, batteriet eller flisen til et programtillegg, for eksempel været. Dra dem dit du vil; de passer på alle skjermer."
+ "82f7be26": "I stedet for en svart skjerm blir bakgrunnsbildet mørkere og uskarpt bak paneler du velger: klokken, datoen, en kalender, batteriet eller flisen til et programtillegg, for eksempel været. Dra dem dit du vil; de passer på alle skjermer.",
+ "b93b920a": "Installer Jantar fra de signerte apt-, dnf- og pacman-pakkebrønnene: Ubuntu, Debian, Armbian, Fedora og Arch Linux, stable og nightly.",
+ "3ab04b37": "På x86_64: kommandoene stoler på nøkkelen, legger pakkebrønnen til i <code>/etc/pacman.conf</code> og installerer.",
+ "3e0be762": "Bygges hver natt fra grenen <code>dev</code> når den er endret. Skriv <code>nightly</code> i stedet for <code>stable</code> i kommandoene over. En stabil utgivelse av samme versjon erstatter den.",
+ "9476ae2a": "På Arch Linux kan du også bygge pakken selv fra utgivelsens kildekode: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">13. desember 2026</time>",
+ "854fe177": "<strong>Jantar for Arch Linux</strong> fra en egen, signert pacman-pakkebrønn, stable og nightly, eller bygget selv med <code>makepkg</code>. Se <a href=\"install.html#arch\">Installer</a>.",
+ "30640350": "Låseskjermen låses nå opp på Arch Linux og Fedora også.",
+ "03a162c4": "<strong>Ikoner og fliser på hver skjerm</strong>: dra dem fra én skjerm til en annen; skrivebordsmenyen virker likt på hver.",
+ "2fa016d0": "En <strong>Om</strong>-side: versjonen, lisensen og lenker til nettstedet, endringene, kildekoden og feilrapporter.",
+ "5935c35c": "Et større vindu i starten, og sidelisten ruller når den ikke får plass.",
+ "d7cd4eb2": "Bakgrunnsbilde-siden navngir skjermer etter merke og modell."
 }

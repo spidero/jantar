@@ -735,6 +735,7 @@ fn new_tile(tiles: &[Tile], plugin: String) -> Tile {
         .unwrap_or((RIGHT_EDGE, 16));
     Tile {
         plugin,
+        output: None,
         x,
         y,
         size: TileSize::Medium,

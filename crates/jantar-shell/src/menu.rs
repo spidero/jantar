@@ -46,15 +46,15 @@ pub enum Action {
     /// Open a desktop item.
     Open(crate::desktop::Open),
     /// Ask before emptying the trash (a second menu at this place).
-    EmptyTrashAsk((f64, f64)),
+    EmptyTrashAsk(crate::desktop::Spot),
     EmptyTrash,
     /// Ask before moving these desktop files to the trash (a second menu at this place).
-    TrashAsk(Vec<std::path::PathBuf>, (f64, f64)),
+    TrashAsk(Vec<std::path::PathBuf>, crate::desktop::Spot),
     Trash(Vec<std::path::PathBuf>),
     /// Rename desktop icon .0 in place.
     Rename(usize),
     /// A new folder on the desktop, at this place on the wallpaper.
-    NewFolder((f64, f64)),
+    NewFolder(crate::desktop::Spot),
     /// Start the application with this desktop file ID.
     Launch(String),
     /// Add it to / remove it from `[panel.widget.pinned] apps`.
@@ -63,7 +63,7 @@ pub enum Action {
     /// The panel's edit mode on or off.
     EditPanel(bool),
     /// Put this plugin's tile on the desktop, at this place on the wallpaper.
-    AddTile(String, (f64, f64)),
+    AddTile(String, crate::desktop::Spot),
     /// Desktop tile .0 gets this size.
     TileSize(usize, jantar_config::TileSize),
     /// Take desktop tile .0 away.

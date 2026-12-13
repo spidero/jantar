@@ -1,5 +1,6 @@
 # Builds the .deb and .rpm for amd64 and arm64 (called by release.yml and nightly.yml), each
-# on its own architecture's runner. On ubuntu-24.04 on purpose: its glibc (2.39) is the oldest
+# on its own architecture's runner, and the Arch Linux package (x86_64, in an archlinux
+# container, with makepkg and dist/arch/PKGBUILD). On ubuntu-24.04 on purpose: its glibc (2.39) is the oldest
 # the packages need, so they run on Ubuntu 24.04+, Debian 13, current Fedora and Armbian
 # (Ubuntu 24.04 or Debian 13 based). The rpms are signed with REPO_SIGNING_KEY.
 name: Packages
@@ -55,5 +56,39 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: packages-${{ matrix.arch }}
+          path: dist-out/
+          if-no-files-found: error
+
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - name: Git
+        run: pacman -Syu --noconfirm --needed git
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - name: The PKGBUILD's dependencies
+        run: pacman -S --noconfirm --needed $(. dist/arch/PKGBUILD && echo "${depends[@]} ${makedepends[@]}")
+      - name: Build the package
+        # makepkg refuses to run as root.
+        run: |
+          useradd -m builder
+          chown -R builder: .
+          su builder -c "git config --global --add safe.directory '$PWD' &&
+            tools/arch-package.sh --channel '${{ inputs.channel }}' --out dist-out"
+      - name: Sign the package
+        env:
+          REPO_SIGNING_KEY: ${{ secrets.REPO_SIGNING_KEY }}
+        run: |
+          export GNUPGHOME=$(mktemp -d)
+          printf '%s\n' "$REPO_SIGNING_KEY" | gpg --batch --quiet --import
+          key=$(gpg --with-colons --list-secret-keys | awk -F: '/^fpr/{print $10; exit}')
+          for f in dist-out/*.pkg.tar.zst; do gpg --batch --local-user "$key" --detach-sign "$f"; done
+          rm -rf "$GNUPGHOME"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-arch
           path: dist-out/
           if-no-files-found: error

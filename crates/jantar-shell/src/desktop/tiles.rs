@@ -1,7 +1,8 @@
-//! Plugin tiles on the desktop (`[[desktop.tiles]]`): each a `wl_subsurface` of the main
-//! monitor's wallpaper, like the icons, drawn from the plugin's `view("desktop")`.
-//! A tile is dragged with the left button (its place is saved), clicked like the plugin's
-//! panel widget, and has a menu on the right button.
+//! Plugin tiles on the desktop (`[[desktop.tiles]]`): each a `wl_subsurface` of its
+//! monitor's wallpaper (`output`, else the main monitor), like the icons, drawn from the
+//! plugin's `view("desktop")`. A tile is dragged with the left button, also to another
+//! monitor (its place is saved), clicked like the plugin's panel widget, and has a menu on
+//! the right button.
 
 use jantar_config::{Color, Config, Theme, Tile, TileSize};
 use jantar_ui::{Rect, Style, Text, line_height};
@@ -19,7 +20,7 @@ use smithay_client_toolkit::{
 };
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
-use super::{BTN_LEFT, BTN_RIGHT, DRAG_START, Host};
+use super::{BTN_LEFT, BTN_RIGHT, DRAG_START, Host, Spot, spot_at};
 use crate::plugins::{self, View};
 use crate::render::{self, Target};
 use crate::shell::{Globals, Ignore, Shell};
@@ -34,15 +35,15 @@ const PAD: f32 = 12.0;
 pub enum Event {
     /// Pass a click ("left" or "middle") to the plugin.
     Click(String, &'static str),
-    /// Right button on tile `index` (its place in `desktop.tiles`) at `at` (wallpaper
-    /// coordinates).
-    Menu {
+    /// Right button on tile `index` (its place in `desktop.tiles`) at `at`.
+    Menu { index: usize, at: Spot, serial: u32 },
+    /// Tile `index` was dragged to `pos` (wallpaper coordinates) on monitor `output` (also
+    /// when it was waiting there for its own monitor): save it.
+    Moved {
         index: usize,
-        at: (f64, f64),
-        serial: u32,
+        output: Option<String>,
+        pos: (i32, i32),
     },
-    /// Tile `index` was dragged to `pos` (wallpaper coordinates): save it.
-    Moved { index: usize, pos: (i32, i32) },
 }
 
 struct TileView {
@@ -53,6 +54,8 @@ struct TileView {
     surface: WlSurface,
     subsurface: WlSubsurface,
     viewport: Option<WpViewport>,
+    /// Its monitor: an index in `Tiles::hosts`.
+    host: usize,
     /// Top-left corner on the wallpaper (logical px).
     pos: (i32, i32),
     icon: IconCache,
@@ -71,9 +74,6 @@ impl TileView {
     }
 }
 
-/// The wallpaper surface, the area tiles may use (logical px) and the scale.
-type Place = (WlSurface, (i32, i32, i32, i32), u32);
-
 struct Press {
     index: usize,
     button: u32,
@@ -84,8 +84,8 @@ struct Press {
 
 pub struct Tiles {
     views: Vec<TileView>,
-    /// The wallpaper the tiles stand on: its surface, free area and scale.
-    host: Option<Place>,
+    /// The monitors tiles stand on, the main one first.
+    hosts: Vec<Host>,
     pool: Option<SlotPool>,
     format: Format,
     press: Option<Press>,
@@ -95,7 +95,7 @@ impl Tiles {
     pub fn new(globals: &Globals) -> Self {
         Self {
             views: Vec::new(),
-            host: None,
+            hosts: Vec::new(),
             pool: None,
             format: render::pick_format(&globals.shm),
             press: None,
@@ -111,8 +111,8 @@ impl Tiles {
         self.views.iter().find(|v| v.slot == slot).map(|v| &v.tile)
     }
 
-    /// The tiles of `config` on `host` (None: nowhere): surfaces made, moved or dropped,
-    /// everything drawn when something changed.
+    /// The tiles of `config` on `hosts` (empty: nowhere): surfaces made, moved or
+    /// dropped, everything drawn when something changed.
     #[allow(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
@@ -122,29 +122,35 @@ impl Tiles {
         icons: &IconTheme,
         config: &Config,
         plugins: &plugins::Host,
-        host: Option<&Host>,
+        hosts: &[Host],
     ) {
-        let host = host.map(|h| (h.parent.clone(), h.area, h.scale120));
-        let tiles: Vec<(usize, &Tile)> = config
+        // Each tile on its monitor; none named or not connected: the main one.
+        let host_of = |t: &Tile| {
+            t.output
+                .as_deref()
+                .and_then(|o| hosts.iter().position(|h| h.name == o))
+                .unwrap_or(0)
+        };
+        let tiles: Vec<(usize, &Tile, usize)> = config
             .desktop
             .tiles
             .iter()
             .enumerate()
             .filter(|(_, t)| jantar_config::is_plugin_name(&t.plugin))
+            .map(|(slot, t)| (slot, t, host_of(t)))
             .collect();
-        let same_host = self.host == host;
-        let same_tiles =
-            self.views.len() == tiles.len()
-                && self.views.iter().zip(&tiles).all(|(v, (slot, t))| {
-                    v.slot == *slot && v.tile.plugin == t.plugin && v.tile.size == t.size
-                });
-        if same_host && same_tiles {
+        let same_hosts = self.hosts == hosts;
+        let same_tiles = self.views.len() == tiles.len()
+            && self.views.iter().zip(&tiles).all(|(v, (slot, t, h))| {
+                v.slot == *slot && v.tile.plugin == t.plugin && v.tile.size == t.size && v.host == *h
+            });
+        if same_hosts && same_tiles {
             // Only places may have changed (a drag saved, the file edited).
             let mut moved = false;
-            for (v, (_, t)) in self.views.iter_mut().zip(&tiles) {
+            for (v, (_, t, _)) in self.views.iter_mut().zip(&tiles) {
                 if v.tile != **t {
                     v.tile = (*t).clone();
-                    let pos = place(&v.tile, self.host.as_ref().map(|h| h.1));
+                    let pos = place(&v.tile, self.hosts.get(v.host).map(|h| h.area));
                     if pos != v.pos {
                         v.pos = pos;
                         v.subsurface.set_position(pos.0, pos.1);
@@ -152,8 +158,8 @@ impl Tiles {
                     }
                 }
             }
-            if moved && let Some((parent, ..)) = &self.host {
-                parent.commit();
+            if moved {
+                self.commit_hosts();
             }
             return;
         }
@@ -161,19 +167,19 @@ impl Tiles {
         for v in self.views.drain(..) {
             v.destroy();
         }
-        self.host = host;
-        let Some((parent, area, _)) = self.host.clone() else {
+        self.hosts = hosts.to_vec();
+        if self.hosts.is_empty() {
             return;
-        };
+        }
         let Some(subcompositor) = &globals.subcompositor else {
             log::warn!("desktop tiles need wl_subcompositor");
             return;
         };
-        for (slot, t) in tiles {
+        for (slot, t, host) in tiles {
             let surface = globals.compositor.create_surface(qh);
-            let subsurface = subcompositor.get_subsurface(&surface, &parent, qh, Ignore);
+            let subsurface = subcompositor.get_subsurface(&surface, &self.hosts[host].parent, qh, Ignore);
             subsurface.set_desync();
-            let pos = place(t, Some(area));
+            let pos = place(t, Some(self.hosts[host].area));
             subsurface.set_position(pos.0, pos.1);
             let viewport = globals
                 .viewporter
@@ -185,6 +191,7 @@ impl Tiles {
                 surface,
                 subsurface,
                 viewport,
+                host,
                 pos,
                 icon: None,
             });
@@ -192,8 +199,18 @@ impl Tiles {
         for i in 0..self.views.len() {
             self.draw(globals, text, icons, config, plugins, i);
         }
-        parent.commit();
+        self.commit_hosts();
         log::debug!("desktop: {} tiles", self.views.len());
+        for v in &self.views {
+            let name = self.hosts.get(v.host).map_or("?", |h| h.name.as_str());
+            log::debug!("desktop: tile {} on {name} at {:?}", v.tile.plugin, v.pos);
+        }
+    }
+
+    fn commit_hosts(&self) {
+        for h in &self.hosts {
+            h.parent.commit();
+        }
     }
 
     /// Redraw the tiles of plugin `name` (its view changed; None: all).
@@ -222,10 +239,10 @@ impl Tiles {
         plugins: &plugins::Host,
         index: usize,
     ) {
-        let Some((_, _, scale120)) = self.host.clone() else {
+        let Some(view) = self.views.get_mut(index) else {
             return;
         };
-        let Some(view) = self.views.get_mut(index) else {
+        let Some(scale120) = self.hosts.get(view.host).map(|h| h.scale120) else {
             return;
         };
         let (lw, lh) = view.tile.size.size();
@@ -292,10 +309,13 @@ impl Tiles {
             PointerEventKind::Press { button, serial, .. } => {
                 if button == BTN_RIGHT {
                     self.press = None;
-                    let pos = self.views[index].pos;
-                    let at = (pos.0 as f64 + ev.position.0, pos.1 as f64 + ev.position.1);
+                    let v = &self.views[index];
+                    let at = Spot {
+                        output: self.hosts.get(v.host)?.output,
+                        at: (v.pos.0 as f64 + ev.position.0, v.pos.1 as f64 + ev.position.1),
+                    };
                     return Some(Event::Menu {
-                        index: self.views[index].slot,
+                        index: v.slot,
                         at,
                         serial,
                     });
@@ -316,16 +336,15 @@ impl Tiles {
                 }
                 press.dragging = true;
                 let i = press.index;
-                let area = self.host.as_ref().map(|h| h.1);
                 let v = self.views.get_mut(i)?;
+                let host = self.hosts.get(v.host)?;
+                // Over another monitor it waits at the edge; it goes there when let go.
                 let wanted = (v.pos.0 + dx.round() as i32, v.pos.1 + dy.round() as i32);
-                let pos = clamp(wanted, v.tile.size, area);
+                let pos = clamp(wanted, v.tile.size, Some(host.area));
                 if pos != v.pos {
                     v.pos = pos;
                     v.subsurface.set_position(pos.0, pos.1);
-                    if let Some((parent, ..)) = &self.host {
-                        parent.commit();
-                    }
+                    host.parent.commit();
                 }
                 None
             }
@@ -333,9 +352,37 @@ impl Tiles {
                 let press = self.press.take()?;
                 let v = self.views.get(press.index)?;
                 if press.dragging {
+                    // Let go on another monitor: the tile goes there, its grab point under
+                    // the pointer (kept inside when the next sync places it).
+                    let own = self.hosts.get(v.host)?;
+                    let layout = (
+                        f64::from(own.origin.0 + v.pos.0) + ev.position.0,
+                        f64::from(own.origin.1 + v.pos.1) + ev.position.1,
+                    );
+                    let to = spot_at(&self.hosts, layout)
+                        .and_then(|s| {
+                            self.hosts
+                                .iter()
+                                .position(|h| h.output == s.output)
+                                .map(|h| (h, s))
+                        })
+                        .filter(|&(h, _)| h != v.host);
+                    let (host, pos) = match to {
+                        Some((h, s)) => (
+                            h,
+                            (
+                                (s.at.0 - press.grab.0).round() as i32,
+                                (s.at.1 - press.grab.1).round() as i32,
+                            ),
+                        ),
+                        None => (v.host, v.pos),
+                    };
+                    // Saved with the monitor it was let go on (like the icons), also when
+                    // it was only waiting there for its own: its place is there now.
                     Some(Event::Moved {
                         index: v.slot,
-                        pos: v.pos,
+                        output: self.hosts.get(host).map(|h| h.name.clone()),
+                        pos,
                     })
                 } else if press.button == BTN_LEFT {
                     Some(Event::Click(v.tile.plugin.clone(), "left"))
