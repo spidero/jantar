@@ -288,5 +288,15 @@
  "7e52938a": "Prijungus USB atmintuką ar kortelę rodomas pranešimas su mygtukais Atverti ir Išstumti.",
  "dd907528": "Pradėkite rašyti, kad rastumėte programą. Prisekite naudojamas prie skydelio. Šalia jų: langų sąrašas, dėklas, garsumas ir ryškumas, Wi-Fi, Bluetooth, baterija, naujausi pranešimai ir laikrodis su kalendoriumi. Keturi virtualūs darbalaukiai, perjungiami skydelyje, <kbd>Ctrl</kbd>+<kbd>F1</kbd>…<kbd>F4</kbd> arba pelės ratuku virš fono.",
  "96507901": "Fonas, skaidrių peržiūra arba gradientas, su 4K fonų rinkiniais, diegiamais kaip paketai; ekranai, skydelis, virtualūs darbalaukiai, laikrodis, data ir laikas, naktinė šviesa, spalvos ir langų stilius, pranešimai, terminalas, klaviatūros išdėstymas ir spartieji klavišai, pelė ir jutiklinis kilimėlis, energija, numatytosios programos, programos prisijungus, papildiniai. Nėra mygtuko „Taikyti“: kiekvienas pakeitimas matomas iš karto.",
- "d73228bd": "Paspauskite <kbd>Super</kbd>+<kbd>L</kbd> arba atsitraukite nuo kompiuterio: po penkių minučių fonas patamsėja už didelio laikrodžio, po dešimties ekranai išsijungia ir užrakinami. Uždarius dangtį taip pat užrakinama. Rodomas vaizdo įrašas neleidžia ekranui užgesti."
+ "d73228bd": "Paspauskite <kbd>Super</kbd>+<kbd>L</kbd> arba atsitraukite nuo kompiuterio: po penkių minučių fonas patamsėja už didelio laikrodžio, po dešimties ekranai išsijungia ir užrakinami. Uždarius dangtį taip pat užrakinama. Rodomas vaizdo įrašas neleidžia ekranui užgesti.",
+ "c46674f4": "0.10.0 <time datetime=\"2026-12-13\">2026 m. gruodžio 13 d.</time>",
+ "109b050c": "Ekrano užsklanda",
+ "e6654719": "<strong>Skydeliai ekrano užsklandoje</strong>: laikrodis, data, kalendorius, baterija arba bet kurio papildinio plytelė, pvz., orai. Iš pradžių: laikrodis ir orai (kai jų papildinys įdiegtas).",
+ "62b1a5f1": "<strong>Kur tik norite</strong>: „Išdėstyti skydelius…“ parodo ekrano užsklandą, o skydelius tempiate pele. Jų vietos tinka bet kokio dydžio ekranui.",
+ "a00be5a4": "Puslapyje „Energija“: skydelių pridėjimas, šalinimas ir dydžio pasirinkimas.",
+ "f9cdd309": "Skydeliai retkarčiais pasislenka keliais taškais, kad niekas neįsidegtų ekrane.",
+ "b03be5c4": "Orų ir kitos simbolinės piktogramos ant tamsių plytelių piešiamos šviesiai, todėl gerai matomos.",
+ "10a2d166": "Ekrano užsklanda: sulietas fonas su laikrodžiu, kalendoriumi ir orais",
+ "c2dd7903": "Ekrano užsklanda, kurią išdėstote patys",
+ "82f7be26": "Vietoj juodo ekrano fonas pritemsta ir susilieja už jūsų pasirinktų skydelių: laikrodžio, datos, kalendoriaus, baterijos ar bet kurio papildinio plytelės, pvz., orų. Nutempkite juos, kur norite; jie tinka bet kuriam ekranui."
 }

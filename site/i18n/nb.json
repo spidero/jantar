@@ -288,5 +288,15 @@
  "7e52938a": "En minnepinne eller et kort viser et varsel med Åpne og Løs ut.",
  "dd907528": "Begynn å skrive for å finne et program. Fest dem du bruker til panelet. Ved siden av: vindulisten, systemkurven, volum og lysstyrke, Wi-Fi, Bluetooth, batteri, de siste varslene og en klokke med kalender. Fire virtuelle skrivebord, byttet fra panelet, med <kbd>Ctrl</kbd>+<kbd>F1</kbd>…<kbd>F4</kbd> eller musehjulet over bakgrunnen.",
  "96507901": "Bakgrunnsbilde, lysbildefremvisning eller fargeovergang, med sett av 4K-bakgrunner å installere som pakker; skjermer, panelet, virtuelle skrivebord, klokken, dato og klokkeslett, nattlys, farger og vindusstil, varsler, terminalen, tastaturoppsett og snarveier, mus og styreplate, strøm, standardprogrammer, programmer ved innlogging, tillegg. Det finnes ingen Bruk-knapp: hver endring vises med en gang.",
- "d73228bd": "Trykk <kbd>Super</kbd>+<kbd>L</kbd> eller gå fra datamaskinen: etter fem minutter dempes bakgrunnsbildet bak en stor klokke, etter ti slås skjermene av og låses. Å lukke lokket låser også. En video som spilles holder skjermen på."
+ "d73228bd": "Trykk <kbd>Super</kbd>+<kbd>L</kbd> eller gå fra datamaskinen: etter fem minutter dempes bakgrunnsbildet bak en stor klokke, etter ti slås skjermene av og låses. Å lukke lokket låser også. En video som spilles holder skjermen på.",
+ "c46674f4": "0.10.0 <time datetime=\"2026-12-13\">13. desember 2026</time>",
+ "109b050c": "Skjermspareren",
+ "e6654719": "<strong>Paneler på skjermspareren</strong>: klokken, datoen, en kalender, batteriet eller flisen til et hvilket som helst programtillegg, for eksempel været. Fra start: klokken og været (når tillegget er installert).",
+ "62b1a5f1": "<strong>Hvor du vil</strong>: «Ordne paneler…» viser skjermspareren, og du drar panelene med musen. Plassene passer til alle skjermstørrelser.",
+ "a00be5a4": "På siden Strøm: legg til og fjern paneler og velg størrelsen.",
+ "f9cdd309": "Panelene flytter seg noen piksler av og til, så ingenting brenner seg inn i skjermen.",
+ "b03be5c4": "Værikoner og andre symbolske ikoner på mørke fliser tegnes lyse, så de er lette å se.",
+ "10a2d166": "Skjermspareren: det uskarpe bakgrunnsbildet med klokken, en kalender og været",
+ "c2dd7903": "En skjermsparer du ordner selv",
+ "82f7be26": "I stedet for en svart skjerm blir bakgrunnsbildet mørkere og uskarpt bak paneler du velger: klokken, datoen, en kalender, batteriet eller flisen til et programtillegg, for eksempel været. Dra dem dit du vil; de passer på alle skjermer."
 }

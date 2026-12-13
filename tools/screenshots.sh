@@ -7,8 +7,8 @@
 # panel.png (a close-up of the panel), terminal.png, menu.png, calendar.png,
 # tray-notifications.png (notifications), panel-edit.png, desktop-select.png, desktop-rename.png,
 # terminal-quake.png, settings.png, appearance.png, settings-desktops.png, settings-terminal.png,
-# settings-autostart.png, settings-gradient.png, tiles.png, settings-plugins.png (with the
-# catalog's plugins from ../jantar-plugins) and lock.png. Needs dbus-run-session and notify-send.
+# settings-autostart.png, settings-gradient.png, tiles.png, settings-plugins.png, screensaver.png
+# (with the catalog's plugins from ../jantar-plugins) and lock.png. Needs dbus-run-session and notify-send.
 #
 #   tools/screenshots.sh [--no-build] [WALLPAPER]
 #
@@ -251,6 +251,30 @@ TOML
     shot "$OUT/settings-plugins.png"
     kill "$SP" 2>/dev/null
     wait "$SP" 2>/dev/null
+    # The screensaver with its default panels (the clock, the weather) and a calendar.
+    cat >>"$XDG_CONFIG_HOME/jantar/jantar.toml" <<'TOML'
+[[screensaver.panels]]
+panel = "clock"
+x = 0.5
+y = 0.45
+size = "large"
+[[screensaver.panels]]
+panel = "weather"
+x = 0.14
+y = 0.84
+size = "medium"
+[[screensaver.panels]]
+panel = "calendar"
+x = 0.86
+y = 0.24
+size = "small"
+TOML
+    sleep 2
+    "$BIN" msg screensaver >>"$D/ti.log" 2>&1
+    sleep 2
+    shot "$OUT/screensaver.png"
+    $TI move 640 300 sleep 300 move 650 310 sleep 300 >>"$D/ti.log" 2>&1
+    sleep 1
 fi
 
 # The screen lock, last (it stays locked).

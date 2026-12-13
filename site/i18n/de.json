@@ -288,5 +288,15 @@
  "7e52938a": "Ein USB-Stick oder eine Speicherkarte zeigt eine Benachrichtigung mit Öffnen und Auswerfen.",
  "dd907528": "Tippen Sie los, um ein Programm zu finden. Heften Sie die, die Sie nutzen, an die Leiste. Daneben: die Fensterliste, der Infobereich, Lautstärke und Helligkeit, WLAN, Bluetooth, Akku, Ihre letzten Benachrichtigungen und eine Uhr mit Kalender. Vier virtuelle Arbeitsflächen, umgeschaltet über die Leiste, mit <kbd>Strg</kbd>+<kbd>F1</kbd>…<kbd>F4</kbd> oder dem Mausrad über dem Hintergrund.",
  "96507901": "Hintergrundbild, Diashow oder Verlauf, mit 4K-Hintergrundsets als Pakete zum Installieren; Bildschirme, die Leiste, virtuelle Arbeitsflächen, die Uhr, Datum und Uhrzeit, Nachtlicht, Farben und Fensterstil, Benachrichtigungen, das Terminal, Tastaturbelegung und Tastenkürzel, Maus und Touchpad, Energie, Standardanwendungen, Programme beim Anmelden, Plugins. Es gibt keinen Übernehmen-Knopf: Jede Änderung wirkt sofort.",
- "d73228bd": "Drücken Sie <kbd>Super</kbd>+<kbd>L</kbd> oder gehen Sie weg: Nach fünf Minuten wird das Hintergrundbild hinter einer großen Uhr abgedunkelt, nach zehn gehen die Bildschirme aus und sperren sich. Auch das Zuklappen des Deckels sperrt. Ein laufendes Video hält den Bildschirm an."
+ "d73228bd": "Drücken Sie <kbd>Super</kbd>+<kbd>L</kbd> oder gehen Sie weg: Nach fünf Minuten wird das Hintergrundbild hinter einer großen Uhr abgedunkelt, nach zehn gehen die Bildschirme aus und sperren sich. Auch das Zuklappen des Deckels sperrt. Ein laufendes Video hält den Bildschirm an.",
+ "c46674f4": "0.10.0 <time datetime=\"2026-12-13\">13. Dezember 2026</time>",
+ "109b050c": "Der Bildschirmschoner",
+ "e6654719": "<strong>Felder auf dem Bildschirmschoner</strong>: die Uhr, das Datum, ein Kalender, der Akku oder die Kachel eines beliebigen Plugins, etwa das Wetter. Von Anfang an: die Uhr und das Wetter (wenn sein Plugin installiert ist).",
+ "62b1a5f1": "<strong>Wo Sie wollen</strong>: „Felder anordnen…“ zeigt den Bildschirmschoner, und Sie ziehen die Felder mit der Maus. Ihre Plätze passen zu jeder Bildschirmgröße.",
+ "a00be5a4": "Auf der Seite Energie: Felder hinzufügen und entfernen und ihre Größe wählen.",
+ "f9cdd309": "Die Felder rücken ab und zu ein paar Pixel weiter, damit sich nichts einbrennt.",
+ "b03be5c4": "Wetter- und andere symbolische Symbole auf dunklen Kacheln werden hell gezeichnet und sind gut zu sehen.",
+ "10a2d166": "Der Bildschirmschoner: das unscharfe Hintergrundbild mit Uhr, Kalender und Wetter",
+ "c2dd7903": "Ein Bildschirmschoner, den Sie selbst anordnen",
+ "82f7be26": "Statt eines schwarzen Bildschirms wird das Hintergrundbild dunkler und unscharf hinter Feldern Ihrer Wahl: Uhr, Datum, Kalender, Akku oder die Kachel eines Plugins, etwa das Wetter. Ziehen Sie sie, wohin Sie wollen; sie passen auf jeden Bildschirm."
 }

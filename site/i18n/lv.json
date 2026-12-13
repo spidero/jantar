@@ -288,5 +288,15 @@
  "7e52938a": "USB zibatmiņa vai karte parāda paziņojumu ar pogām Atvērt un Izgrūst.",
  "dd907528": "Sāciet rakstīt, lai atrastu programmu. Piespraudiet panelim tās, kuras lietojat. Blakus tām: logu saraksts, paziņojumu josla, skaļums un spilgtums, Wi-Fi, Bluetooth, akumulators, jaunākie paziņojumi un pulkstenis ar kalendāru. Četras virtuālās darbvirsmas, pārslēdzamas panelī, ar <kbd>Ctrl</kbd>+<kbd>F1</kbd>…<kbd>F4</kbd> vai peles ritenīti virs fona.",
  "96507901": "Fona attēls, slaidrāde vai gradients, ar 4K fona attēlu komplektiem, ko instalēt kā pakotnes; displeji, panelis, virtuālās darbvirsmas, pulkstenis, datums un laiks, nakts gaisma, krāsas un logu stils, paziņojumi, terminālis, tastatūras izkārtojums un īsinājumtaustiņi, pele un skārienpaliktnis, enerģija, noklusējuma lietotnes, programmas pēc pieteikšanās, spraudņi. Nav pogas „Lietot“: katra izmaiņa redzama uzreiz.",
- "d73228bd": "Nospiediet <kbd>Super</kbd>+<kbd>L</kbd> vai aizejiet no datora: pēc piecām minūtēm fona attēls aptumšojas aiz liela pulksteņa, pēc desmit ekrāni izslēdzas un tiek bloķēti. Arī vāka aizvēršana bloķē. Atskaņots video neļauj ekrānam izslēgties."
+ "d73228bd": "Nospiediet <kbd>Super</kbd>+<kbd>L</kbd> vai aizejiet no datora: pēc piecām minūtēm fona attēls aptumšojas aiz liela pulksteņa, pēc desmit ekrāni izslēdzas un tiek bloķēti. Arī vāka aizvēršana bloķē. Atskaņots video neļauj ekrānam izslēgties.",
+ "c46674f4": "0.10.0 <time datetime=\"2026-12-13\">2026. gada 13. decembris</time>",
+ "109b050c": "Ekrānsaudzētājs",
+ "e6654719": "<strong>Paneļi ekrānsaudzētājā</strong>: pulkstenis, datums, kalendārs, akumulators vai jebkura spraudņa flīze, piemēram, laikapstākļi. Sākumā: pulkstenis un laikapstākļi (ja to spraudnis ir instalēts).",
+ "62b1a5f1": "<strong>Kur vien vēlaties</strong>: “Izkārtot paneļus…” parāda ekrānsaudzētāju, un paneļus velkat ar peli. To vietas der jebkura izmēra ekrānam.",
+ "a00be5a4": "Lapā “Enerģija”: paneļu pievienošana, noņemšana un izmēra izvēle.",
+ "f9cdd309": "Paneļi laiku pa laikam pārvietojas par dažiem pikseļiem, lai nekas neiedegtos ekrānā.",
+ "b03be5c4": "Laikapstākļu un citas simboliskās ikonas uz tumšām flīzēm tiek zīmētas gaišas, tāpēc labi redzamas.",
+ "10a2d166": "Ekrānsaudzētājs: izpludināts fons ar pulksteni, kalendāru un laikapstākļiem",
+ "c2dd7903": "Ekrānsaudzētājs, ko izkārtojat paši",
+ "82f7be26": "Melna ekrāna vietā fons aptumšojas un izplūst aiz jūsu izvēlētiem paneļiem: pulksteņa, datuma, kalendāra, akumulatora vai jebkura spraudņa flīzes, piemēram, laikapstākļiem. Velciet tos, kur vēlaties; tie der jebkuram ekrānam."
 }

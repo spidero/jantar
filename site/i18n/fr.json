@@ -288,5 +288,15 @@
  "7e52938a": "Une clé USB ou une carte affiche une notification avec Ouvrir et Éjecter.",
  "dd907528": "Commencez à taper pour trouver un programme. Épinglez au panneau ceux que vous utilisez. À côté : la liste des fenêtres, la zone de notification, le volume et la luminosité, le Wi-Fi, le Bluetooth, la batterie, vos notifications récentes et une horloge avec calendrier. Quatre bureaux virtuels, changés depuis le panneau, avec <kbd>Ctrl</kbd>+<kbd>F1</kbd>…<kbd>F4</kbd> ou la molette au-dessus du fond d’écran.",
  "96507901": "Fond d’écran, diaporama ou dégradé, avec des collections de fonds 4K à installer en paquets ; écrans, le panneau, bureaux virtuels, l’horloge, date et heure, éclairage nocturne, couleurs et style des fenêtres, notifications, le terminal, la disposition du clavier et les raccourcis, la souris et le pavé tactile, l’alimentation, les applications par défaut, les programmes lancés à la connexion, les plugins. Pas de bouton Appliquer : chaque changement se voit aussitôt.",
- "d73228bd": "Appuyez sur <kbd>Super</kbd>+<kbd>L</kbd> ou éloignez-vous : après cinq minutes, le fond d’écran s’assombrit derrière une grande horloge ; après dix, les écrans s’éteignent et se verrouillent. Fermer le couvercle verrouille aussi. Une vidéo en cours garde l’écran allumé."
+ "d73228bd": "Appuyez sur <kbd>Super</kbd>+<kbd>L</kbd> ou éloignez-vous : après cinq minutes, le fond d’écran s’assombrit derrière une grande horloge ; après dix, les écrans s’éteignent et se verrouillent. Fermer le couvercle verrouille aussi. Une vidéo en cours garde l’écran allumé.",
+ "c46674f4": "0.10.0 <time datetime=\"2026-12-13\">13 décembre 2026</time>",
+ "109b050c": "L'économiseur d'écran",
+ "e6654719": "<strong>Des panneaux sur l'économiseur d'écran</strong> : l'horloge, la date, un calendrier, la batterie ou la tuile de n'importe quel plugin, comme la météo. D'emblée : l'horloge et la météo (quand son plugin est installé).",
+ "62b1a5f1": "<strong>Où vous voulez</strong> : « Placer les panneaux… » affiche l'économiseur, et vous faites glisser les panneaux avec la souris. Leurs places conviennent à toutes les tailles d'écran.",
+ "a00be5a4": "Sur la page Alimentation : ajouter et retirer des panneaux et choisir leur taille.",
+ "f9cdd309": "Les panneaux se décalent de quelques pixels de temps en temps, pour que rien ne marque l'écran.",
+ "b03be5c4": "Les icônes météo et autres icônes symboliques sur les tuiles sombres sont dessinées en clair, bien visibles.",
+ "10a2d166": "L'économiseur d'écran : le fond flou avec l'horloge, un calendrier et la météo",
+ "c2dd7903": "Un économiseur d'écran que vous disposez vous-même",
+ "82f7be26": "Au lieu d'un écran noir, le fond s'assombrit et devient flou derrière les panneaux de votre choix : l'horloge, la date, un calendrier, la batterie ou la tuile de n'importe quel plugin, comme la météo. Faites-les glisser où vous voulez ; ils s'adaptent à tous les écrans."
 }

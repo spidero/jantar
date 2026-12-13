@@ -288,5 +288,15 @@
  "7e52938a": "Po podłączeniu pendrive’a albo karty pojawia się powiadomienie z przyciskami Otwórz i Wysuń.",
  "dd907528": "Zacznij pisać, żeby znaleźć program. Przypnij do paska te, których używasz. Obok nich: lista okien, zasobnik, głośność i jasność, Wi-Fi, Bluetooth, bateria, ostatnie powiadomienia i zegar z kalendarzem. Cztery wirtualne pulpity, przełączane z paska, klawiszami <kbd>Ctrl</kbd>+<kbd>F1</kbd>…<kbd>F4</kbd> albo kółkiem myszy nad tapetą.",
  "96507901": "Tapeta, pokaz slajdów albo gradient, z zestawami tapet 4K do zainstalowania jako paczki; monitory, pasek, wirtualne pulpity, zegar, data i godzina, nocne światło, kolory i wygląd okien, powiadomienia, terminal, układ klawiatury i skróty, mysz i touchpad, zasilanie, programy domyślne, programy uruchamiane po zalogowaniu, pluginy. Nie ma przycisku „Zastosuj”: każdą zmianę widać od razu.",
- "d73228bd": "Naciśnij <kbd>Super</kbd>+<kbd>L</kbd> albo odejdź od komputera: po pięciu minutach tapeta przyciemnia się za dużym zegarem, po dziesięciu ekrany gasną i się blokują. Zamknięcie pokrywy też blokuje. Odtwarzany film nie pozwala ekranowi zgasnąć."
+ "d73228bd": "Naciśnij <kbd>Super</kbd>+<kbd>L</kbd> albo odejdź od komputera: po pięciu minutach tapeta przyciemnia się za dużym zegarem, po dziesięciu ekrany gasną i się blokują. Zamknięcie pokrywy też blokuje. Odtwarzany film nie pozwala ekranowi zgasnąć.",
+ "c46674f4": "0.10.0 <time datetime=\"2026-12-13\">13 grudnia 2026</time>",
+ "109b050c": "Wygaszacz ekranu",
+ "e6654719": "<strong>Panele na wygaszaczu</strong>: zegar, data, kalendarz, bateria albo kafelek dowolnego pluginu, np. pogody. Na start: zegar i pogoda (gdy jej plugin jest zainstalowany).",
+ "62b1a5f1": "<strong>Gdzie chcesz</strong>: „Ułóż panele…” pokazuje wygaszacz, a panele przeciągasz myszą. Ich miejsca pasują do każdego rozmiaru ekranu.",
+ "a00be5a4": "Na stronie Zasilanie: dodawanie i usuwanie paneli oraz wybór ich rozmiaru.",
+ "f9cdd309": "Panele co jakiś czas przesuwają się o kilka pikseli, żeby nic nie wypaliło się na ekranie.",
+ "b03be5c4": "Ikony pogody i inne ikony symboliczne na ciemnych kafelkach są jasne, dobrze widoczne.",
+ "10a2d166": "Wygaszacz: rozmyta tapeta z zegarem, kalendarzem i pogodą",
+ "c2dd7903": "Wygaszacz, który układasz sam",
+ "82f7be26": "Zamiast czarnego ekranu tapeta przyciemnia się i rozmywa za wybranymi panelami: zegarem, datą, kalendarzem, baterią albo kafelkiem dowolnego pluginu, np. pogody. Przeciągnij je, gdzie chcesz; pasują do każdego ekranu."
 }
