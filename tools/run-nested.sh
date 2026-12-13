@@ -135,7 +135,9 @@ chmod +x "$INNER"
 
 ENVV=()
 if [[ $HEADLESS -eq 1 ]]; then
-    ENVV=(WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS="$OUTPUTS" WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman)
+    # The scenarios click at fixed places in a settings window of the old size.
+    ENVV=(WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS="$OUTPUTS" WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
+        JANTAR_SETTINGS_SIZE="${JANTAR_SETTINGS_SIZE:-720x620}")
 fi
 TIMEOUT=()
 [[ $AUTO_EXIT -eq 1 ]] && TIMEOUT=(timeout $((${WAIT%.*} + 1 + MEASURE + EXTRA)))
