@@ -5451,9 +5451,7 @@ impl PointerHandler for Shell {
                         let mut tiles = self.config.desktop.tiles.clone();
                         if let Some(t) = tiles.get_mut(index) {
                             (t.x, t.y) = pos;
-                            if let Some(o) = output {
-                                t.output = Some(o);
-                            }
+                            t.output = output;
                             self.save_tiles(&tiles);
                         }
                     }

@@ -95,10 +95,10 @@ done
 # every package with its own signature (made when it was built, packages.yml).
 repo_add() {
     if command -v repo-add >/dev/null; then
-        (cd "$1" && repo-add -q jantar.db.tar.gz ./*.pkg.tar.zst)
+        (cd "$1" && repo-add -q -p jantar.db.tar.gz ./*.pkg.tar.zst)
     else
         docker run --rm -u "$(id -u):$(id -g)" -v "$(cd "$1" && pwd):/repo" -w /repo archlinux:base \
-            sh -c 'repo-add -q jantar.db.tar.gz ./*.pkg.tar.zst'
+            sh -c 'repo-add -q -p jantar.db.tar.gz ./*.pkg.tar.zst'
     fi
 }
 for channel in stable nightly; do

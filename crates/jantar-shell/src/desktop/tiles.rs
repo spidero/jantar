@@ -37,8 +37,8 @@ pub enum Event {
     Click(String, &'static str),
     /// Right button on tile `index` (its place in `desktop.tiles`) at `at`.
     Menu { index: usize, at: Spot, serial: u32 },
-    /// Tile `index` was dragged to `pos` (wallpaper coordinates), on monitor `output` when
-    /// it moved to another one (None: it stayed on its own): save it.
+    /// Tile `index` was dragged to `pos` (wallpaper coordinates) on monitor `output` (also
+    /// when it was waiting there for its own monitor): save it.
     Moved {
         index: usize,
         output: Option<String>,
@@ -360,22 +360,29 @@ impl Tiles {
                         f64::from(own.origin.1 + v.pos.1) + ev.position.1,
                     );
                     let to = spot_at(&self.hosts, layout)
-                        .and_then(|s| self.hosts.iter().find(|h| h.output == s.output).map(|h| (h, s)))
-                        .filter(|(h, _)| h.output != own.output);
-                    Some(match to {
-                        Some((h, s)) => Event::Moved {
-                            index: v.slot,
-                            output: Some(h.name.clone()),
-                            pos: (
+                        .and_then(|s| {
+                            self.hosts
+                                .iter()
+                                .position(|h| h.output == s.output)
+                                .map(|h| (h, s))
+                        })
+                        .filter(|&(h, _)| h != v.host);
+                    let (host, pos) = match to {
+                        Some((h, s)) => (
+                            h,
+                            (
                                 (s.at.0 - press.grab.0).round() as i32,
                                 (s.at.1 - press.grab.1).round() as i32,
                             ),
-                        },
-                        None => Event::Moved {
-                            index: v.slot,
-                            output: None,
-                            pos: v.pos,
-                        },
+                        ),
+                        None => (v.host, v.pos),
+                    };
+                    // Saved with the monitor it was let go on (like the icons), also when
+                    // it was only waiting there for its own: its place is there now.
+                    Some(Event::Moved {
+                        index: v.slot,
+                        output: self.hosts.get(host).map(|h| h.name.clone()),
+                        pos,
                     })
                 } else if press.button == BTN_LEFT {
                     Some(Event::Click(v.tile.plugin.clone(), "left"))
