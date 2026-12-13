@@ -23,6 +23,8 @@ pub struct Config {
     pub power: Power,
     /// `[night_light]`: warmer colours in the evening.
     pub night_light: NightLight,
+    /// `[screensaver]`: the dimmed, blurred wallpaper shown before the screens go off.
+    pub screensaver: Screensaver,
     pub keyboard: Keyboard,
     /// `[input]`: mice and touchpads (written into labwc's configuration).
     pub input: Input,
@@ -265,6 +267,7 @@ impl Default for Config {
             term: Term::default(),
             power: Power::default(),
             night_light: NightLight::default(),
+            screensaver: Screensaver::default(),
             keyboard: Keyboard::default(),
             input: Input::default(),
             desktops: Desktops::default(),
@@ -769,9 +772,48 @@ pub struct Power {
 impl Default for Power {
     fn default() -> Self {
         Self {
-            screen_off_after: Bounded::new(5),
+            screen_off_after: Bounded::new(10),
             lock_after: Bounded::new(10),
             lock_before_sleep: true,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- screensaver
+
+/// What moves on the screensaver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScreensaverAnimation {
+    /// Nothing: the picture stays still (no work at all while it is shown).
+    #[default]
+    None,
+    /// Soft lights drifting slowly over the picture.
+    Drift,
+}
+
+/// `[screensaver]`: after `after` idle minutes the wallpaper, blurred and dimmed, covers
+/// the screens (with the time, if wanted) until the computer is used again; the screens
+/// go off later, after `[power] screen_off_after`. A video playing holds it off.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Screensaver {
+    /// Idle minutes until it shows; 0 = never.
+    pub after: Bounded<0, 240>,
+    /// How much darker the picture gets (0 = not at all, 1 = black).
+    pub dim: Opacity,
+    /// The time and the date in the middle.
+    pub clock: bool,
+    pub animation: ScreensaverAnimation,
+}
+
+impl Default for Screensaver {
+    fn default() -> Self {
+        Self {
+            after: Bounded::new(5),
+            dim: Opacity::new_unchecked(0.45),
+            clock: true,
+            animation: ScreensaverAnimation::None,
         }
     }
 }

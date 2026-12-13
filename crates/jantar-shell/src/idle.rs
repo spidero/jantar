@@ -1,5 +1,5 @@
-//! Idle time: the screens go off after `[power] screen_off_after` minutes without use,
-//! the screen locks after `lock_after` (ext-idle-notify-v1; the compositor counts the time,
+//! Idle time: the screensaver shows after `[screensaver] after` minutes without use, the
+//! screens go off after `[power] screen_off_after`, the screen locks after `lock_after` (ext-idle-notify-v1; the compositor counts the time,
 //! so the shell sleeps meanwhile). The screens come back on with the first use.
 //!
 //! The notifications respect idle inhibitors: a video player that asks to keep the
@@ -27,6 +27,7 @@ use crate::shell::{Ignore, Shell};
 /// What an idle notification is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    Screensaver,
     ScreenOff,
     Lock,
 }
@@ -55,8 +56,8 @@ pub struct Idle {
     notifier: Option<ExtIdleNotifierV1>,
     power: Option<ZwlrOutputPowerManagerV1>,
     notifications: Vec<ExtIdleNotificationV1>,
-    /// The settings the notifications were made for.
-    armed: Option<(u32, u32)>,
+    /// The settings the notifications were made for: screensaver, screens off, lock.
+    armed: Option<(u32, u32, u32)>,
     /// Held while the screens are off (dropping them gives the screens back).
     off: Vec<ZwlrOutputPowerV1>,
 }
@@ -76,9 +77,13 @@ impl Idle {
         }
     }
 
-    /// (Re)make the notifications for `power` (nothing when they are already right).
-    pub fn arm(&mut self, power: &Power, seat: Option<&WlSeat>, qh: &QueueHandle<Shell>) {
-        let want = (power.screen_off_after.get(), power.lock_after.get());
+    /// (Re)make the notifications for `power` and the screensaver shown after `saver`
+    /// minutes (nothing when they are already right). The screensaver is left out when
+    /// the screens would go off first.
+    pub fn arm(&mut self, power: &Power, saver: u32, seat: Option<&WlSeat>, qh: &QueueHandle<Shell>) {
+        let off = power.screen_off_after.get();
+        let saver = if off > 0 && saver >= off { 0 } else { saver };
+        let want = (saver, off, power.lock_after.get());
         let (Some(notifier), Some(seat)) = (&self.notifier, seat) else {
             return;
         };
@@ -95,18 +100,24 @@ impl Idle {
             .filter(|&ms| ms > 0)
             .unwrap_or(60_000);
         let minutes = |m: u32| m.saturating_mul(unit);
-        if want.0 > 0 && self.power.is_some() {
-            let n = notifier.get_idle_notification(minutes(want.0), seat, qh, Notification(Kind::ScreenOff));
+        if want.0 > 0 {
+            let n =
+                notifier.get_idle_notification(minutes(want.0), seat, qh, Notification(Kind::Screensaver));
             self.notifications.push(n);
         }
-        if want.1 > 0 {
-            let n = notifier.get_idle_notification(minutes(want.1), seat, qh, Notification(Kind::Lock));
+        if want.1 > 0 && self.power.is_some() {
+            let n = notifier.get_idle_notification(minutes(want.1), seat, qh, Notification(Kind::ScreenOff));
+            self.notifications.push(n);
+        }
+        if want.2 > 0 {
+            let n = notifier.get_idle_notification(minutes(want.2), seat, qh, Notification(Kind::Lock));
             self.notifications.push(n);
         }
         log::info!(
-            "idle: screens off after {} min, lock after {} min (0 = never)",
+            "idle: screensaver after {} min, screens off after {} min, lock after {} min (0 = never)",
             want.0,
-            want.1
+            want.1,
+            want.2
         );
         self.armed = Some(want);
     }

@@ -163,9 +163,16 @@ snap-down = "W-Down"
 
 # Idle time and sleep.
 [power]
-screen_off_after = 5       # minutes without use until the screens go off; 0 = never
+screen_off_after = 10      # minutes without use until the screens go off; 0 = never
 lock_after = 10            # minutes without use until the screen locks; 0 = never
 lock_before_sleep = true   # lock before the computer sleeps
+
+# Before the screens go off: the wallpaper, blurred and dimmed, until the computer is used.
+[screensaver]
+after = 5                  # minutes without use until it shows; 0 = never
+dim = 0.45                 # how much darker the picture gets, 0.0-1.0
+clock = true               # the time and the date in the middle
+animation = "none"         # "none" or "drift" (soft lights drifting slowly)
 
 # Warmer screen colours in the evening, fading in and out.
 [night_light]

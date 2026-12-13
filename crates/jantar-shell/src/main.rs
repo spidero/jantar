@@ -31,6 +31,7 @@ mod plugins;
 mod render;
 mod runner;
 mod scale;
+mod screensaver;
 mod screenshot;
 mod session;
 mod shell;

@@ -269,6 +269,10 @@ pub struct Shell {
     osd: crate::osd::Osd,
     osd_timer: Option<RegistrationToken>,
     osd_waits: Option<OsdWait>,
+    /// The screensaver and its timer (the lights' frames, or the clock's minute).
+    screensaver: crate::screensaver::Screensaver,
+    saver_timer: Option<RegistrationToken>,
+    saver_tick_at: Instant,
     /// Choosing an area for a screenshot, its redraw timer, where results arrive, and
     /// the last picture (for its notification's buttons).
     select: Option<crate::screenshot::Select>,
@@ -643,6 +647,9 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         osd,
         osd_timer: None,
         osd_waits: None,
+        screensaver: crate::screensaver::Screensaver::default(),
+        saver_timer: None,
+        saver_tick_at: Instant::now(),
         select: None,
         select_timer: None,
         shot_tx,
@@ -924,7 +931,8 @@ impl Shell {
                 entry.backdrop = None;
                 continue;
             }
-            let blur = self.config.panel.blur.get() > 0;
+            // The small copy is for the panel's blur and the screensaver.
+            let blur = self.config.panel.blur.get() > 0 || self.config.screensaver.after.get() > 0;
             let Some(key) = wallpaper.want(image, fit, cfg.color, blur) else {
                 continue;
             };
@@ -1273,6 +1281,10 @@ impl Shell {
                 self.lock_screen();
                 "ok".into()
             }
+            ipc::Command::Screensaver => {
+                self.show_screensaver(true);
+                "ok".into()
+            }
             ipc::Command::Session(action) => {
                 self.session(action);
                 "ok".into()
@@ -1339,8 +1351,21 @@ impl Shell {
             self.night_place = crate::night::place(&self.config.night_light);
             self.update_night();
         }
+        if old.screensaver != self.config.screensaver {
+            // Shown with the old look: it goes, and comes back with the next idle time.
+            self.hide_screensaver();
+            if (old.screensaver.after.get() > 0) != (self.config.screensaver.after.get() > 0) {
+                // The small copy of the wallpaper is made (or no longer) for it.
+                self.update_wallpapers();
+            }
+        }
         let qh = self.qh.clone();
-        self.idle.arm(&self.config.power, self.seat.as_ref(), &qh);
+        self.idle.arm(
+            &self.config.power,
+            self.config.screensaver.after.get(),
+            self.seat.as_ref(),
+            &qh,
+        );
         if old.displays != self.config.displays || old.profiles != self.config.profiles {
             crate::displays::restore(&self.config);
             // The primary monitor (where the panel stands) may have changed.
@@ -1883,18 +1908,86 @@ impl Shell {
     pub fn idled(&mut self, kind: idle::Kind) {
         log::info!("idle: {kind:?}");
         match kind {
+            idle::Kind::Screensaver => self.show_screensaver(false),
             idle::Kind::ScreenOff => {
+                // Nothing moves on screens that are off.
+                self.screensaver.pause();
                 let outputs: Vec<WlOutput> = self.output_state.outputs().collect();
                 self.idle.screens_off(outputs.into_iter(), &self.qh);
             }
-            idle::Kind::Lock => self.lock_screen(),
+            idle::Kind::Lock => {
+                // Under the lock it is not seen.
+                self.screensaver.pause();
+                self.lock_screen();
+            }
         }
     }
 
     /// In use again.
     pub fn resumed(&mut self, kind: idle::Kind) {
-        if kind == idle::Kind::ScreenOff {
-            self.idle.screens_on();
+        match kind {
+            idle::Kind::ScreenOff => self.idle.screens_on(),
+            idle::Kind::Screensaver => self.hide_screensaver(),
+            idle::Kind::Lock => {}
+        }
+    }
+
+    /// Cover the screens with the screensaver (`preview`: from the settings; any use
+    /// ends it, after a moment).
+    pub fn show_screensaver(&mut self, preview: bool) {
+        let outputs: Vec<_> = self
+            .outputs
+            .values()
+            .map(|e| (e.output.clone(), e.wallpaper.scale120(), e.backdrop.clone()))
+            .collect();
+        if outputs.is_empty() {
+            return;
+        }
+        self.screensaver.show(&self.globals, &self.qh, outputs, preview);
+        self.screensaver.note_minute();
+        self.saver_tick_at = Instant::now();
+        self.arm_saver_timer();
+    }
+
+    pub fn hide_screensaver(&mut self) {
+        self.screensaver.hide();
+        if let Some(token) = self.saver_timer.take() {
+            self.handle.remove(token);
+        }
+    }
+
+    /// (Re)start the screensaver's timer for its next frame or minute.
+    fn arm_saver_timer(&mut self) {
+        if let Some(token) = self.saver_timer.take() {
+            self.handle.remove(token);
+        }
+        let Some(wait) = self.screensaver.next_tick(&self.config.screensaver) else {
+            return;
+        };
+        let inserted = self
+            .handle
+            .insert_source(Timer::from_duration(wait), |_, _, shell: &mut Shell| {
+                let now = Instant::now();
+                let dt = now - shell.saver_tick_at;
+                shell.saver_tick_at = now;
+                let look = crate::screensaver::Look {
+                    cfg: &shell.config.screensaver,
+                    theme: &shell.config.theme,
+                    color: shell.config.wallpaper.color,
+                    lang: shell.lang,
+                };
+                shell.screensaver.tick(&shell.globals, look, &mut shell.text, dt);
+                match shell.screensaver.next_tick(&shell.config.screensaver) {
+                    Some(next) => TimeoutAction::ToDuration(next),
+                    None => {
+                        shell.saver_timer = None;
+                        TimeoutAction::Drop
+                    }
+                }
+            });
+        match inserted {
+            Ok(token) => self.saver_timer = Some(token),
+            Err(e) => log::error!("screensaver: cannot create a timer: {e}"),
         }
     }
 
@@ -4751,6 +4844,7 @@ impl OutputHandler for Shell {
         if self.osd.is_on(&output) {
             self.osd.closed();
         }
+        self.screensaver.output_gone(&output);
         if self.select.is_some() {
             self.end_select(crate::screenshot::Outcome::Cancel);
         }
@@ -4781,6 +4875,10 @@ impl LayerShellHandler for Shell {
         }
         if self.osd.owns(surface) {
             self.osd.closed();
+            return;
+        }
+        if self.screensaver.owns(surface) {
+            self.screensaver.closed(surface);
             return;
         }
         if self.select.as_ref().is_some_and(|s| s.owns(surface)) {
@@ -4849,6 +4947,17 @@ impl LayerShellHandler for Shell {
             self.osd.configure(env.text, &self.config.theme);
             return;
         }
+        if self.screensaver.owns(surface) {
+            let look = crate::screensaver::Look {
+                cfg: &self.config.screensaver,
+                theme: &self.config.theme,
+                color: self.config.wallpaper.color,
+                lang: self.lang,
+            };
+            self.screensaver
+                .configure(&self.globals, qh, surface, cfg.new_size, look, &mut self.text);
+            return;
+        }
         if let Some(select) = self.select.as_mut().filter(|s| s.owns(surface)) {
             select.configure(&self.globals, env.text, &self.config.theme, surface, cfg.new_size);
             return;
@@ -4888,7 +4997,12 @@ impl SeatHandler for Shell {
     }
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
     fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: WlSeat, cap: Capability) {
-        self.idle.arm(&self.config.power, Some(&seat), qh);
+        self.idle.arm(
+            &self.config.power,
+            self.config.screensaver.after.get(),
+            Some(&seat),
+            qh,
+        );
         if cap == Capability::Keyboard && self.keyboard.is_none() {
             // Only the application menu takes the keyboard (while open, through its grab).
             match self.seat_state.get_keyboard(qh, &seat, None) {
@@ -4968,6 +5082,13 @@ impl Shell {
 
     /// A key pressed (or repeated) while one of our surfaces has the keyboard.
     fn key(&mut self, ev: KeyEvent) {
+        if self.screensaver.is_shown() {
+            // The key only wakes the computer (it reaches no window).
+            if self.screensaver.settled() {
+                self.hide_screensaver();
+            }
+            return;
+        }
         if self.select.is_some() {
             if crate::screenshot::Select::key(&ev).is_some() {
                 self.end_select(crate::screenshot::Outcome::Cancel);
@@ -5100,7 +5221,7 @@ impl PointerHandler for Shell {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &WlPointer,
+        pointer: &WlPointer,
         events: &[PointerEvent],
     ) {
         for ev in events {
@@ -5108,6 +5229,7 @@ impl PointerHandler for Shell {
             // Without this the cursor keeps whatever shape it had (e.g. a resize arrow).
             if let PointerEventKind::Enter { serial } = ev.kind
                 && let Some(cursor) = &self.cursor
+                && !self.screensaver.owns(&ev.surface)
             {
                 let shape = if self.select.as_ref().is_some_and(|s| s.owns(&ev.surface)) {
                     Shape::Crosshair
@@ -5115,6 +5237,16 @@ impl PointerHandler for Shell {
                     Shape::Default
                 };
                 cursor.set_shape(serial, shape);
+            }
+            if self.screensaver.owns(&ev.surface) {
+                match ev.kind {
+                    // No pointer over the picture.
+                    PointerEventKind::Enter { serial } => pointer.set_cursor(serial, None, 0, 0),
+                    PointerEventKind::Leave { .. } => {}
+                    _ if self.screensaver.settled() => self.hide_screensaver(),
+                    _ => {}
+                }
+                continue;
             }
             if let Some(select) = self.select.as_mut().filter(|s| s.owns(&ev.surface)) {
                 match select.pointer(ev) {

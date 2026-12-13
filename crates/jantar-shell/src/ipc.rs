@@ -28,6 +28,8 @@ pub enum Command {
     WallpaperPrev,
     /// Lock the screen (jantar-lock).
     Lock,
+    /// Show the screensaver now (the settings' preview).
+    Screensaver,
     /// Open the run dialog (Alt+F2).
     Run,
     /// Plugins were installed, updated or removed: load them again.
@@ -54,7 +56,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [&str; 27] = [
+    pub const ALL: [&str; 28] = [
         "reload",
         "run",
         "plugins",
@@ -64,6 +66,7 @@ impl Command {
         "wallpaper-next",
         "wallpaper-prev",
         "lock",
+        "screensaver",
         "sleep",
         "logout",
         "restart",
@@ -95,6 +98,7 @@ impl Command {
             "wallpaper-next" => Ok(Self::WallpaperNext),
             "wallpaper-prev" => Ok(Self::WallpaperPrev),
             "lock" => Ok(Self::Lock),
+            "screensaver" => Ok(Self::Screensaver),
             "sleep" => Ok(Self::Session(crate::session::Action::Sleep)),
             "logout" => Ok(Self::Session(crate::session::Action::LogOut)),
             "restart" => Ok(Self::Session(crate::session::Action::Restart)),

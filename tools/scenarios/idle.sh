@@ -23,6 +23,8 @@ autostart = false
 [power]
 screen_off_after = 2
 lock_after = 4
+[screensaver]
+after = 0
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     if [[ ${1:-} != --no-build ]]; then
@@ -49,7 +51,7 @@ count() { grep -c "$1" "$LOG"; }
 wait_for() { for _ in $(seq 50); do grep -q "$1" "$2" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
 # Headless labwc has a seat only once the virtual pointer comes: the counting starts then.
 $TI move 600 300 sleep 200 >>"$D/ti.log" 2>&1
-wait_for 'idle: screens off after' "$LOG"
+wait_for 'idle: screensaver after' "$LOG"
 sleep 2.6
 check "the screens go off after 2 s idle" "[[ \$(count 'idle: screens off$') -eq 1 ]]"
 $TI move 610 310 sleep 300 >>"$D/ti.log" 2>&1

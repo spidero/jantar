@@ -506,6 +506,22 @@ fn a_monitor_with_its_own_wallpaper() {
 }
 
 #[test]
+fn screensaver() {
+    let d = Config::default();
+    // The picture shows first, the screens go off later.
+    assert!(d.screensaver.after.get() < d.power.screen_off_after.get());
+    assert_eq!(d.screensaver.animation, ScreensaverAnimation::None);
+    let l = ok("[screensaver]\nafter = 0\ndim = 0.8\nclock = false\nanimation = \"drift\"\n");
+    let s = &l.config.screensaver;
+    assert_eq!(s.after.get(), 0);
+    assert!((s.dim.get() - 0.8).abs() < 1e-6);
+    assert!(!s.clock);
+    assert_eq!(s.animation, ScreensaverAnimation::Drift);
+    err("[screensaver]\ndim = 1.5\n");
+    err("[screensaver]\nanimation = \"fireworks\"\n");
+}
+
+#[test]
 fn keyboard_and_quake_key() {
     let l = ok(
         "[keyboard]\nlayout = \"pl,us\"\noptions = \"grp:alt_shift_toggle\"\nnumlock = false\n\
