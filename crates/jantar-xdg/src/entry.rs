@@ -36,6 +36,8 @@ pub struct DesktopEntry {
     /// The window class (X11) or app id (Wayland) of its windows, when it differs from
     /// the desktop file name.
     pub startup_wm_class: String,
+    /// File types and link schemes it opens (`MimeType`).
+    pub mime_types: Vec<String>,
 }
 
 impl DesktopEntry {
@@ -72,6 +74,7 @@ impl DesktopEntry {
             try_exec: s("TryExec"),
             path: s("Path"),
             startup_wm_class: s("StartupWMClass"),
+            mime_types: list(g.get("MimeType")),
         })
     }
 

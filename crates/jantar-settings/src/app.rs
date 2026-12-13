@@ -9,14 +9,16 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use iced::widget::{
-    button, checkbox, column, container, image, pick_list, radio, row, rule, scrollable, slider, space, text,
-    text_input,
+    button, checkbox, column, combo_box, container, image, pick_list, radio, row, rule, scrollable, slider,
+    space, text, text_input,
 };
 use iced::{Background, Border, Color as IColor, Element, Length, Task, Theme, theme::Palette};
 use jantar_config::{Color, Config, Fit, Lang, Scheme, Transition, WallpaperMode};
 
 use crate::accent;
 use crate::autostart_page::{self, AutostartPage};
+use crate::datetime_page::{self, DateTime};
+use crate::defaults_page::{self, DefaultsPage};
 use crate::desktops_page::{self, DesktopsPage};
 use crate::displays_page::{self, DisplaysPage};
 use crate::gradient_page::{self, GradientEditor};
@@ -51,6 +53,7 @@ pub enum Page {
     Mouse,
     Keys,
     Power,
+    DefaultApps,
     Autostart,
     Plugins,
 }
@@ -91,6 +94,9 @@ pub struct App {
     keys: KeysPage,
     gradient: GradientEditor,
     autostart: AutostartPage,
+    defaults: DefaultsPage,
+    time: DateTime,
+    zones: combo_box::State<String>,
     plugins: PluginsPage,
     doc: ConfigDoc,
     config: Config,
@@ -200,6 +206,8 @@ pub enum Message {
     Mouse(mouse_page::Message),
     Gradient(gradient_page::Message),
     Autostart(autostart_page::Message),
+    Defaults(defaults_page::Message),
+    Time(datetime_page::Message),
     Plugins(plugins_page::Message),
     /// One of `CLOCK_PRESETS`.
     ClockPreset(usize),
@@ -323,6 +331,9 @@ impl App {
             keys: KeysPage::default(),
             gradient: GradientEditor::new(&config.wallpaper.gradient),
             autostart: AutostartPage::default(),
+            defaults: DefaultsPage::default(),
+            time: DateTime::default(),
+            zones: combo_box::State::new(Vec::new()),
             plugins: PluginsPage::default(),
             image: w.image.clone(),
             clock: config.panel.widget.clock.format.as_str().to_string(),
@@ -521,7 +532,11 @@ impl App {
                     return self.displays.ensure_loaded().map(Message::Displays);
                 }
                 if page == Page::Clock {
-                    return self.tick();
+                    let time = self.time.ensure_loaded().map(Message::Time);
+                    return Task::batch([self.tick(), time]);
+                }
+                if page == Page::DefaultApps {
+                    return self.defaults.ensure_loaded().map(Message::Defaults);
                 }
                 if page == Page::Autostart {
                     return self.autostart.ensure_loaded().map(Message::Autostart);
@@ -610,6 +625,15 @@ impl App {
                 }
             }
             Message::Autostart(m) => self.autostart.update(m),
+            Message::Defaults(m) => self.defaults.update(m),
+            Message::Time(m) => {
+                let fresh = matches!(&m, datetime_page::Message::Loaded(Ok(s))
+                    if self.time.state.as_ref().and_then(|r| r.as_ref().ok()).is_none_or(|o| o.zones != s.zones));
+                if let (true, datetime_page::Message::Loaded(Ok(s))) = (fresh, &m) {
+                    self.zones = combo_box::State::new(s.zones.clone());
+                }
+                return self.time.update(m).map(Message::Time);
+            }
             Message::Plugins(m) => {
                 let (task, edit) = self.plugins.update(m, &self.config);
                 if let Some(e) = edit {
@@ -883,7 +907,7 @@ impl App {
             entry(Page::NightLight, Msg::NightLight),
             entry(Page::Panel, Msg::Panel),
             entry(Page::Desktops, Msg::WDesktops),
-            entry(Page::Clock, Msg::Clock),
+            entry(Page::Clock, Msg::DateTime),
             entry(Page::Notifications, Msg::Notifications),
             entry(Page::Appearance, Msg::Appearance),
             entry(Page::Terminal, Msg::Terminal),
@@ -891,6 +915,7 @@ impl App {
             entry(Page::Mouse, Msg::MouseTouchpad),
             entry(Page::Keys, Msg::Shortcuts),
             entry(Page::Power, Msg::Power),
+            entry(Page::DefaultApps, Msg::DefaultApps),
             entry(Page::Autostart, Msg::Autostart),
             entry(Page::Plugins, Msg::Plugins),
         ]
@@ -944,6 +969,13 @@ impl App {
                 .max_width(640);
                 container(scrollable(page)).height(Length::Fill).into()
             }
+            Page::DefaultApps => container(scrollable(
+                container(self.defaults.view(self.lang).map(Message::Defaults))
+                    .padding(24)
+                    .max_width(640),
+            ))
+            .height(Length::Fill)
+            .into(),
             Page::Autostart => container(scrollable(
                 container(self.autostart.view(self.lang).map(Message::Autostart))
                     .padding(24)
@@ -1207,8 +1239,10 @@ impl App {
         ]
         .spacing(8);
         let page = column![
-            text(t(Msg::Clock)).size(22),
+            text(t(Msg::DateTime)).size(22),
             rule::horizontal(1),
+            self.system_time(),
+            text(t(Msg::ClockPanel)).size(18),
             labeled(t(Msg::ClockFormat), presets.into()),
             labeled(t(Msg::ClockOwn), own.into()),
             space().height(Length::Fill),
@@ -1221,6 +1255,56 @@ impl App {
         .padding(24)
         .max_width(640);
         container(scrollable(page)).height(Length::Fill).into()
+    }
+
+    /// The computer's time zone and time (timedated).
+    fn system_time(&self) -> Element<'_, Message> {
+        let lang = self.lang;
+        let t = |m| tr(lang, m);
+        let time = &self.time;
+        let state = match &time.state {
+            None => return text(t(Msg::Loading)).into(),
+            Some(Err(e)) => {
+                return text(format!("{}: {e}", t(Msg::TimeNoService)))
+                    .style(text::secondary)
+                    .into();
+            }
+            Some(Ok(s)) => s,
+        };
+        let idle = !time.busy;
+        let zone = combo_box(&self.zones, t(Msg::TimeZone), Some(&state.zone), |z| {
+            Message::Time(datetime_page::Message::Zone(z))
+        })
+        .width(320);
+        let mut col = column![labeled(t(Msg::TimeZone), zone.into())].spacing(16);
+        if state.can_ntp {
+            col = col.push(
+                checkbox(state.ntp)
+                    .label(t(Msg::TimeNtp))
+                    .on_toggle_maybe(idle.then_some(|on| Message::Time(datetime_page::Message::Ntp(on)))),
+            );
+        }
+        if !state.ntp {
+            let set = button(text(t(Msg::TimeSet)))
+                .on_press_maybe(idle.then_some(Message::Time(datetime_page::Message::SetTime)));
+            let manual = row![
+                text_input("2026-12-13 14:05", &time.time_text)
+                    .on_input(|s| Message::Time(datetime_page::Message::TimeText(s)))
+                    .on_submit(Message::Time(datetime_page::Message::SetTime))
+                    .width(220),
+                set,
+            ]
+            .spacing(8)
+            .align_y(iced::Center);
+            col = col.push(labeled(t(Msg::TimeManual), manual.into()));
+        }
+        match time.error.as_deref() {
+            Some("") => col = col.push(text(t(Msg::TimeBadFormat)).style(text::danger)),
+            Some(e) => col = col.push(text(e.to_string()).style(text::danger)),
+            None => {}
+        }
+        col.push(text(t(Msg::TimeHelp)).size(12).style(text::secondary))
+            .into()
     }
 
     /// Color scheme and accent.

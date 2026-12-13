@@ -9,6 +9,8 @@
 mod accent;
 mod app;
 mod autostart_page;
+mod datetime_page;
+mod defaults_page;
 mod desktops_page;
 mod displays_page;
 mod gradient_page;
@@ -44,7 +46,7 @@ fn main() -> ExitCode {
             "--page" => match args.next().as_deref() {
                 Some("wallpaper") => page = Page::Wallpaper,
                 Some("displays") => page = Page::Displays,
-                Some("clock") => page = Page::Clock,
+                Some("clock" | "date-time") => page = Page::Clock,
                 Some("panel") => page = Page::Panel,
                 Some("desktops") => page = Page::Desktops,
                 Some("appearance") => page = Page::Appearance,
@@ -52,6 +54,7 @@ fn main() -> ExitCode {
                 Some("power") => page = Page::Power,
                 Some("night-light") => page = Page::NightLight,
                 Some("notifications") => page = Page::Notifications,
+                Some("default-apps") => page = Page::DefaultApps,
                 Some("keyboard") => page = Page::Keyboard,
                 Some("mouse") => page = Page::Mouse,
                 Some("keys") => page = Page::Keys,
@@ -65,7 +68,7 @@ fn main() -> ExitCode {
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|autostart|plugins] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|plugins] [--version]"
                 );
                 return ExitCode::from(2);
             }
