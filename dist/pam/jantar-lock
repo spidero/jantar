@@ -1,3 +1,5 @@
 # PAM configuration of jantar-lock (the Jantar screen locker): the same checks as a
-# console login.
+# console login. Both kinds are named: a kind left out falls back to the "other" service,
+# which denies everything on Arch.
 auth include login
+account include login
