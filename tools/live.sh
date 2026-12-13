@@ -329,7 +329,22 @@ docker run --rm --privileged \
         lb config
         lb build
         built=$(ls *.hybrid.iso | head -1)
-        cp "$built" "/out/$ISO"
+        # Made again with the ISO file system as partition 1 and the EFI image appended
+        # as partition 2 (as Ubuntu lays out its images). live-build mounts the medium
+        # from the whole disk otherwise, and the kernel then refuses to mount any of the
+        # disk'"'"'s partitions: the persistence partition on the same stick is never used.
+        apt-get install -y -qq --no-install-recommends xorriso >/dev/null
+        rm -f binary/boot.catalog
+        xorriso -as mkisofs -R -r -J -joliet-long -l -cache-inodes -iso-level 3 \
+            -V "$(xorriso -indev "$built" -pvd_info 2>/dev/null | sed -n "s/^Volume Id *: //p")" \
+            --grub2-mbr --interval:local_fs:0s-15s:zero_mbrpt,zero_gpt:"$built" \
+            -partition_offset 16 --mbr-force-bootable \
+            -append_partition 2 0xef binary/boot/grub/efi.img -appended_part_as_gpt \
+            -iso_mbr_part_type a2a0d0ebe5b9334487c068b6b72699c7 \
+            -c boot.catalog -b boot/grub/grub_eltorito -no-emul-boot -boot-load-size 4 \
+            -boot-info-table --grub2-boot-info \
+            -eltorito-alt-boot -e --interval:appended_partition_2::: -no-emul-boot \
+            -quiet -o "/out/$ISO" binary
         (cd /out && sha256sum "$ISO" >"$ISO.sha256")
         chown "$HOST_UID" "/out/$ISO" "/out/$ISO.sha256"
         cp chroot.packages.live "/out/$ISO.packages" 2>/dev/null && chown "$HOST_UID" "/out/$ISO.packages" || true
