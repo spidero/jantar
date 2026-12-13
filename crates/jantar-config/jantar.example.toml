@@ -98,6 +98,24 @@ numlock = true
 repeat_delay = 600         # ms before a held key repeats (100-2000)
 repeat_rate = 25           # repeats a second (1-100)
 
+# Mice and touchpads, applied by the compositor at once.
+[input]
+left_handed = false        # swap the left and right buttons
+
+[input.mouse]
+speed = 0.0                # -1.0 (slowest) to 1.0 (fastest); 0.0 the default
+acceleration = true        # faster movements take the pointer further; false: "flat"
+natural_scroll = false     # the content follows the wheel, as on a phone
+scroll_speed = 1.0         # how far a step of the wheel scrolls (0.2-5.0)
+
+[input.touchpad]
+speed = 0.0
+acceleration = true
+tap = true                 # a tap is a click (two fingers: right, three: middle)
+natural_scroll = false
+disable_while_typing = true
+scroll_speed = 1.0
+
 # Virtual desktops, applied by the compositor at once.
 [desktops]
 count = 4                  # how many (1-12)

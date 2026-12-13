@@ -22,6 +22,7 @@ use crate::displays_page::{self, DisplaysPage};
 use crate::gradient_page::{self, GradientEditor};
 use crate::keyboard_page::{self, KeyboardPage};
 use crate::keys_page::{self, KeysPage};
+use crate::mouse_page::{self, MousePage};
 use crate::panel_page::{self, PanelPage};
 use crate::plugins_page::{self, PluginsPage};
 use crate::portal::{self, Kind};
@@ -43,6 +44,7 @@ pub enum Page {
     Appearance,
     Terminal,
     Keyboard,
+    Mouse,
     Keys,
     Power,
     Autostart,
@@ -79,6 +81,7 @@ pub struct App {
     power: PowerPage,
     desktops: DesktopsPage,
     keyboard: KeyboardPage,
+    mouse: MousePage,
     keys: KeysPage,
     gradient: GradientEditor,
     autostart: AutostartPage,
@@ -186,6 +189,7 @@ pub enum Message {
     Desktops(desktops_page::Message),
     Keys(keys_page::Message),
     Keyboard(keyboard_page::Message),
+    Mouse(mouse_page::Message),
     Gradient(gradient_page::Message),
     Autostart(autostart_page::Message),
     Plugins(plugins_page::Message),
@@ -305,6 +309,7 @@ impl App {
             power: PowerPage::default(),
             desktops: DesktopsPage::default(),
             keyboard: KeyboardPage::default(),
+            mouse: MousePage::default(),
             keys: KeysPage::default(),
             gradient: GradientEditor::new(&config.wallpaper.gradient),
             autostart: AutostartPage::default(),
@@ -622,6 +627,11 @@ impl App {
                     self.write(|d| w.apply(d));
                 }
             }
+            Message::Mouse(m) => {
+                if let Some(w) = self.mouse.update(m) {
+                    self.write(|d| w.apply(d));
+                }
+            }
             Message::Gradient(m) => {
                 if let Some(w) = self.gradient.update(m, &self.config.wallpaper.gradient) {
                     self.write(|d| w.apply(d));
@@ -856,6 +866,7 @@ impl App {
             entry(Page::Appearance, Msg::Appearance),
             entry(Page::Terminal, Msg::Terminal),
             entry(Page::Keyboard, Msg::Keyboard),
+            entry(Page::Mouse, Msg::MouseTouchpad),
             entry(Page::Keys, Msg::Shortcuts),
             entry(Page::Power, Msg::Power),
             entry(Page::Autostart, Msg::Autostart),
@@ -881,11 +892,12 @@ impl App {
                 .max_width(640);
                 container(scrollable(page)).height(Length::Fill).into()
             }
-            Page::Terminal | Page::Keyboard | Page::Keys | Page::Power | Page::Desktops => {
+            Page::Terminal | Page::Keyboard | Page::Mouse | Page::Keys | Page::Power | Page::Desktops => {
                 let view = match self.page {
                     Page::Power => self.power.view(&self.config, self.lang).map(Message::Power),
                     Page::Desktops => self.desktops.view(&self.config, self.lang).map(Message::Desktops),
                     Page::Keyboard => self.keyboard.view(&self.config, self.lang).map(Message::Keyboard),
+                    Page::Mouse => self.mouse.view(&self.config, self.lang).map(Message::Mouse),
                     Page::Keys => self.keys.view(&self.config, self.lang).map(Message::Keys),
                     _ => self.term.view(&self.config, self.lang).map(Message::Term),
                 };

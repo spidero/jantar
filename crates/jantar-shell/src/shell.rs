@@ -1172,6 +1172,7 @@ impl Shell {
             || old.term.quake.key != self.config.term.quake.key
             || old.desktops != self.config.desktops
             || old.keys != self.config.keys
+            || old.input != self.config.input
             || old.windows != self.config.windows
             || old.theme != self.config.theme
         {

@@ -4,7 +4,8 @@
 use serde::Deserialize;
 
 use crate::values::{
-    Bounded, Color, DesktopName, Interval, KeyCombo, Length, Opacity, Scale, TimeFormat, XkbNames,
+    Bounded, Color, DesktopName, Interval, KeyCombo, Length, Opacity, Scale, ScrollFactor, Speed, TimeFormat,
+    XkbNames,
 };
 use crate::{BUILTIN_WIDGETS, SCHEMA_VERSION};
 
@@ -21,6 +22,8 @@ pub struct Config {
     pub term: Term,
     pub power: Power,
     pub keyboard: Keyboard,
+    /// `[input]`: mice and touchpads (written into labwc's configuration).
+    pub input: Input,
     pub desktops: Desktops,
     pub windows: Windows,
     /// `[keys]`: the keyboard shortcuts of the session (written into labwc's configuration).
@@ -260,6 +263,7 @@ impl Default for Config {
             term: Term::default(),
             power: Power::default(),
             keyboard: Keyboard::default(),
+            input: Input::default(),
             desktops: Desktops::default(),
             windows: Windows::default(),
             keys: Keys::default(),
@@ -767,6 +771,77 @@ impl Default for Keyboard {
             numlock: true,
             repeat_delay: Bounded::new(600),
             repeat_rate: Bounded::new(25),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- input
+
+/// `[input]`: mice and touchpads, applied by the compositor (labwc, libinput).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Input {
+    /// Swap the left and right buttons (mice and touchpads).
+    pub left_handed: bool,
+    /// `[input.mouse]`: mice, trackballs and the like.
+    pub mouse: Mouse,
+    /// `[input.touchpad]`: a laptop's touchpad.
+    pub touchpad: Touchpad,
+}
+
+/// `[input.mouse]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Mouse {
+    /// Pointer speed, -1.0 to 1.0 (0.0: the default).
+    pub speed: Speed,
+    /// Faster movements take the pointer further (libinput's "adaptive" profile);
+    /// off: the pointer moves as far as the hand ("flat").
+    pub acceleration: bool,
+    /// The content follows the wheel, as on a phone.
+    pub natural_scroll: bool,
+    /// How far one step of the wheel scrolls (1.0 the usual).
+    pub scroll_speed: ScrollFactor,
+}
+
+impl Default for Mouse {
+    fn default() -> Self {
+        Self {
+            speed: Speed::new_unchecked(0.0),
+            acceleration: true,
+            natural_scroll: false,
+            scroll_speed: ScrollFactor::new_unchecked(1.0),
+        }
+    }
+}
+
+/// `[input.touchpad]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Touchpad {
+    /// Pointer speed, -1.0 to 1.0 (0.0: the default).
+    pub speed: Speed,
+    /// Faster movements take the pointer further.
+    pub acceleration: bool,
+    /// A tap is a click (two fingers: the right button, three: the middle one).
+    pub tap: bool,
+    /// The content follows the fingers, as on a phone.
+    pub natural_scroll: bool,
+    /// The touchpad ignores the fingers for a moment while you type.
+    pub disable_while_typing: bool,
+    /// How far the fingers scroll (1.0 the usual).
+    pub scroll_speed: ScrollFactor,
+}
+
+impl Default for Touchpad {
+    fn default() -> Self {
+        Self {
+            speed: Speed::new_unchecked(0.0),
+            acceleration: true,
+            tap: true,
+            natural_scroll: false,
+            disable_while_typing: true,
+            scroll_speed: ScrollFactor::new_unchecked(1.0),
         }
     }
 }

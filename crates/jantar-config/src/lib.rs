@@ -33,7 +33,8 @@ pub use term_schemes::{
     BUILTIN_TERM_SCHEMES, DEFAULT_TERM_SCHEME, TermScheme, builtin_term_scheme, luma, mix, shade,
 };
 pub use values::{
-    Bounded, Color, DesktopName, Interval, KeyCombo, Length, Opacity, Scale, TimeFormat, XkbNames,
+    Bounded, Color, DesktopName, Interval, KeyCombo, Length, Opacity, Scale, ScrollFactor, Speed, TimeFormat,
+    XkbNames,
 };
 pub use wallpapers::{
     DEFAULT_SET, SLIDESHOW_SUBDIR, SlideshowSource, WallpaperSet, slideshow_source, slideshow_source_among,

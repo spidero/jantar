@@ -46,7 +46,7 @@ What works:
 - **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
   wallpaper. Window title bars, borders, labwc's menus and the window switcher take the same colors
   (or an installed labwc/Openbox theme), with rounded corners and shadows.
-- **Settings:** wallpaper, displays, panel, desktops, clock, appearance, terminal, keyboard, shortcuts, power, autostart and plugins.
+- **Settings:** wallpaper, displays, panel, desktops, clock, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, autostart and plugins.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.
 - **Screen lock** with the session password (Super+L, the application menu).

@@ -372,6 +372,61 @@ impl<const MIN: u32, const MAX: u32> TryFrom<i64> for Bounded<MIN, MAX> {
     }
 }
 
+/// Pointer speed of a mouse or touchpad, -1.0 (slowest) to 1.0 (fastest), 0.0 the
+/// device's default (libinput).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct Speed(f32);
+
+impl Speed {
+    pub const fn new_unchecked(v: f32) -> Self {
+        Self(v)
+    }
+
+    pub fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for Speed {
+    type Error = String;
+
+    fn try_from(v: f64) -> Result<Self, String> {
+        if (-1.0..=1.0).contains(&v) {
+            Ok(Self(v as f32))
+        } else {
+            Err(format!("speed {v} out of range, expected -1.0 to 1.0"))
+        }
+    }
+}
+
+/// How far one step of the wheel or the fingers scrolls, 0.2 to 5.0 times the usual.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct ScrollFactor(f32);
+
+impl ScrollFactor {
+    pub const fn new_unchecked(v: f32) -> Self {
+        Self(v)
+    }
+
+    pub fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for ScrollFactor {
+    type Error = String;
+
+    fn try_from(v: f64) -> Result<Self, String> {
+        if (0.2..=5.0).contains(&v) {
+            Ok(Self(v as f32))
+        } else {
+            Err(format!("scroll speed {v} out of range, expected 0.2 to 5.0"))
+        }
+    }
+}
+
 /// Magnification factor for the panel icon zoom, 1.0 to 3.0.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
 #[serde(try_from = "f64")]
