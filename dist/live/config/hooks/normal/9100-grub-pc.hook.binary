@@ -1,0 +1,20 @@
+#!/bin/sh
+# The installer installs grub-pc on BIOS machines and grub-efi on UEFI ones, from the
+# image's package pool. The two conflict, so grub-pc cannot be in installer.list.binary:
+# it is downloaded here (with the chroot's apt, as binary_package-lists does) and added to
+# the pool, whose index is then made again. Runs in binary/, after the squashfs is made.
+set -e
+mkdir -p ../chroot/jantar-pool pool/main/g/grub2
+chroot ../chroot sh -c 'cd /jantar-pool && apt-get download grub-pc grub-pc-bin'
+mv ../chroot/jantar-pool/*.deb pool/main/g/grub2/
+rmdir ../chroot/jantar-pool
+dist=$(ls dists | head -1)
+index=dists/$dist/main/binary-amd64
+apt-ftparchive packages pool/main >"$index/Packages"
+gzip -9 -c "$index/Packages" >"$index/Packages.gz"
+apt-ftparchive -o APT::FTPArchive::Release::Origin=Debian -o APT::FTPArchive::Release::Label=Debian \
+    -o APT::FTPArchive::Release::Suite="$dist" -o APT::FTPArchive::Release::Codename="$dist" \
+    -o APT::FTPArchive::Release::Architectures=amd64 \
+    -o APT::FTPArchive::Release::Components="main contrib non-free non-free-firmware" \
+    release "dists/$dist" >"dists/$dist/Release.new"
+mv "dists/$dist/Release.new" "dists/$dist/Release"

@@ -1,0 +1,74 @@
+#!/bin/sh
+# Jantar's live session, set up by live-config at every live boot. Nothing of it reaches a
+# system installed from the image: the installer copies the image's file system, not the
+# running one.
+#
+# - SDDM logs the live user straight into the Jantar session (0085-sddm left the session out);
+# - the live user's jantar.toml never locks the screen (the live user has no password of
+#   their own: "live");
+# - an "Install Jantar" icon on the desktop, instead of the one of calamares-settings-debian.
+
+. /usr/lib/live/config.sh
+
+for _PARAMETER in ${LIVE_CONFIG_CMDLINE}; do
+    case "${_PARAMETER}" in
+        live-config.username=*|username=*) LIVE_USERNAME="${_PARAMETER#*username=}" ;;
+        live-config.noautologin|noautologin) LIVE_CONFIG_NOAUTOLOGIN=true ;;
+    esac
+done
+
+if component_was_executed "jantar" || [ -z "${LIVE_USERNAME}" ]; then
+    exit 0
+fi
+echo -n " jantar"
+
+if [ "${LIVE_CONFIG_NOAUTOLOGIN}" != true ] && pkg_is_installed sddm; then
+    cat >/etc/sddm.conf <<CONF
+[Autologin]
+User=${LIVE_USERNAME}
+Session=jantar
+CONF
+fi
+
+home=$(getent passwd "${LIVE_USERNAME}" | cut -d: -f6)
+if [ -n "$home" ] && [ -d "$home" ]; then
+    mkdir -p "$home/.config/jantar" "$home/Desktop"
+    if [ ! -e "$home/.config/jantar/jantar.toml" ]; then
+        cat >"$home/.config/jantar/jantar.toml" <<CONF
+version = 1
+
+# The live system: nothing to protect, no password of the user's own.
+[power]
+lock_after = 0
+lock_before_sleep = false
+CONF
+    fi
+    cat >"$home/Desktop/install-jantar.desktop" <<CONF
+[Desktop Entry]
+Type=Application
+Name=Install Jantar
+Name[pl]=Zainstaluj Jantar
+Name[de]=Jantar installieren
+Name[es]=Instalar Jantar
+Name[fr]=Installer Jantar
+Name[lt]=Įdiegti Jantar
+Name[lv]=Instalēt Jantar
+Name[et]=Paigalda Jantar
+Name[nb]=Installer Jantar
+Comment=Install the system on this computer's disk
+Comment[pl]=Zainstaluj system na dysku tego komputera
+Exec=calamares-install-debian
+Icon=system-software-install
+Terminal=false
+CONF
+    # Trusted by the desktop: the user's own and executable.
+    chmod 755 "$home/Desktop/install-jantar.desktop"
+    chown -R "${LIVE_USERNAME}:" "$home/.config" "$home/Desktop"
+fi
+
+# The Debian icon of calamares-settings-debian: not on this desktop.
+if [ -e /etc/xdg/autostart/calamares-desktop-icon.desktop ]; then
+    echo "Hidden=true" >>/etc/xdg/autostart/calamares-desktop-icon.desktop
+fi
+
+touch /var/lib/live/config/jantar

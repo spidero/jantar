@@ -1,0 +1,25 @@
+#!/bin/sh
+# live-build configuration of the Jantar live image (Debian 13), see tools/live.sh.
+set -e
+
+lb config noauto \
+    --distribution trixie \
+    --architecture amd64 \
+    --archive-areas "main contrib non-free non-free-firmware" \
+    --mirror-bootstrap http://deb.debian.org/debian \
+    --mirror-binary http://deb.debian.org/debian \
+    --debootstrap-options "--include=ca-certificates" \
+    --apt-recommends false \
+    --firmware-chroot false \
+    --firmware-binary false \
+    --debian-installer none \
+    --binary-images iso-hybrid \
+    --bootloaders "grub-pc,grub-efi" \
+    --memtest none \
+    --iso-application Jantar \
+    --iso-publisher "Jantar; https://spidero.github.io/jantar" \
+    --iso-volume "Jantar ${JANTAR_VERSION:-live}" \
+    --image-name jantar-live \
+    --checksums sha256 \
+    --bootappend-live "boot=live components quiet splash username=jantar hostname=jantar user-fullname=Jantar" \
+    "${@}"

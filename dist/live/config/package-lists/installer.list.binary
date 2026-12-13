@@ -1,0 +1,11 @@
+# On the image's own package pool: what the installer puts on the disk without a network
+# (the boot loader for UEFI and BIOS, disk encryption).
+grub-efi-amd64
+grub-efi-amd64-signed
+grub-efi
+shim-signed
+cryptsetup
+cryptsetup-initramfs
+keyutils
+# grub-pc (BIOS) conflicts with grub-efi-amd64, so it cannot be in this list: the hook
+# 9100-grub-pc.hook.binary adds it to the pool.

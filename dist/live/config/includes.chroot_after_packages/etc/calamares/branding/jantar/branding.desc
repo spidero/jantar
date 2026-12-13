@@ -1,0 +1,39 @@
+# The Jantar installer's look: the name, the logo, the amber colours.
+---
+componentName:   jantar
+welcomeStyleCalamares: true
+welcomeExpandingLogo: true
+windowExpanding: normal
+windowSize: 860px,600px
+windowPlacement: center
+
+strings:
+    productName:         Jantar
+    shortProductName:    Jantar
+    version:             "@VERSION@"
+    shortVersion:        "@VERSION@"
+    versionedName:       Jantar @VERSION@
+    shortVersionedName:  Jantar @VERSION@
+    bootloaderEntryName: Jantar
+    productUrl:          https://spidero.github.io/jantar/
+    supportUrl:          https://github.com/spidero/jantar/issues
+    knownIssuesUrl:      https://github.com/spidero/jantar/issues
+    releaseNotesUrl:     https://spidero.github.io/jantar/changelog.html
+    donateUrl:           https://spidero.github.io/jantar/
+
+sidebar: widget
+navigation: widget
+
+images:
+    productLogo:         "jantar.png"
+    productIcon:         "jantar.png"
+    productWelcome:      "welcome.png"
+
+slideshow:               "show.qml"
+slideshowAPI: 2
+
+style:
+   SidebarBackground:        "#2a1f2e"
+   SidebarText:              "#f6dcc0"
+   SidebarTextCurrent:       "#ffffff"
+   SidebarBackgroundCurrent: "#c0622f"

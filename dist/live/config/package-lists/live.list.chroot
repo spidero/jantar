@@ -1,0 +1,12 @@
+# The live system (removed by the installer), with what live-config needs to make the
+# live user (user-setup) and what live-boot recommends.
+live-boot
+live-config
+live-config-systemd
+live-tools
+user-setup
+iproute2
+uuid-runtime
+rsync
+dbus
+libpam-systemd

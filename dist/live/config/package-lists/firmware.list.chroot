@@ -1,0 +1,13 @@
+# Firmware for common hardware (Wi-Fi, graphics, sound) and CPU microcode.
+firmware-linux-free
+firmware-misc-nonfree
+firmware-amd-graphics
+firmware-intel-graphics
+firmware-iwlwifi
+firmware-realtek
+firmware-atheros
+firmware-brcm80211
+firmware-intel-sound
+firmware-sof-signed
+amd64-microcode
+intel-microcode

@@ -1,0 +1,48 @@
+# The live image (Debian 13 + Jantar + the Calamares installer) for a release: the ISO,
+# its SHA-256 and a signature of that, attached to the release. The image takes Jantar
+# from the apt repository, so it runs after repo.yml has published the release there:
+#   gh workflow run live.yml -f tag=vX.Y.Z      (or -f tag=nightly)
+name: Live image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (vX.Y.Z or nightly)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - name: Room on the disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build
+        run: |
+          channel=stable
+          [[ $TAG == nightly ]] && channel=nightly
+          tools/live.sh build --channel "$channel" --out out
+          rm -f out/*.packages
+      - name: Sign
+        env:
+          REPO_SIGNING_KEY: ${{ secrets.REPO_SIGNING_KEY }}
+        run: |
+          export GNUPGHOME=$(mktemp -d)
+          printf '%s\n' "$REPO_SIGNING_KEY" | gpg --batch --quiet --import
+          for f in out/*.sha256; do gpg --batch --yes --armor --detach-sign "$f"; done
+          rm -rf "$GNUPGHOME"
+      - name: Attach to the release
+        run: gh release upload "$TAG" out/* --clobber
