@@ -31,6 +31,8 @@ use crate::scale::SurfaceScale;
 use crate::shell::{Globals, Shell};
 use crate::volume::VolState;
 use crate::volume_popup::{Press, VolumePopup};
+use crate::wifi::WifiState;
+use crate::wifi_popup::{self, WifiPopup};
 
 /// What a menu item does.
 #[derive(Debug, Clone, PartialEq)]
@@ -102,6 +104,7 @@ enum Body {
     },
     Calendar(Calendar),
     Volume(VolumePopup),
+    Wifi(WifiPopup),
 }
 
 pub struct ContextMenu {
@@ -173,6 +176,18 @@ impl ContextMenu {
     ) -> Option<Self> {
         let size = popup.size();
         Self::create(globals, qh, place, Some(beside), Body::Volume(popup), size)
+    }
+
+    /// The Wi-Fi popup, placed like the calendar.
+    pub fn open_wifi(
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        place: Placement,
+        beside: ((f64, f64, f64, f64), Edge),
+        popup: WifiPopup,
+    ) -> Option<Self> {
+        let size = popup.size();
+        Self::create(globals, qh, place, Some(beside), Body::Wifi(popup), size)
     }
 
     fn create(
@@ -290,6 +305,10 @@ impl ContextMenu {
                 let spot = pos.and_then(|(x, y)| v.spot_at(x, y));
                 v.hover(spot)
             }
+            Body::Wifi(w) => {
+                let spot = pos.and_then(|(x, y)| w.spot_at(x, y));
+                w.hover(spot)
+            }
         };
         if changed && self.configured {
             self.draw(globals, text, theme);
@@ -356,6 +375,49 @@ impl ContextMenu {
         }
     }
 
+    pub fn is_wifi(&self) -> bool {
+        matches!(self.body, Body::Wifi(_))
+    }
+
+    /// Change the Wi-Fi popup with `f` (true: it shows something else now) and redraw it
+    /// then; what `f` answers besides. None when this is no Wi-Fi popup.
+    pub fn wifi<R>(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        f: impl FnOnce(&mut WifiPopup) -> (bool, R),
+    ) -> Option<R> {
+        let Body::Wifi(w) = &mut self.body else {
+            return None;
+        };
+        let (changed, answer) = f(w);
+        if changed && self.configured {
+            self.draw(globals, text, theme);
+        }
+        Some(answer)
+    }
+
+    /// NetworkManager's Wi-Fi state, for an open Wi-Fi popup.
+    pub fn set_wifi_state(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, state: WifiState) {
+        self.wifi(globals, text, theme, |w| (w.set_state(state), ()));
+    }
+
+    /// A press on the Wi-Fi popup at `pos`.
+    pub fn wifi_press(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        pos: (f64, f64),
+    ) -> Option<wifi_popup::Press> {
+        self.wifi(globals, text, theme, |w| {
+            let press = w.press(pos.0, pos.1);
+            (press == Some(wifi_popup::Press::Redraw), press)
+        })
+        .flatten()
+    }
+
     /// A press on the calendar at `pos` (arrows, the month's name).
     pub fn calendar_click(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, pos: (f64, f64)) {
         let Body::Calendar(c) = &mut self.body else { return };
@@ -386,6 +448,7 @@ impl ContextMenu {
             Body::Menu { menu, .. } => menu.draw(text, theme, &mut pm, scale),
             Body::Calendar(c) => c.draw(text, theme, &mut pm, scale),
             Body::Volume(v) => v.draw(text, theme, &mut pm, scale),
+            Body::Wifi(w) => w.draw(text, theme, &mut pm, scale),
         }
 
         let len = pm.data().len();

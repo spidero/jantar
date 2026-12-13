@@ -114,6 +114,9 @@ pub enum Request {
     WindowMenu { key: u64, x: f32, y: f32 },
     /// The network menu at this position of the panel (logical px).
     NetworkMenu { x: f32, y: f32 },
+    /// The Wi-Fi popup next to the network widget (the network menu at this position of
+    /// the panel when the computer has no Wi-Fi).
+    Wifi { x: f32, y: f32 },
     /// The battery menu at this position of the panel (logical px).
     BatteryMenu { x: f32, y: f32 },
     /// The calendar next to the widget.

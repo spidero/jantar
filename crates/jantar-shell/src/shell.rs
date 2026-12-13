@@ -220,6 +220,12 @@ pub struct Shell {
     /// The volume threads (None: no "volume" widget) and their events.
     volume: Option<volume::Backend>,
     vol_tx: channel::Sender<volume::VolState>,
+    wifi_tx: channel::Sender<crate::wifi::WifiState>,
+    /// NetworkManager has used Wi-Fi (the Wi-Fi popup is shown even without a Wi-Fi
+    /// interface in /sys, e.g. a USB adapter just unplugged, or a test's stand-in).
+    nm_wifi: bool,
+    /// The output whose panel holds the keyboard for the Wi-Fi popup's password field.
+    wifi_keyboard: Option<u32>,
     config_path: Option<PathBuf>,
     watcher: Option<ConfigWatcher>,
     /// A reload is scheduled (editors write in several steps; wait for them to finish).
@@ -433,6 +439,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the volume: {e}")))?;
 
+    let (wifi_tx, wifi_rx) = channel::channel::<crate::wifi::WifiState>();
+    event_loop
+        .handle()
+        .insert_source(wifi_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(state) = event {
+                shell.wifi_changed(state);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch Wi-Fi: {e}")))?;
+
     let (plugin_tx, plugin_rx) = channel::channel::<plugins::Event>();
     event_loop
         .handle()
@@ -512,6 +528,9 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         tray_menu: None,
         volume: None,
         vol_tx,
+        wifi_tx,
+        nm_wifi: false,
+        wifi_keyboard: None,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
@@ -553,6 +572,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
             remove_socket(socket.as_ref());
             return Err(StartError(format!("event loop failed: {e}")));
         }
+        shell.sync_wifi_keyboard();
     }
     log::info!("exiting");
     remove_socket(socket.as_ref());
@@ -1468,6 +1488,13 @@ impl Shell {
             jantar_ui::Request::NetworkMenu { x, y } => {
                 self.open_network_menu(output, (f64::from(x), f64::from(y)));
             }
+            jantar_ui::Request::Wifi { x, y } => {
+                if self.nm_wifi || network::has_wifi() {
+                    self.open_wifi(output, r.widget);
+                } else {
+                    self.open_network_menu(output, (f64::from(x), f64::from(y)));
+                }
+            }
             jantar_ui::Request::BatteryMenu { x, y } => {
                 self.open_battery_menu(output, (f64::from(x), f64::from(y)));
             }
@@ -2381,6 +2408,7 @@ impl Shell {
 
     /// NetworkManager's state changed.
     fn network_changed(&mut self, state: network::NetState) {
+        self.nm_wifi |= state.kind == network::Kind::Wifi;
         self.nm_state = state;
         self.update_network();
     }
@@ -2603,6 +2631,63 @@ impl Shell {
         if let Some(m) = self.menu.as_mut() {
             m.opener = Some(Opener::Volume);
             log::debug!("volume popup opened beside {widget:?}");
+        }
+    }
+
+    /// The Wi-Fi popup (networks, password, switch) beside the network widget of the
+    /// panel on `output`; it talks to NetworkManager while it is open.
+    fn open_wifi(&mut self, output: u32, widget: (f64, f64, f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        self.menu = None;
+        // The panel takes the keyboard first (for the password): the grab keeps it there.
+        if let Some(panel) = self.outputs.get_mut(&output).and_then(|e| e.panel.as_mut()) {
+            panel.set_keyboard(true);
+            self.wifi_keyboard = Some(output);
+        }
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at: (widget.0, widget.1),
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        let control = crate::wifi::start(self.wifi_tx.clone());
+        let has_editor = spawn::find_own("nm-connection-editor").is_some();
+        let popup = crate::wifi_popup::WifiPopup::new(self.lang, control, has_editor);
+        let beside = (widget, self.config.panel.edge);
+        self.menu = ContextMenu::open_wifi(&self.globals, &self.qh, place, beside, popup);
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Network);
+            log::debug!("wifi popup opened beside {widget:?}");
+        }
+    }
+
+    /// NetworkManager's Wi-Fi networks, for the open Wi-Fi popup.
+    fn wifi_changed(&mut self, state: crate::wifi::WifiState) {
+        if let Some(menu) = self.menu.as_mut() {
+            menu.set_wifi_state(&self.globals, &mut self.text, &self.config.theme, state);
+        }
+    }
+
+    /// Give the panel's keyboard back once the Wi-Fi popup has closed (it closes in many
+    /// ways: a click elsewhere, Escape, another popup).
+    fn sync_wifi_keyboard(&mut self) {
+        let Some(output) = self.wifi_keyboard else { return };
+        if self.menu.as_ref().is_some_and(|m| m.is_wifi()) {
+            return;
+        }
+        self.wifi_keyboard = None;
+        if self.app_menu.as_ref().is_some_and(|m| m.output == output) {
+            return;
+        }
+        if let Some(panel) = self.outputs.get_mut(&output).and_then(|e| e.panel.as_mut()) {
+            panel.set_keyboard(false);
         }
     }
 
@@ -3610,6 +3695,22 @@ impl Shell {
                 }
             }
             PointerEventKind::Leave { .. } => menu.hover(&self.globals, &mut self.text, theme, None),
+            PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_wifi() => {
+                if menu.wifi_press(&self.globals, &mut self.text, theme, ev.position)
+                    == Some(crate::wifi_popup::Press::OpenEditor)
+                {
+                    self.menu = None;
+                    if let Some(editor) = spawn::find_own("nm-connection-editor") {
+                        self.run_action(Action::Run(editor));
+                    }
+                }
+            }
+            PointerEventKind::Axis { vertical, .. } if menu.is_wifi() => {
+                let steps = scroll_steps(&mut self.scroll_rest, &vertical);
+                if steps != 0 {
+                    menu.wifi(&self.globals, &mut self.text, theme, |w| (w.scroll(steps), ()));
+                }
+            }
             PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_volume() => {
                 match menu.volume_press(&self.globals, &mut self.text, theme, ev.position) {
                     Some(Press::ToggleMute) => self.volume_cmd(volume::Cmd::ToggleMute),
@@ -4123,6 +4224,18 @@ impl Shell {
             self.desktop_key(&ev);
             return;
         }
+        if let Some(menu) = self.menu.as_mut().filter(|m| m.is_wifi()) {
+            let press = menu
+                .wifi(&self.globals, &mut self.text, &self.config.theme, |w| {
+                    let press = w.key(&ev);
+                    (press == Some(crate::wifi_popup::Press::Redraw), press)
+                })
+                .flatten();
+            if press == Some(crate::wifi_popup::Press::Close) {
+                self.menu = None;
+            }
+            return;
+        }
         let Some(menu) = self.app_menu.as_mut() else {
             if ev.keysym == Keysym::Escape {
                 self.set_editing(false);
@@ -4399,7 +4512,9 @@ fn opener_of(id: u32, request: &jantar_ui::Request) -> Option<(u32, Opener)> {
     match request {
         jantar_ui::Request::Calendar => Some((id, Opener::Calendar)),
         jantar_ui::Request::Volume => Some((id, Opener::Volume)),
-        jantar_ui::Request::NetworkMenu { .. } => Some((id, Opener::Network)),
+        jantar_ui::Request::NetworkMenu { .. } | jantar_ui::Request::Wifi { .. } => {
+            Some((id, Opener::Network))
+        }
         jantar_ui::Request::BatteryMenu { .. } => Some((id, Opener::Battery)),
         jantar_ui::Request::ClockMenu { .. } => Some((id, Opener::Clock)),
         _ => None,
@@ -4450,10 +4565,11 @@ impl PopupHandler for Shell {
                     cfg.height,
                     panel.map(|p| p.logical_size()),
                 );
-            } else if menu.is_volume() {
+            } else if menu.is_volume() || menu.is_wifi() {
                 let panel = self.outputs.get(&menu.output).and_then(|e| e.panel.as_ref());
                 log::debug!(
-                    "volume popup placed at {} {} {} {} on a panel {:?}",
+                    "{} popup placed at {} {} {} {} on a panel {:?}",
+                    if menu.is_wifi() { "wifi" } else { "volume" },
                     cfg.position.0,
                     cfg.position.1,
                     cfg.width,

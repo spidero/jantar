@@ -5,7 +5,7 @@ mod battery;
 pub(crate) mod chart;
 mod clock;
 mod desktops;
-mod network;
+pub(crate) mod network;
 mod pinned;
 mod plugin;
 mod tasklist;

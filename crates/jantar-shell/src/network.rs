@@ -262,6 +262,14 @@ pub fn drain(fd: impl std::os::fd::AsFd) {
     }
 }
 
+/// The computer has a Wi-Fi interface.
+pub fn has_wifi() -> bool {
+    std::fs::read_dir("/sys/class/net").is_ok_and(|dir| {
+        dir.flatten()
+            .any(|e| e.path().join("wireless").exists() || e.path().join("phy80211").exists())
+    })
+}
+
 /// The kernel's view: connected when there is a default route; its interface tells the
 /// kind (wireless, a tunnel, else wired) and, for Wi-Fi, the signal.
 pub fn kernel_state() -> NetState {

@@ -37,6 +37,8 @@ mod volume;
 mod volume_popup;
 mod wallpaper;
 mod widgets;
+mod wifi;
+mod wifi_popup;
 mod workspaces;
 
 use std::path::{Path, PathBuf};
