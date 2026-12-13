@@ -59,6 +59,12 @@ impl Backlight {
         Some(to_percent(raw, self.max))
     }
 
+    /// `level` changed by `delta` percent; at least one raw step, so the keys still work
+    /// on devices with only a few levels (e.g. 0-7).
+    fn step(&self, level: u32, delta: i32) -> u32 {
+        nudge(level, delta, self.max)
+    }
+
     fn set(&self, percent: u32, bus: &mut Option<zbus::Connection>) {
         let raw = to_raw(percent, self.max);
         match logind(bus, &self.name, raw) {
@@ -162,7 +168,7 @@ fn work(light: &Backlight, tx: &Sender<u32>, rx: &mpsc::Receiver<Cmd>) {
             }
         }
         let now = light.percent();
-        let target = set.or_else(|| (delta != 0).then(|| step(now.unwrap_or(50), delta)));
+        let target = set.or_else(|| (delta != 0).then(|| light.step(now.unwrap_or(50), delta)));
         if let Some(p) = target
             && Some(p) != now
         {
@@ -181,6 +187,21 @@ pub fn step(level: u32, delta: i32) -> u32 {
     (level as i32 + delta).clamp(MIN as i32, 100) as u32
 }
 
+/// [`step`], moved to the next raw level when the step alone would not change it.
+fn nudge(level: u32, delta: i32, max: u32) -> u32 {
+    let target = step(level, delta);
+    let (raw, wanted) = (to_raw(level, max), to_raw(target, max));
+    if delta == 0 || raw != wanted {
+        return target;
+    }
+    let next = if delta > 0 {
+        raw.saturating_add(1).min(max)
+    } else {
+        raw.saturating_sub(1).max(1)
+    };
+    step(to_percent(next, max), 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +218,12 @@ mod tests {
         assert_eq!(to_raw(250, 7), 7);
         assert_eq!(step(3, -5), 1);
         assert_eq!(step(98, 5), 100);
+        // Few levels: every step still moves one level.
+        assert_eq!(to_raw(nudge(43, 5, 7), 7), 4);
+        assert_eq!(to_raw(nudge(43, -5, 7), 7), 2);
+        assert_eq!(nudge(100, 5, 7), 100);
+        assert_eq!(to_raw(nudge(14, -5, 7), 7), 1);
+        assert_eq!(nudge(50, 5, 1000), 55);
     }
 
     #[test]

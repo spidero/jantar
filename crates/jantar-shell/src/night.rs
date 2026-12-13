@@ -57,8 +57,13 @@ pub fn temperature(cfg: &NightLight, place: Option<(f64, f64)>, now: DateTime<Lo
         .map(|&(s, e)| warmth(t, s, e, fade))
         .fold(0.0_f64, f64::max);
     let kelvin = (f64::from(NEUTRAL) - f64::from(NEUTRAL - night) * warmth).round() as u32;
-    // Fading: again in a minute. Else at the next start of a fade (or of a night).
-    let wait = if warmth > 0.0 && warmth < 1.0 {
+    // Fading (its first and last second included): again in a minute. Else at the next
+    // start of a fade (or of a night).
+    let fading = fade > 0
+        && nights
+            .iter()
+            .any(|&(s, e)| t >= s && t < e && (t - s < fade || e - t <= fade));
+    let wait = if fading {
         FADE_STEP
     } else {
         nights
@@ -463,6 +468,11 @@ mod tests {
         assert_eq!(temperature(&c, None, local(2026, 3, 10, 12, 0)).0, NEUTRAL);
         let (k, wait) = temperature(&c, None, local(2026, 3, 10, 20, 0));
         assert_eq!((k, wait), (NEUTRAL, Duration::from_secs(3600)));
+        // The first second of each fade is a fading one too.
+        let (k, wait) = temperature(&c, None, local(2026, 3, 10, 21, 0));
+        assert_eq!((k, wait), (NEUTRAL, FADE_STEP));
+        let (k, wait) = temperature(&c, None, local(2026, 3, 11, 6, 30));
+        assert_eq!((k, wait), (4000, FADE_STEP));
         let (k, wait) = temperature(&c, None, local(2026, 3, 10, 21, 15));
         assert_eq!((k, wait), (5250, FADE_STEP));
         assert_eq!(temperature(&c, None, local(2026, 3, 10, 23, 0)).0, 4000);

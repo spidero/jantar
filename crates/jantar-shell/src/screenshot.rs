@@ -61,35 +61,54 @@ pub struct Shot {
 }
 
 /// Where the next screenshot goes: `<dir>/Screenshot_<date>_<time>.png` (a number is
-/// added when that name is taken).
-pub fn next_path(dir: &Path, now: chrono::NaiveDateTime) -> PathBuf {
+/// added when that name is taken). The file is created empty here, so two screenshots
+/// in the same second never get the same name.
+fn reserve(dir: &Path, now: chrono::NaiveDateTime) -> std::io::Result<PathBuf> {
     let stem = format!("Screenshot_{}", now.format("%Y-%m-%d_%H-%M-%S"));
     let mut path = dir.join(format!("{stem}.png"));
     let mut n = 2;
-    while path.exists() {
-        path = dir.join(format!("{stem}_{n}.png"));
-        n += 1;
+    loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                path = dir.join(format!("{stem}_{n}.png"));
+                n += 1;
+            }
+            Err(e) => return Err(e),
+        }
     }
-    path
 }
 
-/// Take the screenshot (all monitors, or `area`) into `path` in a thread; the result comes
-/// through `tx`.
-pub fn take(area: Option<Area>, path: PathBuf, tx: Sender<Result<Shot, String>>) {
+/// Take the screenshot (all monitors, or `area`) into a new file in `dir`, in a thread;
+/// the result comes through `tx`.
+pub fn take(area: Option<Area>, dir: PathBuf, tx: Sender<Result<Shot, String>>) {
     let worker = std::thread::Builder::new()
         .name("jantar-screenshot".into())
         .spawn(move || {
-            let _ = tx.send(capture(area, &path));
+            let _ = tx.send(capture(area, &dir));
         });
     if let Err(e) = worker {
         log::error!("screenshot: cannot start a thread: {e}");
     }
 }
 
-fn capture(area: Option<Area>, path: &Path) -> Result<Shot, String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+fn capture(area: Option<Area>, dir: &Path) -> Result<Shot, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path =
+        &reserve(dir, chrono::Local::now().naive_local()).map_err(|e| format!("{}: {e}", dir.display()))?;
+    log::info!("screenshot: {area:?} to {}", path.display());
+    let shot = grim(area, path);
+    if shot.is_err() {
+        let _ = std::fs::remove_file(path);
     }
+    shot
+}
+
+fn grim(area: Option<Area>, path: &Path) -> Result<Shot, String> {
     let mut grim = Command::new("grim");
     if let Some(a) = area {
         grim.arg("-g").arg(a.geometry());
@@ -426,13 +445,12 @@ mod tests {
         let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 13)
             .and_then(|d| d.and_hms_opt(1, 2, 3))
             .expect("a date");
-        let first = next_path(&dir, now);
+        let first = reserve(&dir, now).expect("reserved");
         assert_eq!(
             first.file_name().and_then(|n| n.to_str()),
             Some("Screenshot_2026-12-13_01-02-03.png")
         );
-        std::fs::write(&first, b"").expect("write");
-        let second = next_path(&dir, now);
+        let second = reserve(&dir, now).expect("reserved");
         assert_eq!(
             second.file_name().and_then(|n| n.to_str()),
             Some("Screenshot_2026-12-13_01-02-03_2.png")

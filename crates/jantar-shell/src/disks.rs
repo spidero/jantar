@@ -100,6 +100,11 @@ async fn run(tx: &Sender<Event>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Result
         match select(rx.next(), changes.next()).await {
             Either::Left((None, _)) | Either::Right((None, _)) => return Ok(()),
             Either::Left((Some(cmd), _)) => {
+                // Only ObjectManager signals are watched, so mounts made elsewhere (a file
+                // manager) are not known yet: read the state afresh before acting on it.
+                if let Ok(now) = read(&conn).await {
+                    disks = now;
+                }
                 let event = match cmd {
                     Cmd::Open(block) => match mount(&conn, &block, &disks).await {
                         Ok(path) => Event::Opened(path),

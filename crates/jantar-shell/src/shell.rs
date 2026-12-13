@@ -3756,13 +3756,12 @@ impl Shell {
 
     /// Take a screenshot of all monitors (None) or of an area, after `delay`.
     fn take_screenshot_after(&mut self, area: Option<crate::screenshot::Area>, delay: Duration) {
-        let path = crate::screenshot::next_path(&self.shots_dir(), chrono::Local::now().naive_local());
-        log::info!("screenshot: {area:?} to {}", path.display());
+        let dir = self.shots_dir();
         let tx = self.shot_tx.clone();
         let timer = self
             .handle
             .insert_source(Timer::from_duration(delay), move |_, _, _: &mut Shell| {
-                crate::screenshot::take(area, path.clone(), tx.clone());
+                crate::screenshot::take(area, dir.clone(), tx.clone());
                 TimeoutAction::Drop
             });
         if let Err(e) = timer {
