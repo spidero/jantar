@@ -66,6 +66,9 @@ pub enum Msg {
     DiskEject,
     DiskSafe,
     DiskError,
+    LiveUnsaved,
+    LiveUnsavedBody,
+    LiveHelp,
     TrustAndRun,
     NotLauncher,
     NotYours,
@@ -775,6 +778,50 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
             "Võib ohutult eemaldada",
             "Trygt å fjerne",
             "Retrait en toute sécurité possible",
+        ],
+        LiveUnsaved => [
+            "Zmiany nie zostaną zapisane",
+            "Changes are not kept",
+            "Änderungen werden nicht gespeichert",
+            "Los cambios no se guardan",
+            "Pakeitimai neišsaugomi",
+            "Izmaiņas netiek saglabātas",
+            "Muudatusi ei salvestata",
+            "Endringer blir ikke lagret",
+            "Les modifications ne sont pas conservées",
+        ],
+        LiveUnsavedBody => [
+            "Ten system działa z pamięci: pliki i zainstalowane programy znikną po wyłączeniu komputera. \
+             Aby je zachować, zainstaluj Jantar albo uruchom go z pendrive'a z partycją na zmiany.",
+            "This system runs from memory: files and installed programs go when the computer is turned off. \
+             To keep them, install Jantar or start it from a USB stick with a partition for changes.",
+            "Dieses System läuft im Arbeitsspeicher: Dateien und installierte Programme verschwinden beim \
+             Ausschalten. Um sie zu behalten, installieren Sie Jantar oder starten Sie es von einem USB-Stick \
+             mit einer Partition für Änderungen.",
+            "Este sistema se ejecuta en memoria: los archivos y programas instalados desaparecen al apagar el \
+             equipo. Para conservarlos, instale Jantar o arránquelo desde un USB con una partición para cambios.",
+            "Ši sistema veikia atmintyje: failai ir įdiegtos programos dings išjungus kompiuterį. Norėdami juos \
+             išsaugoti, įdiekite Jantar arba paleiskite jį iš USB atmintinės su skaidiniu pakeitimams.",
+            "Šī sistēma darbojas atmiņā: faili un instalētās programmas pazudīs, izslēdzot datoru. Lai tos \
+             saglabātu, instalējiet Jantar vai palaidiet to no USB zibatmiņas ar nodalījumu izmaiņām.",
+            "See süsteem töötab mälus: failid ja paigaldatud programmid kaovad arvuti väljalülitamisel. Nende \
+             säilitamiseks paigaldage Jantar või käivitage see USB-pulgalt, millel on muudatuste partitsioon.",
+            "Dette systemet kjører i minnet: filer og installerte programmer forsvinner når datamaskinen slås av. \
+             For å beholde dem, installer Jantar eller start det fra en minnepinne med en partisjon for endringer.",
+            "Ce système fonctionne en mémoire : les fichiers et les programmes installés disparaissent à l'arrêt \
+             de l'ordinateur. Pour les garder, installez Jantar ou démarrez-le depuis une clé USB avec une \
+             partition pour les modifications.",
+        ],
+        LiveHelp => [
+            "Jak zachować zmiany",
+            "How to keep changes",
+            "Änderungen behalten",
+            "Cómo conservar los cambios",
+            "Kaip išsaugoti pakeitimus",
+            "Kā saglabāt izmaiņas",
+            "Kuidas muudatusi säilitada",
+            "Slik beholder du endringer",
+            "Conserver les modifications",
         ],
         BtOff => [
             "Bluetooth jest wyłączony",

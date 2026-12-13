@@ -198,6 +198,11 @@ const SHOT_FOLDER: &str = "folder";
 const DISK_NOTE: u32 = u32::MAX - 6;
 const DISK_OPEN: &str = "open";
 const DISK_EJECT: &str = "eject";
+/// Notification id of the live system's "changes are not kept", and its help button.
+const LIVE_NOTE: u32 = u32::MAX - 7;
+const LIVE_HELP: &str = "help";
+/// How long after the start the live note comes (the desktop is drawn by then).
+const LIVE_NOTE_DELAY: Duration = Duration::from_secs(3);
 /// The Bluetooth settings program the popup offers when it is installed.
 const BT_SETTINGS: &str = "blueman-manager";
 /// A failed locker is started again at most this many times in a row…
@@ -711,6 +716,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     shell.watch_plugins();
     shell.watch_config();
     shell.watch_time_changes();
+    shell.live_note();
     let socket = shell.listen()?;
 
     while shell.running {
@@ -2867,6 +2873,11 @@ impl Shell {
                     } else if id == SHOT_NOTE {
                         self.close_note(id, notifications::Reason::Dismissed);
                         self.open_shot(key == SHOT_FOLDER);
+                    } else if id == LIVE_NOTE {
+                        self.close_note(id, notifications::Reason::Dismissed);
+                        if key == LIVE_HELP {
+                            self.open_live_help();
+                        }
                     } else if id == TRUST_NOTE || id == TRASH_NOTE {
                         // The shell's own notes: gone before what they ask for runs.
                         self.close_note(id, notifications::Reason::Dismissed);
@@ -4244,6 +4255,50 @@ impl Shell {
     }
 
     /// A button of the disk's notification ("default": a click on it opens the disk).
+    /// A live system without persistence: say once per login that nothing is kept.
+    fn live_note(&mut self) {
+        if !crate::live::unsaved() || !crate::live::first_time() {
+            return;
+        }
+        log::info!("live system without persistence: the note comes in {LIVE_NOTE_DELAY:?}");
+        let shown = self.handle.insert_source(
+            Timer::from_duration(LIVE_NOTE_DELAY),
+            |_, _, shell: &mut Shell| {
+                shell.notification(notifications::Event::Show(notifications::Note {
+                    id: LIVE_NOTE,
+                    app: "Jantar".into(),
+                    summary: tr::tr(shell.lang, Msg::LiveUnsaved).into(),
+                    body: tr::tr(shell.lang, Msg::LiveUnsavedBody).into(),
+                    icon: Some("dialog-information".into()),
+                    image: None,
+                    actions: vec![(
+                        LIVE_HELP.to_string(),
+                        tr::tr(shell.lang, Msg::LiveHelp).to_string(),
+                    )],
+                    timeout: Some(None),
+                    critical: false,
+                    transient: false,
+                }));
+                TimeoutAction::Drop
+            },
+        );
+        if let Err(e) = shown {
+            log::warn!("cannot show the live note: {e}");
+        }
+    }
+
+    /// The page about keeping changes, in the browser.
+    fn open_live_help(&mut self) {
+        let url = crate::live::HELP_URL;
+        if let Err(e) = spawn::spawn(
+            &self.handle,
+            Path::new("xdg-open"),
+            &[std::ffi::OsString::from(url)],
+        ) {
+            log::warn!("cannot start xdg-open: {e}");
+        }
+    }
+
     fn disk_action(&mut self, key: &str) {
         // The note is answered: its disk going away must not close the next note.
         let (Some(disk), Some(control)) = (self.disk_note.take(), self.disks.as_ref()) else {
