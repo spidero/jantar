@@ -617,11 +617,11 @@ impl WifiPopup {
     }
 }
 
-fn with_alpha(c: Color, a: u8) -> Color {
+pub(crate) fn with_alpha(c: Color, a: u8) -> Color {
     Color { a, ..c }
 }
 
-fn skia(c: Color) -> tiny_skia::Color {
+pub(crate) fn skia(c: Color) -> tiny_skia::Color {
     tiny_skia::Color::from_rgba8(c.r, c.g, c.b, c.a)
 }
 
@@ -632,7 +632,7 @@ fn paint(c: Color) -> Paint<'static> {
     p
 }
 
-fn rounded(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
+pub(crate) fn rounded(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
     if let Some(path) = crate::render::rounded_path(x, y, w, h, r) {
         pm.fill_path(&path, &paint(c), FillRule::Winding, Transform::identity(), None);
     }
@@ -649,7 +649,7 @@ fn stroke_rounded(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, scale
     }
 }
 
-fn circle(pm: &mut Pixmap, x: f32, y: f32, r: f32, c: Color) {
+pub(crate) fn circle(pm: &mut Pixmap, x: f32, y: f32, r: f32, c: Color) {
     if let Some(path) = PathBuilder::from_circle(x, y, r) {
         pm.fill_path(&path, &paint(c), FillRule::Winding, Transform::identity(), None);
     }

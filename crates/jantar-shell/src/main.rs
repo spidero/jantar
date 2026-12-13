@@ -3,7 +3,9 @@
 mod appmenu;
 mod autostart;
 mod battery;
+mod bluetooth;
 mod brightness;
+mod bt_popup;
 mod bubbles;
 mod bus;
 mod calendar;

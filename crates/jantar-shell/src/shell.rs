@@ -198,6 +198,8 @@ const SHOT_FOLDER: &str = "folder";
 const DISK_NOTE: u32 = u32::MAX - 6;
 const DISK_OPEN: &str = "open";
 const DISK_EJECT: &str = "eject";
+/// The Bluetooth settings program the popup offers when it is installed.
+const BT_SETTINGS: &str = "blueman-manager";
 /// The overlay is gone from the screen before grim takes the picture.
 const SHOT_DELAY: Duration = Duration::from_millis(150);
 /// A failed locker is started again at most this many times in a row…
@@ -243,6 +245,9 @@ pub struct Shell {
     volume: Option<volume::Backend>,
     vol_tx: channel::Sender<volume::VolState>,
     wifi_tx: channel::Sender<crate::wifi::WifiState>,
+    /// The Bluetooth thread (None: no "bluetooth" widget) and its states.
+    bluetooth: Option<crate::bluetooth::Control>,
+    bt_tx: channel::Sender<crate::bluetooth::BtState>,
     /// NetworkManager has used Wi-Fi (the Wi-Fi popup is shown even without a Wi-Fi
     /// interface in /sys, e.g. a USB adapter just unplugged, or a test's stand-in).
     nm_wifi: bool,
@@ -516,6 +521,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         .map_err(|e| StartError(format!("cannot watch the disks: {e}")))?;
     let disks = crate::disks::start(disk_tx);
 
+    let (bt_tx, bt_rx) = channel::channel::<crate::bluetooth::BtState>();
+    event_loop
+        .handle()
+        .insert_source(bt_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(state) = event {
+                shell.bluetooth_changed(state);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch Bluetooth: {e}")))?;
+
     let (wifi_tx, wifi_rx) = channel::channel::<crate::wifi::WifiState>();
     event_loop
         .handle()
@@ -607,6 +622,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         volume: None,
         vol_tx,
         wifi_tx,
+        bluetooth: None,
+        bt_tx,
         nm_wifi: false,
         wifi_keyboard: None,
         brightness,
@@ -633,6 +650,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     shell.tell_toolkits();
     shell.autostart_terminal();
     shell.sync_volume();
+    shell.sync_bluetooth();
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
     // the panel follows its main monitor.
@@ -1308,6 +1326,7 @@ impl Shell {
         }
         self.sync_tray();
         self.sync_volume();
+        self.sync_bluetooth();
         if old.theme.scheme.is_light() != self.config.theme.scheme.is_light() {
             self.tell_toolkits();
         }
@@ -1601,6 +1620,7 @@ impl Shell {
             }
             jantar_ui::Request::Calendar => self.open_calendar(output, r.widget),
             jantar_ui::Request::Volume => self.open_volume(output, r.widget),
+            jantar_ui::Request::Bluetooth => self.open_bluetooth(output, r.widget),
             jantar_ui::Request::PanelMenu { x, y } => {
                 self.open_panel_menu(output, (f64::from(x), f64::from(y)))
             }
@@ -1651,6 +1671,63 @@ impl Shell {
                 *self.shared.volume.borrow_mut() = volume::Mixer::default();
             }
             _ => {}
+        }
+    }
+
+    /// Start the Bluetooth thread when a panel shows the widget, stop it when none does.
+    fn sync_bluetooth(&mut self) {
+        let wanted = self.config.panel.widgets.iter().any(|w| w == "bluetooth");
+        match (wanted, self.bluetooth.is_some()) {
+            (true, false) => self.bluetooth = crate::bluetooth::start(self.bt_tx.clone()),
+            (false, true) => {
+                self.bluetooth = None;
+                *self.shared.bluetooth.borrow_mut() = crate::bluetooth::BtState::default();
+                self.refresh_panels();
+            }
+            _ => {}
+        }
+    }
+
+    /// BlueZ's state: the widget (when what it shows changed) and the open popup.
+    fn bluetooth_changed(&mut self, state: crate::bluetooth::BtState) {
+        let shown = |s: &crate::bluetooth::BtState| (s.adapter, s.powered, s.powered && s.connected());
+        let redraw = shown(&self.shared.bluetooth.borrow()) != shown(&state);
+        *self.shared.bluetooth.borrow_mut() = state.clone();
+        if redraw {
+            self.refresh_panels();
+        }
+        if let Some(menu) = self.menu.as_mut() {
+            menu.bluetooth(&self.globals, &mut self.text, &self.config.theme, |b| {
+                (b.set_state(state), ())
+            });
+        }
+    }
+
+    /// The Bluetooth popup beside the widget of the panel on `output`.
+    fn open_bluetooth(&mut self, output: u32, widget: (f64, f64, f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        self.menu = None;
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at: (widget.0, widget.1),
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        let has_settings = spawn::find_own(BT_SETTINGS).is_some();
+        let state = self.shared.bluetooth.borrow().clone();
+        let popup = crate::bt_popup::BtPopup::new(self.lang, state, self.bluetooth.clone(), has_settings);
+        let beside = (widget, self.config.panel.edge);
+        self.menu = ContextMenu::open_bluetooth(&self.globals, &self.qh, place, beside, popup);
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Bluetooth);
+            log::debug!("bluetooth popup opened beside {widget:?}");
         }
     }
 
@@ -4161,6 +4238,22 @@ impl Shell {
                     }
                 }
             }
+            PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_bluetooth() => {
+                if menu.bluetooth_press(&self.globals, &mut self.text, theme, ev.position)
+                    == Some(crate::bt_popup::Press::OpenSettings)
+                {
+                    self.menu = None;
+                    if let Some(program) = spawn::find_own(BT_SETTINGS) {
+                        self.run_action(Action::Run(program));
+                    }
+                }
+            }
+            PointerEventKind::Axis { vertical, .. } if menu.is_bluetooth() => {
+                let steps = scroll_steps(&mut self.scroll_rest, &vertical);
+                if steps != 0 {
+                    menu.bluetooth(&self.globals, &mut self.text, theme, |b| (b.scroll(steps), ()));
+                }
+            }
             PointerEventKind::Axis { vertical, .. } if menu.is_wifi() => {
                 let steps = scroll_steps(&mut self.scroll_rest, &vertical);
                 if steps != 0 {
@@ -5013,6 +5106,7 @@ fn opener_of(id: u32, request: &jantar_ui::Request) -> Option<(u32, Opener)> {
     match request {
         jantar_ui::Request::Calendar => Some((id, Opener::Calendar)),
         jantar_ui::Request::Volume => Some((id, Opener::Volume)),
+        jantar_ui::Request::Bluetooth => Some((id, Opener::Bluetooth)),
         jantar_ui::Request::NetworkMenu { .. } | jantar_ui::Request::Wifi { .. } => {
             Some((id, Opener::Network))
         }
@@ -5066,11 +5160,17 @@ impl PopupHandler for Shell {
                     cfg.height,
                     panel.map(|p| p.logical_size()),
                 );
-            } else if menu.is_volume() || menu.is_wifi() {
+            } else if menu.is_volume() || menu.is_wifi() || menu.is_bluetooth() {
                 let panel = self.outputs.get(&menu.output).and_then(|e| e.panel.as_ref());
                 log::debug!(
                     "{} popup placed at {} {} {} {} on a panel {:?}",
-                    if menu.is_wifi() { "wifi" } else { "volume" },
+                    if menu.is_wifi() {
+                        "wifi"
+                    } else if menu.is_bluetooth() {
+                        "bluetooth"
+                    } else {
+                        "volume"
+                    },
                     cfg.position.0,
                     cfg.position.1,
                     cfg.width,

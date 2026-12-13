@@ -25,6 +25,7 @@ use smithay_client_toolkit::{
 };
 use tiny_skia::Pixmap;
 
+use crate::bt_popup::{self, BtPopup};
 use crate::calendar::Calendar;
 use crate::render::{self};
 use crate::scale::SurfaceScale;
@@ -93,6 +94,7 @@ pub enum Opener {
     Network,
     Battery,
     Clock,
+    Bluetooth,
 }
 
 /// What the popup shows.
@@ -105,6 +107,7 @@ enum Body {
     Calendar(Calendar),
     Volume(VolumePopup),
     Wifi(WifiPopup),
+    Bluetooth(BtPopup),
 }
 
 pub struct ContextMenu {
@@ -188,6 +191,18 @@ impl ContextMenu {
     ) -> Option<Self> {
         let size = popup.size();
         Self::create(globals, qh, place, Some(beside), Body::Wifi(popup), size)
+    }
+
+    /// The Bluetooth popup, placed like the calendar.
+    pub fn open_bluetooth(
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        place: Placement,
+        beside: ((f64, f64, f64, f64), Edge),
+        popup: BtPopup,
+    ) -> Option<Self> {
+        let size = popup.size();
+        Self::create(globals, qh, place, Some(beside), Body::Bluetooth(popup), size)
     }
 
     fn create(
@@ -308,6 +323,10 @@ impl ContextMenu {
             Body::Wifi(w) => {
                 let spot = pos.and_then(|(x, y)| w.spot_at(x, y));
                 w.hover(spot)
+            }
+            Body::Bluetooth(b) => {
+                let spot = pos.and_then(|(x, y)| b.spot_at(x, y));
+                b.hover(spot)
             }
         };
         if changed && self.configured {
@@ -438,6 +457,41 @@ impl ContextMenu {
         .flatten()
     }
 
+    pub fn is_bluetooth(&self) -> bool {
+        matches!(self.body, Body::Bluetooth(_))
+    }
+
+    /// Change the Bluetooth popup with `f` (true: it shows something else now) and redraw
+    /// it then; what `f` answers besides. None when this is no Bluetooth popup.
+    pub fn bluetooth<R>(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        f: impl FnOnce(&mut BtPopup) -> (bool, R),
+    ) -> Option<R> {
+        let Body::Bluetooth(b) = &mut self.body else {
+            return None;
+        };
+        let (changed, answer) = f(b);
+        if changed && self.configured {
+            self.draw(globals, text, theme);
+        }
+        Some(answer)
+    }
+
+    /// A press on the Bluetooth popup at `pos`.
+    pub fn bluetooth_press(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        pos: (f64, f64),
+    ) -> Option<bt_popup::Press> {
+        self.bluetooth(globals, text, theme, |b| (false, b.press(pos.0, pos.1)))
+            .flatten()
+    }
+
     /// A press on the calendar at `pos` (arrows, the month's name).
     pub fn calendar_click(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, pos: (f64, f64)) {
         let Body::Calendar(c) = &mut self.body else { return };
@@ -469,6 +523,7 @@ impl ContextMenu {
             Body::Calendar(c) => c.draw(text, theme, &mut pm, scale),
             Body::Volume(v) => v.draw(text, theme, &mut pm, scale),
             Body::Wifi(w) => w.draw(text, theme, &mut pm, scale),
+            Body::Bluetooth(b) => b.draw(text, theme, &mut pm, scale),
         }
 
         let len = pm.data().len();

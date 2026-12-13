@@ -1305,8 +1305,17 @@ impl Default for Panel {
             outputs: Outputs::Primary,
             magnify: Magnify::default(),
             widgets: [
-                "launcher", "pinned", "tasklist", "spacer", "desktops", "tray", "volume", "network",
-                "battery", "clock",
+                "launcher",
+                "pinned",
+                "tasklist",
+                "spacer",
+                "desktops",
+                "tray",
+                "volume",
+                "bluetooth",
+                "network",
+                "battery",
+                "clock",
             ]
             .map(String::from)
             .to_vec(),

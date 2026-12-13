@@ -123,6 +123,8 @@ pub enum Request {
     Calendar,
     /// The volume popup (slider, mute, mixer) next to the widget.
     Volume,
+    /// The Bluetooth popup (devices, switch) next to the widget.
+    Bluetooth,
     /// The panel's own menu (edit mode, settings) at this position (logical px).
     PanelMenu { x: f32, y: f32 },
     /// The clock's menu at this position of the panel (logical px).
