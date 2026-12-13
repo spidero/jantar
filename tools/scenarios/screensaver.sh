@@ -93,7 +93,7 @@ sleep 1.5
 shot "$D/saver-2.png"
 y0=$(red "$D/before.png" 100 300); y1=$(red "$D/saver-1.png" 100 300)
 check "the wallpaper is dimmed (red $y0 -> $y1)" "(( y1 < y0 * 7 / 10 && y1 > y0 / 4 ))"
-e0=$(red "$D/saver-1.png" 100 300); e1=$(red "$D/saver-1.png" 634 300)
+e0=$(red "$D/saver-1.png" 100 120); e1=$(red "$D/saver-1.png" 634 120)
 check "and blurred at the edge (red $e0 at the side, $e1 at the edge)" "(( e1 < e0 - 10 ))"
 w=$(white "$D/saver-1.png")
 check "the clock is drawn ($w white pixels)" "(( w > 300 ))"
@@ -111,7 +111,7 @@ check "the wallpaper is back (red $a)" "(( a > y0 - 10 ))"
 r=$("$BIN" msg screensaver 2>&1)
 check "IPC screensaver answers ok ($r)" "[[ '$r' == ok ]]"
 sleep 0.3
-check "the preview shows" "[[ \$(count 'screensaver shown on 1 output(s) (preview)') -eq 1 ]]"
+check "the preview shows" "[[ \$(count 'screensaver shown on 1 output(s) (Preview)') -eq 1 ]]"
 $TI move 1000 200 sleep 200 >>"$D/ti.log" 2>&1
 check "a move in the first moment keeps it" "[[ \$(count 'screensaver hidden') -eq 1 ]]"
 sleep 1.2

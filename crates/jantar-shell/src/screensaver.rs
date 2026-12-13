@@ -2,23 +2,30 @@
 //! wallpaper, blurred and dimmed, with the time and the date, until the computer is used
 //! again; the screens go off later (`[power] screen_off_after`).
 //!
-//! The picture is drawn once (and again each minute for the clock) from the small copy of
-//! the wallpaper the panel's blur also uses. The "drift" animation moves a few soft lights
-//! over it: each light is a subsurface drawn once and only moved, so the compositor does
-//! the work and the shell draws nothing per frame.
+//! The picture is drawn once from the small copy of the wallpaper the panel's blur also
+//! uses. On it stand the panels of `[[screensaver.panels]]` (the clock, the date, the
+//! month, the battery, plugins' tiles), each a subsurface of its own: they are drawn again
+//! each minute (and a plugin's when its view changes) without drawing the picture, and
+//! every few minutes they move by a few pixels, so that nothing burns into a screen. The
+//! "drift" animation moves a few soft lights under them: each light is a subsurface drawn
+//! once and only moved, so the compositor does the work and the shell draws nothing per
+//! frame.
 //!
 //! It covers the panel, takes the keyboard (the key that wakes the computer does not reach
-//! a window) and hides the pointer. Everything is dropped when it goes away.
+//! a window) and hides the pointer. Everything is dropped when it goes away. Shown to
+//! place the panels (`Mode::Edit`), it keeps the pointer, a panel is dragged with the left
+//! button and Esc or the right button ends it.
 
 use std::time::{Duration, Instant};
 
-use jantar_config::{Color, Lang, Screensaver as Config, ScreensaverAnimation, Theme};
+use jantar_config::{Color, Fraction, Lang, Screensaver as Config, ScreensaverAnimation, Theme, TileSize};
 use jantar_ui::{Rect, Style, Text};
 use smithay_client_toolkit::{
     reexports::client::{
         QueueHandle,
         protocol::{wl_output::WlOutput, wl_subsurface::WlSubsurface, wl_surface::WlSurface},
     },
+    seat::pointer::{PointerEvent, PointerEventKind},
     shell::{
         WaylandSurface,
         wlr_layer::{Anchor, KeyboardInteractivity, Layer, LayerSurface},
@@ -30,9 +37,16 @@ use tiny_skia::{
     SpreadMode, Transform,
 };
 
+use crate::battery::{BatState, Charge};
+use crate::calendar::Calendar;
+use crate::desktop::tiles::{IconCache, faded, paint_tile};
+use crate::desktop::{BTN_LEFT, BTN_RIGHT};
 use crate::loader::SharedBackdrop;
+use crate::plugins::{self, View as PluginView};
 use crate::render::{self, Target};
 use crate::shell::{Globals, Ignore, Shell};
+use crate::tr::{Msg, tr};
+use crate::widgets::IconTheme;
 
 /// How often the lights move (a low rate: they are slow and soft).
 pub const FRAME: Duration = Duration::from_millis(100);
@@ -41,6 +55,85 @@ pub const FRAME: Duration = Duration::from_millis(100);
 const SETTLE: Duration = Duration::from_millis(1000);
 /// Lights per monitor.
 const LIGHTS: usize = 3;
+/// Every so many minutes the panels move a little (against burn-in)...
+const SHIFT_EVERY: i64 = 5;
+/// ...to one of these offsets (logical px).
+const SHIFTS: [(i32, i32); 4] = [(-2, -2), (2, -2), (2, 2), (-2, 2)];
+
+/// Why it is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// No use for a while.
+    #[default]
+    Idle,
+    /// The settings' "Preview": like `Idle`.
+    Preview,
+    /// To place the panels with the mouse: input does not end it.
+    Edit,
+}
+
+/// What the shell should do after a pointer event while the panels are placed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// Panel `index` of `[[screensaver.panels]]` now has its middle at `at` (fractions).
+    Moved { index: usize, at: (Fraction, Fraction) },
+    /// Done (the right button).
+    End,
+}
+
+/// What a panel shows.
+#[derive(Debug, Clone, PartialEq)]
+enum Kind {
+    Clock,
+    Date,
+    Calendar,
+    Battery,
+    Plugin(String),
+}
+
+impl Kind {
+    fn of(name: &str) -> Self {
+        match name {
+            "clock" => Self::Clock,
+            "date" => Self::Date,
+            "calendar" => Self::Calendar,
+            "battery" => Self::Battery,
+            other => Self::Plugin(other.to_owned()),
+        }
+    }
+}
+
+struct Panel {
+    /// Its place in `[[screensaver.panels]]`.
+    index: usize,
+    kind: Kind,
+    size: TileSize,
+    /// Where its middle is (fractions of the monitor).
+    at: (f32, f32),
+    surface: WlSurface,
+    sub: WlSubsurface,
+    pool: Option<SlotPool>,
+    /// Top left and size, logical px (size 0: nothing to show).
+    pos: (i32, i32),
+    dim: (i32, i32),
+    icon: IconCache,
+}
+
+impl Drop for Panel {
+    fn drop(&mut self) {
+        self.sub.destroy();
+        self.surface.destroy();
+    }
+}
+
+struct Press {
+    /// The monitor's layer surface: the pointer is followed on it, which does not move
+    /// (a panel's own surface moves under the pointer while it is dragged).
+    view: WlSurface,
+    panel: usize,
+    /// The pointer from the panel's corner at the press.
+    grab: (f64, f64),
+}
 
 /// One monitor's screensaver.
 pub struct View {
@@ -54,6 +147,7 @@ pub struct View {
     backdrop: Option<SharedBackdrop>,
     configured: bool,
     lights: Vec<Light>,
+    panels: Vec<Panel>,
 }
 
 struct Light {
@@ -82,9 +176,11 @@ pub struct Screensaver {
     since: Option<Instant>,
     /// The screens went off (or the screen locked): nothing moves.
     paused: bool,
-    /// The minute the clock shows, to redraw when it changes.
+    /// The minute the panels show, to redraw when it changes.
     minute: Option<i64>,
     seed: u32,
+    mode: Mode,
+    press: Option<Press>,
 }
 
 impl Screensaver {
@@ -97,9 +193,16 @@ impl Screensaver {
         self.since.is_some_and(|t| t.elapsed() >= SETTLE)
     }
 
-    /// One of its surfaces (the picture; the lights take no input).
+    /// Shown to place the panels.
+    pub fn editing(&self) -> bool {
+        self.is_shown() && self.mode == Mode::Edit
+    }
+
+    /// One of its surfaces (the picture and the panels; the lights take no input).
     pub fn owns(&self, surface: &WlSurface) -> bool {
-        self.views.iter().any(|v| v.layer.wl_surface() == surface)
+        self.views
+            .iter()
+            .any(|v| v.layer.wl_surface() == surface || v.panels.iter().any(|p| p.surface == *surface))
     }
 
     /// Whether frames are wanted now.
@@ -113,12 +216,18 @@ impl Screensaver {
         globals: &Globals,
         qh: &QueueHandle<Shell>,
         outputs: Vec<(WlOutput, u32, Option<SharedBackdrop>)>,
-        preview: bool,
+        mode: Mode,
     ) {
         self.paused = false;
         if self.is_shown() {
-            return;
+            // Shown for the idle time: placing the panels starts afresh.
+            if mode != Mode::Edit || self.mode == Mode::Edit {
+                return;
+            }
+            self.hide();
         }
+        self.mode = mode;
+        self.press = None;
         self.since = Some(Instant::now());
         self.minute = None;
         self.seed = std::time::SystemTime::now()
@@ -147,13 +256,10 @@ impl Screensaver {
                 backdrop,
                 configured: false,
                 lights: Vec::new(),
+                panels: Vec::new(),
             });
         }
-        log::info!(
-            "screensaver shown on {} output(s){}",
-            self.views.len(),
-            if preview { " (preview)" } else { "" }
-        );
+        log::info!("screensaver shown on {} output(s) ({mode:?})", self.views.len());
     }
 
     /// Take it away (use again, or the settings changed).
@@ -163,6 +269,8 @@ impl Screensaver {
         }
         self.views.clear();
         self.paused = false;
+        self.press = None;
+        self.mode = Mode::Idle;
         log::info!("screensaver hidden");
     }
 
@@ -177,10 +285,12 @@ impl Screensaver {
     /// An output went away, or the compositor closed its surface.
     pub fn output_gone(&mut self, output: &WlOutput) {
         self.views.retain(|v| &v.output != output);
+        self.press = None;
     }
 
     pub fn closed(&mut self, surface: &WlSurface) {
         self.views.retain(|v| v.layer.wl_surface() != surface);
+        self.press = None;
         if self.views.is_empty() {
             self.hide();
         }
@@ -195,6 +305,8 @@ impl Screensaver {
         look: Look,
         text: &mut Text,
     ) {
+        let mode = self.mode;
+        let shift = self.shift();
         let seed = &mut self.seed;
         let Some(view) = self.views.iter_mut().find(|v| v.layer.wl_surface() == surface) else {
             return;
@@ -205,9 +317,116 @@ impl Screensaver {
         let resized = view.size != size;
         view.size = size;
         view.configured = true;
-        view.draw(globals, text, &look);
-        if resized && look.cfg.animation == ScreensaverAnimation::Drift {
-            view.make_lights(globals, qh, &look, seed);
+        view.draw(globals, text, &look, mode);
+        if resized {
+            // The lights first: the panels stand over them.
+            if look.cfg.animation == ScreensaverAnimation::Drift {
+                view.make_lights(globals, qh, &look, seed);
+            }
+            view.make_panels(globals, qh, &look, text, shift);
+        }
+    }
+
+    /// The panels made again (`[[screensaver.panels]]` changed while it is shown).
+    pub fn rebuild_panels(
+        &mut self,
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        look: Look,
+        text: &mut Text,
+    ) {
+        self.press = None;
+        let shift = self.shift();
+        for view in self.views.iter_mut().filter(|v| v.configured) {
+            view.make_panels(globals, qh, &look, text, shift);
+        }
+    }
+
+    /// Draw plugin `name`'s panels again (its view changed).
+    pub fn redraw_plugin(&mut self, globals: &Globals, look: Look, text: &mut Text, name: &str) {
+        let shift = self.shift();
+        for view in self.views.iter_mut().filter(|v| v.configured) {
+            let mut drawn = false;
+            for i in 0..view.panels.len() {
+                if view.panels[i].kind == Kind::Plugin(name.to_owned()) {
+                    view.draw_panel(globals, &look, text, i, shift);
+                    drawn = true;
+                }
+            }
+            if drawn {
+                view.layer.wl_surface().commit();
+            }
+        }
+    }
+
+    /// The panels' offset now (none while they are placed).
+    fn shift(&self) -> (i32, i32) {
+        if self.mode == Mode::Edit {
+            return (0, 0);
+        }
+        let minute = chrono::Local::now().timestamp().div_euclid(60);
+        SHIFTS[(minute / SHIFT_EVERY).rem_euclid(SHIFTS.len() as i64) as usize]
+    }
+
+    /// A pointer event while the panels are placed.
+    pub fn pointer(&mut self, ev: &PointerEvent) -> Option<Event> {
+        match ev.kind {
+            PointerEventKind::Press { button, .. } if button == BTN_RIGHT => Some(Event::End),
+            PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                let v = self.views.iter().find(|v| *v.layer.wl_surface() == ev.surface)?;
+                let (x, y) = ev.position;
+                // The top one under the pointer (later panels lie over earlier ones).
+                let panel = v.panels.iter().rposition(|p| {
+                    let (px, py) = (f64::from(p.pos.0), f64::from(p.pos.1));
+                    x >= px && y >= py && x < px + f64::from(p.dim.0) && y < py + f64::from(p.dim.1)
+                })?;
+                let p = &v.panels[panel];
+                self.press = Some(Press {
+                    view: ev.surface.clone(),
+                    panel,
+                    grab: (x - f64::from(p.pos.0), y - f64::from(p.pos.1)),
+                });
+                None
+            }
+            PointerEventKind::Motion { .. } => {
+                let press = self.press.as_ref().filter(|p| p.view == ev.surface)?;
+                let view = self
+                    .views
+                    .iter_mut()
+                    .find(|v| *v.layer.wl_surface() == press.view)?;
+                let (w, h) = (view.size.0 as i32, view.size.1 as i32);
+                let p = view.panels.get_mut(press.panel)?;
+                let wanted = (
+                    (ev.position.0 - press.grab.0).round() as i32,
+                    (ev.position.1 - press.grab.1).round() as i32,
+                );
+                let pos = (
+                    wanted.0.clamp(0, (w - p.dim.0).max(0)),
+                    wanted.1.clamp(0, (h - p.dim.1).max(0)),
+                );
+                if pos != p.pos {
+                    p.pos = pos;
+                    p.sub.set_position(pos.0, pos.1);
+                    view.layer.wl_surface().commit();
+                }
+                None
+            }
+            PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
+                let press = self.press.take()?;
+                let view = self
+                    .views
+                    .iter_mut()
+                    .find(|v| *v.layer.wl_surface() == press.view)?;
+                let (w, h) = (view.size.0 as f32, view.size.1 as f32);
+                let p = view.panels.get_mut(press.panel)?;
+                let at = (
+                    Fraction::clamped((p.pos.0 as f32 + p.dim.0 as f32 / 2.0) / w),
+                    Fraction::clamped((p.pos.1 as f32 + p.dim.1 as f32 / 2.0) / h),
+                );
+                p.at = (at.0.get(), at.1.get());
+                Some(Event::Moved { index: p.index, at })
+            }
+            _ => None,
         }
     }
 
@@ -217,9 +436,17 @@ impl Screensaver {
             return;
         }
         let minute = chrono::Local::now().timestamp().div_euclid(60);
-        if look.cfg.clock && self.minute.is_some_and(|m| m != minute) {
-            for view in self.views.iter_mut().filter(|v| v.configured) {
-                view.draw(globals, text, &look);
+        if self.minute.is_some_and(|m| m != minute) {
+            let shift = self.shift();
+            for view in self
+                .views
+                .iter_mut()
+                .filter(|v| v.configured && !v.panels.is_empty())
+            {
+                for i in 0..view.panels.len() {
+                    view.draw_panel(globals, &look, text, i, shift);
+                }
+                view.layer.wl_surface().commit();
             }
         }
         self.minute = Some(minute);
@@ -258,7 +485,7 @@ impl Screensaver {
         if self.animating(cfg) {
             return Some(FRAME);
         }
-        cfg.clock.then(|| {
+        cfg.shown_panels().next().map(|_| {
             let s = chrono::Local::now().timestamp().rem_euclid(60) as u64;
             Duration::from_secs(60 - s) + Duration::from_millis(50)
         })
@@ -269,7 +496,7 @@ impl Screensaver {
     }
 }
 
-/// What it looks like (from the configuration).
+/// What it looks like (from the configuration), and what its panels show.
 #[derive(Clone, Copy)]
 pub struct Look<'a> {
     pub cfg: &'a Config,
@@ -277,10 +504,13 @@ pub struct Look<'a> {
     /// The wallpaper's color, when there is no picture.
     pub color: Color,
     pub lang: Lang,
+    pub plugins: &'a plugins::Host,
+    pub icons: &'a IconTheme,
+    pub battery: &'a BatState,
 }
 
 impl View {
-    fn draw(&mut self, globals: &Globals, text: &mut Text, look: &Look) {
+    fn draw(&mut self, globals: &Globals, text: &mut Text, look: &Look, mode: Mode) {
         let f = self.scale as f32;
         let (pw, ph) = ((self.size.0 as f32 * f) as u32, (self.size.1 as f32 * f) as u32);
         let Some(mut pm) = Pixmap::new(pw, ph) else { return };
@@ -311,8 +541,8 @@ impl View {
                 None,
             );
         }
-        if look.cfg.clock {
-            clock(&mut pm, text, look);
+        if mode == Mode::Edit {
+            hint(&mut pm, text, look);
         }
         let surface = self.layer.wl_surface().clone();
         if self.pool.is_none() {
@@ -328,6 +558,93 @@ impl View {
             let format = render::pick_format(&globals.shm);
             render::present(pool, format, &surface, &pm, Target::BufferScale(self.scale), &[]);
         }
+    }
+
+    /// The panels of `[[screensaver.panels]]`, as subsurfaces over the lights.
+    fn make_panels(
+        &mut self,
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        look: &Look,
+        text: &mut Text,
+        shift: (i32, i32),
+    ) {
+        self.panels.clear();
+        let Some(subcompositor) = &globals.subcompositor else {
+            return;
+        };
+        let parent = self.layer.wl_surface().clone();
+        for (index, p) in look.cfg.shown_panels() {
+            let kind = Kind::of(&p.panel);
+            // A plugin that is not installed (or not running) is left out.
+            if let Kind::Plugin(name) = &kind
+                && look.plugins.get(name).is_none()
+            {
+                continue;
+            }
+            let surface = globals.compositor.create_surface(qh);
+            let sub = subcompositor.get_subsurface(&surface, &parent, qh, Ignore);
+            // The pointer goes to the monitor's layer under it (see `Press`).
+            let region = globals.compositor.wl_compositor().create_region(qh, Ignore);
+            surface.set_input_region(Some(&region));
+            region.destroy();
+            self.panels.push(Panel {
+                index,
+                kind,
+                size: p.size,
+                at: (p.x.get(), p.y.get()),
+                surface,
+                sub,
+                pool: None,
+                pos: (0, 0),
+                dim: (0, 0),
+                icon: None,
+            });
+        }
+        for i in 0..self.panels.len() {
+            self.draw_panel(globals, look, text, i, shift);
+        }
+        parent.commit();
+    }
+
+    /// Draw panel `i` and put it in its place (applied with the picture's next commit).
+    fn draw_panel(&mut self, globals: &Globals, look: &Look, text: &mut Text, i: usize, shift: (i32, i32)) {
+        let scale = self.scale;
+        let (w, h) = (self.size.0 as i32, self.size.1 as i32);
+        let Some(p) = self.panels.get_mut(i) else { return };
+        let f = scale as f32;
+        let pm = match &p.kind {
+            Kind::Clock => clock(text, look, h as f32, f, p.size),
+            Kind::Date => date(text, look, h as f32, f, p.size),
+            Kind::Calendar => calendar(text, look, f, p.size),
+            Kind::Battery => battery(text, look, f, p.size, &mut p.icon),
+            Kind::Plugin(name) => plugin(text, look, f, p.size, name, &mut p.icon),
+        };
+        let Some(pm) = pm.and_then(|pm| whole(pm, scale)) else {
+            // Nothing to show (no battery): no buffer, no room.
+            p.surface.attach(None, 0, 0);
+            p.surface.commit();
+            p.dim = (0, 0);
+            return;
+        };
+        p.dim = (
+            (pm.width() as f32 / f).ceil() as i32,
+            (pm.height() as f32 / f).ceil() as i32,
+        );
+        let pool = match &mut p.pool {
+            Some(pool) => pool,
+            None => match SlotPool::new((pm.width() * pm.height() * 4) as usize, &globals.shm) {
+                Ok(pool) => p.pool.insert(pool),
+                Err(e) => {
+                    log::error!("screensaver: cannot create shm pool: {e}");
+                    return;
+                }
+            },
+        };
+        let format = render::pick_format(&globals.shm);
+        render::present(pool, format, &p.surface, &pm, Target::BufferScale(scale), &[]);
+        p.pos = place(p.at, p.dim, (w, h), shift);
+        p.sub.set_position(p.pos.0, p.pos.1);
     }
 
     /// The soft lights: a few round glows in warm colors and the accent, each its own
@@ -404,36 +721,233 @@ fn blurred(b: &SharedBackdrop) -> Option<Pixmap> {
     Pixmap::from_vec(data, IntSize::from_wh(w, h)?)
 }
 
-/// The time, large, and the date under it, in the middle.
-fn clock(pm: &mut Pixmap, text: &mut Text, look: &Look) {
-    let now = chrono::Local::now();
-    let (w, h) = (pm.width(), pm.height());
+/// Top left of a panel `dim` large with its middle at `at` on a monitor `size` large,
+/// moved by `shift`, kept on the monitor (logical px).
+fn place(at: (f32, f32), dim: (i32, i32), size: (i32, i32), shift: (i32, i32)) -> (i32, i32) {
+    let one = |at: f32, d: i32, s: i32, by: i32| {
+        let x = (at * s as f32).round() as i32 - d / 2 + by;
+        x.clamp(0, (s - d).max(0))
+    };
+    (
+        one(at.0, dim.0, size.0, shift.0),
+        one(at.1, dim.1, size.1, shift.1),
+    )
+}
+
+const WHITE: Color = Color::rgb(0xff, 0xff, 0xff);
+
+/// How large text panels are, as a part of the monitor's height.
+fn text_scale(size: TileSize) -> f32 {
+    match size {
+        TileSize::Small => 0.5,
+        TileSize::Medium => 0.72,
+        TileSize::Large => 1.0,
+    }
+}
+
+/// Lines of white text one under the other, centred, with a soft shadow (the picture
+/// behind may be light).
+fn text_panel(text: &mut Text, lines: &[(&str, Style)], f: f32) -> Option<Pixmap> {
+    let sizes: Vec<(u32, u32)> = lines.iter().map(|(s, st)| text.measure(s, st)).collect();
+    let pad = (8.0 * f).round() as u32;
+    let w = sizes.iter().map(|s| s.0).max()? + 2 * pad;
+    let h = sizes.iter().map(|s| s.1).sum::<u32>() + 2 * pad;
+    let mut pm = Pixmap::new(w, h)?;
     let full = Rect { x: 0, y: 0, w, h };
-    let white = Color::rgb(0xff, 0xff, 0xff);
+    let off = (2.0 * f).round().max(1.0) as i32;
+    let mut y = pad as i32;
+    for ((s, st), (tw, th)) in lines.iter().zip(&sizes) {
+        let x = (w as i32 - *tw as i32) / 2;
+        let shadow = Style {
+            color: Color {
+                a: 90,
+                ..Color::rgb(0, 0, 0)
+            },
+            ..*st
+        };
+        text.draw(&mut pm, s, &shadow, x + off, y + off, full);
+        text.draw(&mut pm, s, st, x, y, full);
+        y += *th as i32;
+    }
+    Some(pm)
+}
+
+/// The time, large, and the date under it.
+fn clock(text: &mut Text, look: &Look, h: f32, f: f32, size: TileSize) -> Option<Pixmap> {
+    let now = chrono::Local::now();
+    let k = text_scale(size);
     let time = now.format("%H:%M").to_string();
     let big = Style {
         font: &look.theme.font,
-        px: (h as f32 * 0.14).max(24.0),
-        color: white,
+        px: (h * 0.14 * k).max(24.0) * f,
+        color: WHITE,
     };
     let date = jantar_config::full_date(look.lang, now.date_naive());
     let small = Style {
         font: &look.theme.font,
-        px: (h as f32 * 0.032).max(12.0),
-        color: Color { a: 220, ..white },
+        px: (h * 0.032 * k.sqrt()).max(12.0) * f,
+        color: Color { a: 220, ..WHITE },
     };
-    let (tw, th) = text.measure(&time, &big);
-    let (dw, dh) = text.measure(&date, &small);
-    let top = (h as i32 - (th + dh) as i32) / 2;
-    text.draw(pm, &time, &big, (w as i32 - tw as i32) / 2, top, full);
-    text.draw(
-        pm,
-        &date,
-        &small,
-        (w as i32 - dw as i32) / 2,
-        top + th as i32,
-        full,
+    text_panel(text, &[(&time, big), (&date, small)], f)
+}
+
+/// The full date alone.
+fn date(text: &mut Text, look: &Look, h: f32, f: f32, size: TileSize) -> Option<Pixmap> {
+    let date = jantar_config::full_date(look.lang, chrono::Local::now().date_naive());
+    let st = Style {
+        font: &look.theme.font,
+        px: (h * 0.045 * text_scale(size)).max(13.0) * f,
+        color: WHITE,
+    };
+    text_panel(text, &[(&date, st)], f)
+}
+
+/// Cards on the screensaver: dark glass, white text, the theme's accent and font.
+fn glass(theme: &Theme) -> (Theme, Color) {
+    let mut g = theme.clone();
+    g.background = Color::rgb(0, 0, 0);
+    g.foreground = WHITE;
+    (
+        g,
+        Color {
+            a: 100,
+            ..Color::rgb(0, 0, 0)
+        },
+    )
+}
+
+/// This month, on a card.
+fn calendar(text: &mut Text, look: &Look, f: f32, size: TileSize) -> Option<Pixmap> {
+    let (theme, card) = glass(look.theme);
+    let mut cal = Calendar::new(look.lang).plain();
+    let (w, h) = cal.size(text, &theme);
+    let s = f * match size {
+        TileSize::Small => 0.85,
+        TileSize::Medium => 1.1,
+        TileSize::Large => 1.4,
+    };
+    let (pw, ph) = ((w as f32 * s).round() as u32, (h as f32 * s).round() as u32);
+    let mut pm = Pixmap::new(pw, ph)?;
+    render::fill_rounded(&mut pm, 0.0, 0.0, pw as f32, ph as f32, 12.0 * s, card);
+    cal.draw(text, &theme, &mut pm, s);
+    Some(pm)
+}
+
+/// `pm` grown to a whole number of logical pixels, the picture in its top left corner:
+/// the compositor refuses a buffer of scale `scale` whose size it does not divide.
+fn whole(pm: Pixmap, scale: i32) -> Option<Pixmap> {
+    let s = scale.max(1).unsigned_abs();
+    let (w, h) = (pm.width().div_ceil(s) * s, pm.height().div_ceil(s) * s);
+    if (w, h) == (pm.width(), pm.height()) {
+        return Some(pm);
+    }
+    let mut out = Pixmap::new(w, h)?;
+    out.draw_pixmap(
+        0,
+        0,
+        pm.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        None,
     );
+    Some(out)
+}
+
+/// The battery as a tile: the charge, a bar, the state (nothing without a battery).
+fn battery(text: &mut Text, look: &Look, f: f32, size: TileSize, icon: &mut IconCache) -> Option<Pixmap> {
+    let b = look.battery;
+    if !b.present {
+        return None;
+    }
+    let (state, until) = match b.charge {
+        Charge::Charging => (Msg::BatCharging, Some(Msg::BatUntilFull)),
+        Charge::Full => (Msg::BatFull, None),
+        Charge::NotCharging => (Msg::BatNotCharging, None),
+        Charge::Discharging => (Msg::BatDischarging, Some(Msg::BatLeft)),
+    };
+    let mut line = tr(look.lang, state).to_owned();
+    if let Some(until) = until
+        && b.seconds > 0
+    {
+        line = format!(
+            "{line}, {} {}",
+            crate::battery::duration(b.seconds),
+            tr(look.lang, until)
+        );
+    }
+    let name = match (b.charge, b.percent) {
+        (Charge::Charging | Charge::Full, _) => "battery-good-charging",
+        (_, 80..) => "battery-full",
+        (_, 40..) => "battery-good",
+        (_, 15..) => "battery-low",
+        _ => "battery-caution",
+    };
+    let view = PluginView {
+        text: format!("{}%", b.percent),
+        icon: Some(name.into()),
+        value: Some(f32::from(b.percent) / 100.0),
+        lines: vec![line],
+        ..PluginView::default()
+    };
+    card(text, look, f, size, &view, tr(look.lang, Msg::BatTitle), icon)
+}
+
+/// A plugin's tile.
+fn plugin(
+    text: &mut Text,
+    look: &Look,
+    f: f32,
+    size: TileSize,
+    name: &str,
+    icon: &mut IconCache,
+) -> Option<Pixmap> {
+    let p = look.plugins.get(name)?;
+    let p = p.borrow();
+    let (view, title) = (p.tile().clone(), p.title().to_owned());
+    drop(p);
+    card(text, look, f, size, &view, &title, icon)
+}
+
+fn card(
+    text: &mut Text,
+    look: &Look,
+    f: f32,
+    size: TileSize,
+    view: &PluginView,
+    title: &str,
+    icon: &mut IconCache,
+) -> Option<Pixmap> {
+    let (theme, card) = glass(look.theme);
+    let (w, h) = size.size();
+    let mut pm = Pixmap::new((w as f32 * f).round() as u32, (h as f32 * f).round() as u32)?;
+    paint_tile(
+        &mut pm, text, &theme, card, view, title, size, icon, look.icons, f,
+    );
+    Some(pm)
+}
+
+/// How to place the panels, at the top.
+fn hint(pm: &mut Pixmap, text: &mut Text, look: &Look) {
+    let (w, h) = (pm.width(), pm.height());
+    let st = Style {
+        font: &look.theme.font,
+        px: (h as f32 * 0.022).max(14.0),
+        color: WHITE,
+    };
+    let s = tr(look.lang, Msg::SaverEditHint);
+    let (tw, th) = text.measure(s, &st);
+    let pad = (st.px * 0.6).round();
+    let (x, y) = ((w as f32 - tw as f32) / 2.0, h as f32 * 0.04);
+    render::fill_rounded(
+        pm,
+        x - pad,
+        y - pad / 2.0,
+        tw as f32 + 2.0 * pad,
+        th as f32 + pad,
+        (th as f32 + pad) / 2.0,
+        faded(Color::rgb(0, 0, 0), 0.55),
+    );
+    text.draw(pm, s, &st, x as i32, y as i32, Rect { x: 0, y: 0, w, h });
 }
 
 /// A round glow `px` wide: `color` at a low opacity in the middle, nothing at the edge.
@@ -477,6 +991,27 @@ fn solid(c: Color) -> Paint<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panels_stay_on_the_monitor() {
+        // The middle where asked...
+        assert_eq!(place((0.5, 0.5), (100, 40), (1000, 600), (0, 0)), (450, 280));
+        // ...moved a little...
+        assert_eq!(place((0.5, 0.5), (100, 40), (1000, 600), (2, -2)), (452, 278));
+        // ...but never off the edge, even when larger than the monitor.
+        assert_eq!(place((1.0, 0.0), (100, 40), (1000, 600), (2, -2)), (900, 0));
+        assert_eq!(place((0.5, 0.5), (2000, 40), (1000, 600), (0, 0)), (0, 280));
+    }
+
+    #[test]
+    fn names_make_kinds() {
+        assert_eq!(Kind::of("clock"), Kind::Clock);
+        assert_eq!(Kind::of("calendar"), Kind::Calendar);
+        assert_eq!(Kind::of("weather"), Kind::Plugin("weather".into()));
+        for name in jantar_config::SAVER_PANELS {
+            assert!(!matches!(Kind::of(name), Kind::Plugin(_)), "{name}");
+        }
+    }
 
     #[test]
     fn a_glow_fades_to_nothing_at_the_edge() {

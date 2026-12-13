@@ -744,6 +744,25 @@ fn describe(info: &OutputInfo) -> String {
     )
 }
 
+/// The screensaver's [`Look`](crate::screensaver::Look) for `$body`, from the shell's
+/// configuration and shared state.
+macro_rules! with_saver_look {
+    ($shell:expr, |$look:ident| $body:expr) => {{
+        let plugins = $shell.shared.plugins.borrow();
+        let battery = $shell.shared.battery.borrow();
+        let $look = crate::screensaver::Look {
+            cfg: &$shell.config.screensaver,
+            theme: &$shell.config.theme,
+            color: $shell.config.wallpaper.color,
+            lang: $shell.lang,
+            plugins: &plugins,
+            icons: &$shell.shared.icons,
+            battery: &battery,
+        };
+        $body
+    }};
+}
+
 impl Shell {
     fn fractional_scale_changed(&mut self, obj: &WpFractionalScaleV1, scale120: u32) {
         let mut env = Env {
@@ -1282,7 +1301,11 @@ impl Shell {
                 "ok".into()
             }
             ipc::Command::Screensaver => {
-                self.show_screensaver(true);
+                self.show_screensaver(crate::screensaver::Mode::Preview);
+                "ok".into()
+            }
+            ipc::Command::ScreensaverEdit => {
+                self.show_screensaver(crate::screensaver::Mode::Edit);
                 "ok".into()
             }
             ipc::Command::Session(action) => {
@@ -1351,7 +1374,21 @@ impl Shell {
             self.night_place = crate::night::place(&self.config.night_light);
             self.update_night();
         }
-        if old.screensaver != self.config.screensaver {
+        let same_but_panels = |a: &jantar_config::Screensaver, b: &jantar_config::Screensaver| {
+            jantar_config::Screensaver {
+                panels: Vec::new(),
+                ..a.clone()
+            } == jantar_config::Screensaver {
+                panels: Vec::new(),
+                ..b.clone()
+            }
+        };
+        // The panels changed (one was dragged, or the settings changed the list): made again
+        // where they are, below, once a newly named plugin runs.
+        let rebuild_saver_panels = old.screensaver != self.config.screensaver
+            && self.screensaver.is_shown()
+            && same_but_panels(&old.screensaver, &self.config.screensaver);
+        if old.screensaver != self.config.screensaver && !rebuild_saver_panels {
             // Shown with the old look: it goes, and comes back with the next idle time.
             self.hide_screensaver();
             if (old.screensaver.after.get() > 0) != (self.config.screensaver.after.get() > 0) {
@@ -1372,8 +1409,24 @@ impl Shell {
             self.sync_panels(&qh);
         }
         // A changed panel moves the icons' area: `sync_panels` above (`sync_desktop`) did it.
-        if old.desktop.tiles != self.config.desktop.tiles || old.plugins != self.config.plugins {
+        if old.desktop.tiles != self.config.desktop.tiles
+            || old.plugins != self.config.plugins
+            || old.screensaver.panels != self.config.screensaver.panels
+            || old.screensaver.clock != self.config.screensaver.clock
+            || (old.screensaver.after.get() > 0) != (self.config.screensaver.after.get() > 0)
+        {
+            // (The screensaver's plugin panels are loaded there too.)
             self.sync_desktop();
+        }
+        if rebuild_saver_panels {
+            let qh = self.qh.clone();
+            with_saver_look!(self, |look| self.screensaver.rebuild_panels(
+                &self.globals,
+                &qh,
+                look,
+                &mut self.text
+            ));
+            self.arm_saver_timer();
         }
         if old.theme != self.config.theme {
             self.redraw_tiles(None);
@@ -1589,6 +1642,32 @@ impl Shell {
             &self.shared.plugins.borrow(),
             plugin,
         );
+    }
+
+    /// Panel `index` of `[[screensaver.panels]]` was dragged: write its new place.
+    fn save_saver_panel(&mut self, index: usize, at: (jantar_config::Fraction, jantar_config::Fraction)) {
+        let Some(path) = self.config_path.clone() else {
+            log::warn!("no configuration file to save the screensaver's panels to");
+            return;
+        };
+        // From the file as it is now, not from `self.config`: that is read again only
+        // after a short delay, and a second drop in it would put the first panel back.
+        let saved = jantar_config::edit::ConfigDoc::load(&path).and_then(|mut doc| {
+            let mut panels = doc.config()?.screensaver.panels;
+            let p = panels
+                .get_mut(index)
+                .ok_or("the panel is no longer in the list")?;
+            (p.x, p.y) = at;
+            doc.change(|d| d.set_saver_panels(&panels))
+        });
+        match saved {
+            Ok(_) => log::info!(
+                "screensaver panel {index} placed at {:.3}, {:.3}",
+                at.0.get(),
+                at.1.get()
+            ),
+            Err(e) => log::warn!("cannot save the screensaver's panels: {e}"),
+        }
     }
 
     /// Write `[[desktop.tiles]]`.
@@ -1908,7 +1987,7 @@ impl Shell {
     pub fn idled(&mut self, kind: idle::Kind) {
         log::info!("idle: {kind:?}");
         match kind {
-            idle::Kind::Screensaver => self.show_screensaver(false),
+            idle::Kind::Screensaver => self.show_screensaver(crate::screensaver::Mode::Idle),
             idle::Kind::ScreenOff => {
                 // Nothing moves on screens that are off.
                 self.screensaver.pause();
@@ -1927,14 +2006,15 @@ impl Shell {
     pub fn resumed(&mut self, kind: idle::Kind) {
         match kind {
             idle::Kind::ScreenOff => self.idle.screens_on(),
-            idle::Kind::Screensaver => self.hide_screensaver(),
-            idle::Kind::Lock => {}
+            // (Placing the panels ends only by hand.)
+            idle::Kind::Screensaver if !self.screensaver.editing() => self.hide_screensaver(),
+            idle::Kind::Screensaver | idle::Kind::Lock => {}
         }
     }
 
-    /// Cover the screens with the screensaver (`preview`: from the settings; any use
-    /// ends it, after a moment).
-    pub fn show_screensaver(&mut self, preview: bool) {
+    /// Cover the screens with the screensaver (any use ends it, after a moment, unless
+    /// it is shown to place its panels).
+    pub fn show_screensaver(&mut self, mode: crate::screensaver::Mode) {
         let outputs: Vec<_> = self
             .outputs
             .values()
@@ -1943,7 +2023,7 @@ impl Shell {
         if outputs.is_empty() {
             return;
         }
-        self.screensaver.show(&self.globals, &self.qh, outputs, preview);
+        self.screensaver.show(&self.globals, &self.qh, outputs, mode);
         self.screensaver.note_minute();
         self.saver_tick_at = Instant::now();
         self.arm_saver_timer();
@@ -1970,13 +2050,12 @@ impl Shell {
                 let now = Instant::now();
                 let dt = now - shell.saver_tick_at;
                 shell.saver_tick_at = now;
-                let look = crate::screensaver::Look {
-                    cfg: &shell.config.screensaver,
-                    theme: &shell.config.theme,
-                    color: shell.config.wallpaper.color,
-                    lang: shell.lang,
-                };
-                shell.screensaver.tick(&shell.globals, look, &mut shell.text, dt);
+                with_saver_look!(shell, |look| shell.screensaver.tick(
+                    &shell.globals,
+                    look,
+                    &mut shell.text,
+                    dt
+                ));
                 match shell.screensaver.next_tick(&shell.config.screensaver) {
                     Some(next) => TimeoutAction::ToDuration(next),
                     None => {
@@ -2797,7 +2876,17 @@ impl Shell {
                 {
                     match place {
                         Place::Panel => self.refresh_panels(),
-                        Place::Desktop => self.redraw_tiles(Some(&plugin)),
+                        Place::Desktop => {
+                            self.redraw_tiles(Some(&plugin));
+                            if self.screensaver.is_shown() {
+                                with_saver_look!(self, |look| self.screensaver.redraw_plugin(
+                                    &self.globals,
+                                    look,
+                                    &mut self.text,
+                                    &plugin
+                                ));
+                            }
+                        }
                     }
                 }
             }
@@ -4947,14 +5036,14 @@ impl LayerShellHandler for Shell {
             return;
         }
         if self.screensaver.owns(surface) {
-            let look = crate::screensaver::Look {
-                cfg: &self.config.screensaver,
-                theme: &self.config.theme,
-                color: self.config.wallpaper.color,
-                lang: self.lang,
-            };
-            self.screensaver
-                .configure(&self.globals, qh, surface, cfg.new_size, look, &mut self.text);
+            with_saver_look!(self, |look| self.screensaver.configure(
+                &self.globals,
+                qh,
+                surface,
+                cfg.new_size,
+                look,
+                &mut self.text
+            ));
             return;
         }
         if let Some(select) = self.select.as_mut().filter(|s| s.owns(surface)) {
@@ -5081,6 +5170,12 @@ impl Shell {
 
     /// A key pressed (or repeated) while one of our surfaces has the keyboard.
     fn key(&mut self, ev: KeyEvent) {
+        if self.screensaver.editing() {
+            if matches!(ev.keysym, Keysym::Escape | Keysym::Return | Keysym::KP_Enter) {
+                self.hide_screensaver();
+            }
+            return;
+        }
         if self.screensaver.is_shown() {
             // The key only wakes the computer (it reaches no window).
             if self.screensaver.settled() {
@@ -5228,7 +5323,7 @@ impl PointerHandler for Shell {
             // Without this the cursor keeps whatever shape it had (e.g. a resize arrow).
             if let PointerEventKind::Enter { serial } = ev.kind
                 && let Some(cursor) = &self.cursor
-                && !self.screensaver.owns(&ev.surface)
+                && (!self.screensaver.owns(&ev.surface) || self.screensaver.editing())
             {
                 let shape = if self.select.as_ref().is_some_and(|s| s.owns(&ev.surface)) {
                     Shape::Crosshair
@@ -5236,6 +5331,14 @@ impl PointerHandler for Shell {
                     Shape::Default
                 };
                 cursor.set_shape(serial, shape);
+            }
+            if self.screensaver.editing() && self.screensaver.owns(&ev.surface) {
+                match self.screensaver.pointer(ev) {
+                    Some(crate::screensaver::Event::End) => self.hide_screensaver(),
+                    Some(crate::screensaver::Event::Moved { index, at }) => self.save_saver_panel(index, at),
+                    None => {}
+                }
+                continue;
             }
             if self.screensaver.owns(&ev.surface) {
                 match ev.kind {

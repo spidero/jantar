@@ -288,5 +288,15 @@
  "7e52938a": "USB-pulk või kaart näitab teavitust nuppudega Ava ja Väljuta.",
  "dd907528": "Hakka kirjutama, et programm leida. Kinnita paneelile need, mida kasutad. Nende kõrval: akende loend, salv, helitugevus ja heledus, Wi-Fi, Bluetooth, aku, viimased teavitused ja kalendriga kell. Neli virtuaalset töölauda, mida vahetad paneelilt, klahvidega <kbd>Ctrl</kbd>+<kbd>F1</kbd>…<kbd>F4</kbd> või hiirerattaga taustapildi kohal.",
  "96507901": "Taustapilt, slaidiseanss või üleminek, 4K taustapiltide komplektidega, mida paigaldada pakettidena; kuvarid, paneel, virtuaalsed töölauad, kell, kuupäev ja kellaaeg, öövalgus, värvid ja akende stiil, teavitused, terminal, klaviatuuripaigutus ja otseteed, hiir ja puuteplaat, toide, vaikimisi rakendused, sisselogimisel käivituvad programmid, pluginad. Nuppu „Rakenda“ pole: iga muudatus on kohe näha.",
- "d73228bd": "Vajuta <kbd>Super</kbd>+<kbd>L</kbd> või mine arvuti juurest ära: viie minuti pärast taustapilt tumeneb suure kella taga, kümne pärast lülituvad ekraanid välja ja lukustuvad. Kaane sulgemine lukustab samuti. Mängiv video hoiab ekraani sees."
+ "d73228bd": "Vajuta <kbd>Super</kbd>+<kbd>L</kbd> või mine arvuti juurest ära: viie minuti pärast taustapilt tumeneb suure kella taga, kümne pärast lülituvad ekraanid välja ja lukustuvad. Kaane sulgemine lukustab samuti. Mängiv video hoiab ekraani sees.",
+ "c46674f4": "0.10.0 <time datetime=\"2026-12-13\">13. detsember 2026</time>",
+ "109b050c": "Ekraanisäästja",
+ "e6654719": "<strong>Paneelid ekraanisäästjal</strong>: kell, kuupäev, kalender, aku või mis tahes plugina paan, näiteks ilm. Algusest peale: kell ja ilm (kui selle plugin on paigaldatud).",
+ "62b1a5f1": "<strong>Kuhu iganes</strong>: „Paiguta paneelid…“ näitab ekraanisäästjat ja paneele lohistad hiirega. Nende kohad sobivad igale ekraanisuurusele.",
+ "a00be5a4": "Lehel Toide: paneelide lisamine ja eemaldamine ning nende suuruse valik.",
+ "f9cdd309": "Paneelid nihkuvad aeg-ajalt mõne piksli võrra, et midagi ekraanile sisse ei põleks.",
+ "b03be5c4": "Ilmaikoonid ja teised sümboolsed ikoonid tumedatel paanidel on heledad ja hästi nähtavad.",
+ "10a2d166": "Ekraanisäästja: hägustatud taust kella, kalendri ja ilmaga",
+ "c2dd7903": "Ekraanisäästja, mille paigutad ise",
+ "82f7be26": "Musta ekraani asemel taust tumeneb ja hägustub sinu valitud paneelide taga: kell, kuupäev, kalender, aku või mis tahes plugina paan, näiteks ilm. Lohista need, kuhu soovid; need sobivad igale ekraanile."
 }

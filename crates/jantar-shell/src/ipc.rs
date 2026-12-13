@@ -30,6 +30,8 @@ pub enum Command {
     Lock,
     /// Show the screensaver now (the settings' preview).
     Screensaver,
+    /// Show the screensaver to place its panels with the mouse (from the settings).
+    ScreensaverEdit,
     /// Open the run dialog (Alt+F2).
     Run,
     /// Plugins were installed, updated or removed: load them again.
@@ -56,7 +58,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [&str; 28] = [
+    pub const ALL: [&str; 29] = [
         "reload",
         "run",
         "plugins",
@@ -67,6 +69,7 @@ impl Command {
         "wallpaper-prev",
         "lock",
         "screensaver",
+        "screensaver-edit",
         "sleep",
         "logout",
         "restart",
@@ -99,6 +102,7 @@ impl Command {
             "wallpaper-prev" => Ok(Self::WallpaperPrev),
             "lock" => Ok(Self::Lock),
             "screensaver" => Ok(Self::Screensaver),
+            "screensaver-edit" => Ok(Self::ScreensaverEdit),
             "sleep" => Ok(Self::Session(crate::session::Action::Sleep)),
             "logout" => Ok(Self::Session(crate::session::Action::LogOut)),
             "restart" => Ok(Self::Session(crate::session::Action::Restart)),

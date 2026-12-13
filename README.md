@@ -115,6 +115,11 @@ Status: early development. A compositor of our own (**jantar-wm**, on Smithay) i
 <td><img src="docs/screenshots/settings-plugins.png" alt="Settings: installed plugins with their switches and settings, and the catalog"></td>
 </tr>
 <tr><td align="center">Desktop: plugin tiles</td><td align="center">Settings: plugins</td></tr>
+<tr>
+<td><img src="docs/screenshots/screensaver.png" alt="The screensaver: the blurred wallpaper with the clock, a calendar and the weather"></td>
+<td></td>
+</tr>
+<tr><td align="center">Screensaver with panels</td><td></td></tr>
 </table>
 
 ## Performance
@@ -257,6 +262,8 @@ jantar-shell msg lock            # lock the screen
 jantar-shell msg edit-panel      # panel edit mode on/off
 jantar-shell msg run             # the run dialog (Alt+F2) on/off
 jantar-shell msg wallpaper-next  # slideshow: next image now (also wallpaper-prev)
+jantar-shell msg screensaver     # show the screensaver now (a preview)
+jantar-shell msg screensaver-edit  # show it to drag its panels with the mouse
 jantar-shell msg version
 jantar-shell msg quit
 ```

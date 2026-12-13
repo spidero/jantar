@@ -597,6 +597,9 @@ impl App {
                 if page == Page::Plugins {
                     return self.plugins.ensure_loaded().map(Message::Plugins);
                 }
+                if page == Page::Power {
+                    self.power.load_plugins(self.lang);
+                }
                 if page == Page::Keys {
                     self.keys.load(&self.config, self.lang);
                 }
@@ -713,7 +716,7 @@ impl App {
                 return task.map(Message::Plugins);
             }
             Message::Power(m) => {
-                if let Some(w) = self.power.update(m) {
+                if let Some(w) = self.power.update(m, &self.config) {
                     self.write(|d| w.apply(d));
                 }
             }

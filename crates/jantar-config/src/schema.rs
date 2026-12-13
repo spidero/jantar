@@ -4,8 +4,8 @@
 use serde::Deserialize;
 
 use crate::values::{
-    Bounded, Color, DayTime, DesktopName, Interval, KeyCombo, Latitude, Length, Longitude, Opacity, Scale,
-    ScrollFactor, Speed, TimeFormat, XkbNames,
+    Bounded, Color, DayTime, DesktopName, Fraction, Interval, KeyCombo, Latitude, Length, Longitude, Opacity,
+    Scale, ScrollFactor, Speed, TimeFormat, XkbNames,
 };
 use crate::{BUILTIN_WIDGETS, SCHEMA_VERSION};
 
@@ -802,9 +802,21 @@ pub struct Screensaver {
     pub after: Bounded<0, 240>,
     /// How much darker the picture gets (0 = not at all, 1 = black).
     pub dim: Opacity,
-    /// The time and the date in the middle.
+    /// False hides the `clock` panel (the switch of version 0.9, kept for its files).
     pub clock: bool,
     pub animation: ScreensaverAnimation,
+    /// What stands on the picture (`[[screensaver.panels]]`); `panels = []` for none.
+    pub panels: Vec<SaverPanel>,
+}
+
+impl Screensaver {
+    /// The panels to show: `panels`, without the clock when `clock = false`.
+    pub fn shown_panels(&self) -> impl Iterator<Item = (usize, &SaverPanel)> {
+        self.panels
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| self.clock || p.panel != "clock")
+    }
 }
 
 impl Default for Screensaver {
@@ -814,8 +826,38 @@ impl Default for Screensaver {
             dim: Opacity::new_unchecked(0.45),
             clock: true,
             animation: ScreensaverAnimation::None,
+            panels: vec![
+                SaverPanel {
+                    panel: "clock".into(),
+                    x: Fraction::new_unchecked(0.5),
+                    y: Fraction::new_unchecked(0.45),
+                    size: TileSize::Large,
+                },
+                // Shown only while the weather plugin is installed.
+                SaverPanel {
+                    panel: "weather".into(),
+                    x: Fraction::new_unchecked(0.14),
+                    y: Fraction::new_unchecked(0.84),
+                    size: TileSize::Medium,
+                },
+            ],
         }
     }
+}
+
+/// A panel on the screensaver: a built-in one (`SAVER_PANELS`) or a plugin's tile (any
+/// other name), with its middle at `x`, `y` (fractions of the monitor's width and height:
+/// the same place on every monitor and resolution) and its size.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaverPanel {
+    pub panel: String,
+    #[serde(default = "Fraction::half")]
+    pub x: Fraction,
+    #[serde(default = "Fraction::half")]
+    pub y: Fraction,
+    #[serde(default)]
+    pub size: TileSize,
 }
 
 // ---------------------------------------------------------------- night light

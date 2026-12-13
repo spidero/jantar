@@ -253,6 +253,43 @@ impl TryFrom<f64> for Opacity {
     }
 }
 
+/// A part of a whole, from 0.0 to 1.0 (a place on the screen as a fraction of its size).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct Fraction(f32);
+
+impl Fraction {
+    pub const fn new_unchecked(v: f32) -> Self {
+        Self(v)
+    }
+
+    /// The middle.
+    pub fn half() -> Self {
+        Self(0.5)
+    }
+
+    /// `v` kept within 0.0 to 1.0 (NaN: the middle).
+    pub fn clamped(v: f32) -> Self {
+        Self(if v.is_nan() { 0.5 } else { v.clamp(0.0, 1.0) })
+    }
+
+    pub fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for Fraction {
+    type Error = String;
+
+    fn try_from(v: f64) -> Result<Self, String> {
+        if (0.0..=1.0).contains(&v) {
+            Ok(Self(v as f32))
+        } else {
+            Err(format!("{v} out of range, expected 0.0 to 1.0"))
+        }
+    }
+}
+
 /// A length: percent of the available space or logical pixels.
 /// Written as `"100%"`, `"800px"` or a bare integer (pixels).
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]

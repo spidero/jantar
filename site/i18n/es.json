@@ -288,5 +288,15 @@
  "7e52938a": "Una memoria USB o una tarjeta muestra una notificación con Abrir y Expulsar.",
  "dd907528": "Empieza a escribir para encontrar un programa. Fija en el panel los que usas. A su lado: la lista de ventanas, la bandeja, el volumen y el brillo, el Wi-Fi, el Bluetooth, la batería, tus notificaciones recientes y un reloj con calendario. Cuatro escritorios virtuales, que se cambian desde el panel, con <kbd>Ctrl</kbd>+<kbd>F1</kbd>…<kbd>F4</kbd> o con la rueda del ratón sobre el fondo.",
  "96507901": "Fondo, presentación o degradado, con colecciones de fondos 4K que se instalan como paquetes; pantallas, el panel, escritorios virtuales, el reloj, fecha y hora, luz nocturna, colores y estilo de ventanas, notificaciones, el terminal, la distribución del teclado y los atajos, el ratón y el panel táctil, energía, aplicaciones predeterminadas, programas al iniciar sesión, plugins. No hay botón Aplicar: cada cambio se ve al momento.",
- "d73228bd": "Pulsa <kbd>Super</kbd>+<kbd>L</kbd> o aléjate del ordenador: a los cinco minutos el fondo se oscurece tras un reloj grande, a los diez las pantallas se apagan y se bloquean. Cerrar la tapa también bloquea. Un vídeo en reproducción mantiene la pantalla encendida."
+ "d73228bd": "Pulsa <kbd>Super</kbd>+<kbd>L</kbd> o aléjate del ordenador: a los cinco minutos el fondo se oscurece tras un reloj grande, a los diez las pantallas se apagan y se bloquean. Cerrar la tapa también bloquea. Un vídeo en reproducción mantiene la pantalla encendida.",
+ "c46674f4": "0.10.0 <time datetime=\"2026-12-13\">13 de diciembre de 2026</time>",
+ "109b050c": "El salvapantallas",
+ "e6654719": "<strong>Paneles en el salvapantallas</strong>: el reloj, la fecha, un calendario, la batería o el mosaico de cualquier complemento, como el tiempo. De serie: el reloj y el tiempo (si su complemento está instalado).",
+ "62b1a5f1": "<strong>Donde quieras</strong>: «Colocar paneles…» muestra el salvapantallas y arrastras los paneles con el ratón. Sus lugares se ajustan a cualquier tamaño de pantalla.",
+ "a00be5a4": "En la página Energía: añadir y quitar paneles y elegir su tamaño.",
+ "f9cdd309": "Los paneles se desplazan unos píxeles de vez en cuando para que nada se queme en la pantalla.",
+ "b03be5c4": "Los iconos del tiempo y otros iconos simbólicos sobre mosaicos oscuros se dibujan claros y se ven bien.",
+ "10a2d166": "El salvapantallas: el fondo desenfocado con el reloj, un calendario y el tiempo",
+ "c2dd7903": "Un salvapantallas que colocas tú",
+ "82f7be26": "En lugar de una pantalla negra, el fondo se oscurece y desenfoca tras los paneles que elijas: el reloj, la fecha, un calendario, la batería o el mosaico de cualquier complemento, como el tiempo. Arrástralos adonde quieras; se ajustan a cualquier pantalla."
 }

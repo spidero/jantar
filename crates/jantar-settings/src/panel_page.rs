@@ -57,6 +57,8 @@ pub enum Write {
     Strs(Vec<(&'static [&'static str], String)>),
     /// Several writes of any kind at once.
     Batch(Vec<Write>),
+    /// A change to `[[screensaver.panels]]`, made on the list in the file.
+    SaverPanels(crate::power_page::PanelEdit),
     /// The user's own terminal scheme `[term.schemes.<id>]` (None removes it), and the
     /// scheme to use afterwards.
     TermScheme {
@@ -82,6 +84,16 @@ impl Write {
             Write::Strs(list) => {
                 for (k, v) in list {
                     d.set(k, v);
+                }
+            }
+            Write::SaverPanels(edit) => {
+                let Ok(config) = d.config() else { return };
+                // None: the list changed meanwhile and the edit no longer fits it.
+                let Some(panels) = edit.apply(&config) else { return };
+                d.set_saver_panels(&panels);
+                // The list holds the clock now (`clock = false` of 0.9 hid it).
+                if !config.screensaver.clock {
+                    d.set(&["screensaver", "clock"], true);
                 }
             }
             Write::TermScheme { id, scheme, select } => {
