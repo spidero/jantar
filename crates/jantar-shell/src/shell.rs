@@ -231,6 +231,12 @@ pub struct Shell {
     handle: LoopHandle<'static, Shell>,
     /// The widget timer; re-armed when panels or widgets change.
     timer: Option<RegistrationToken>,
+    /// The night light: the gamma tables, where the sun is watched from, a choice made
+    /// over IPC (None: the schedule) and the timer of the next change.
+    night: crate::night::Night,
+    night_place: Option<(f64, f64)>,
+    night_override: Option<bool>,
+    night_timer: Option<RegistrationToken>,
     /// Notifications on screen, the daemon (None: off or not started) and the expiry timer.
     bubbles: bubbles::Bubbles,
     notifier: Option<notifications::Daemon>,
@@ -381,6 +387,7 @@ fn bind_globals(globals: &GlobalList, qh: &QueueHandle<Shell>) -> Result<Globals
 }
 
 pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartError> {
+    let night_place = crate::night::place(&config.night_light);
     let conn = Connection::connect_to_env()
         .map_err(|e| StartError(format!("cannot connect to the Wayland compositor: {e}")))?;
     let (globals, event_queue) = registry_queue_init::<Shell>(&conn)
@@ -598,6 +605,10 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         apps: Vec::new(),
         keyboard: None,
         toplevels: toplevels::Toplevels::bind(&globals, &qh),
+        night: crate::night::Night::bind(&globals, &qh),
+        night_place,
+        night_override: None,
+        night_timer: None,
         shared,
         task_apps: HashMap::new(),
         windows_dirty: false,
@@ -651,6 +662,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     shell.autostart_terminal();
     shell.sync_volume();
     shell.sync_bluetooth();
+    shell.update_night();
     shell.sync_slideshow();
     // The display thread picks the saved layout (profile) for the connected monitors;
     // the panel follows its main monitor.
@@ -1089,6 +1101,7 @@ impl Shell {
             panel.time_changed(&mut env, now);
         }
         self.arm_timer();
+        self.update_night();
     }
 
     fn on_config_event(&mut self) {
@@ -1263,6 +1276,16 @@ impl Shell {
                 "ok".into()
             }
             ipc::Command::ScreenshotArea => self.select_area(),
+            ipc::Command::NightLight(on) => {
+                self.night_override = on;
+                self.update_night();
+                format!("ok: {} K", self.night.kelvin())
+            }
+            ipc::Command::NightLightToggle => {
+                self.night_override = Some(self.night.kelvin() >= crate::night::NEUTRAL);
+                self.update_night();
+                format!("ok: {} K", self.night.kelvin())
+            }
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
             ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
                 if self.slideshow.is_none() {
@@ -1295,6 +1318,10 @@ impl Shell {
             || old.theme != self.config.theme
         {
             self.sync_labwc();
+        }
+        if old.night_light != self.config.night_light {
+            self.night_place = crate::night::place(&self.config.night_light);
+            self.update_night();
         }
         let qh = self.qh.clone();
         self.idle.arm(&self.config.power, self.seat.as_ref(), &qh);
@@ -1671,6 +1698,43 @@ impl Shell {
                 *self.shared.volume.borrow_mut() = volume::Mixer::default();
             }
             _ => {}
+        }
+    }
+
+    pub fn night_mut(&mut self) -> &mut crate::night::Night {
+        &mut self.night
+    }
+
+    /// Set the night light's colours for now and arm the timer of the next change.
+    fn update_night(&mut self) {
+        let mut cfg = self.config.night_light.clone();
+        match self.night_override {
+            Some(true) => {
+                cfg.enabled = true;
+                cfg.schedule = jantar_config::NightSchedule::Always;
+            }
+            Some(false) => cfg.enabled = false,
+            None => {}
+        }
+        let (kelvin, wait) = crate::night::temperature(&cfg, self.night_place, chrono::Local::now());
+        let outputs: Vec<WlOutput> = self.output_state.outputs().collect();
+        let qh = self.qh.clone();
+        self.night.set(kelvin, &outputs, &qh);
+        if let Some(token) = self.night_timer.take() {
+            self.handle.remove(token);
+        }
+        if !cfg.enabled {
+            return;
+        }
+        log::debug!("night light: {kelvin} K, next check in {}s", wait.as_secs());
+        let timer = Timer::from_duration(wait);
+        match self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
+            shell.night_timer = None;
+            shell.update_night();
+            TimeoutAction::Drop
+        }) {
+            Ok(token) => self.night_timer = Some(token),
+            Err(e) => log::warn!("night light timer: {e}"),
         }
     }
 
@@ -4537,6 +4601,7 @@ impl OutputHandler for Shell {
         self.add_output(qh, output);
         // A monitor plugged in (or back on): put it where it was saved.
         crate::displays::restore(&self.config);
+        self.update_night();
     }
 
     fn update_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
@@ -4573,6 +4638,7 @@ impl OutputHandler for Shell {
             Some(entry) => log::info!("output removed: {}", entry.name),
             None => log::debug!("unknown output removed (wl_output {id})"),
         }
+        self.update_night();
         // The panel may have to move to another (new primary) output.
         self.sync_panels(qh);
         self.reshow_notes();

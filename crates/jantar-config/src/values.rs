@@ -453,3 +453,89 @@ impl TryFrom<f64> for Scale {
         }
     }
 }
+
+/// A time of day, "HH:MM" (24-hour) in jantar.toml; minutes after midnight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(try_from = "String")]
+pub struct DayTime(u16);
+
+impl DayTime {
+    /// Panics at compile time (in const contexts) if past 23:59.
+    pub const fn new(hour: u16, minute: u16) -> Self {
+        assert!(hour < 24 && minute < 60);
+        Self(hour * 60 + minute)
+    }
+
+    /// Minutes after midnight.
+    pub fn minutes(self) -> u16 {
+        self.0
+    }
+}
+
+impl std::fmt::Display for DayTime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:02}:{:02}", self.0 / 60, self.0 % 60)
+    }
+}
+
+impl TryFrom<String> for DayTime {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        let bad = || format!("time {s:?} is not HH:MM (00:00 to 23:59)");
+        let (h, m) = s.trim().split_once(':').ok_or_else(bad)?;
+        let h: u16 = h.parse().map_err(|_| bad())?;
+        let m: u16 = m.parse().map_err(|_| bad())?;
+        if h < 24 && m < 60 && s.trim().len() <= 5 {
+            Ok(Self(h * 60 + m))
+        } else {
+            Err(bad())
+        }
+    }
+}
+
+/// A place's latitude, -90.0 (south) to 90.0 (north).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct Latitude(f64);
+
+impl Latitude {
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for Latitude {
+    type Error = String;
+
+    fn try_from(v: f64) -> Result<Self, String> {
+        if (-90.0..=90.0).contains(&v) {
+            Ok(Self(v))
+        } else {
+            Err(format!("latitude {v} out of range, expected -90.0 to 90.0"))
+        }
+    }
+}
+
+/// A place's longitude, -180.0 (west) to 180.0 (east).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct Longitude(f64);
+
+impl Longitude {
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for Longitude {
+    type Error = String;
+
+    fn try_from(v: f64) -> Result<Self, String> {
+        if (-180.0..=180.0).contains(&v) {
+            Ok(Self(v))
+        } else {
+            Err(format!("longitude {v} out of range, expected -180.0 to 180.0"))
+        }
+    }
+}

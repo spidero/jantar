@@ -20,6 +20,7 @@ mod labwc;
 mod loader;
 mod menu;
 mod network;
+mod night;
 mod notifications;
 mod osd;
 mod panel;

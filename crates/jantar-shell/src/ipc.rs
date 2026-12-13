@@ -45,10 +45,14 @@ pub enum Command {
     /// with the mouse.
     Screenshot,
     ScreenshotArea,
+    /// The night light now: on, off, or back to its schedule (until the shell restarts);
+    /// toggle switches between on and off from what is shown.
+    NightLight(Option<bool>),
+    NightLightToggle,
 }
 
 impl Command {
-    pub const ALL: [&str; 20] = [
+    pub const ALL: [&str; 24] = [
         "reload",
         "run",
         "plugins",
@@ -69,6 +73,10 @@ impl Command {
         "brightness-down",
         "screenshot",
         "screenshot-area",
+        "night-light-on",
+        "night-light-off",
+        "night-light-auto",
+        "night-light-toggle",
     ];
 
     pub fn parse(line: &str) -> Result<Self, String> {
@@ -93,6 +101,10 @@ impl Command {
             "brightness-down" => Ok(Self::BrightnessDown),
             "screenshot" => Ok(Self::Screenshot),
             "screenshot-area" => Ok(Self::ScreenshotArea),
+            "night-light-on" => Ok(Self::NightLight(Some(true))),
+            "night-light-off" => Ok(Self::NightLight(Some(false))),
+            "night-light-auto" => Ok(Self::NightLight(None)),
+            "night-light-toggle" => Ok(Self::NightLightToggle),
             "" => Err("empty command".into()),
             other => Err(format!(
                 "unknown command \"{other}\" (known: {})",

@@ -50,13 +50,16 @@ What works:
 - **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
   wallpaper. Window title bars, borders, labwc's menus and the window switcher take the same colors
   (or an installed labwc/Openbox theme), with rounded corners and shadows.
-- **Settings:** wallpaper, displays, panel, desktops, clock, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, autostart and plugins.
+- **Settings:** wallpaper, displays, night light, panel, desktops, clock, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, autostart and plugins.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.
 - **Screen lock** with the session password (Super+L, the application menu).
 - **Programs at login:** the system's autostart programs (network and Bluetooth applets, KWallet or
   GNOME Keyring unlocking, your own from `~/.config/autostart`) and a polkit agent, so programs can ask for
   the administrator password.
+- **Night light:** warmer colours from sunset to sunrise (worked out for your time zone's main city, with no
+  internet), between two times of your choice, or always, fading in and out; `jantar-shell msg night-light-toggle`
+  for a key of your own.
 - **Power:** the screens go off and the screen locks after a while without use (a playing video holds it
   back); the screen locks before the computer sleeps.
 - **Languages:** English, Polish, German, Spanish, Lithuanian, Latvian, Estonian, Norwegian (Bokmål) and

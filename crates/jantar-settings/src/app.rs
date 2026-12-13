@@ -23,6 +23,7 @@ use crate::gradient_page::{self, GradientEditor};
 use crate::keyboard_page::{self, KeyboardPage};
 use crate::keys_page::{self, KeysPage};
 use crate::mouse_page::{self, MousePage};
+use crate::night_page::{self, NightPage};
 use crate::panel_page::{self, PanelPage};
 use crate::plugins_page::{self, PluginsPage};
 use crate::portal::{self, Kind};
@@ -38,6 +39,7 @@ use jantar_config::edit::ConfigDoc;
 pub enum Page {
     Wallpaper,
     Displays,
+    NightLight,
     Panel,
     Desktops,
     Clock,
@@ -79,6 +81,7 @@ pub struct App {
     term: TermPage,
     windows: WindowsPage,
     power: PowerPage,
+    night: NightPage,
     desktops: DesktopsPage,
     keyboard: KeyboardPage,
     mouse: MousePage,
@@ -186,6 +189,7 @@ pub enum Message {
     /// The "Saved" message of this save has been shown long enough.
     SavedShown(u64),
     Power(power_page::Message),
+    Night(night_page::Message),
     Desktops(desktops_page::Message),
     Keys(keys_page::Message),
     Keyboard(keyboard_page::Message),
@@ -307,6 +311,7 @@ impl App {
             term: TermPage::default(),
             windows: WindowsPage::default(),
             power: PowerPage::default(),
+            night: NightPage::default(),
             desktops: DesktopsPage::default(),
             keyboard: KeyboardPage::default(),
             mouse: MousePage::default(),
@@ -612,6 +617,11 @@ impl App {
                     self.write(|d| w.apply(d));
                 }
             }
+            Message::Night(m) => {
+                if let Some(w) = self.night.update(m) {
+                    self.write(|d| w.apply(d));
+                }
+            }
             Message::Keys(m) => {
                 if let Some(e) = self.keys.update(m, &self.config) {
                     self.write(|d| e.apply(d));
@@ -860,6 +870,7 @@ impl App {
         let sidebar = column![
             entry(Page::Wallpaper, Msg::Wallpaper),
             entry(Page::Displays, Msg::Displays),
+            entry(Page::NightLight, Msg::NightLight),
             entry(Page::Panel, Msg::Panel),
             entry(Page::Desktops, Msg::WDesktops),
             entry(Page::Clock, Msg::Clock),
@@ -892,9 +903,16 @@ impl App {
                 .max_width(640);
                 container(scrollable(page)).height(Length::Fill).into()
             }
-            Page::Terminal | Page::Keyboard | Page::Mouse | Page::Keys | Page::Power | Page::Desktops => {
+            Page::Terminal
+            | Page::Keyboard
+            | Page::Mouse
+            | Page::Keys
+            | Page::Power
+            | Page::NightLight
+            | Page::Desktops => {
                 let view = match self.page {
                     Page::Power => self.power.view(&self.config, self.lang).map(Message::Power),
+                    Page::NightLight => self.night.view(&self.config, self.lang).map(Message::Night),
                     Page::Desktops => self.desktops.view(&self.config, self.lang).map(Message::Desktops),
                     Page::Keyboard => self.keyboard.view(&self.config, self.lang).map(Message::Keyboard),
                     Page::Mouse => self.mouse.view(&self.config, self.lang).map(Message::Mouse),

@@ -4,8 +4,8 @@
 use serde::Deserialize;
 
 use crate::values::{
-    Bounded, Color, DesktopName, Interval, KeyCombo, Length, Opacity, Scale, ScrollFactor, Speed, TimeFormat,
-    XkbNames,
+    Bounded, Color, DayTime, DesktopName, Interval, KeyCombo, Latitude, Length, Longitude, Opacity, Scale,
+    ScrollFactor, Speed, TimeFormat, XkbNames,
 };
 use crate::{BUILTIN_WIDGETS, SCHEMA_VERSION};
 
@@ -21,6 +21,8 @@ pub struct Config {
     pub notifications: Notifications,
     pub term: Term,
     pub power: Power,
+    /// `[night_light]`: warmer colours in the evening.
+    pub night_light: NightLight,
     pub keyboard: Keyboard,
     /// `[input]`: mice and touchpads (written into labwc's configuration).
     pub input: Input,
@@ -262,6 +264,7 @@ impl Default for Config {
             notifications: Notifications::default(),
             term: Term::default(),
             power: Power::default(),
+            night_light: NightLight::default(),
             keyboard: Keyboard::default(),
             input: Input::default(),
             desktops: Desktops::default(),
@@ -737,6 +740,57 @@ impl Default for Power {
             screen_off_after: Bounded::new(5),
             lock_after: Bounded::new(10),
             lock_before_sleep: true,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- night light
+
+/// When the night light is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NightSchedule {
+    /// From sunset to sunrise, at the place given by `latitude` and `longitude` or else
+    /// the place of the time zone (its main city).
+    #[default]
+    Sunset,
+    /// From `from` to `to`.
+    Times,
+    /// All the time.
+    Always,
+}
+
+/// `[night_light]`: warmer screen colours in the evening and at night (the compositor's
+/// gamma tables), fading in and out.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NightLight {
+    pub enabled: bool,
+    /// The colour temperature at night, in kelvin: lower is warmer (6500 = no change).
+    pub temperature: Bounded<1500, 6500>,
+    pub schedule: NightSchedule,
+    /// Start and end for `schedule = "times"`.
+    pub from: DayTime,
+    pub to: DayTime,
+    /// Where the sun is watched for `schedule = "sunset"`; without them, the place of
+    /// the time zone.
+    pub latitude: Option<Latitude>,
+    pub longitude: Option<Longitude>,
+    /// Minutes it takes to fade in (from the start) and out (until the end).
+    pub fade: Bounded<0, 120>,
+}
+
+impl Default for NightLight {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            temperature: Bounded::new(4000),
+            schedule: NightSchedule::Sunset,
+            from: DayTime::new(21, 0),
+            to: DayTime::new(7, 0),
+            latitude: None,
+            longitude: None,
+            fade: Bounded::new(30),
         }
     }
 }

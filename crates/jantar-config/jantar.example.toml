@@ -159,6 +159,17 @@ screen_off_after = 5       # minutes without use until the screens go off; 0 = n
 lock_after = 10            # minutes without use until the screen locks; 0 = never
 lock_before_sleep = true   # lock before the computer sleeps
 
+# Warmer screen colours in the evening, fading in and out.
+[night_light]
+enabled = false
+temperature = 4000         # kelvin at night, 1500-6500 (lower = warmer, 6500 = no change)
+schedule = "sunset"        # sunset (to sunrise) | times (from-to) | always
+from = "21:00"             # for "times"
+to = "07:00"
+# latitude = 52.23         # for "sunset"; without them, the place of the time zone
+# longitude = 21.01
+fade = 30                  # minutes to fade in and out (0-120)
+
 # jantar-term, the terminal.
 [term]
 font = "monospace"         # font family; "monospace" = the system's monospace font
