@@ -327,5 +327,9 @@
  "597b6356": "Zrzuty ekranu",
  "9c01a5b4": "<strong>Edytor pod Shift+Print</strong>: zaznacz obszar (także na kilku monitorach; kliknięcie bierze cały monitor), rysuj ołówkiem, liniami, strzałkami, prostokątami, zakreślaczem, tekstem i numerowanymi kółkami, a to, czego inni nie powinni widzieć, ukryj pikselozą albo rozmyciem. Enter zapisuje i kopiuje.",
  "c74a4a6c": "<strong>Wybierz, co otwiera Shift+Print</strong> w Ustawieniach, na stronie Skróty klawiszowe: ten edytor, samo zaznaczenie (od razu zapisane i skopiowane) albo inny program, np. Flameshot.",
- "b85df42b": "Dziękujemy gdr-aislop, który napisał pierwszą wersję edytora."
+ "b85df42b": "Dziękujemy gdr-aislop, który napisał pierwszą wersję edytora.",
+ "3ca517dc": "Edytor zrzutów ekranu: fragment ekranu ze strzałką, numerowanymi kółkami i zakreślaczem, pod nim pasek narzędzi",
+ "9937cdc6": "Zrzuty ekranu, na których możesz rysować",
+ "0da1d46a": "<kbd>Print</kbd> zapisuje cały ekran. <kbd>Shift</kbd>+<kbd>Print</kbd> go zatrzymuje: wybierz fragment, potem dodaj strzałki, ramki, numerowane kroki, zakreślacz albo tekst i rozmyj to, czego inni nie powinni zobaczyć. Skopiuj wynik albo zapisz go w folderze Obrazy.",
+ "6bb82085": "Wolisz sam fragment albo inny program, na przykład Flameshot? Wybierz to w ustawieniach."
 }

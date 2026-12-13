@@ -327,5 +327,9 @@
  "597b6356": "Bildschirmfotos",
  "9c01a5b4": "<strong>Ein Editor auf Umschalt+Druck</strong>: einen Bereich wählen (auch über mehrere Monitore; ein Klick nimmt einen ganzen Monitor), darauf mit Stift, Linien, Pfeilen, Rechtecken, Textmarker, Text und nummerierten Kreisen zeichnen und verbergen, was andere nicht sehen sollen, mit Verpixeln oder Weichzeichnen. Enter speichert und kopiert.",
  "c74a4a6c": "<strong>Wähle, was Umschalt+Druck öffnet</strong>, in den Einstellungen unter Tastenkürzel: diesen Editor, nur den gewählten Bereich (sofort gespeichert und kopiert) oder ein anderes Programm wie Flameshot.",
- "b85df42b": "Danke an gdr-aislop, der die erste Fassung des Editors geschrieben hat."
+ "b85df42b": "Danke an gdr-aislop, der die erste Fassung des Editors geschrieben hat.",
+ "3ca517dc": "Der Bildschirmfoto-Editor: ein Bildschirmausschnitt mit einem Pfeil, nummerierten Kreisen und einem Textmarker, darunter die Werkzeugleiste",
+ "9937cdc6": "Bildschirmfotos, die Sie beschriften können",
+ "0da1d46a": "<kbd>Druck</kbd> speichert den ganzen Bildschirm. <kbd>Umschalt</kbd>+<kbd>Druck</kbd> friert ihn ein: Wählen Sie einen Bereich und fügen Sie Pfeile, Rahmen, nummerierte Schritte, Textmarker oder Text hinzu; was andere nicht sehen sollen, machen Sie unscharf. Kopieren Sie das Ergebnis oder speichern Sie es im Ordner Bilder.",
+ "6bb82085": "Nur den Bereich oder ein anderes Programm wie Flameshot? Das wählen Sie in den Einstellungen."
 }

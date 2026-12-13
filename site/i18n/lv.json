@@ -327,5 +327,9 @@
  "597b6356": "Ekrānuzņēmumi",
  "9c01a5b4": "<strong>Redaktors uz Shift+Print</strong>: iezīmējiet apgabalu (arī pāri monitoriem; klikšķis paņem visu monitoru), zīmējiet ar zīmuli, līnijām, bultām, taisnstūriem, marķieri, tekstu un numurētiem apļiem un paslēpiet to, ko citiem nevajag redzēt, ar pikselizāciju vai izpludināšanu. Enter saglabā un nokopē.",
  "c74a4a6c": "<strong>Izvēlieties, ko atver Shift+Print</strong>, iestatījumu lapā “Īsinājumtaustiņi”: šo redaktoru, tikai iezīmēto apgabalu (uzreiz saglabātu un nokopētu) vai citu programmu, piemēram, Flameshot.",
- "b85df42b": "Paldies gdr-aislop, kurš uzrakstīja redaktora pirmo versiju."
+ "b85df42b": "Paldies gdr-aislop, kurš uzrakstīja redaktora pirmo versiju.",
+ "3ca517dc": "Ekrānuzņēmumu redaktors: ekrāna apgabals ar bultu, numurētiem apļiem un marķieri, zem tā rīkjosla",
+ "9937cdc6": "Ekrānuzņēmumi, uz kuriem varat zīmēt",
+ "0da1d46a": "<kbd>Print</kbd> saglabā visu ekrānu. <kbd>Shift</kbd>+<kbd>Print</kbd> to sastindzina: izvēlieties apgabalu, tad pievienojiet bultas, rāmjus, numurētus soļus, marķieri vai tekstu un aizmiglojiet to, ko citiem nevajadzētu redzēt. Nokopējiet rezultātu vai saglabājiet to mapē Attēli.",
+ "6bb82085": "Tikai apgabals vai cita programma, piemēram, Flameshot? Izvēlieties to iestatījumos."
 }

@@ -124,9 +124,9 @@ Status: early development. A compositor of our own (**jantar-wm**, on Smithay) i
 <tr><td align="center">Desktop: plugin tiles</td><td align="center">Settings: plugins</td></tr>
 <tr>
 <td><img src="docs/screenshots/screensaver.png" alt="The screensaver: the blurred wallpaper with the clock, a calendar and the weather"></td>
-<td></td>
+<td><img src="docs/screenshots/screenshot-editor.png" alt="The screenshot editor: an area of the screen with an arrow, numbered circles and a marker, and the toolbar under it"></td>
 </tr>
-<tr><td align="center">Screensaver with panels</td><td></td></tr>
+<tr><td align="center">Screensaver with panels</td><td align="center">Screenshot editor (Shift+Print)</td></tr>
 </table>
 
 ## Performance

@@ -327,5 +327,9 @@
  "597b6356": "Ekraanipildid",
  "9c01a5b4": "<strong>Redaktor Shift+Print all</strong>: vali ala (ka üle mitme monitori; klõps võtab terve monitori), joonista pliiatsi, joonte, noolte, ristkülikute, markeri, teksti ja nummerdatud ringidega ning peida see, mida teised nägema ei peaks, piksliteks muutmise või hägustamisega. Enter salvestab ja kopeerib.",
  "c74a4a6c": "<strong>Vali, mida Shift+Print avab</strong>, seadetes lehel Kiirklahvid: see redaktor, ainult valitud ala (kohe salvestatud ja kopeeritud) või mõni muu programm, näiteks Flameshot.",
- "b85df42b": "Aitäh gdr-aislopile, kes kirjutas redaktori esimese versiooni."
+ "b85df42b": "Aitäh gdr-aislopile, kes kirjutas redaktori esimese versiooni.",
+ "3ca517dc": "Ekraanipiltide redaktor: ekraani ala noole, nummerdatud ringide ja markeriga, selle all tööriistariba",
+ "9937cdc6": "Ekraanipildid, millele saad joonistada",
+ "0da1d46a": "<kbd>Print</kbd> salvestab kogu ekraani. <kbd>Shift</kbd>+<kbd>Print</kbd> külmutab selle: vali ala ja lisa nooli, raame, nummerdatud samme, markerit või teksti ning hägusta see, mida teised nägema ei peaks. Kopeeri tulemus või salvesta see kausta Pildid.",
+ "6bb82085": "Ainult ala või mõni muu programm, näiteks Flameshot? Vali see seadetes."
 }

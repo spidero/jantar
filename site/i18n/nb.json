@@ -327,5 +327,9 @@
  "597b6356": "Skjermbilder",
  "9c01a5b4": "<strong>En redigerer på Shift+Print</strong>: merk et område (også over flere skjermer; et klikk tar en hel skjerm), tegn med blyant, linjer, piler, rektangler, markeringspenn, tekst og nummererte sirkler, og skjul det andre ikke skal se med pikselering eller uskarphet. Enter lagrer og kopierer.",
  "c74a4a6c": "<strong>Velg hva Shift+Print åpner</strong> i Innstillinger, Hurtigtaster: denne redigereren, bare det merkede området (lagret og kopiert med en gang) eller et annet program som Flameshot.",
- "b85df42b": "Takk til gdr-aislop, som skrev den første versjonen av redigereren."
+ "b85df42b": "Takk til gdr-aislop, som skrev den første versjonen av redigereren.",
+ "3ca517dc": "Skjermbilderedigereren: et område av skjermen med en pil, nummererte sirkler og en markeringspenn, og verktøylinjen under",
+ "9937cdc6": "Skjermbilder du kan tegne på",
+ "0da1d46a": "<kbd>Print</kbd> lagrer hele skjermen. <kbd>Shift</kbd>+<kbd>Print</kbd> fryser den: velg et område, og legg til piler, rammer, nummererte trinn, markeringspenn eller tekst, og gjør det andre ikke skal se uskarpt. Kopier resultatet eller lagre det i Bilder-mappen.",
+ "6bb82085": "Bare området, eller et annet program som Flameshot? Velg det i innstillingene."
 }

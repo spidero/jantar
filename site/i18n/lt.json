@@ -327,5 +327,9 @@
  "597b6356": "Ekrano nuotraukos",
  "9c01a5b4": "<strong>Redaktorius ant Shift+Print</strong>: pažymėkite sritį (ir per kelis monitorius; spustelėjimas paima visą monitorių), pieškite pieštuku, linijomis, rodyklėmis, stačiakampiais, žymekliu, tekstu ir numeruotais apskritimais, o tai, ko kiti neturėtų matyti, paslėpkite pikseliavimu ar suliejimu. Enter įrašo ir nukopijuoja.",
  "c74a4a6c": "<strong>Pasirinkite, ką atveria Shift+Print</strong>, nustatymų puslapyje „Spartieji klavišai“: šį redaktorių, tik pažymėtą sritį (iš karto įrašomą ir nukopijuojamą) arba kitą programą, pvz., Flameshot.",
- "b85df42b": "Ačiū gdr-aislop, parašiusiam pirmąją redaktoriaus versiją."
+ "b85df42b": "Ačiū gdr-aislop, parašiusiam pirmąją redaktoriaus versiją.",
+ "3ca517dc": "Ekrano nuotraukų rengyklė: ekrano sritis su rodykle, sunumeruotais apskritimais ir žymekliu, po ja – įrankių juosta",
+ "9937cdc6": "Ekrano nuotraukos, kuriose galite piešti",
+ "0da1d46a": "<kbd>Print</kbd> įrašo visą ekraną. <kbd>Shift</kbd>+<kbd>Print</kbd> jį sustabdo: pasirinkite sritį, tada pridėkite rodyklių, rėmelių, sunumeruotų žingsnių, žymeklio ar teksto ir sulieskite tai, ko kiti neturėtų matyti. Nukopijuokite rezultatą arba įrašykite jį į aplanką „Paveikslėliai“.",
+ "6bb82085": "Tik sritis ar kita programa, pavyzdžiui, Flameshot? Pasirinkite tai nustatymuose."
 }

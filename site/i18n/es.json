@@ -327,5 +327,9 @@
  "597b6356": "Capturas de pantalla",
  "9c01a5b4": "<strong>Un editor en Mayús+Impr</strong>: selecciona un área (también entre monitores; un clic toma un monitor entero), dibuja con lápiz, líneas, flechas, rectángulos, rotulador, texto y círculos numerados, y oculta lo que otros no deben ver con pixelado o desenfoque. Intro la guarda y la copia.",
  "c74a4a6c": "<strong>Elige qué abre Mayús+Impr</strong> en Configuración, Atajos de teclado: este editor, solo el área seleccionada (guardada y copiada al momento) u otro programa como Flameshot.",
- "b85df42b": "Gracias a gdr-aislop, que escribió la primera versión del editor."
+ "b85df42b": "Gracias a gdr-aislop, que escribió la primera versión del editor.",
+ "3ca517dc": "El editor de capturas: una zona de la pantalla con una flecha, círculos numerados y un marcador, y la barra de herramientas debajo",
+ "9937cdc6": "Capturas de pantalla que puedes anotar",
+ "0da1d46a": "<kbd>Impr</kbd> guarda la pantalla entera. <kbd>Mayús</kbd>+<kbd>Impr</kbd> la congela: elige una zona y añade flechas, recuadros, pasos numerados, un marcador o texto, y difumina lo que otros no deben ver. Copia el resultado o guárdalo en tu carpeta Imágenes.",
+ "6bb82085": "¿Solo la zona, u otro programa como Flameshot? Elígelo en la configuración."
 }
