@@ -708,6 +708,10 @@ pub struct Notifications {
     pub timeout: Bounded<1, 120>,
     /// Shown at once; older ones wait.
     pub max_visible: Bounded<1, 10>,
+    /// Do not disturb: notifications go straight to the history (urgent ones still show).
+    pub do_not_disturb: bool,
+    /// Notifications kept for the panel's list (in memory only); 0 = none.
+    pub history: Bounded<0, 200>,
 }
 
 impl Default for Notifications {
@@ -717,6 +721,8 @@ impl Default for Notifications {
             corner: Corner::TopRight,
             timeout: Bounded::new(5),
             max_visible: Bounded::new(4),
+            do_not_disturb: false,
+            history: Bounded::new(50),
         }
     }
 }
@@ -1370,6 +1376,7 @@ impl Default for Panel {
                 "network",
                 "battery",
                 "clock",
+                "notifications",
             ]
             .map(String::from)
             .to_vec(),

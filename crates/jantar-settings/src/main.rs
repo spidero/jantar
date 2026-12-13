@@ -17,6 +17,7 @@ mod keyboard_page;
 mod keys_page;
 mod mouse_page;
 mod night_page;
+mod notes_page;
 mod panel_page;
 mod plugins_page;
 mod portal;
@@ -50,6 +51,7 @@ fn main() -> ExitCode {
                 Some("terminal") => page = Page::Terminal,
                 Some("power") => page = Page::Power,
                 Some("night-light") => page = Page::NightLight,
+                Some("notifications") => page = Page::Notifications,
                 Some("keyboard") => page = Page::Keyboard,
                 Some("mouse") => page = Page::Mouse,
                 Some("keys") => page = Page::Keys,
@@ -63,7 +65,7 @@ fn main() -> ExitCode {
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|autostart|plugins] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|autostart|plugins] [--version]"
                 );
                 return ExitCode::from(2);
             }

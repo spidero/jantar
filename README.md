@@ -46,11 +46,12 @@ What works:
 - **Virtual desktops:** four by default, with names of your own; Ctrl+F1…F4 switch (Super+1… or none
   instead), Ctrl+Shift+F1… take the window along, the wheel over the wallpaper switches too. A switcher
   on the panel marks the desktops with windows, and the window list shows the current desktop's windows.
-- **Notifications** in the top right corner.
+- **Notifications** in the top right corner, and a bell on the panel with the list of recent ones and **Do not disturb**
+  (urgent ones still show; the list is kept in memory only).
 - **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
   wallpaper. Window title bars, borders, labwc's menus and the window switcher take the same colors
   (or an installed labwc/Openbox theme), with rounded corners and shadows.
-- **Settings:** wallpaper, displays, night light, panel, desktops, clock, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, autostart and plugins.
+- **Settings:** wallpaper, displays, night light, panel, desktops, clock, notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, autostart and plugins.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.
 - **Screen lock** with the session password (Super+L, the application menu).

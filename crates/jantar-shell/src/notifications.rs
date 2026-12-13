@@ -36,6 +36,8 @@ pub struct Note {
     /// None: the shell's default; Some(None): until closed; Some(Some(d)): after d.
     pub timeout: Option<Option<Duration>>,
     pub critical: bool,
+    /// Not kept in the history (the `transient` hint).
+    pub transient: bool,
 }
 
 #[derive(Debug)]
@@ -142,6 +144,10 @@ impl Server {
                 .collect(),
             timeout,
             critical,
+            transient: hints
+                .get("transient")
+                .and_then(|v| bool::try_from(v).ok())
+                .unwrap_or(false),
         };
         log::debug!(
             "notification {id} from {:?}: {:?}, {} actions",

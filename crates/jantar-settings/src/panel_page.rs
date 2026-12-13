@@ -459,6 +459,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
         "desktops" => Msg::WDesktops,
         "volume" => Msg::WVolume,
         "bluetooth" => Msg::WBluetooth,
+        "notifications" => Msg::Notifications,
         "tray" => Msg::WTray,
         "clock" => Msg::Clock,
         _ if jantar_config::is_plugin_name(name) => return format!("{name} ({})", tr(lang, Msg::WPlugin)),

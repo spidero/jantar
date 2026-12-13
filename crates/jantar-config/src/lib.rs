@@ -57,6 +57,7 @@ pub const BUILTIN_WIDGETS: &[&str] = &[
     "bluetooth",
     "battery",
     "clock",
+    "notifications",
 ];
 
 /// A plugin name: 1-64 ASCII letters, digits, `-` and `_` (`<name>.lua`).

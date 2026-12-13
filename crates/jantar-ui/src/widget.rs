@@ -125,6 +125,8 @@ pub enum Request {
     Volume,
     /// The Bluetooth popup (devices, switch) next to the widget.
     Bluetooth,
+    /// The notification history and "do not disturb" next to the widget.
+    Notifications,
     /// The panel's own menu (edit mode, settings) at this position (logical px).
     PanelMenu { x: f32, y: f32 },
     /// The clock's menu at this position of the panel (logical px).

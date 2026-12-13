@@ -654,6 +654,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         scroll_rest: (0, 0.0),
     };
     shell.shared.plugins.borrow_mut().set_sender(plugin_tx);
+    shell.sync_notes();
     shell.sync_notifier();
     shell.sync_tray();
     // After a restart with a changed jantar.toml, or an update of the shipped rc.xml.
@@ -1281,6 +1282,11 @@ impl Shell {
                 self.update_night();
                 format!("ok: {} K", self.night.kelvin())
             }
+            ipc::Command::Quiet(on) => {
+                let on = on.unwrap_or(!self.shared.notes.borrow().quiet);
+                self.set_quiet(on);
+                format!("ok: do not disturb {}", if on { "on" } else { "off" })
+            }
             ipc::Command::NightLightToggle => {
                 self.night_override = Some(self.night.kelvin() >= crate::night::NEUTRAL);
                 self.update_night();
@@ -1358,6 +1364,7 @@ impl Shell {
             self.tell_toolkits();
         }
         if old.notifications != self.config.notifications {
+            self.sync_notes();
             self.sync_notifier();
             // Corner and number shown apply to the notifications on screen too.
             self.bubbles.closed();
@@ -1648,6 +1655,7 @@ impl Shell {
             jantar_ui::Request::Calendar => self.open_calendar(output, r.widget),
             jantar_ui::Request::Volume => self.open_volume(output, r.widget),
             jantar_ui::Request::Bluetooth => self.open_bluetooth(output, r.widget),
+            jantar_ui::Request::Notifications => self.open_notes(output, r.widget),
             jantar_ui::Request::PanelMenu { x, y } => {
                 self.open_panel_menu(output, (f64::from(x), f64::from(y)))
             }
@@ -1765,6 +1773,72 @@ impl Shell {
                 (b.set_state(state), ())
             });
         }
+    }
+
+    /// The history from `[notifications]`: its length and "do not disturb".
+    fn sync_notes(&mut self) {
+        let cfg = &self.config.notifications;
+        let mut log = self.shared.notes.borrow_mut();
+        log.trim(cfg.history.get() as usize);
+        log.quiet = cfg.do_not_disturb;
+        drop(log);
+        self.notes_changed();
+    }
+
+    /// The history changed: the bells, and the list when it is open.
+    fn notes_changed(&mut self) {
+        self.refresh_panels();
+        if let Some(menu) = self.menu.as_mut() {
+            menu.notes(&self.globals, &mut self.text, &self.config.theme, |n| {
+                (n.refresh(), ())
+            });
+        }
+    }
+
+    /// Turn "do not disturb" on or off and save it in jantar.toml.
+    fn set_quiet(&mut self, on: bool) {
+        self.shared.notes.borrow_mut().quiet = on;
+        self.notes_changed();
+        if self.config.notifications.do_not_disturb == on {
+            return;
+        }
+        let Some(path) = self.config_path.clone() else {
+            log::warn!("no configuration file to save \"do not disturb\" to");
+            return;
+        };
+        match jantar_config::edit::ConfigDoc::load(&path)
+            .and_then(|mut doc| doc.change(|d| d.set(&["notifications", "do_not_disturb"], on)))
+        {
+            Ok(_) => log::info!("do not disturb: {}", if on { "on" } else { "off" }),
+            Err(e) => log::warn!("cannot save \"do not disturb\": {e}"),
+        }
+    }
+
+    /// The notification history beside the widget of the panel on `output`.
+    fn open_notes(&mut self, output: u32, widget: (f64, f64, f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        self.menu = None;
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at: (widget.0, widget.1),
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        let popup = crate::notes_popup::NotesPopup::new(self.lang, self.shared.notes.clone());
+        let beside = (widget, self.config.panel.edge);
+        self.menu = ContextMenu::open_notes(&self.globals, &self.qh, place, beside, popup);
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Notifications);
+        }
+        // The dot on the bells goes.
+        self.refresh_panels();
     }
 
     /// The Bluetooth popup beside the widget of the panel on `output`.
@@ -2475,6 +2549,13 @@ impl Shell {
     fn notification(&mut self, event: notifications::Event) {
         match event {
             notifications::Event::Show(note) => {
+                let max = self.config.notifications.history.get() as usize;
+                self.shared.notes.borrow_mut().add(&note, max);
+                self.notes_changed();
+                if self.shared.notes.borrow().quiet && !note.critical {
+                    log::debug!("notification {} only in the history (do not disturb)", note.id);
+                    return;
+                }
                 let Some(entry) = self.primary_output().and_then(|id| self.outputs.get(&id)) else {
                     log::debug!("notification {} not shown: no monitor", note.id);
                     return;
@@ -2726,6 +2807,7 @@ impl Shell {
                 actions: Vec::new(),
                 timeout: critical.then_some(None),
                 critical,
+                transient: false,
             }));
         }
         // On the charger: the warnings are out of date.
@@ -3693,6 +3775,7 @@ impl Shell {
                     ],
                     timeout: None,
                     critical: false,
+                    transient: false,
                 }
             }
             Err(e) => {
@@ -3707,6 +3790,7 @@ impl Shell {
                     actions: Vec::new(),
                     timeout: None,
                     critical: false,
+                    transient: false,
                 }
             }
         };
@@ -3743,6 +3827,7 @@ impl Shell {
                 actions,
                 timeout: None,
                 critical: false,
+                transient: false,
             };
         let shown = match event {
             Event::Added(disk) => {
@@ -3838,6 +3923,7 @@ impl Shell {
             // Stays until answered: a question, not a passing note.
             timeout: Some(None),
             critical: false,
+            transient: false,
         }));
     }
 
@@ -3906,6 +3992,7 @@ impl Shell {
             actions: Vec::new(),
             timeout: None,
             critical: false,
+            transient: false,
         }));
     }
 
@@ -4310,6 +4397,19 @@ impl Shell {
                     if let Some(program) = spawn::find_own(BT_SETTINGS) {
                         self.run_action(Action::Run(program));
                     }
+                }
+            }
+            PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_notes() => {
+                match menu.notes_press(&self.globals, &mut self.text, theme, ev.position) {
+                    Some(crate::notes_popup::Press::Quiet(on)) => self.set_quiet(on),
+                    Some(crate::notes_popup::Press::Changed) => self.refresh_panels(),
+                    None => {}
+                }
+            }
+            PointerEventKind::Axis { vertical, .. } if menu.is_notes() => {
+                let steps = scroll_steps(&mut self.scroll_rest, &vertical);
+                if steps != 0 {
+                    menu.notes(&self.globals, &mut self.text, theme, |n| (n.scroll(steps), ()));
                 }
             }
             PointerEventKind::Axis { vertical, .. } if menu.is_bluetooth() => {
@@ -5173,6 +5273,7 @@ fn opener_of(id: u32, request: &jantar_ui::Request) -> Option<(u32, Opener)> {
         jantar_ui::Request::Calendar => Some((id, Opener::Calendar)),
         jantar_ui::Request::Volume => Some((id, Opener::Volume)),
         jantar_ui::Request::Bluetooth => Some((id, Opener::Bluetooth)),
+        jantar_ui::Request::Notifications => Some((id, Opener::Notifications)),
         jantar_ui::Request::NetworkMenu { .. } | jantar_ui::Request::Wifi { .. } => {
             Some((id, Opener::Network))
         }
@@ -5226,7 +5327,7 @@ impl PopupHandler for Shell {
                     cfg.height,
                     panel.map(|p| p.logical_size()),
                 );
-            } else if menu.is_volume() || menu.is_wifi() || menu.is_bluetooth() {
+            } else if menu.is_volume() || menu.is_wifi() || menu.is_bluetooth() || menu.is_notes() {
                 let panel = self.outputs.get(&menu.output).and_then(|e| e.panel.as_ref());
                 log::debug!(
                     "{} popup placed at {} {} {} {} on a panel {:?}",
@@ -5234,6 +5335,8 @@ impl PopupHandler for Shell {
                         "wifi"
                     } else if menu.is_bluetooth() {
                         "bluetooth"
+                    } else if menu.is_notes() {
+                        "notifications"
                     } else {
                         "volume"
                     },

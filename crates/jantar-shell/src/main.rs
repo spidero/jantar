@@ -21,6 +21,7 @@ mod loader;
 mod menu;
 mod network;
 mod night;
+mod notes_popup;
 mod notifications;
 mod osd;
 mod panel;

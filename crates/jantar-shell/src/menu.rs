@@ -27,6 +27,7 @@ use tiny_skia::Pixmap;
 
 use crate::bt_popup::{self, BtPopup};
 use crate::calendar::Calendar;
+use crate::notes_popup::{self, NotesPopup};
 use crate::render::{self};
 use crate::scale::SurfaceScale;
 use crate::shell::{Globals, Shell};
@@ -95,6 +96,7 @@ pub enum Opener {
     Battery,
     Clock,
     Bluetooth,
+    Notifications,
 }
 
 /// What the popup shows.
@@ -108,6 +110,7 @@ enum Body {
     Volume(VolumePopup),
     Wifi(WifiPopup),
     Bluetooth(BtPopup),
+    Notes(NotesPopup),
 }
 
 pub struct ContextMenu {
@@ -203,6 +206,18 @@ impl ContextMenu {
     ) -> Option<Self> {
         let size = popup.size();
         Self::create(globals, qh, place, Some(beside), Body::Bluetooth(popup), size)
+    }
+
+    /// The notification history, placed like the calendar.
+    pub fn open_notes(
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        place: Placement,
+        beside: ((f64, f64, f64, f64), Edge),
+        popup: NotesPopup,
+    ) -> Option<Self> {
+        let size = popup.size();
+        Self::create(globals, qh, place, Some(beside), Body::Notes(popup), size)
     }
 
     fn create(
@@ -327,6 +342,10 @@ impl ContextMenu {
             Body::Bluetooth(b) => {
                 let spot = pos.and_then(|(x, y)| b.spot_at(x, y));
                 b.hover(spot)
+            }
+            Body::Notes(n) => {
+                let spot = pos.and_then(|(x, y)| n.spot_at(x, y));
+                n.hover(spot)
             }
         };
         if changed && self.configured {
@@ -457,6 +476,41 @@ impl ContextMenu {
         .flatten()
     }
 
+    pub fn is_notes(&self) -> bool {
+        matches!(self.body, Body::Notes(_))
+    }
+
+    /// Change the notification history's popup with `f` (true: it shows something else
+    /// now) and redraw it then; what `f` answers besides. None for another popup.
+    pub fn notes<R>(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        f: impl FnOnce(&mut NotesPopup) -> (bool, R),
+    ) -> Option<R> {
+        let Body::Notes(n) = &mut self.body else {
+            return None;
+        };
+        let (changed, answer) = f(n);
+        if changed && self.configured {
+            self.draw(globals, text, theme);
+        }
+        Some(answer)
+    }
+
+    /// A press on the notification history at `pos`.
+    pub fn notes_press(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        pos: (f64, f64),
+    ) -> Option<notes_popup::Press> {
+        self.notes(globals, text, theme, |n| n.press(pos.0, pos.1))
+            .flatten()
+    }
+
     pub fn is_bluetooth(&self) -> bool {
         matches!(self.body, Body::Bluetooth(_))
     }
@@ -524,6 +578,7 @@ impl ContextMenu {
             Body::Volume(v) => v.draw(text, theme, &mut pm, scale),
             Body::Wifi(w) => w.draw(text, theme, &mut pm, scale),
             Body::Bluetooth(b) => b.draw(text, theme, &mut pm, scale),
+            Body::Notes(n) => n.draw(text, theme, &mut pm, scale),
         }
 
         let len = pm.data().len();

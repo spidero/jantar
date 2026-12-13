@@ -49,10 +49,12 @@ pub enum Command {
     /// toggle switches between on and off from what is shown.
     NightLight(Option<bool>),
     NightLightToggle,
+    /// "Do not disturb": on, off, or switched (saved in jantar.toml).
+    Quiet(Option<bool>),
 }
 
 impl Command {
-    pub const ALL: [&str; 24] = [
+    pub const ALL: [&str; 27] = [
         "reload",
         "run",
         "plugins",
@@ -77,6 +79,9 @@ impl Command {
         "night-light-off",
         "night-light-auto",
         "night-light-toggle",
+        "do-not-disturb-on",
+        "do-not-disturb-off",
+        "do-not-disturb-toggle",
     ];
 
     pub fn parse(line: &str) -> Result<Self, String> {
@@ -105,6 +110,9 @@ impl Command {
             "night-light-off" => Ok(Self::NightLight(Some(false))),
             "night-light-auto" => Ok(Self::NightLight(None)),
             "night-light-toggle" => Ok(Self::NightLightToggle),
+            "do-not-disturb-on" => Ok(Self::Quiet(Some(true))),
+            "do-not-disturb-off" => Ok(Self::Quiet(Some(false))),
+            "do-not-disturb-toggle" => Ok(Self::Quiet(None)),
             "" => Err("empty command".into()),
             other => Err(format!(
                 "unknown command \"{other}\" (known: {})",

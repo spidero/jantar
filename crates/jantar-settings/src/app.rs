@@ -24,6 +24,7 @@ use crate::keyboard_page::{self, KeyboardPage};
 use crate::keys_page::{self, KeysPage};
 use crate::mouse_page::{self, MousePage};
 use crate::night_page::{self, NightPage};
+use crate::notes_page::{self, NotesPage};
 use crate::panel_page::{self, PanelPage};
 use crate::plugins_page::{self, PluginsPage};
 use crate::portal::{self, Kind};
@@ -40,6 +41,7 @@ pub enum Page {
     Wallpaper,
     Displays,
     NightLight,
+    Notifications,
     Panel,
     Desktops,
     Clock,
@@ -82,6 +84,7 @@ pub struct App {
     windows: WindowsPage,
     power: PowerPage,
     night: NightPage,
+    notes: NotesPage,
     desktops: DesktopsPage,
     keyboard: KeyboardPage,
     mouse: MousePage,
@@ -190,6 +193,7 @@ pub enum Message {
     SavedShown(u64),
     Power(power_page::Message),
     Night(night_page::Message),
+    Notes(notes_page::Message),
     Desktops(desktops_page::Message),
     Keys(keys_page::Message),
     Keyboard(keyboard_page::Message),
@@ -312,6 +316,7 @@ impl App {
             windows: WindowsPage::default(),
             power: PowerPage::default(),
             night: NightPage::default(),
+            notes: NotesPage::default(),
             desktops: DesktopsPage::default(),
             keyboard: KeyboardPage::default(),
             mouse: MousePage::default(),
@@ -622,6 +627,11 @@ impl App {
                     self.write(|d| w.apply(d));
                 }
             }
+            Message::Notes(m) => {
+                if let Some(w) = self.notes.update(m) {
+                    self.write(|d| w.apply(d));
+                }
+            }
             Message::Keys(m) => {
                 if let Some(e) = self.keys.update(m, &self.config) {
                     self.write(|d| e.apply(d));
@@ -874,6 +884,7 @@ impl App {
             entry(Page::Panel, Msg::Panel),
             entry(Page::Desktops, Msg::WDesktops),
             entry(Page::Clock, Msg::Clock),
+            entry(Page::Notifications, Msg::Notifications),
             entry(Page::Appearance, Msg::Appearance),
             entry(Page::Terminal, Msg::Terminal),
             entry(Page::Keyboard, Msg::Keyboard),
@@ -909,10 +920,12 @@ impl App {
             | Page::Keys
             | Page::Power
             | Page::NightLight
+            | Page::Notifications
             | Page::Desktops => {
                 let view = match self.page {
                     Page::Power => self.power.view(&self.config, self.lang).map(Message::Power),
                     Page::NightLight => self.night.view(&self.config, self.lang).map(Message::Night),
+                    Page::Notifications => self.notes.view(&self.config, self.lang).map(Message::Notes),
                     Page::Desktops => self.desktops.view(&self.config, self.lang).map(Message::Desktops),
                     Page::Keyboard => self.keyboard.view(&self.config, self.lang).map(Message::Keyboard),
                     Page::Mouse => self.mouse.view(&self.config, self.lang).map(Message::Mouse),
