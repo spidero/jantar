@@ -6,6 +6,7 @@
 //! Changes are written to `jantar.toml` immediately; the shell reloads it on its own.
 //! Only one instance runs per Wayland display.
 
+mod about_page;
 mod accent;
 mod app;
 mod autostart_page;
@@ -61,6 +62,7 @@ fn main() -> ExitCode {
                 Some("keys") => page = Page::Keys,
                 Some("autostart") => page = Page::Autostart,
                 Some("plugins") => page = Page::Plugins,
+                Some("about") => page = Page::About,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
             "--monitor" => monitor = args.next().filter(|m| !m.is_empty()),
@@ -70,7 +72,7 @@ fn main() -> ExitCode {
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|plugins] [--monitor OUTPUT] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|plugins|about] [--monitor OUTPUT] [--version]"
                 );
                 return ExitCode::from(2);
             }
