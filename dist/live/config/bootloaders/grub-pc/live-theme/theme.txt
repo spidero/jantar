@@ -23,9 +23,9 @@ terminal-font: "Unifont Regular 16"
         width = 80%
         top = 40%
         height = 60%-80
-        item_color = "#f6dcc0"
+        item_color = "#c8a688"
 	item_font = "Unifont Regular 16"
-        selected_item_color= "#ffffff"
+        selected_item_color= "#ffc861"
 	selected_item_font = "Unifont Regular 16"
         item_height = 16
         item_padding = 0
