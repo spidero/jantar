@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Install Jantar</title>
-<meta name="description" content="Install Jantar from the signed apt and dnf repositories: Ubuntu, Debian, Armbian and Fedora, stable and nightly.">
+<meta name="description" content="Install Jantar from the signed apt, dnf and pacman repositories: Ubuntu, Debian, Armbian, Fedora and Arch Linux, stable and nightly.">
 <meta name="theme-color" content="#f7f4ee">
 <link rel="icon" href="img/jantar.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -48,6 +48,16 @@
 <span class="prompt">$ </span>sudo dnf install jantar</code></pre>
   </div>
 
+  <h2 id="arch">Arch Linux</h2>
+  <p>On x86_64: the commands trust the key, add the repository to <code>/etc/pacman.conf</code> and install.</p>
+  <div class="code">
+    <div class="code-bar">pacman<button class="copy" type="button">Copy</button></div>
+    <pre><code><span class="prompt">$ </span>curl -fsSLO @BASE_URL@/jantar.asc
+<span class="prompt">$ </span>sudo pacman-key --add jantar.asc &amp;&amp; sudo pacman-key --lsign-key @FPR@
+<span class="prompt">$ </span>printf '\n[jantar]\nServer = %s\n' '@BASE_URL@/arch/stable/$arch' | sudo tee -a /etc/pacman.conf
+<span class="prompt">$ </span>sudo pacman -Syu jantar</code></pre>
+  </div>
+
   <h2 id="wallpapers">Wallpapers</h2>
   <p>Jantar comes with the Amber set. The other sets of 4K wallpapers are packages in the same
     repositories: install all of them at once, or only the ones you like. They show up on the
@@ -83,7 +93,7 @@
     <dd>Releases. Use the commands above.</dd>
     <dt>Nightly</dt>
     <dd>Built every night from the <code>dev</code> branch when it has changed. Write
-      <code>jantar-nightly</code> instead of <code>jantar-stable</code> in the commands above.
+      <code>nightly</code> instead of <code>stable</code> in the commands above.
       A stable release of the same version replaces it.</dd>
   </dl>
 
@@ -96,6 +106,8 @@
     <a href="https://github.com/spidero/jantar/releases">GitHub releases</a>.
     To build Jantar yourself, see
     <a href="https://github.com/spidero/jantar/blob/main/docs/development.md">building from source</a>.</p>
+  <p>On Arch Linux you can also build the package yourself from the release's source:
+    <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.</p>
 
   <h2>After installing</h2>
   <p>The <em>Jantar</em> button on the panel opens the application menu. <kbd>Super</kbd>+<kbd>Return</kbd>

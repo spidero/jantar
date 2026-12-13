@@ -155,9 +155,9 @@ How it was measured (2026-12-06):
 
 ## Installing
 
-Packages for Ubuntu 24.04+, Debian 13, current Fedora (x86_64 and arm64) and Armbian on arm64 boards come
-from signed repositories at <https://spidero.github.io/jantar/>; they pull in labwc. Use **stable** for
-releases, or **nightly** (`jantar-nightly` instead of `jantar-stable` below) for builds of `dev`.
+Packages for Ubuntu 24.04+, Debian 13, current Fedora (x86_64 and arm64), Armbian on arm64 boards and
+Arch Linux (x86_64) come from signed repositories at <https://spidero.github.io/jantar/>; they pull in
+labwc. Use **stable** for releases, or **nightly** (`nightly` instead of `stable` below) for builds of `dev`.
 
 Ubuntu, Debian, Armbian:
 
@@ -172,6 +172,15 @@ Fedora:
 ```
 sudo dnf config-manager addrepo --from-repofile=https://spidero.github.io/jantar/rpm/jantar-stable.repo
 sudo dnf install jantar
+```
+
+Arch Linux (or build the package yourself: `git clone https://github.com/spidero/jantar && cd jantar/dist/arch && makepkg -si`):
+
+```
+curl -fsSLO https://spidero.github.io/jantar/jantar.asc
+sudo pacman-key --add jantar.asc && sudo pacman-key --lsign-key B8EBCD89ABA78756EE921A4274B3CA3D8516218A
+printf '\n[jantar]\nServer = %s\n' 'https://spidero.github.io/jantar/arch/stable/$arch' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu jantar
 ```
 
 Signing key fingerprint: `B8EB CD89 ABA7 8756 EE92  1A42 74B3 CA3D 8516 218A` (also in `dist/pkg/jantar.asc`).

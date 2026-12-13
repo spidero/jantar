@@ -202,7 +202,6 @@
  "af74f7c5": "Kopeeri",
  "8477952c": "Taustapildid",
  "383efed0": "Jantariga tuleb kaasa komplekt Merevaik. Ülaltoodud käsk lisab kõik kümme; ühe komplekti jaoks nimeta see: <code>jantar-wallpapers-mountains</code>, <code>-baltic</code>, <code>-atlas</code>… (<a href=\"install.html#wallpapers\">nimekiri</a>). Fedoras: <code>sudo dnf install jantar-wallpapers-all</code>.",
- "1f552eb7": "Paigalda Jantar allkirjastatud apt- ja dnf-hoidlatest: Ubuntu, Debian, Armbian ja Fedora, stable ja nightly.",
  "247d58d2": "Paketid tulevad selle veebilehe allkirjastatud hoidlatest ja paigaldavad kaasa komposiitori <a href=\"https://labwc.github.io/\">labwc</a>. Pärast paigaldamist logi välja ja vali sisselogimiskuva seansimenüüst <em>Jantar</em>.",
  "18a4cf0c": "Ubuntu, Debian ja Armbian",
  "42f25852": "Ubuntu 24.04 või uuem, Debian 13 ja nende põhjal tehtud Armbiani tõmmised, x86_64 või arm64.",
@@ -216,7 +215,6 @@
  "d96e5b2d": "Stable",
  "8b841bbc": "Väljaantud versioonid. Kasuta ülaltoodud käske.",
  "c9e429b1": "Nightly",
- "f4ceaf9b": "Ehitatakse igal ööl harust <code>dev</code>, kui see on muutunud. Kirjuta ülaltoodud käskudes <code>jantar-stable</code> asemel <code>jantar-nightly</code>. Sama numbriga stabiilne versioon asendab selle.",
  "6a9927fb": "Allkirjavõti",
  "b38741e2": "Hoidlad on allkirjastatud <a href=\"jantar.asc\">selle võtmega</a>, sõrmejälg <code>@FINGERPRINT@</code>.",
  "dd705eff": "Muud viisid",
@@ -298,5 +296,9 @@
  "b03be5c4": "Ilmaikoonid ja teised sümboolsed ikoonid tumedatel paanidel on heledad ja hästi nähtavad.",
  "10a2d166": "Ekraanisäästja: hägustatud taust kella, kalendri ja ilmaga",
  "c2dd7903": "Ekraanisäästja, mille paigutad ise",
- "82f7be26": "Musta ekraani asemel taust tumeneb ja hägustub sinu valitud paneelide taga: kell, kuupäev, kalender, aku või mis tahes plugina paan, näiteks ilm. Lohista need, kuhu soovid; need sobivad igale ekraanile."
+ "82f7be26": "Musta ekraani asemel taust tumeneb ja hägustub sinu valitud paneelide taga: kell, kuupäev, kalender, aku või mis tahes plugina paan, näiteks ilm. Lohista need, kuhu soovid; need sobivad igale ekraanile.",
+ "b93b920a": "Paigalda Jantar allkirjastatud apt-, dnf- ja pacman-hoidlatest: Ubuntu, Debian, Armbian, Fedora ja Arch Linux, stable ja nightly.",
+ "3ab04b37": "x86_64 peal: käsud usaldavad võtit, lisavad hoidla faili <code>/etc/pacman.conf</code> ja paigaldavad.",
+ "3e0be762": "Ehitatakse igal ööl harust <code>dev</code>, kui see on muutunud. Kirjuta ülal olevates käskudes <code>stable</code> asemel <code>nightly</code>. Sama versiooni stabiilne väljalase asendab selle.",
+ "9476ae2a": "Arch Linuxis võid paketi ka ise väljalaske lähtekoodist ehitada: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>."
 }

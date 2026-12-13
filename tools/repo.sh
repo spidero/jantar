@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Assemble the package repositories (apt and dnf, channels "stable" and "nightly") as a static
-# site, signed with a GPG key from the current keyring (GNUPGHOME).
+# Assemble the package repositories (apt, dnf and pacman, channels "stable" and "nightly") as
+# a static site, signed with a GPG key from the current keyring (GNUPGHOME).
 #
 #   tools/repo.sh --key KEYID --out SITE [--stable DIR] [--nightly DIR]
 #
-# DIR holds the channel's .deb and .rpm files (all versions to offer). Needs apt-ftparchive
-# (apt-utils), createrepo_c and gpg. The site is published at BASE_URL (GitHub Pages).
+# DIR holds the channel's .deb, .rpm and .pkg.tar.zst (with .sig) files (all versions to
+# offer). Needs apt-ftparchive (apt-utils), createrepo_c and gpg, and repo-add (pacman) or,
+# without it, docker (repo-add then runs in an archlinux container). The site is published at BASE_URL (GitHub Pages).
 set -euo pipefail
 
 BASE_URL=${BASE_URL:-https://spidero.github.io/jantar}
@@ -18,7 +19,7 @@ while [[ $# -gt 0 ]]; do
         --out) OUT=$2; shift ;;
         --stable) SRC[stable]=$2; shift ;;
         --nightly) SRC[nightly]=$2; shift ;;
-        -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -30,7 +31,7 @@ mkdir -p "$OUT"
 case "$ROOT/site/" in "$(cd "$OUT" && pwd)"/*) echo "--out must not be $ROOT/site or above it" >&2; exit 2 ;; esac
 
 rm -rf "$OUT"
-mkdir -p "$OUT/apt" "$OUT/rpm"
+mkdir -p "$OUT/apt" "$OUT/rpm" "$OUT/arch"
 gpg --batch --yes --armor --export "$KEY" >"$OUT/jantar.asc"
 gpg --batch --yes --export "$KEY" >"$OUT/jantar.gpg"
 sign() { gpg --batch --yes --local-user "$KEY" "$@"; }
@@ -90,6 +91,39 @@ Signed-By: /usr/share/keyrings/jantar.gpg
 SOURCES
 done
 
+# pacman: a repository "jantar" per channel (x86_64), its database signed (jantar.db.sig) and
+# every package with its own signature (made when it was built, packages.yml).
+repo_add() {
+    if command -v repo-add >/dev/null; then
+        (cd "$1" && repo-add -q jantar.db.tar.gz ./*.pkg.tar.zst)
+    else
+        docker run --rm -u "$(id -u):$(id -g)" -v "$(cd "$1" && pwd):/repo" -w /repo archlinux:base \
+            sh -c 'repo-add -q jantar.db.tar.gz ./*.pkg.tar.zst'
+    fi
+}
+for channel in stable nightly; do
+    src=${SRC[$channel]:-}
+    repo=$OUT/arch/$channel/x86_64
+    mkdir -p "$repo"
+    if [[ -n $src ]]; then
+        find "$src" -maxdepth 1 \( -name '*-x86_64.pkg.tar.zst' -o -name '*-x86_64.pkg.tar.zst.sig' \) -exec cp -t "$repo" {} +
+    fi
+    if compgen -G "$repo/*.pkg.tar.zst" >/dev/null; then
+        repo_add "$repo"
+    else
+        # No package yet: an empty database, so that pacman -Sy does not fail.
+        tar -czf "$repo/jantar.db.tar.gz" -T /dev/null
+        tar -czf "$repo/jantar.files.tar.gz" -T /dev/null
+    fi
+    # GitHub Pages serves no symbolic links: the names pacman asks for are copies.
+    for db in db files; do
+        rm -f "$repo/jantar.$db" "$repo/jantar.$db.tar.gz.old"
+        cp "$repo/jantar.$db.tar.gz" "$repo/jantar.$db"
+        sign --detach-sign -o "$repo/jantar.$db.sig" "$repo/jantar.$db"
+        cp "$repo/jantar.$db.sig" "$repo/jantar.$db.tar.gz.sig"
+    done
+done
+
 # The website: site/ with the screenshots and the icon, its pages in every language from
 # site/i18n (tools/site-langs.py); @BASE_URL@ and @FINGERPRINT@ in them are filled in here.
 cp -r "$ROOT/site/." "$OUT/"
@@ -98,5 +132,5 @@ python3 "$ROOT/tools/site-langs.py" build "$OUT"
 mkdir -p "$OUT/img"
 cp "$ROOT"/docs/screenshots/*.png "$ROOT/dist/icons/jantar.svg" "$OUT/img/"
 fingerprint=$(gpg --with-colons --fingerprint "$KEY" | awk -F: '/^fpr/{print $10; exit}' | sed 's/.\{4\}/& /g; s/ $//')
-sed -i "s|@BASE_URL@|$BASE_URL|g; s|@FINGERPRINT@|$fingerprint|g" "$OUT"/*.html "$OUT"/*/*.html
+sed -i "s|@BASE_URL@|$BASE_URL|g; s|@FINGERPRINT@|$fingerprint|g; s|@FPR@|${fingerprint// /}|g" "$OUT"/*.html "$OUT"/*/*.html
 echo "site: $OUT"

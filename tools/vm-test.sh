@@ -8,9 +8,11 @@
 #                         [--keep]        keep the machine running afterwards (ssh, shot, stop)
 #   tools/vm-test.sh start | stop | ssh [CMD] | shot FILE.png
 #
-# With --arch first: an Arch Linux machine (its own files and port), Jantar built there by
-# makepkg from dist/arch/PKGBUILD: `test` (or `test release`) from the release's source on
-# GitHub, as the AUR does; `test local` from this checkout's HEAD.
+# With --arch first: an Arch Linux machine (its own files and port). `test` (stable) or
+# `test nightly`: from our pacman repository, as the website says; `test source`: built
+# there by makepkg from dist/arch/PKGBUILD and the release's source (as the AUR will);
+# `test local`: the same from this checkout's HEAD. JANTAR_SITE replaces the website's
+# address (e.g. http://10.0.2.2:8000, a site from tools/repo.sh served on this computer).
 #
 # Needs qemu-system-x86_64 with KVM, qemu-img, genisoimage, ssh. Files in $JANTAR_VM_DIR
 # (default ~/vm/jantar-clean, ~/vm/jantar-arch): the cloud image, base.qcow2 (read only after
@@ -29,7 +31,7 @@ if [[ ${1:-} == --arch ]]; then
     DISTRO=arch
     shift
 fi
-SITE=https://spidero.github.io/jantar
+SITE=${JANTAR_SITE:-https://spidero.github.io/jantar}
 if [[ $DISTRO == arch ]]; then
     DIR=${JANTAR_VM_DIR:-$HOME/vm/jantar-arch}
     IMAGE_URL=https://geo.mirror.pkgbuild.com/images/latest
@@ -273,9 +275,19 @@ run_test() {
     log "installing Jantar ($what)"
     local install version="dpkg-query -W -f '\${Version}' jantar"
     if [[ $DISTRO == arch ]]; then
+        version="pacman -Q jantar"
+    fi
+    if [[ $DISTRO == arch && ( $what == stable || $what == nightly ) ]]; then
+        # The commands from the website (site/install.html); the fingerprint there is fixed,
+        # here it is the served key's (JANTAR_SITE may hold a test key).
+        install="curl -fsSLo /tmp/jantar.asc $SITE/jantar.asc &&
+            sudo pacman-key --add /tmp/jantar.asc &&
+            sudo pacman-key --lsign-key \$(gpg --show-keys --with-colons /tmp/jantar.asc | sed -n 's/^fpr:*\([0-9A-F]*\):.*/\1/p' | head -n 1) &&
+            printf '\n[jantar]\nServer = %s\n' '$SITE/arch/$what/\$arch' | sudo tee -a /etc/pacman.conf &&
+            sudo pacman -Syu --noconfirm jantar"
+    elif [[ $DISTRO == arch ]]; then
         # makepkg as the user, as from the AUR; `local`: this checkout's HEAD as the source
         # tarball (its checksum then differs from the release's).
-        version="pacman -Q jantar"
         local pkgver skip=""
         pkgver=$(sed -n 's/^pkgver=//p' "$ROOT/dist/arch/PKGBUILD")
         vssh 'rm -rf ~/jantar-pkg && mkdir ~/jantar-pkg'
@@ -285,8 +297,8 @@ run_test() {
             git -C "$ROOT" archive --format=tar.gz --prefix="jantar-$pkgver/" HEAD |
                 vssh "cat > ~/jantar-pkg/jantar-$pkgver.tar.gz"
             skip=--skipchecksums
-        elif [[ $what != stable && $what != release ]]; then
-            die "on Arch: test release (default) or test local"
+        elif [[ $what != source ]]; then
+            die "on Arch: test [stable|nightly|source|local]"
         fi
         install="cd ~/jantar-pkg && sudo pacman -Syu --noconfirm -q &&
             makepkg -si --noconfirm $skip && makepkg --printsrcinfo > .SRCINFO"
@@ -303,7 +315,11 @@ run_test() {
     fi
     if vssh "$install" >"$OUT/install.log" 2>&1; then
         echo "PASS install ($(vssh "$version"))" >>"$report"
-        grep -i 'notice\|warning\|W:' "$OUT/install.log" | sed 's/^/    apt: /' >>"$report" || true
+        if [[ $DISTRO == arch ]]; then
+            grep -i '^warning:\|^error:' "$OUT/install.log" | sed 's/^/    pacman: /' >>"$report" || true
+        else
+            grep -i 'notice\|warning\|W:' "$OUT/install.log" | sed 's/^/    apt: /' >>"$report" || true
+        fi
     else
         echo "FAIL install (see install.log)" >>"$report"
     fi
@@ -346,5 +362,5 @@ case ${1:-} in
     stop) stop ;;
     ssh) shift; vssh "$@" ;;
     shot) shot "${2:?file}" ;;
-    *) sed -n '2,19p' "$0"; exit 2 ;;
+    *) sed -n '2,21p' "$0"; exit 2 ;;
 esac

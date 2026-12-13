@@ -202,7 +202,6 @@
  "af74f7c5": "Copiar",
  "8477952c": "Fondos",
  "383efed0": "Jantar viene con el conjunto Ámbar. El comando de arriba añade los diez; para uno solo, nómbralo: <code>jantar-wallpapers-mountains</code>, <code>-baltic</code>, <code>-atlas</code>… (<a href=\"install.html#wallpapers\">la lista</a>). En Fedora: <code>sudo dnf install jantar-wallpapers-all</code>.",
- "1f552eb7": "Instala Jantar desde los repositorios apt y dnf firmados: Ubuntu, Debian, Armbian y Fedora, stable y nightly.",
  "247d58d2": "Los paquetes vienen de repositorios firmados en este sitio e instalan también el compositor <a href=\"https://labwc.github.io/\">labwc</a>. Una vez instalados, cierra la sesión y elige <em>Jantar</em> en el menú de sesiones de la pantalla de inicio.",
  "18a4cf0c": "Ubuntu, Debian y Armbian",
  "42f25852": "Ubuntu 24.04 o posterior, Debian 13 e imágenes de Armbian basadas en cualquiera de ellos, en x86_64 o arm64.",
@@ -216,7 +215,6 @@
  "d96e5b2d": "Stable",
  "8b841bbc": "Versiones publicadas. Usa los comandos de arriba.",
  "c9e429b1": "Nightly",
- "f4ceaf9b": "Se compila cada noche desde la rama <code>dev</code> cuando ha cambiado. Escribe <code>jantar-nightly</code> en lugar de <code>jantar-stable</code> en los comandos de arriba. Una versión estable con el mismo número la sustituye.",
  "6a9927fb": "Clave de firma",
  "b38741e2": "Los repositorios están firmados con <a href=\"jantar.asc\">esta clave</a>, huella <code>@FINGERPRINT@</code>.",
  "dd705eff": "Otras formas",
@@ -298,5 +296,9 @@
  "b03be5c4": "Los iconos del tiempo y otros iconos simbólicos sobre mosaicos oscuros se dibujan claros y se ven bien.",
  "10a2d166": "El salvapantallas: el fondo desenfocado con el reloj, un calendario y el tiempo",
  "c2dd7903": "Un salvapantallas que colocas tú",
- "82f7be26": "En lugar de una pantalla negra, el fondo se oscurece y desenfoca tras los paneles que elijas: el reloj, la fecha, un calendario, la batería o el mosaico de cualquier complemento, como el tiempo. Arrástralos adonde quieras; se ajustan a cualquier pantalla."
+ "82f7be26": "En lugar de una pantalla negra, el fondo se oscurece y desenfoca tras los paneles que elijas: el reloj, la fecha, un calendario, la batería o el mosaico de cualquier complemento, como el tiempo. Arrástralos adonde quieras; se ajustan a cualquier pantalla.",
+ "b93b920a": "Instala Jantar desde los repositorios firmados de apt, dnf y pacman: Ubuntu, Debian, Armbian, Fedora y Arch Linux, stable y nightly.",
+ "3ab04b37": "En x86_64: los comandos confían en la clave, añaden el repositorio a <code>/etc/pacman.conf</code> e instalan.",
+ "3e0be762": "Se compila cada noche desde la rama <code>dev</code> cuando ha cambiado. Escribe <code>nightly</code> en lugar de <code>stable</code> en los comandos de arriba. Una versión estable del mismo número la sustituye.",
+ "9476ae2a": "En Arch Linux también puedes compilar el paquete tú mismo a partir del código de la versión: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>."
 }

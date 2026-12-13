@@ -202,7 +202,6 @@
  "af74f7c5": "Kopieren",
  "8477952c": "Hintergrundbilder",
  "383efed0": "Jantar kommt mit dem Satz Bernstein. Der Befehl oben fügt alle zehn hinzu; für nur einen Satz nenne ihn: <code>jantar-wallpapers-mountains</code>, <code>-baltic</code>, <code>-atlas</code>… (<a href=\"install.html#wallpapers\">die Liste</a>). Auf Fedora: <code>sudo dnf install jantar-wallpapers-all</code>.",
- "1f552eb7": "Jantar aus den signierten apt- und dnf-Paketquellen installieren: Ubuntu, Debian, Armbian und Fedora, stable und nightly.",
  "247d58d2": "Die Pakete kommen aus signierten Paketquellen auf dieser Website und bringen den Compositor <a href=\"https://labwc.github.io/\">labwc</a> mit. Nach der Installation abmelden und im Sitzungsmenü des Anmeldebildschirms <em>Jantar</em> wählen.",
  "18a4cf0c": "Ubuntu, Debian und Armbian",
  "42f25852": "Ubuntu 24.04 oder neuer, Debian 13 und darauf beruhende Armbian-Abbilder, auf x86_64 oder arm64.",
@@ -216,7 +215,6 @@
  "d96e5b2d": "Stable",
  "8b841bbc": "Veröffentlichte Versionen. Nimm die Befehle oben.",
  "c9e429b1": "Nightly",
- "f4ceaf9b": "Jede Nacht aus dem Zweig <code>dev</code> gebaut, wenn er sich geändert hat. Schreib in den Befehlen oben <code>jantar-nightly</code> statt <code>jantar-stable</code>. Eine stabile Version mit derselben Nummer ersetzt sie.",
  "6a9927fb": "Signaturschlüssel",
  "b38741e2": "Die Paketquellen sind mit <a href=\"jantar.asc\">diesem Schlüssel</a> signiert, Fingerabdruck <code>@FINGERPRINT@</code>.",
  "dd705eff": "Andere Wege",
@@ -298,5 +296,9 @@
  "b03be5c4": "Wetter- und andere symbolische Symbole auf dunklen Kacheln werden hell gezeichnet und sind gut zu sehen.",
  "10a2d166": "Der Bildschirmschoner: das unscharfe Hintergrundbild mit Uhr, Kalender und Wetter",
  "c2dd7903": "Ein Bildschirmschoner, den Sie selbst anordnen",
- "82f7be26": "Statt eines schwarzen Bildschirms wird das Hintergrundbild dunkler und unscharf hinter Feldern Ihrer Wahl: Uhr, Datum, Kalender, Akku oder die Kachel eines Plugins, etwa das Wetter. Ziehen Sie sie, wohin Sie wollen; sie passen auf jeden Bildschirm."
+ "82f7be26": "Statt eines schwarzen Bildschirms wird das Hintergrundbild dunkler und unscharf hinter Feldern Ihrer Wahl: Uhr, Datum, Kalender, Akku oder die Kachel eines Plugins, etwa das Wetter. Ziehen Sie sie, wohin Sie wollen; sie passen auf jeden Bildschirm.",
+ "b93b920a": "Jantar aus den signierten apt-, dnf- und pacman-Repositorys installieren: Ubuntu, Debian, Armbian, Fedora und Arch Linux, stable und nightly.",
+ "3ab04b37": "Auf x86_64: Die Befehle vertrauen dem Schlüssel, tragen das Repository in <code>/etc/pacman.conf</code> ein und installieren.",
+ "3e0be762": "Jede Nacht aus dem Zweig <code>dev</code> gebaut, wenn er sich geändert hat. Schreiben Sie in den Befehlen oben <code>nightly</code> statt <code>stable</code>. Eine stabile Version derselben Nummer ersetzt sie.",
+ "9476ae2a": "Unter Arch Linux können Sie das Paket auch selbst aus den Quellen der Version bauen: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>."
 }
