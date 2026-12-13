@@ -32,7 +32,19 @@ fi
 
 home=$(getent passwd "${LIVE_USERNAME}" | cut -d: -f6)
 if [ -n "$home" ] && [ -d "$home" ]; then
-    mkdir -p "$home/.config/jantar" "$home/Desktop"
+    # The desktop folder in the boot menu's language (Pulpit, Schreibtisch...): made now by
+    # xdg-user-dirs, as the first login would, so the icon lands where the desktop looks.
+    desktop="$home/Desktop"
+    if command -v xdg-user-dirs-update >/dev/null 2>&1; then
+        lang=$(sed -n 's/^LANG=//p' /etc/default/locale 2>/dev/null | tr -d '"')
+        runuser -u "${LIVE_USERNAME}" -- env HOME="$home" LANG="${lang:-C.UTF-8}" \
+            xdg-user-dirs-update >/dev/null 2>&1 || true
+        dir=$(runuser -u "${LIVE_USERNAME}" -- env HOME="$home" xdg-user-dir DESKTOP 2>/dev/null)
+        if [ -n "$dir" ] && [ "$dir" != "$home" ]; then
+            desktop=$dir
+        fi
+    fi
+    mkdir -p "$home/.config/jantar" "$desktop"
     if [ ! -e "$home/.config/jantar/jantar.toml" ]; then
         cat >"$home/.config/jantar/jantar.toml" <<CONF
 version = 1
@@ -43,7 +55,7 @@ lock_after = 0
 lock_before_sleep = false
 CONF
     fi
-    cat >"$home/Desktop/install-jantar.desktop" <<CONF
+    cat >"$desktop/install-jantar.desktop" <<CONF
 [Desktop Entry]
 Type=Application
 Name=Install Jantar
@@ -62,8 +74,8 @@ Icon=system-software-install
 Terminal=false
 CONF
     # Trusted by the desktop: the user's own and executable.
-    chmod 755 "$home/Desktop/install-jantar.desktop"
-    chown -R "${LIVE_USERNAME}:" "$home/.config" "$home/Desktop"
+    chmod 755 "$desktop/install-jantar.desktop"
+    chown -R "${LIVE_USERNAME}:" "$home/.config" "$desktop"
 fi
 
 # The Debian icon of calamares-settings-debian: not on this desktop.

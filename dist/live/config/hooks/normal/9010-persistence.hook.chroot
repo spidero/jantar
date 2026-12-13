@@ -1,0 +1,16 @@
+#!/bin/sh
+# Changes kept on the stick the image was written to.
+#
+# live-boot looks for a persistence partition everywhere but on the disk the live medium
+# is mounted from, which it skips whole. An image with GRUB for BIOS has no partition
+# holding the ISO file system (only GPT gaps around the EFI image), so the medium is the
+# whole stick (/dev/sdb) and the partition added after the image (/dev/sdb4) was never
+# found. Only the disk itself is skipped now: its partitions are checked one by one, the
+# medium's own blacklist entries still apply to them.
+set -e
+f=/usr/lib/live/boot/9990-misc-helpers.sh
+grep -qF 'if is_in_space_sep_list ${fulldevname} ${black_listed_devices} ||' "$f" \
+    || { echo "9010-persistence: live-boot changed, see this hook" >&2; exit 1; }
+sed -i 's/if is_in_space_sep_list ${fulldevname} ${black_listed_devices} || \\$/if false || \\/' "$f"
+grep -q 'if false || \\$' "$f"
+update-initramfs -u -k all

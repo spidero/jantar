@@ -181,7 +181,7 @@ free -m
 u=$(id -u jantar); pss=0; for p in $(pgrep -u $u); do v=$(sudo awk '/^Pss:/{print $2}' /proc/$p/smaps_rollup 2>/dev/null); pss=$((pss + ${v:-0})); done; echo "session PSS: $((pss / 1024)) MB"
 for p in labwc jantar-shell jantar-term; do pid=$(pgrep -u $u -x $p | head -1); v=$(sudo awk '/^Pss:/{print $2}' /proc/$pid/smaps_rollup 2>/dev/null); echo "  $p: $((${v:-0} / 1024)) MB"; done
 echo "shell log warnings: $(grep -ci 'warn\|error' ~/.local/state/jantar/jantar-shell.log 2>/dev/null)"
-ls ~/Desktop
+echo "desktop: $(xdg-user-dir DESKTOP): $(ls "$(xdg-user-dir DESKTOP)" | tr "\n" " ")"
 cat /etc/sddm.conf
 ls /etc/apt/sources.list.d /etc/apt/keyrings /etc/apt/trusted.gpg.d 2>/dev/null; cat /etc/apt/sources.list.d/*.list 2>/dev/null
 ls /etc/calamares/branding/jantar; grep ^branding /etc/calamares/settings.conf

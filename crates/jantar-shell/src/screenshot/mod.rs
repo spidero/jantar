@@ -567,6 +567,8 @@ pub type Monitor = (WlOutput, Rect, u32);
 /// The overlay on one monitor.
 struct Part {
     layer: LayerSurface,
+    /// The monitor and where it was when its picture was frozen.
+    output: WlOutput,
     rect: Rect,
     size: (u32, u32),
     scale: SurfaceScale,
@@ -760,6 +762,7 @@ impl Select {
                 layer.commit();
                 Part {
                     layer,
+                    output,
                     rect,
                     size: (rect.w().max(1) as u32, rect.h().max(1) as u32),
                     scale,
@@ -811,11 +814,10 @@ impl Select {
         self.parts.iter().any(|p| p.layer.wl_surface() == surface)
     }
 
-    /// Whether `output` now differs from what was frozen (the editor must end then).
+    /// Whether `output` now differs from what was frozen (the editor must end then). A
+    /// monitor the editor does not cover has no frozen picture to go stale.
     pub fn output_changed(&self, output: &WlOutput, rect: Rect) -> bool {
-        // Parts do not keep their outputs; compare by layout instead.
-        let _ = output;
-        !self.st.rects.contains(&rect)
+        self.parts.iter().any(|p| p.output == *output && p.rect != rect)
     }
 
     pub fn configure(
