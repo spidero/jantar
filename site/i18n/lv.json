@@ -300,5 +300,12 @@
  "b93b920a": "Instalējiet Jantar no parakstītām apt, dnf un pacman krātuvēm: Ubuntu, Debian, Armbian, Fedora un Arch Linux, stable un nightly.",
  "3ab04b37": "Uz x86_64: komandas uzticas atslēgai, pievieno krātuvi failā <code>/etc/pacman.conf</code> un instalē.",
  "3e0be762": "Tiek būvēta katru nakti no zara <code>dev</code>, ja tas ir mainījies. Komandās augstāk <code>stable</code> vietā rakstiet <code>nightly</code>. Tās pašas versijas stabilais laidiens to aizstāj.",
- "9476ae2a": "Arch Linux pakotni var uzbūvēt arī pats no laidiena pirmkoda: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>."
+ "9476ae2a": "Arch Linux pakotni var uzbūvēt arī pats no laidiena pirmkoda: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">2026. gada 13. decembris</time>",
+ "854fe177": "<strong>Jantar priekš Arch Linux</strong> no savas parakstītas pacman krātuves, stable un nightly, vai paša uzbūvēts ar <code>makepkg</code>. Skatiet <a href=\"install.html#arch\">Instalēšana</a>.",
+ "30640350": "Bloķēšanas ekrānu tagad var atbloķēt arī Arch Linux un Fedora.",
+ "03a162c4": "<strong>Ikonas un flīzes katrā monitorā</strong>: velciet tās no viena monitora uz citu; darbvirsmas izvēlne visos darbojas vienādi.",
+ "2fa016d0": "Lapa <strong>Par</strong>: versija, licence un saites uz tīmekļa vietni, izmaiņām, pirmkodu un kļūdu ziņojumiem.",
+ "5935c35c": "Lielāks logs sākumā, un lapu saraksts ritinās, ja tas neietilpst.",
+ "d7cd4eb2": "Lapa Fona attēls nosauc monitorus pēc ražotāja un modeļa."
 }

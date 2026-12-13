@@ -300,5 +300,12 @@
  "b93b920a": "Installez Jantar depuis les dépôts signés apt, dnf et pacman : Ubuntu, Debian, Armbian, Fedora et Arch Linux, stable et nightly.",
  "3ab04b37": "Sur x86_64 : les commandes approuvent la clé, ajoutent le dépôt à <code>/etc/pacman.conf</code> et installent.",
  "3e0be762": "Compilée chaque nuit depuis la branche <code>dev</code> quand elle a changé. Écrivez <code>nightly</code> au lieu de <code>stable</code> dans les commandes ci-dessus. Une version stable du même numéro la remplace.",
- "9476ae2a": "Sous Arch Linux, vous pouvez aussi compiler le paquet vous-même à partir des sources de la version : <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>."
+ "9476ae2a": "Sous Arch Linux, vous pouvez aussi compiler le paquet vous-même à partir des sources de la version : <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">13 décembre 2026</time>",
+ "854fe177": "<strong>Jantar pour Arch Linux</strong> depuis son propre dépôt pacman signé, stable et nightly, ou compilé vous-même avec <code>makepkg</code>. Voir <a href=\"install.html#arch\">Installer</a>.",
+ "30640350": "L'écran de verrouillage se déverrouille désormais aussi sous Arch Linux et Fedora.",
+ "03a162c4": "<strong>Icônes et tuiles sur chaque écran</strong> : faites-les glisser d’un écran à l’autre ; le menu du bureau fonctionne de la même façon partout.",
+ "2fa016d0": "Une page <strong>À propos</strong> : la version, la licence et des liens vers le site, les changements, le code source et le signalement de bogues.",
+ "5935c35c": "Une fenêtre plus grande au départ, et la liste des pages défile quand elle ne tient pas.",
+ "d7cd4eb2": "La page Fond d'écran désigne les écrans par leur marque et leur modèle."
 }

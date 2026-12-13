@@ -300,5 +300,12 @@
  "b93b920a": "Zainstaluj Jantar z podpisanych repozytoriów apt, dnf i pacmana: Ubuntu, Debian, Armbian, Fedora i Arch Linux, stable i nightly.",
  "3ab04b37": "Na x86_64: polecenia ufają kluczowi, dopisują repozytorium do <code>/etc/pacman.conf</code> i instalują.",
  "3e0be762": "Budowane co noc z gałęzi <code>dev</code>, gdy się zmieniła. W poleceniach powyżej wpisz <code>nightly</code> zamiast <code>stable</code>. Wydanie stabilne tej samej wersji ją zastępuje.",
- "9476ae2a": "Na Arch Linuksie możesz też sam zbudować paczkę ze źródeł wydania: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>."
+ "9476ae2a": "Na Arch Linuksie możesz też sam zbudować paczkę ze źródeł wydania: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">13 grudnia 2026</time>",
+ "854fe177": "<strong>Jantar dla Arch Linuksa</strong> z własnego, podpisanego repozytorium pacmana, stable i nightly, albo zbudowany samodzielnie przez <code>makepkg</code>. Zobacz <a href=\"install.html#arch\">Instalacja</a>.",
+ "30640350": "Ekran blokady odblokowuje się teraz także na Arch Linuksie i Fedorze.",
+ "03a162c4": "<strong>Ikony i kafelki na każdym monitorze</strong>: przeciągaj je z jednego monitora na drugi; menu pulpitu działa tak samo na każdym.",
+ "2fa016d0": "Strona <strong>O programie</strong>: wersja, licencja i odnośniki do strony, zmian, kodu źródłowego i zgłaszania błędów.",
+ "5935c35c": "Większe okno na start, a lista stron przewija się, gdy się nie mieści.",
+ "d7cd4eb2": "Strona Tapeta nazywa monitory ich producentem i modelem."
 }

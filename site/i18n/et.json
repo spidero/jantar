@@ -300,5 +300,12 @@
  "b93b920a": "Paigalda Jantar allkirjastatud apt-, dnf- ja pacman-hoidlatest: Ubuntu, Debian, Armbian, Fedora ja Arch Linux, stable ja nightly.",
  "3ab04b37": "x86_64 peal: käsud usaldavad võtit, lisavad hoidla faili <code>/etc/pacman.conf</code> ja paigaldavad.",
  "3e0be762": "Ehitatakse igal ööl harust <code>dev</code>, kui see on muutunud. Kirjuta ülal olevates käskudes <code>stable</code> asemel <code>nightly</code>. Sama versiooni stabiilne väljalase asendab selle.",
- "9476ae2a": "Arch Linuxis võid paketi ka ise väljalaske lähtekoodist ehitada: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>."
+ "9476ae2a": "Arch Linuxis võid paketi ka ise väljalaske lähtekoodist ehitada: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">13. detsember 2026</time>",
+ "854fe177": "<strong>Jantar Arch Linuxile</strong> oma allkirjastatud pacman-hoidlast, stable ja nightly, või ise ehitatuna <code>makepkg</code> abil. Vaata <a href=\"install.html#arch\">Paigaldamine</a>.",
+ "30640350": "Lukustuskuva avaneb nüüd ka Arch Linuxis ja Fedoras.",
+ "03a162c4": "<strong>Ikoonid ja paanid igal monitoril</strong>: lohista neid ühelt monitorilt teisele; töölaua menüü töötab igal pool ühtmoodi.",
+ "2fa016d0": "Leht <strong>Teave</strong>: versioon, litsents ja lingid veebilehele, muudatustele, lähtekoodile ja vigadest teatamisele.",
+ "5935c35c": "Alguses suurem aken ja lehtede loend keritakse, kui see ei mahu.",
+ "d7cd4eb2": "Taustapildi leht nimetab monitore tootja ja mudeli järgi."
 }

@@ -300,5 +300,12 @@
  "b93b920a": "Instala Jantar desde los repositorios firmados de apt, dnf y pacman: Ubuntu, Debian, Armbian, Fedora y Arch Linux, stable y nightly.",
  "3ab04b37": "En x86_64: los comandos confían en la clave, añaden el repositorio a <code>/etc/pacman.conf</code> e instalan.",
  "3e0be762": "Se compila cada noche desde la rama <code>dev</code> cuando ha cambiado. Escribe <code>nightly</code> en lugar de <code>stable</code> en los comandos de arriba. Una versión estable del mismo número la sustituye.",
- "9476ae2a": "En Arch Linux también puedes compilar el paquete tú mismo a partir del código de la versión: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>."
+ "9476ae2a": "En Arch Linux también puedes compilar el paquete tú mismo a partir del código de la versión: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">13 de diciembre de 2026</time>",
+ "854fe177": "<strong>Jantar para Arch Linux</strong> desde su propio repositorio de pacman firmado, stable y nightly, o compilado por ti con <code>makepkg</code>. Consulta <a href=\"install.html#arch\">Instalar</a>.",
+ "30640350": "La pantalla de bloqueo ahora también se desbloquea en Arch Linux y Fedora.",
+ "03a162c4": "<strong>Iconos y mosaicos en cada monitor</strong>: arrástralos de un monitor a otro; el menú del escritorio funciona igual en todos.",
+ "2fa016d0": "Una página <strong>Acerca de</strong>: la versión, la licencia y enlaces al sitio web, los cambios, el código fuente y los informes de errores.",
+ "5935c35c": "Una ventana más grande al principio, y la lista de páginas se desplaza cuando no cabe.",
+ "d7cd4eb2": "La página Fondo de pantalla nombra los monitores por su marca y modelo."
 }

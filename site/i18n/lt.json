@@ -300,5 +300,12 @@
  "b93b920a": "Įdiekite Jantar iš pasirašytų apt, dnf ir pacman saugyklų: Ubuntu, Debian, Armbian, Fedora ir Arch Linux, stable ir nightly.",
  "3ab04b37": "x86_64 sistemoje: komandos patvirtina raktą, įrašo saugyklą į <code>/etc/pacman.conf</code> ir įdiegia.",
  "3e0be762": "Kuriama kiekvieną naktį iš šakos <code>dev</code>, jei ji pasikeitė. Aukščiau esančiose komandose vietoj <code>stable</code> parašykite <code>nightly</code>. Tos pačios versijos stabilus leidimas ją pakeičia.",
- "9476ae2a": "Arch Linux sistemoje paketą galite susikurti ir patys iš leidimo šaltinio kodo: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>."
+ "9476ae2a": "Arch Linux sistemoje paketą galite susikurti ir patys iš leidimo šaltinio kodo: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">2026 m. gruodžio 13 d.</time>",
+ "854fe177": "<strong>Jantar, skirtas Arch Linux</strong>, iš savos pasirašytos pacman saugyklos, stable ir nightly, arba susikurtas patiems su <code>makepkg</code>. Žr. <a href=\"install.html#arch\">Įdiegimas</a>.",
+ "30640350": "Užrakinimo ekranas dabar atrakinamas ir Arch Linux bei Fedora sistemose.",
+ "03a162c4": "<strong>Piktogramos ir plytelės kiekviename monitoriuje</strong>: tempkite jas iš vieno monitoriaus į kitą; darbalaukio meniu visur veikia vienodai.",
+ "2fa016d0": "Puslapis <strong>Apie</strong>: versija, licencija ir nuorodos į svetainę, pakeitimus, šaltinio kodą ir pranešimus apie klaidas.",
+ "5935c35c": "Didesnis langas iš pradžių, o puslapių sąrašas slenka, kai netelpa.",
+ "d7cd4eb2": "Puslapis „Darbalaukio fonas“ monitorius vadina pagal gamintoją ir modelį."
 }

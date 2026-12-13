@@ -300,5 +300,12 @@
  "b93b920a": "Installer Jantar fra de signerte apt-, dnf- og pacman-pakkebrønnene: Ubuntu, Debian, Armbian, Fedora og Arch Linux, stable og nightly.",
  "3ab04b37": "På x86_64: kommandoene stoler på nøkkelen, legger pakkebrønnen til i <code>/etc/pacman.conf</code> og installerer.",
  "3e0be762": "Bygges hver natt fra grenen <code>dev</code> når den er endret. Skriv <code>nightly</code> i stedet for <code>stable</code> i kommandoene over. En stabil utgivelse av samme versjon erstatter den.",
- "9476ae2a": "På Arch Linux kan du også bygge pakken selv fra utgivelsens kildekode: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>."
+ "9476ae2a": "På Arch Linux kan du også bygge pakken selv fra utgivelsens kildekode: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">13. desember 2026</time>",
+ "854fe177": "<strong>Jantar for Arch Linux</strong> fra en egen, signert pacman-pakkebrønn, stable og nightly, eller bygget selv med <code>makepkg</code>. Se <a href=\"install.html#arch\">Installer</a>.",
+ "30640350": "Låseskjermen låses nå opp på Arch Linux og Fedora også.",
+ "03a162c4": "<strong>Ikoner og fliser på hver skjerm</strong>: dra dem fra én skjerm til en annen; skrivebordsmenyen virker likt på hver.",
+ "2fa016d0": "En <strong>Om</strong>-side: versjonen, lisensen og lenker til nettstedet, endringene, kildekoden og feilrapporter.",
+ "5935c35c": "Et større vindu i starten, og sidelisten ruller når den ikke får plass.",
+ "d7cd4eb2": "Bakgrunnsbilde-siden navngir skjermer etter merke og modell."
 }

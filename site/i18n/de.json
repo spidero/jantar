@@ -300,5 +300,12 @@
  "b93b920a": "Jantar aus den signierten apt-, dnf- und pacman-Repositorys installieren: Ubuntu, Debian, Armbian, Fedora und Arch Linux, stable und nightly.",
  "3ab04b37": "Auf x86_64: Die Befehle vertrauen dem Schlüssel, tragen das Repository in <code>/etc/pacman.conf</code> ein und installieren.",
  "3e0be762": "Jede Nacht aus dem Zweig <code>dev</code> gebaut, wenn er sich geändert hat. Schreiben Sie in den Befehlen oben <code>nightly</code> statt <code>stable</code>. Eine stabile Version derselben Nummer ersetzt sie.",
- "9476ae2a": "Unter Arch Linux können Sie das Paket auch selbst aus den Quellen der Version bauen: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>."
+ "9476ae2a": "Unter Arch Linux können Sie das Paket auch selbst aus den Quellen der Version bauen: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">13. Dezember 2026</time>",
+ "854fe177": "<strong>Jantar für Arch Linux</strong> aus einem eigenen, signierten pacman-Repository, stable und nightly, oder selbst gebaut mit <code>makepkg</code>. Siehe <a href=\"install.html#arch\">Installation</a>.",
+ "30640350": "Der Sperrbildschirm lässt sich jetzt auch unter Arch Linux und Fedora entsperren.",
+ "03a162c4": "<strong>Symbole und Kacheln auf jedem Monitor</strong>: Ziehen Sie sie von einem Monitor auf einen anderen; das Desktopmenü funktioniert auf jedem gleich.",
+ "2fa016d0": "Eine Seite <strong>Über</strong>: Version, Lizenz und Links zur Website, zu den Änderungen, zum Quellcode und zu Fehlerberichten.",
+ "5935c35c": "Ein größeres Fenster beim ersten Start, und die Seitenliste scrollt, wenn sie nicht passt.",
+ "d7cd4eb2": "Die Seite Hintergrundbild nennt Monitore nach Hersteller und Modell."
 }
