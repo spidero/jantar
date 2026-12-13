@@ -3,6 +3,7 @@
 mod appmenu;
 mod autostart;
 mod battery;
+mod brightness;
 mod bubbles;
 mod bus;
 mod calendar;
@@ -17,6 +18,7 @@ mod loader;
 mod menu;
 mod network;
 mod notifications;
+mod osd;
 mod panel;
 mod panel_edit;
 mod plugin_cli;

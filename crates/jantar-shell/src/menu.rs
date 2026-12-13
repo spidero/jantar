@@ -328,17 +328,37 @@ impl ContextMenu {
         matches!(self.body, Body::Volume(_))
     }
 
-    /// The pointer moved to logical `x` with the volume slider held: the new level, if
-    /// it changed (the popup shows it at once, the server follows).
-    pub fn volume_drag(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, x: f64) -> Option<u32> {
+    /// The pointer moved to logical `x` with a slider of the volume popup held: what to
+    /// set, if it changed (the popup shows it at once, the server follows).
+    pub fn volume_drag(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        x: f64,
+    ) -> Option<Press> {
         let Body::Volume(v) = &mut self.body else {
             return None;
         };
-        let level = v.drag(x)?;
+        let press = v.drag(x)?;
         if self.configured {
             self.draw(globals, text, theme);
         }
-        Some(level)
+        Some(press)
+    }
+
+    /// Whether logical `y` is on the volume popup's brightness row.
+    pub fn on_brightness(&self, y: f64) -> bool {
+        matches!(&self.body, Body::Volume(v) if v.on_brightness(y))
+    }
+
+    /// The backlight's level, for an open volume popup (a popup opened without the
+    /// row keeps its size).
+    pub fn set_brightness(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, level: u32) {
+        let Body::Volume(v) = &mut self.body else { return };
+        if v.has_brightness() && v.set_brightness(level) && self.configured {
+            self.draw(globals, text, theme);
+        }
     }
 
     /// A press on the volume popup at `pos`.

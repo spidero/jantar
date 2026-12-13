@@ -91,6 +91,18 @@ use jantar_config::watch::ConfigWatcher;
 mod dnd;
 
 /// The mixer the volume popup opens (when it is installed).
+/// The brightness keys' and the wheel's step (percent).
+const BRIGHT_STEP: i32 = 5;
+/// How long the on-screen display stays after the last key.
+const OSD_TIME: Duration = Duration::from_millis(1500);
+
+/// Which worker's answer the on-screen display is waiting for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OsdWait {
+    Volume,
+    Brightness,
+}
+
 const MIXER: &str = "org.pulseaudio.pavucontrol.desktop";
 
 /// Error shown when the compositor lacks something we cannot work without.
@@ -226,6 +238,16 @@ pub struct Shell {
     nm_wifi: bool,
     /// The output whose panel holds the keyboard for the Wi-Fi popup's password field.
     wifi_keyboard: Option<u32>,
+    /// The backlight's worker (None: no backlight) and its last level (percent).
+    brightness: Option<crate::brightness::Control>,
+    bright_level: Option<u32>,
+    /// A volume key was pressed: the sound threads run even without the widget.
+    volume_keys: bool,
+    /// The on-screen display for the media keys, its hide timer, and the kind of
+    /// answer it waits for (the level the worker settled on replaces the guess).
+    osd: crate::osd::Osd,
+    osd_timer: Option<RegistrationToken>,
+    osd_waits: Option<OsdWait>,
     config_path: Option<PathBuf>,
     watcher: Option<ConfigWatcher>,
     /// A reload is scheduled (editors write in several steps; wait for them to finish).
@@ -439,6 +461,21 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the volume: {e}")))?;
 
+    // The backlight, when the computer has one: its worker waits for commands.
+    let (bright_tx, bright_rx) = channel::channel::<u32>();
+    event_loop
+        .handle()
+        .insert_source(bright_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(level) = event {
+                shell.brightness_changed(level);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the brightness: {e}")))?;
+    let brightness = crate::brightness::Backlight::find().and_then(|light| {
+        log::info!("backlight: {}", light.name);
+        crate::brightness::start(light, bright_tx)
+    });
+
     let (wifi_tx, wifi_rx) = channel::channel::<crate::wifi::WifiState>();
     event_loop
         .handle()
@@ -472,6 +509,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     let tiles = desktop::tiles::Tiles::new(&bound);
     let shared = widgets::Shared::default();
     let bubbles = bubbles::Bubbles::new(&bound, shared.icons.clone());
+    let osd = crate::osd::Osd::new(&bound);
     let mut shell = Shell {
         registry_state: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),
@@ -531,6 +569,12 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         wifi_tx,
         nm_wifi: false,
         wifi_keyboard: None,
+        brightness,
+        bright_level: None,
+        volume_keys: false,
+        osd,
+        osd_timer: None,
+        osd_waits: None,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
@@ -1145,6 +1189,11 @@ impl Shell {
                 self.session(action);
                 "ok".into()
             }
+            ipc::Command::VolumeUp
+            | ipc::Command::VolumeDown
+            | ipc::Command::VolumeMute
+            | ipc::Command::BrightnessUp
+            | ipc::Command::BrightnessDown => self.media_key(command),
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
             ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
                 if self.slideshow.is_none() {
@@ -1538,7 +1587,7 @@ impl Shell {
 
     /// Start the volume threads when a panel shows the widget, stop them when none does.
     fn sync_volume(&mut self) {
-        let wanted = self.config.panel.widgets.iter().any(|w| w == "volume");
+        let wanted = self.volume_keys || self.config.panel.widgets.iter().any(|w| w == "volume");
         match (wanted, self.volume.is_some()) {
             (true, false) => {
                 if let Some((backend, control)) = volume::start(self.vol_tx.clone()) {
@@ -2405,6 +2454,11 @@ impl Shell {
         if let Some(menu) = self.menu.as_mut() {
             menu.set_volume_state(&self.globals, &mut self.text, &self.config.theme, state);
         }
+        if self.osd_waits == Some(OsdWait::Volume)
+            && let Some(level) = state.level
+        {
+            self.show_osd(crate::osd::Kind::Volume { muted: state.muted }, level);
+        }
     }
 
     /// NetworkManager's state changed.
@@ -2626,7 +2680,9 @@ impl Shell {
         };
         let has_mixer = self.apps.iter().any(|a| a.id == MIXER);
         let state = self.shared.volume.borrow().state;
-        let popup = crate::volume_popup::VolumePopup::new(self.lang, state, has_mixer);
+        // The backlight may have been changed by the firmware's own keys meanwhile.
+        self.brightness_cmd(crate::brightness::Cmd::Refresh);
+        let popup = crate::volume_popup::VolumePopup::new(self.lang, state, has_mixer, self.bright_level);
         let beside = (widget, self.config.panel.edge);
         self.menu = ContextMenu::open_volume(&self.globals, &self.qh, place, beside, popup);
         if let Some(m) = self.menu.as_mut() {
@@ -2689,6 +2745,111 @@ impl Shell {
         }
         if let Some(panel) = self.outputs.get_mut(&output).and_then(|e| e.panel.as_mut()) {
             panel.set_keyboard(false);
+        }
+    }
+
+    /// A media key: change the level, show it on screen at once (a guess from the last
+    /// known level), and correct it when the worker answers.
+    fn media_key(&mut self, command: ipc::Command) -> String {
+        use crate::osd::Kind;
+        match command {
+            ipc::Command::BrightnessUp | ipc::Command::BrightnessDown => {
+                let Some(control) = &self.brightness else {
+                    return "error: no backlight".into();
+                };
+                let step = if command == ipc::Command::BrightnessUp {
+                    BRIGHT_STEP
+                } else {
+                    -BRIGHT_STEP
+                };
+                control.send(crate::brightness::Cmd::Change(step));
+                let guess = self.bright_level.map(|l| crate::brightness::step(l, step));
+                if let Some(level) = guess {
+                    self.bright_level = Some(level);
+                    self.show_osd(Kind::Brightness, level);
+                }
+                self.osd_waits = Some(OsdWait::Brightness);
+                "ok".into()
+            }
+            _ => {
+                if !self.volume_keys {
+                    self.volume_keys = true;
+                    self.sync_volume();
+                }
+                let state = self.shared.volume.borrow().state;
+                let (cmd, guess) = match command {
+                    ipc::Command::VolumeMute => (
+                        volume::Cmd::ToggleMute,
+                        volume::VolState {
+                            muted: !state.muted,
+                            ..state
+                        },
+                    ),
+                    _ => {
+                        let step = if command == ipc::Command::VolumeUp { 5 } else { -5 };
+                        let level = state.level.map(|l| (l as i32 + step).clamp(0, 100) as u32);
+                        (volume::Cmd::Change(step), volume::VolState { level, ..state })
+                    }
+                };
+                if self.shared.volume.borrow().control.is_none() {
+                    return "error: no sound server".into();
+                }
+                self.volume_cmd(cmd);
+                if let Some(level) = guess.level {
+                    self.show_osd(Kind::Volume { muted: guess.muted }, level);
+                }
+                self.osd_waits = Some(OsdWait::Volume);
+                "ok".into()
+            }
+        }
+    }
+
+    /// Show the on-screen display on the main monitor for a moment.
+    fn show_osd(&mut self, kind: crate::osd::Kind, level: u32) {
+        let output = self
+            .primary_output()
+            .and_then(|id| self.outputs.get(&id))
+            .map(|e| (e.output.clone(), e.wallpaper.scale120()));
+        self.osd.show(
+            &self.globals,
+            &self.qh,
+            &mut self.text,
+            &self.config.theme,
+            (kind, level),
+            output.as_ref().map(|(o, s)| (o, *s)),
+        );
+        if let Some(token) = self.osd_timer.take() {
+            self.handle.remove(token);
+        }
+        let inserted =
+            self.handle
+                .insert_source(Timer::from_duration(OSD_TIME), |_, _, shell: &mut Shell| {
+                    shell.osd_timer = None;
+                    shell.osd_waits = None;
+                    shell.osd.hide();
+                    TimeoutAction::Drop
+                });
+        match inserted {
+            Ok(token) => self.osd_timer = Some(token),
+            Err(e) => log::error!("osd: cannot create a timer: {e}"),
+        }
+    }
+
+    /// The backlight's worker settled on `level`.
+    fn brightness_changed(&mut self, level: u32) {
+        self.bright_level = Some(level);
+        if let Some(menu) = self.menu.as_mut() {
+            menu.set_brightness(&self.globals, &mut self.text, &self.config.theme, level);
+        }
+        if self.osd_waits == Some(OsdWait::Brightness) {
+            self.show_osd(crate::osd::Kind::Brightness, level);
+        }
+    }
+
+    /// Send a command to the backlight's worker (nothing when there is none).
+    fn brightness_cmd(&self, cmd: crate::brightness::Cmd) {
+        if let Some(control) = &self.brightness {
+            control.send(cmd);
         }
     }
 
@@ -3691,8 +3852,12 @@ impl Shell {
         match ev.kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                 menu.hover(&self.globals, &mut self.text, theme, Some(ev.position));
-                if let Some(level) = menu.volume_drag(&self.globals, &mut self.text, theme, ev.position.0) {
-                    self.volume_cmd(volume::Cmd::Set(level));
+                match menu.volume_drag(&self.globals, &mut self.text, theme, ev.position.0) {
+                    Some(Press::Set(level)) => self.volume_cmd(volume::Cmd::Set(level)),
+                    Some(Press::SetBrightness(level)) => {
+                        self.brightness_cmd(crate::brightness::Cmd::Set(level));
+                    }
+                    _ => {}
                 }
             }
             PointerEventKind::Leave { .. } => menu.hover(&self.globals, &mut self.text, theme, None),
@@ -3716,6 +3881,9 @@ impl Shell {
                 match menu.volume_press(&self.globals, &mut self.text, theme, ev.position) {
                     Some(Press::ToggleMute) => self.volume_cmd(volume::Cmd::ToggleMute),
                     Some(Press::Set(level)) => self.volume_cmd(volume::Cmd::Set(level)),
+                    Some(Press::SetBrightness(level)) => {
+                        self.brightness_cmd(crate::brightness::Cmd::Set(level));
+                    }
                     Some(Press::OpenMixer) => {
                         self.menu = None;
                         if let Some(app) = self.apps.iter().find(|a| a.id == MIXER).cloned() {
@@ -3733,7 +3901,9 @@ impl Shell {
             }
             PointerEventKind::Axis { vertical, .. } if menu.is_volume() => {
                 let steps = scroll_steps(&mut self.scroll_rest, &vertical);
-                if steps != 0 {
+                if steps != 0 && menu.on_brightness(ev.position.1) {
+                    self.brightness_cmd(crate::brightness::Cmd::Change(-steps * BRIGHT_STEP));
+                } else if steps != 0 {
                     self.volume_cmd(volume::Cmd::Change(-steps * 5));
                 }
             }
@@ -4009,6 +4179,9 @@ impl OutputHandler for Shell {
         if self.bubbles.is_on(&output) {
             self.bubbles.closed();
         }
+        if self.osd.is_on(&output) {
+            self.osd.closed();
+        }
         let removed = info.and_then(|info| self.outputs.remove(&info.id));
         match removed {
             Some(entry) => log::info!("output removed: {}", entry.name),
@@ -4031,6 +4204,10 @@ impl LayerShellHandler for Shell {
         let surface = layer.wl_surface();
         if self.runner.as_ref().is_some_and(|r| r.surface() == surface) {
             self.runner = None;
+            return;
+        }
+        if self.osd.owns(surface) {
+            self.osd.closed();
             return;
         }
         if self.bubbles.owns(surface) {
@@ -4089,6 +4266,10 @@ impl LayerShellHandler for Shell {
         let surface = layer.wl_surface();
         if self.bubbles.owns(surface) {
             self.bubbles.configure(env.text, &self.config.theme, cfg.new_size);
+            return;
+        }
+        if self.osd.owns(surface) {
+            self.osd.configure(env.text, &self.config.theme);
             return;
         }
         if let Some(runner) = self.runner.as_mut().filter(|r| r.surface() == surface) {

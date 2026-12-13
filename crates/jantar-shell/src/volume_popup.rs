@@ -1,6 +1,7 @@
 //! The volume popup a left click on the volume widget opens: a mute button, a slider
 //! with the level in percent, and the mixer (pavucontrol) when it is installed. The
 //! slider follows the pointer while the button is held; the wheel changes the level.
+//! On a computer with a backlight a second row sets the screen's brightness.
 
 use jantar_config::{Color, Theme};
 use jantar_ui::{Rect, Style, Text, line_height};
@@ -25,7 +26,17 @@ const KNOB_R: f32 = 8.0;
 pub enum Spot {
     Mute,
     Slider,
+    /// The sun left of the brightness slider (no action).
+    Sun,
+    BrightSlider,
     Mixer,
+}
+
+/// The slider being dragged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Volume,
+    Brightness,
 }
 
 /// What a press asks for.
@@ -34,6 +45,8 @@ pub enum Press {
     ToggleMute,
     /// Set the level to this percent (the slider was pressed).
     Set(u32),
+    /// Set the brightness to this percent.
+    SetBrightness(u32),
     OpenMixer,
 }
 
@@ -41,17 +54,20 @@ pub struct VolumePopup {
     lang: Lang,
     state: VolState,
     has_mixer: bool,
+    /// The screen's brightness (None: no backlight, no row).
+    bright: Option<u32>,
     hovered: Option<Spot>,
-    /// The level shown while the slider is dragged (the server's answer comes later).
-    dragging: Option<u32>,
+    /// The slider held and the level it shows (the server's answer comes later).
+    dragging: Option<(Held, u32)>,
 }
 
 impl VolumePopup {
-    pub fn new(lang: Lang, state: VolState, has_mixer: bool) -> Self {
+    pub fn new(lang: Lang, state: VolState, has_mixer: bool, bright: Option<u32>) -> Self {
         Self {
             lang,
             state,
             has_mixer,
+            bright,
             hovered: None,
             dragging: None,
         }
@@ -59,8 +75,26 @@ impl VolumePopup {
 
     /// Logical size.
     pub fn size(&self) -> (u32, u32) {
-        let mixer = if self.has_mixer { GAP + MIXER_H } else { 0 };
-        (WIDTH, PAD + ROW + mixer + PAD)
+        (WIDTH, self.mixer_top() - GAP + self.mixer_h() + PAD)
+    }
+
+    /// The brightness row's top (logical y).
+    const BRIGHT_TOP: u32 = PAD + ROW + GAP;
+
+    fn mixer_top(&self) -> u32 {
+        let rows = if self.bright.is_some() { 2 } else { 1 };
+        PAD + rows * (ROW + GAP)
+    }
+
+    fn mixer_h(&self) -> u32 {
+        if self.has_mixer { MIXER_H + GAP } else { 0 }
+    }
+
+    /// Whether logical `y` is on the brightness row (the wheel there changes it).
+    pub fn on_brightness(&self, y: f64) -> bool {
+        self.bright.is_some()
+            && (f64::from(Self::BRIGHT_TOP - GAP / 2)..f64::from(Self::BRIGHT_TOP + ROW + GAP / 2))
+                .contains(&y)
     }
 
     /// The slider track's left and right ends (logical x).
@@ -80,18 +114,23 @@ impl VolumePopup {
     }
 
     pub fn spot_at(&self, x: f64, y: f64) -> Option<Spot> {
-        let row = f64::from(PAD)..f64::from(PAD + ROW);
-        if row.contains(&y) {
+        let on_row = |top: u32| (f64::from(top)..f64::from(top + ROW)).contains(&y);
+        let row = |button: Spot, slider: Spot| {
             if (f64::from(PAD)..f64::from(PAD + ROW)).contains(&x) {
-                return Some(Spot::Mute);
+                return Some(button);
             }
             let (l, r) = Self::track();
-            if (l - f64::from(KNOB_R) * 1.5..=r + f64::from(KNOB_R) * 1.5).contains(&x) {
-                return Some(Spot::Slider);
-            }
-            return None;
+            (l - f64::from(KNOB_R) * 1.5..=r + f64::from(KNOB_R) * 1.5)
+                .contains(&x)
+                .then_some(slider)
+        };
+        if on_row(PAD) {
+            return row(Spot::Mute, Spot::Slider);
         }
-        let top = f64::from(PAD + ROW + GAP);
+        if self.bright.is_some() && on_row(Self::BRIGHT_TOP) {
+            return row(Spot::Sun, Spot::BrightSlider);
+        }
+        let top = f64::from(self.mixer_top());
         (self.has_mixer
             && (top..top + f64::from(MIXER_H)).contains(&y)
             && (f64::from(PAD)..f64::from(WIDTH - PAD)).contains(&x))
@@ -117,26 +156,52 @@ impl VolumePopup {
         self.dragging.is_some()
     }
 
+    /// The backlight's level; true when the popup shows something else now.
+    pub fn set_brightness(&mut self, level: u32) -> bool {
+        let changed = self.bright != Some(level);
+        let grows = self.bright.is_none();
+        self.bright = Some(level);
+        changed && (grows || self.dragging.is_none())
+    }
+
+    /// Whether the popup got taller (the brightness row appeared).
+    pub fn has_brightness(&self) -> bool {
+        self.bright.is_some()
+    }
+
     /// A press at (`x`, `y`).
     pub fn press(&mut self, x: f64, y: f64) -> Option<Press> {
         match self.spot_at(x, y)? {
             Spot::Mute => Some(Press::ToggleMute),
             Spot::Mixer => Some(Press::OpenMixer),
+            Spot::Sun => None,
             Spot::Slider => {
                 let level = Self::level_at(x);
-                self.dragging = Some(level);
+                self.dragging = Some((Held::Volume, level));
                 Some(Press::Set(level))
+            }
+            Spot::BrightSlider => {
+                // Never 0: a black screen cannot be set back with the slider.
+                let level = Self::level_at(x).max(1);
+                self.dragging = Some((Held::Brightness, level));
+                Some(Press::SetBrightness(level))
             }
         }
     }
 
-    /// The pointer moved to `x` with the slider held: the new level, if it changed.
-    pub fn drag(&mut self, x: f64) -> Option<u32> {
-        let old = self.dragging?;
-        let level = Self::level_at(x);
+    /// The pointer moved to `x` with a slider held: the new level, if it changed.
+    pub fn drag(&mut self, x: f64) -> Option<Press> {
+        let (held, old) = self.dragging?;
+        let level = match held {
+            Held::Volume => Self::level_at(x),
+            Held::Brightness => Self::level_at(x).max(1),
+        };
         (level != old).then(|| {
-            self.dragging = Some(level);
-            level
+            self.dragging = Some((held, level));
+            match held {
+                Held::Volume => Press::Set(level),
+                Held::Brightness => Press::SetBrightness(level),
+            }
         })
     }
 
@@ -159,7 +224,13 @@ impl VolumePopup {
         let fg = theme.foreground;
         let accent = theme.accent;
         let muted = self.state.muted;
-        let level = self.dragging.or(self.state.level).unwrap_or(0).min(100);
+        let held = |which: Held| self.dragging.filter(|(h, _)| *h == which).map(|(_, l)| l);
+        let level = held(Held::Volume).or(self.state.level).unwrap_or(0).min(100);
+        let st = Style {
+            font: &theme.font,
+            px: theme.font_size.get() as f32 * scale,
+            color: fg,
+        };
 
         // Mute button: a speaker, crossed out when muted.
         if self.hovered == Some(Spot::Mute) || muted {
@@ -183,53 +254,23 @@ impl VolumePopup {
             crate::widgets::volume::wave(pm, cx + 1.5 * u, cy, 3.5 * u, u, skia(icon));
         }
 
-        // Slider: the track, the filled part, the knob.
-        let (l, r) = Self::track();
-        let mid = s((PAD + ROW / 2) as f32);
-        let (l, r) = (s(l as f32), s(r as f32));
-        let at = l + (r - l) * level as f32 / 100.0;
-        rounded(
-            pm,
-            l,
-            mid - s(TRACK_H) / 2.0,
-            r - l,
-            s(TRACK_H),
-            s(TRACK_H) / 2.0,
-            with_alpha(fg, 50),
-        );
         let fill_c = if muted { with_alpha(fg, 110) } else { accent };
-        rounded(
-            pm,
-            l,
-            mid - s(TRACK_H) / 2.0,
-            (at - l).max(s(TRACK_H)),
-            s(TRACK_H),
-            s(TRACK_H) / 2.0,
-            fill_c,
-        );
-        let grow = if self.hovered == Some(Spot::Slider) || self.dragging.is_some() {
-            1.15
-        } else {
-            1.0
-        };
-        circle(pm, at, mid, s(KNOB_R) * grow, fill_c);
-        circle(pm, at, mid, s(KNOB_R) * grow * 0.45, with_alpha(bg, 255));
+        let grow = self.hovered == Some(Spot::Slider) || held(Held::Volume).is_some();
+        slider(text, &st, pm, scale, PAD, level, fill_c, grow, bg);
 
-        // The level in percent.
-        let st = Style {
-            font: &theme.font,
-            px: theme.font_size.get() as f32 * scale,
-            color: fg,
-        };
-        let label = format!("{level}%");
-        let (tw, th) = text.measure(&label, &st);
-        let x = px(WIDTH - PAD) - tw as i32;
-        let y = px(PAD + ROW / 2) - th as i32 / 2;
-        text.draw(pm, &label, &st, x, y, full);
+        // Brightness: a sun, a slider.
+        if let Some(bright) = self.bright {
+            let top = Self::BRIGHT_TOP;
+            let level = held(Held::Brightness).unwrap_or(bright).min(100);
+            let (cx, cy) = (s((PAD + ROW / 2) as f32), s((top + ROW / 2) as f32));
+            crate::widgets::volume::sun(pm, cx, cy, s(ROW as f32) * 0.45 / 12.0 * 1.6, skia(fg));
+            let grow = self.hovered == Some(Spot::BrightSlider) || held(Held::Brightness).is_some();
+            slider(text, &st, pm, scale, top, level, accent, grow, bg);
+        }
 
         // The mixer.
         if self.has_mixer {
-            let top = PAD + ROW + GAP;
+            let top = self.mixer_top();
             let hovered = self.hovered == Some(Spot::Mixer);
             rounded(
                 pm,
@@ -248,6 +289,44 @@ impl VolumePopup {
             text.draw(pm, label, &st, x, y, full);
         }
     }
+}
+
+/// A slider row at logical `top`: the track, the filled part, the knob and the percent.
+#[allow(clippy::too_many_arguments)]
+fn slider(
+    text: &mut Text,
+    st: &Style,
+    pm: &mut Pixmap,
+    scale: f32,
+    top: u32,
+    level: u32,
+    fill: Color,
+    grow: bool,
+    bg: Color,
+) {
+    let s = |v: f32| v * scale;
+    let fg = st.color;
+    let (l, r) = VolumePopup::track();
+    let mid = s((top + ROW / 2) as f32);
+    let (l, r) = (s(l as f32), s(r as f32));
+    let at = l + (r - l) * level as f32 / 100.0;
+    let h = s(TRACK_H);
+    rounded(pm, l, mid - h / 2.0, r - l, h, h / 2.0, with_alpha(fg, 50));
+    rounded(pm, l, mid - h / 2.0, (at - l).max(h), h, h / 2.0, fill);
+    let k = s(KNOB_R) * if grow { 1.15 } else { 1.0 };
+    circle(pm, at, mid, k, fill);
+    circle(pm, at, mid, k * 0.45, with_alpha(bg, 255));
+    let label = format!("{level}%");
+    let (tw, th) = text.measure(&label, st);
+    let full = Rect {
+        x: 0,
+        y: 0,
+        w: pm.width(),
+        h: pm.height(),
+    };
+    let x = (s((WIDTH - PAD) as f32)).round() as i32 - tw as i32;
+    let y = s((top + ROW / 2) as f32).round() as i32 - th as i32 / 2;
+    text.draw(pm, &label, st, x, y, full);
 }
 
 fn with_alpha(c: Color, a: u8) -> Color {
@@ -294,6 +373,10 @@ mod tests {
     use super::*;
 
     fn popup(mixer: bool) -> VolumePopup {
+        popup_with(mixer, None)
+    }
+
+    fn popup_with(mixer: bool, bright: Option<u32>) -> VolumePopup {
         VolumePopup::new(
             Lang::En,
             VolState {
@@ -301,6 +384,7 @@ mod tests {
                 muted: false,
             },
             mixer,
+            bright,
         )
     }
 
@@ -328,7 +412,7 @@ mod tests {
             level: Some(41),
             muted: false
         }));
-        assert_eq!(p.drag(l), Some(0));
+        assert_eq!(p.drag(l), Some(Press::Set(0)));
         assert_eq!(p.drag(l - 30.0), None);
         assert!(p.release());
         let mixer_y = f64::from(PAD + ROW + GAP + MIXER_H / 2);
@@ -337,5 +421,23 @@ mod tests {
         let p = popup(false);
         assert!(p.size().1 < popup(true).size().1);
         assert_eq!(p.spot_at(f64::from(WIDTH / 2), mixer_y), None);
+    }
+
+    #[test]
+    fn brightness_row() {
+        let mut p = popup_with(true, Some(60));
+        assert!(p.size().1 > popup(true).size().1);
+        let y = f64::from(VolumePopup::BRIGHT_TOP + ROW / 2);
+        assert!(p.on_brightness(y));
+        assert!(!p.on_brightness(f64::from(PAD + ROW / 2)));
+        let (l, r) = VolumePopup::track();
+        assert_eq!(p.press(r, y), Some(Press::SetBrightness(100)));
+        // The left end is 1 %, never black.
+        assert_eq!(p.drag(l), Some(Press::SetBrightness(1)));
+        assert!(p.release());
+        assert_eq!(p.press(f64::from(PAD + 4), y), None);
+        // The mixer moved down.
+        let mixer_y = f64::from(VolumePopup::BRIGHT_TOP + ROW + GAP + MIXER_H / 2);
+        assert_eq!(p.press(f64::from(WIDTH / 2), mixer_y), Some(Press::OpenMixer));
     }
 }

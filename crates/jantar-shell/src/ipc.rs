@@ -34,10 +34,17 @@ pub enum Command {
     Plugins,
     /// Sleep, log out, restart, power off: at once, without asking.
     Session(crate::session::Action),
+    /// The media keys: change the volume or the brightness by a step (or mute), with
+    /// the on-screen display.
+    VolumeUp,
+    VolumeDown,
+    VolumeMute,
+    BrightnessUp,
+    BrightnessDown,
 }
 
 impl Command {
-    pub const ALL: [&str; 13] = [
+    pub const ALL: [&str; 18] = [
         "reload",
         "run",
         "plugins",
@@ -51,6 +58,11 @@ impl Command {
         "logout",
         "restart",
         "poweroff",
+        "volume-up",
+        "volume-down",
+        "volume-mute",
+        "brightness-up",
+        "brightness-down",
     ];
 
     pub fn parse(line: &str) -> Result<Self, String> {
@@ -68,6 +80,11 @@ impl Command {
             "logout" => Ok(Self::Session(crate::session::Action::LogOut)),
             "restart" => Ok(Self::Session(crate::session::Action::Restart)),
             "poweroff" => Ok(Self::Session(crate::session::Action::PowerOff)),
+            "volume-up" => Ok(Self::VolumeUp),
+            "volume-down" => Ok(Self::VolumeDown),
+            "volume-mute" => Ok(Self::VolumeMute),
+            "brightness-up" => Ok(Self::BrightnessUp),
+            "brightness-down" => Ok(Self::BrightnessDown),
             "" => Err("empty command".into()),
             other => Err(format!(
                 "unknown command \"{other}\" (known: {})",

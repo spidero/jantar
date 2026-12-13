@@ -32,7 +32,7 @@ What works:
   Files drag both ways between the desktop and other programs (file managers, browsers, editors):
   on the same disk they move, from another disk they are copied.
 - **Panel:** the application menu with search and categories, pinned programs, the window list, the system
-  tray, volume (a slider popup on click, mute with the middle button), network (a click lists the Wi-Fi networks: connect, enter a password, disconnect, Wi-Fi on and off), battery with power profiles, and a clock with a calendar.
+  tray, volume (a slider popup on click, with the screen brightness on laptops; mute with the middle button; the volume and brightness keys show the level on screen), network (a click lists the Wi-Fi networks: connect, enter a password, disconnect, Wi-Fi on and off), battery with power profiles, and a clock with a calendar.
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,
   let it hide until the pointer reaches the screen edge, size the application menu's logo (it rises above the
   panel), magnify icons under the pointer. Widgets can also be [Lua plugins](docs/plugins.md).
