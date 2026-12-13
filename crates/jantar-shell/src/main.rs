@@ -8,6 +8,7 @@ mod bubbles;
 mod bus;
 mod calendar;
 mod desktop;
+mod disks;
 mod displays;
 mod fit;
 mod heap;

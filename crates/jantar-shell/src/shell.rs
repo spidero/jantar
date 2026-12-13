@@ -194,6 +194,10 @@ const TRASH_ACTION: &str = "trash";
 /// the note opens the picture).
 const SHOT_NOTE: u32 = u32::MAX - 5;
 const SHOT_FOLDER: &str = "folder";
+/// Notification id of a removable disk plugged in (or ejected), and its buttons.
+const DISK_NOTE: u32 = u32::MAX - 6;
+const DISK_OPEN: &str = "open";
+const DISK_EJECT: &str = "eject";
 /// The overlay is gone from the screen before grim takes the picture.
 const SHOT_DELAY: Duration = Duration::from_millis(150);
 /// A failed locker is started again at most this many times in a row…
@@ -260,6 +264,9 @@ pub struct Shell {
     select_timer: Option<RegistrationToken>,
     shot_tx: channel::Sender<Result<crate::screenshot::Shot, String>>,
     last_shot: Option<PathBuf>,
+    /// Removable disks: the UDisks2 thread, and the disk the notification is about.
+    disks: Option<crate::disks::Control>,
+    disk_note: Option<crate::disks::Disk>,
     config_path: Option<PathBuf>,
     watcher: Option<ConfigWatcher>,
     /// A reload is scheduled (editors write in several steps; wait for them to finish).
@@ -498,6 +505,17 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch screenshots: {e}")))?;
 
+    let (disk_tx, disk_rx) = channel::channel::<crate::disks::Event>();
+    event_loop
+        .handle()
+        .insert_source(disk_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(event) = event {
+                shell.disk_event(event);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the disks: {e}")))?;
+    let disks = crate::disks::start(disk_tx);
+
     let (wifi_tx, wifi_rx) = channel::channel::<crate::wifi::WifiState>();
     event_loop
         .handle()
@@ -601,6 +619,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         select_timer: None,
         shot_tx,
         last_shot: None,
+        disks,
+        disk_note: None,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
@@ -2405,7 +2425,10 @@ impl Shell {
             PointerEventKind::Leave { .. } => self.bubbles.motion(&mut self.text, &self.config.theme, None),
             PointerEventKind::Press { button: 0x110, .. } => match self.bubbles.click(ev.position) {
                 Some(notifications::Reply::Action(id, key)) => {
-                    if id == SHOT_NOTE {
+                    if id == DISK_NOTE {
+                        self.close_note(id, notifications::Reason::Dismissed);
+                        self.disk_action(&key);
+                    } else if id == SHOT_NOTE {
                         self.close_note(id, notifications::Reason::Dismissed);
                         self.open_shot(key == SHOT_FOLDER);
                     } else if id == TRUST_NOTE || id == TRASH_NOTE {
@@ -3561,6 +3584,72 @@ impl Shell {
         };
         if let Err(e) = spawn::spawn(&self.handle, Path::new("xdg-open"), &[target.into_os_string()]) {
             log::warn!("cannot start xdg-open: {e}");
+        }
+    }
+
+    /// News from the UDisks2 thread.
+    fn disk_event(&mut self, event: crate::disks::Event) {
+        use crate::disks::Event;
+        let t = |m| tr::tr(self.lang, m).to_string();
+        let note =
+            |summary: String, body: String, icon: &str, actions: Vec<(String, String)>| notifications::Note {
+                id: DISK_NOTE,
+                app: "Jantar".into(),
+                summary,
+                body,
+                icon: Some(icon.into()),
+                image: None,
+                actions,
+                timeout: None,
+                critical: false,
+            };
+        let shown = match event {
+            Event::Added(disk) => {
+                let body = format!("{} ({})", disk.name, crate::disks::human_size(disk.size));
+                let n = note(
+                    t(Msg::DiskAdded),
+                    body,
+                    "drive-removable-media",
+                    vec![
+                        ("default".into(), String::new()),
+                        (DISK_OPEN.into(), t(Msg::DiskOpen)),
+                        (DISK_EJECT.into(), t(Msg::DiskEject)),
+                    ],
+                );
+                self.disk_note = Some(disk);
+                n
+            }
+            Event::Removed(disk) => {
+                if self.disk_note.as_ref().is_some_and(|d| d.block == disk.block) {
+                    self.disk_note = None;
+                    self.close_note(DISK_NOTE, notifications::Reason::Closed);
+                }
+                return;
+            }
+            Event::Opened(path) => {
+                if let Err(e) = spawn::spawn(&self.handle, Path::new("xdg-open"), &[path]) {
+                    log::warn!("cannot start xdg-open: {e}");
+                }
+                return;
+            }
+            Event::Ejected(Ok(name)) => note(t(Msg::DiskSafe), name, "drive-removable-media", Vec::new()),
+            Event::Ejected(Err(e)) | Event::Failed(e) => {
+                log::warn!("disks: {e}");
+                note(t(Msg::DiskError), e, "dialog-error", Vec::new())
+            }
+        };
+        self.notification(notifications::Event::Show(shown));
+    }
+
+    /// A button of the disk's notification ("default": a click on it opens the disk).
+    fn disk_action(&mut self, key: &str) {
+        // The note is answered: its disk going away must not close the next note.
+        let (Some(disk), Some(control)) = (self.disk_note.take(), self.disks.as_ref()) else {
+            return;
+        };
+        match key {
+            DISK_EJECT => control.send(crate::disks::Cmd::Eject(disk.drive)),
+            _ => control.send(crate::disks::Cmd::Open(disk.block)),
         }
     }
 
