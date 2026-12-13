@@ -83,6 +83,11 @@ shot "$D/screenshot-select.png"
 wait $TP
 check "releasing the drag takes nothing yet ($(count))" "[[ $(count) == 1 ]]"
 shot "$D/screenshot-editor.png"
+# A tooltip names the tool and its key.
+$TI move 284 474 sleep 500 >>"$D/ti.log" 2>&1
+shot "$D/screenshot-tip-pencil.png"
+$TI move 644 474 sleep 500 >>"$D/ti.log" 2>&1
+shot "$D/screenshot-tip-blur.png"
 # The east handle (700,325) dragged to 800: the area grows to 500 wide.
 $TI move 700 325 sleep 300 press left sleep 200 move 760 325 sleep 200 move 800 325 sleep 300 \
     release left sleep 300 key Return sleep 300 >>"$D/ti.log" 2>&1

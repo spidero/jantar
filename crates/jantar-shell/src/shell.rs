@@ -3956,11 +3956,41 @@ impl Shell {
                     monitors,
                     frames,
                     hint,
+                    self.screenshot_names(),
                 ));
             }
             Ok(_) => self.screenshot_taken(Err("the monitors changed".into())),
             Err(e) => self.screenshot_taken(Err(e)),
         }
+    }
+
+    /// The editor's button names, in its order.
+    fn screenshot_names(&self) -> Vec<String> {
+        let names = [
+            Msg::ShotSelection,
+            Msg::ShotPencil,
+            Msg::ShotLine,
+            Msg::ShotArrow,
+            Msg::ShotRectangle,
+            Msg::ShotBox,
+            Msg::ShotEllipse,
+            Msg::ShotMarker,
+            Msg::ShotText,
+            Msg::ShotCounter,
+            Msg::ShotPixelate,
+            Msg::ShotBlur,
+            Msg::ShotColor,
+            Msg::ShotUndo,
+            Msg::ShotRedo,
+            Msg::ShotCopy,
+            Msg::ShotSave,
+            Msg::ShotCancel,
+        ];
+        debug_assert_eq!(names.len(), crate::screenshot::NAMES);
+        names
+            .into_iter()
+            .map(|m| tr::tr(self.lang, m).to_string())
+            .collect()
     }
 
     /// Redraw the editor after input, at most once a frame.

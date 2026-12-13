@@ -488,11 +488,24 @@ impl Btn {
         }
     }
 
-    /// The tooltip: the key (the same in every language).
-    fn tip(self) -> Option<String> {
+    /// Where the button's name is in `State::names` (the tools in order, then the rest).
+    fn name_index(self) -> usize {
+        match self {
+            Btn::Tool(t) => Tool::ALL.iter().position(|&x| x == t).unwrap_or(0),
+            Btn::Color => Tool::ALL.len(),
+            Btn::Undo => Tool::ALL.len() + 1,
+            Btn::Redo => Tool::ALL.len() + 2,
+            Btn::Copy => Tool::ALL.len() + 3,
+            Btn::Save => Tool::ALL.len() + 4,
+            Btn::Close => Tool::ALL.len() + 5,
+        }
+    }
+
+    /// The key that does the same.
+    fn key_name(self) -> Option<String> {
         Some(match self {
             Btn::Tool(t) => t.key().to_ascii_uppercase().to_string(),
-            Btn::Color => "Right click".into(),
+            Btn::Color => return None,
             Btn::Undo => "Ctrl+Z".into(),
             Btn::Redo => "Ctrl+Shift+Z".into(),
             Btn::Copy => "Ctrl+C".into(),
@@ -501,6 +514,9 @@ impl Btn {
         })
     }
 }
+
+/// How many button names `Select::new` takes: each tool, then color, undo, redo, copy, save, cancel.
+pub const NAMES: usize = Tool::ALL.len() + 6;
 
 /// The toolbars' places (layout coordinates).
 struct Bars {
@@ -537,6 +553,8 @@ struct State {
     rects: Vec<Rect>,
     bounds: Rect,
     hint: String,
+    /// The buttons' names in the user's language (see [`NAMES`]).
+    names: Vec<String>,
     sel: Option<Rect>,
     drag: Drag,
     tool: Tool,
@@ -581,6 +599,7 @@ impl Select {
         monitors: Vec<Monitor>,
         frames: Vec<Frame>,
         hint: String,
+        names: Vec<String>,
     ) -> Self {
         let rects: Vec<Rect> = monitors.iter().map(|m| m.1).collect();
         let bounds = geom::bounds(&rects).unwrap_or(Rect::new(0, 0, 1, 1));
@@ -622,6 +641,7 @@ impl Select {
                 rects,
                 bounds,
                 hint,
+                names,
                 sel: None,
                 drag: Drag::None,
                 tool: Tool::Selection,
@@ -1142,6 +1162,15 @@ impl UnionOpt for Option<Rect> {
 }
 
 impl State {
+    /// A button's tooltip: its name, and the key for it.
+    fn tip(&self, b: Btn) -> Option<String> {
+        let name = self.names.get(b.name_index())?;
+        Some(match b.key_name() {
+            Some(k) => format!("{name} ({k})"),
+            None => name.clone(),
+        })
+    }
+
     fn undo(&mut self) {
         if let Some(m) = self.marks.pop() {
             if matches!(m, Mark::Counter { .. }) {
@@ -1525,7 +1554,7 @@ fn render_part(part: &mut Part, st: &State, index: usize, text: &mut Text, theme
             draw_button(&mut pm, view, *r, *b, st, accent);
         }
         if let Some(b) = st.hover_btn
-            && let Some(tip) = b.tip()
+            && let Some(tip) = st.tip(b)
             && let Some((r, _)) = bars.buttons.iter().find(|(_, x)| *x == b)
         {
             let sty = st_text(label_px * 0.9, white);

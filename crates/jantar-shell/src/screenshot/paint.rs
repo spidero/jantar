@@ -600,9 +600,10 @@ pub fn icon(pm: &mut Pixmap, icon: Icon, c: (f32, f32), s: f32, color: Color, sw
             fill(pm, &[(9.0, 9.0), (18.0, 13.0), (14.0, 14.0), (13.0, 18.0)]);
         }
         Icon::Tool(Tool::Pencil) => {
-            line(pm, &[(4.0, 16.0), (14.0, 6.0)], 3.2);
-            line(pm, &[(15.0, 5.0), (16.0, 4.0)], 3.2);
-            fill(pm, &[(3.0, 17.0), (3.6, 14.4), (5.6, 16.4)]);
+            // A pencil on the diagonal: the tip, the body, a gap, the eraser.
+            fill(pm, &[(3.0, 17.0), (7.2, 15.5), (4.5, 12.8)]);
+            fill(pm, &[(7.85, 14.83), (15.0, 7.68), (12.32, 5.0), (5.17, 12.15)]);
+            fill(pm, &[(15.65, 7.03), (17.34, 5.34), (14.66, 2.66), (12.97, 4.35)]);
         }
         Icon::Tool(Tool::Line) => line(pm, &[(4.0, 16.0), (16.0, 4.0)], 2.0),
         Icon::Tool(Tool::Arrow) => {
@@ -652,17 +653,16 @@ pub fn icon(pm: &mut Pixmap, icon: Icon, c: (f32, f32), s: f32, color: Color, sw
             }
         }
         Icon::Tool(Tool::Blur) => {
-            // A drop.
-            let mut pb = PathBuilder::new();
-            let (t, l, r, b) = (at(10.0, 2.5), at(4.5, 12.0), at(15.5, 12.0), at(10.0, 17.5));
-            pb.move_to(t.0, t.1);
-            pb.quad_to(r.0, r.1 - 3.0 * s / 20.0, r.0, r.1);
-            pb.quad_to(r.0, b.1, b.0, b.1);
-            pb.quad_to(l.0, b.1, l.0, l.1);
-            pb.quad_to(l.0, l.1 - 3.0 * s / 20.0, t.0, t.1);
-            pb.close();
-            if let Some(path) = pb.finish() {
-                pm.fill_path(&path, &p, FillRule::Winding, id, None);
+            // A spot out of focus: a sharp core inside fading rings.
+            let c = at(10.0, 10.0);
+            for (r, alpha) in [(8.5, 0.22), (6.2, 0.45), (3.6, 1.0)] {
+                if let Some(path) = PathBuilder::from_circle(c.0, c.1, r * s / 20.0) {
+                    let faded = Color {
+                        a: (f32::from(color.a) * alpha) as u8,
+                        ..color
+                    };
+                    pm.fill_path(&path, &paint(faded), FillRule::Winding, id, None);
+                }
             }
         }
         Icon::Undo | Icon::Redo => {
