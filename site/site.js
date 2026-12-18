@@ -1,5 +1,5 @@
 // The memory bars grow once when they come into view; "Copy" buttons on the commands;
-// the language menu.
+// the language menu; the plugin catalog's current list.
 
 const bars = document.querySelector(".bars");
 if (bars) {
@@ -26,6 +26,7 @@ const WORDS = {
   lv: ["Kopēt", "Nokopēts", "Atlasiet un kopējiet"],
   et: ["Kopeeri", "Kopeeritud", "Vali ja kopeeri"],
   nb: ["Kopier", "Kopiert", "Merk og kopier"],
+  fr: ["Copier", "Copié", "Sélectionnez et copiez"],
 };
 const [COPY, COPIED, BY_HAND] = WORDS[document.documentElement.lang] || WORDS.en;
 
@@ -64,4 +65,36 @@ for (const button of document.querySelectorAll(".copy")) {
       delete button.dataset.done;
     }, 2000);
   });
+}
+
+// The plugin catalog: the list in the page is a snapshot; the signed index this site publishes
+// is the current one, with every plugin's title and description in the page's language.
+const catalog = document.querySelector("[data-catalog]");
+const here = document.currentScript && document.currentScript.src;
+if (catalog && here && "fetch" in window) {
+  const lang = document.documentElement.lang;
+  const say = (texts) => (texts && (texts[lang] || texts.en)) || "";
+  fetch(new URL("plugins/index.json", here))
+    .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+    .then((index) => {
+      const plugins = (index.plugins || []).slice().sort((a, b) => say(a.title).localeCompare(say(b.title), lang));
+      if (!plugins.length) return;
+      const list = document.createElement("ul");
+      list.className = "catalog-list";
+      for (const plugin of plugins) {
+        const item = document.createElement("li");
+        const title = document.createElement("strong");
+        title.textContent = say(plugin.title) || plugin.name;
+        const name = document.createElement("code");
+        name.textContent = `${plugin.name} ${plugin.version}`;
+        const text = document.createElement("p");
+        text.textContent = say(plugin.description);
+        item.append(title, name, text);
+        list.append(item);
+      }
+      catalog.replaceWith(list);
+    })
+    .catch(() => {
+      // No index (a local copy of the site, or offline): the snapshot stays.
+    });
 }

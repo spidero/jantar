@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jantar: a light, modern Wayland desktop</title>
-<meta name="description" content="Jantar is a light, modern desktop for Wayland, written in Rust: a clean panel and application menu, a drop-down terminal, settings that apply at once, sets of 4K wallpapers and a screen lock.">
+<meta name="description" content="Jantar is a light, modern desktop for Wayland, written in Rust: good-looking from the first start, quick on any computer, and easy to make your own.">
 <meta property="og:title" content="Jantar: a light, modern Wayland desktop">
-<meta property="og:description" content="A calm, good-looking desktop for Linux that stays quick on any computer. Panel, menu, terminal, settings and screen lock for Wayland, written in Rust.">
+<meta property="og:description" content="A calm, good-looking desktop for Linux that stays quick on any computer. For Wayland, written in Rust.">
 <meta property="og:image" content="@BASE_URL@/img/desktop.png">
 <meta name="theme-color" content="#f7f4ee">
 <link rel="icon" href="img/jantar.svg" type="image/svg+xml">
@@ -19,8 +19,7 @@
 <header class="wrap top">
   <a class="brand" href="./"><img src="img/jantar.svg" alt="" width="32" height="32">Jantar</a>
   <nav aria-label="Site">
-    <a href="#look">The look</a>
-    <a href="#parts">What's in it</a>
+    <a href="#look">Why Jantar</a>
     <a href="#memory">Performance</a>
     <a href="install.html">Install</a>
     <a href="docs.html">Docs</a>
@@ -35,18 +34,16 @@
   <section class="wrap hero">
     <p class="eyebrow">A desktop for Wayland, written in Rust</p>
     <h1>Light, modern, and a pleasure to look at</h1>
-    <p class="lede">Jantar is a calm desktop for Linux: a clean panel with an application menu you can type
-      into, a terminal that drops down with <kbd>F12</kbd>, settings that apply as you change them, and
-      wallpapers made for it. It feels quick on a new computer and stays quick on an old one.</p>
+    <p class="lede">Jantar is a calm, modern desktop for Linux. It looks good from the first start, stays quick
+      on an old computer, and lets you change almost anything without getting in your way.</p>
     <div class="actions">
       <a class="button primary" href="install.html">Install Jantar</a>
       <a class="button" href="https://github.com/spidero/jantar">Read the source</a>
     </div>
     <ul class="facts" aria-label="In short">
-      <li><strong>Light or amber</strong> color schemes, your own accent</li>
-      <li><strong>4K wallpapers</strong> in ten sets, or a gradient of your colors</li>
       <li><strong>About 70&nbsp;MB</strong> for the whole session</li>
-      <li><strong>One file</strong> holds all your settings</li>
+      <li><strong>Ubuntu, Debian, Fedora, Arch</strong> and Armbian</li>
+      <li><strong>Free software</strong>, GPL&nbsp;3</li>
     </ul>
     <figure class="shot hero-shot">
       <img src="img/desktop.png" width="1280" height="720"
@@ -56,22 +53,26 @@
 
   <section class="wrap look" id="look" aria-labelledby="look-title">
     <h2 id="look-title">Made to be looked at every day</h2>
-    <div class="cards">
+    <div class="cards four">
       <article class="card">
-        <h3>Quiet by default</h3>
-        <p>A light scheme with soft colors, or warm amber, dark and high contrast. Pick an accent of your
-          own or take it from the wallpaper.</p>
+        <h3>Modern and good-looking</h3>
+        <p>Soft light colors or warm amber, a rounded panel with the amber logo above it, wallpapers that
+          cross-fade. Pick an accent of your own or take it from the wallpaper.</p>
       </article>
       <article class="card">
-        <h3>A panel you shape</h3>
-        <p>Round its corners, shorten it, move it to any edge, let it fade away until the pointer reaches the
-          screen edge. The amber logo rises above it and opens the menu.</p>
+        <h3>Light and quick</h3>
+        <p>Jantar draws everything itself and rests at zero CPU while you are not using it. It feels quick on
+          a new computer and stays quick on an old laptop or a small ARM board.</p>
       </article>
       <article class="card">
-        <h3>Smooth, not busy</h3>
-        <p>Wallpapers cross-fade, gradients blend without banding, the drop-down terminal slides, pinned
-          icons grow under the pointer.
-          Nothing moves unless you do something.</p>
+        <h3>Easy from the first minute</h3>
+        <p>Start typing to find a program, pin it to the panel, change a setting and see it at once. There is
+          no Apply button and nothing to learn first.</p>
+      </article>
+      <article class="card">
+        <h3>Yours to shape</h3>
+        <p>Move the panel to any edge, rearrange its widgets, add your own as small plugins. All settings live
+          in one file: copy it and your desktop moves with you.</p>
       </article>
     </div>
   </section>
@@ -100,44 +101,18 @@
   </section>
 
   <section class="wrap parts" id="parts" aria-labelledby="parts-title">
-    <h2 id="parts-title">Everything a desktop needs, in one small program</h2>
+    <h2 id="parts-title">Everything you need, nothing in the way</h2>
+    <p class="parts-intro">The basics are all there: a window list and tray, volume, network, Bluetooth and
+      battery, notifications, four virtual desktops, a terminal with tabs, screenshots, a screensaver and a
+      screen lock. The programs your system starts at login come along too.</p>
 
     <article class="part">
       <figure class="shot"><img src="img/menu.png" width="1280" height="720" loading="lazy"
         alt="The application menu in the light scheme: a search field, categories, installed programs and the power buttons"></figure>
       <div>
         <h3>The panel and the menu</h3>
-        <p>Start typing to find a program. Pin the ones you use to the panel. The window list, the tray,
-          volume and brightness, Wi-Fi, Bluetooth, battery, your recent notifications and a clock with a
-          calendar sit next to them. Four virtual desktops,
-          switched from the panel, with <kbd>Ctrl</kbd>+<kbd>F1</kbd>…<kbd>F4</kbd> or the mouse wheel over
-          the wallpaper.</p>
-        <p>Right-click the panel to edit it: drag the widgets around, move it to another edge, make it
-          thicker or thinner. Click the speaker for a volume slider. Widgets of your own can be written as
-          small <a href="plugins.html">Lua plugins</a>.</p>
-      </div>
-    </article>
-
-    <article class="part">
-      <figure class="shot"><img src="img/terminal-quake.png" width="1280" height="720" loading="lazy"
-        alt="jantar-term sliding down from the top of the screen over a terminal window, with two tabs"></figure>
-      <div>
-        <h3>A terminal that is already open</h3>
-        <p>jantar-term starts with the session. Press <kbd>F12</kbd> (or a key of your choice) and it slides down from the top of the
-          screen; press it again and it is gone. Tabs, a see-through background, and colors from the desktop,
-          an old green or amber monitor, Solarized, Gruvbox, Nord, Dracula, or a scheme of your own.</p>
-      </div>
-    </article>
-
-    <article class="part">
-      <figure class="shot"><img src="img/screenshot-editor.png" width="1280" height="720" loading="lazy"
-        alt="The screenshot editor: an area of the screen with an arrow, numbered circles and a marker, and the toolbar under it"></figure>
-      <div>
-        <h3>Screenshots you can mark up</h3>
-        <p><kbd>Print</kbd> saves the whole screen. <kbd>Shift</kbd>+<kbd>Print</kbd> freezes it: choose an
-          area, then add arrows, boxes, numbered steps, a marker or text, and blur what others should not
-          see. Copy the result or save it to your Pictures folder.</p>
-        <p>Just the area, or another program such as Flameshot? Choose it in the settings.</p>
+        <p>Start typing to find a program. Pin the ones you use to the panel. Right-click the panel to edit it:
+          drag the widgets around, move it to another edge, make it thicker or thinner.</p>
       </div>
     </article>
 
@@ -146,33 +121,9 @@
         alt="The settings window in the light scheme, on the Appearance page"></figure>
       <div>
         <h3>Settings that apply as you change them</h3>
-        <p>Wallpaper, slideshow or gradient, with sets of 4K wallpapers to install as packages; displays,
-          the panel, virtual desktops, the clock, date and time, night light, colors and window style, notifications, the terminal, the keyboard layout and shortcuts, the mouse and touchpad, power, default applications, programs started at login, plugins. There is no Apply button: every change shows at once.</p>
-        <p>Everything lives in one file, <code>~/.config/jantar/jantar.toml</code>. Copy it to another
-          computer and your desktop comes with it.</p>
-      </div>
-    </article>
-
-    <article class="part">
-      <figure class="shot"><img src="img/screensaver.png" width="1280" height="720" loading="lazy"
-        alt="The screensaver: the blurred wallpaper with the clock, a calendar and the weather"></figure>
-      <div>
-        <h3>A screensaver you arrange yourself</h3>
-        <p>Instead of a black screen, the wallpaper dims and blurs behind panels of your choice: the clock,
-          the date, a calendar, the battery or any plugin's tile, such as the weather. Drag them where you
-          want them; they fit any screen.</p>
-      </div>
-    </article>
-
-    <article class="part">
-      <figure class="shot"><img src="img/lock.png" width="1280" height="720" loading="lazy"
-        alt="The screen lock: the blurred wallpaper, a large clock, the date and the password field"></figure>
-      <div>
-        <h3>Locked when you walk away</h3>
-        <p>Press <kbd>Super</kbd>+<kbd>L</kbd>, or leave the computer: after five minutes the wallpaper dims
-          behind a large clock, after ten the screens go dark and lock. Closing the lid locks it too. A playing video keeps the screen on.</p>
-        <p>The programs your system starts at login come along: network and Bluetooth applets, the
-          keyring, a password prompt for administrator tasks.</p>
+        <p>Wallpaper, colors, panel, displays, keyboard, mouse, power and more, in one window. Every change
+          shows at once.</p>
+        <p>More widgets, such as the weather, come from the <a href="plugins.html">plugin catalog</a>.</p>
       </div>
     </article>
   </section>
@@ -185,26 +136,33 @@
         then left alone for 90 seconds. The bar is everything the session's processes use, compositor included.</p>
     </header>
     <ul class="bars">
-      <li class="jantar" style="--v:69;--i:0"><span class="name">Jantar 0.6</span><span class="track"><span class="bar"></span><span class="value">69 MB</span></span></li>
+      <li class="jantar" style="--v:71;--i:0"><span class="name">Jantar 0.12</span><span class="track"><span class="bar"></span><span class="value">71 MB</span></span></li>
       <li style="--v:122;--i:1"><span class="name">Fluxbox 1.3</span><span class="track"><span class="bar"></span><span class="value">122 MB</span></span></li>
       <li style="--v:261;--i:2"><span class="name">Xfce 4.20</span><span class="track"><span class="bar"></span><span class="value">261 MB</span></span></li>
       <li style="--v:275;--i:3"><span class="name">MATE 1.26</span><span class="track"><span class="bar"></span><span class="value">275 MB</span></span></li>
       <li style="--v:305;--i:4"><span class="name">LXQt</span><span class="track"><span class="bar"></span><span class="value">305 MB</span></span></li>
       <li style="--v:832;--i:5"><span class="name">KDE Plasma 6</span><span class="track"><span class="bar"></span><span class="value">832 MB</span></span></li>
     </ul>
-    <p class="note">Proportional set size (PSS) of the session's processes, measured on Ubuntu 26.04: Jantar 0.6 on 2026-12-12
+    <p class="note">Proportional set size (PSS) of the session's processes, measured on Ubuntu 26.04: Jantar 0.12 on 2026-12-18
       (with its polkit agent), the others on 2026-12-06.
       Fluxbox was measured with its toolbar only, MATE and LXQt with their core packages.
       Details are in the <a href="https://github.com/spidero/jantar#performance">README</a>.</p>
   </section>
 
   <section class="wrap install" id="install" aria-labelledby="install-title">
+    <h2 id="install-title">Try it on your computer</h2>
+    <ul class="distros" aria-label="Supported systems">
+      <li><a href="install.html#apt"><img src="img/distros/ubuntu.svg" alt="" width="40" height="40"><span>Ubuntu</span><small>24.04 or newer</small></a></li>
+      <li><a href="install.html#apt"><img src="img/distros/debian.svg" alt="" width="40" height="40"><span>Debian</span><small>13</small></a></li>
+      <li><a href="install.html#fedora"><img src="img/distros/fedora.svg" alt="" width="40" height="40"><span>Fedora</span><small>dnf</small></a></li>
+      <li><a href="install.html#arch"><img src="img/distros/arch.svg" alt="" width="40" height="40"><span>Arch Linux</span><small>pacman</small></a></li>
+      <li><a href="install.html#apt"><img src="img/distros/armbian.svg" alt="" width="40" height="40"><span>Armbian</span><small>arm64</small></a></li>
+    </ul>
     <div class="install-grid">
       <div>
-        <h2 id="install-title">Try it on your computer</h2>
-        <p>Packages for Ubuntu 24.04 and newer, Debian 13, Fedora and Armbian, on x86_64 and arm64.
-          After installing, log out and pick <em>Jantar</em> on the login screen.</p>
-        <p><a href="install.html">Fedora, nightly builds and building from source</a></p>
+        <p>Packages for x86_64 and arm64 come from signed repositories on this site. After installing, log out
+          and pick <em>Jantar</em> on the login screen.</p>
+        <p><a href="install.html">Commands for every system, nightly builds and building from source</a></p>
         <p>Or try it without installing: <a href="@LIVE_ISO@">download the live image</a> and start it
           from a USB stick (<a href="install.html#live">how</a>).</p>
       </div>
@@ -219,10 +177,6 @@
           <div class="code-bar">Wallpapers<button class="copy" type="button">Copy</button></div>
           <pre><code><span class="prompt">$ </span>sudo apt install jantar-wallpapers-all</code></pre>
         </div>
-        <p class="code-note">Jantar comes with the Amber set. The command above adds all ten; for one set
-          only, name it: <code>jantar-wallpapers-mountains</code>, <code>-baltic</code>, <code>-atlas</code>…
-          (<a href="install.html#wallpapers">the list</a>). On Fedora: <code>sudo dnf install
-          jantar-wallpapers-all</code>.</p>
       </div>
     </div>
   </section>
@@ -231,6 +185,8 @@
 <footer class="wrap foot">
   <p>Jantar is free software under the GNU GPL version 3 or later.</p>
   <p>Jantar is the old Polish word for amber.</p>
+  <p class="marks">Ubuntu, Debian, Fedora, Arch Linux and Armbian are trademarks of their owners; their logos
+    only show where Jantar runs.</p>
 </footer>
 
 <script src="site.js" defer></script>
