@@ -1,5 +1,6 @@
 # The apt, dnf and pacman repositories on GitHub Pages, from the packages of the GitHub releases:
-# every stable release in "stable", the "nightly" prerelease in "nightly", and the latest
+# the newest KEEP_STABLE stable releases in "stable" (older ones stay on their release pages;
+# Pages has a 1 GB limit and every release adds about 60 MB), the "nightly" prerelease in "nightly", and the latest
 # wallpaper sets (spidero/jantar-wallpapers) in both; and the plugin catalog
 # (spidero/jantar-plugins, its main branch: every plugin there passed review and CI).
 # Started by release.yml and nightly.yml (or by hand).
@@ -23,6 +24,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      KEEP_STABLE: 3
     steps:
       - uses: actions/checkout@v7
       - name: Tools
@@ -30,7 +32,7 @@ jobs:
       - name: Packages from the releases
         run: |
           mkdir -p pk/stable pk/nightly
-          for tag in $(gh release list --limit 100 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName'); do
+          for tag in $(gh release list --limit "$KEEP_STABLE" --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName'); do
             gh release download "$tag" -D pk/stable -p '*.deb' -p '*.rpm' -p '*.pkg.tar.zst' -p '*.pkg.tar.zst.sig'
           done
           gh release download nightly -D pk/nightly -p '*.deb' -p '*.rpm' -p '*.pkg.tar.zst' -p '*.pkg.tar.zst.sig' 2>/dev/null || echo "no nightly build"
