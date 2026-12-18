@@ -1133,6 +1133,9 @@ pub struct Desktops {
     pub keys: DesktopKeys,
     /// Scrolling over the wallpaper switches to the previous / next desktop.
     pub wheel: bool,
+    /// The wheel (over the wallpaper or the desktops widget) goes from the last desktop to the
+    /// first and back; off, it stops at either end.
+    pub wheel_wrap: bool,
 }
 
 impl Default for Desktops {
@@ -1143,6 +1146,7 @@ impl Default for Desktops {
             popup: true,
             keys: DesktopKeys::Ctrl,
             wheel: true,
+            wheel_wrap: true,
         }
     }
 }

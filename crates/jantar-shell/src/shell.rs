@@ -1839,7 +1839,9 @@ impl Shell {
                 }
             }
             jantar_ui::Request::Desktop(index) => self.workspaces.activate(index),
-            jantar_ui::Request::DesktopStep(steps) => self.workspaces.step(steps),
+            jantar_ui::Request::DesktopStep(steps) => {
+                self.workspaces.step(steps, self.config.desktops.wheel_wrap)
+            }
         }
     }
 
@@ -5705,7 +5707,8 @@ impl PointerHandler for Shell {
             {
                 let steps = scroll_steps(&mut self.scroll_rest, &vertical);
                 if steps != 0 && self.config.desktops.wheel {
-                    self.workspaces.step(steps.signum());
+                    self.workspaces
+                        .step(steps.signum(), self.config.desktops.wheel_wrap);
                 }
                 continue;
             }

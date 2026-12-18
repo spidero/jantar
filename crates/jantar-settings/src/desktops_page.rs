@@ -1,5 +1,6 @@
 //! The "Desktops" page: how many virtual desktops there are, their names, the keys that
-//! switch them, the name shown while switching, the wheel over the wallpaper and whether
+//! switch them, the name shown while switching, the wheel (over the wallpaper, wrapping
+//! around or not) and whether
 //! the window list shows only the current desktop's windows.
 //!
 //! Every change becomes one `Write`; the shell rewrites labwc's configuration at once.
@@ -23,6 +24,7 @@ pub enum Message {
     Name(usize, String),
     Popup(bool),
     Wheel(bool),
+    WheelWrap(bool),
     CurrentOnly(bool),
 }
 
@@ -71,6 +73,7 @@ impl DesktopsPage {
             }
             Message::Popup(on) => Some(Write::Bool(&["desktops", "popup"], on)),
             Message::Wheel(on) => Some(Write::Bool(&["desktops", "wheel"], on)),
+            Message::WheelWrap(on) => Some(Write::Bool(&["desktops", "wheel_wrap"], on)),
             Message::CurrentOnly(on) => Some(Write::Str(
                 &["panel", "widget", "tasklist", "desktop"],
                 if on { "current" } else { "all" }.into(),
@@ -128,6 +131,9 @@ impl DesktopsPage {
             checkbox(d.wheel)
                 .label(t(Msg::DesktopWheel))
                 .on_toggle(Message::Wheel),
+            checkbox(d.wheel_wrap)
+                .label(t(Msg::DesktopWheelWrap))
+                .on_toggle(Message::WheelWrap),
             checkbox(config.panel.widget.tasklist.desktop == TaskDesktops::Current)
                 .label(t(Msg::TasksCurrentOnly))
                 .on_toggle(Message::CurrentOnly),
