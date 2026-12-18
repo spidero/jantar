@@ -3,6 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/spidero/jantar?label=release&color=d08a1e)](https://github.com/spidero/jantar/releases/latest)
 [![CI](https://github.com/spidero/jantar/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/spidero/jantar/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+[![Sponsor](https://img.shields.io/github/sponsors/spidero?label=sponsor&logo=githubsponsors&color=ea4aaa)](https://github.com/sponsors/spidero)
 
 A light, modern desktop for Linux on Wayland, written in Rust. It looks good from the first start, stays
 quick on an old computer, and lets you change almost anything without getting in your way.
@@ -11,7 +12,8 @@ quick on an old computer, and lets you change almost anything without getting in
 **[Install](https://spidero.github.io/jantar/install.html)** ·
 **[Try it from a USB stick](#try-it-without-installing)** ·
 **[What's new](https://spidero.github.io/jantar/changelog.html)** ·
-**[Plugins](https://spidero.github.io/jantar/plugins.html)**
+**[Plugins](https://spidero.github.io/jantar/plugins.html)** ·
+**[Support the project](#contributing-and-support)**
 
 ![Jantar desktop: icons, panel with pinned programs and the wallpaper menu](docs/screenshots/desktop.png)
 

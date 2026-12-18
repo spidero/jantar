@@ -32,3 +32,9 @@ Do not report them in public. Follow the [security policy](SECURITY.md).
 
 Jantar is developed in spare time. There is no paid support, and answers may take a few
 days. Clear reports with steps to reproduce get fixed fastest.
+
+## Supporting the project
+
+If Jantar is useful to you, you can support its development through
+[GitHub Sponsors](https://github.com/sponsors/spidero) or [PayPal](https://paypal.me/spidero). It is a voluntary
+donation and does not buy features or priority.
