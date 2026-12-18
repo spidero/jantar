@@ -47,3 +47,5 @@ jobs:
         run: gh release create "$GITHUB_REF_NAME" out/* --verify-tag --title "Jantar ${GITHUB_REF_NAME#v}" --generate-notes
       - name: Update the package repositories
         run: gh workflow run repo.yml --ref main
+      - name: Build the live image (it waits for the packages in the repository)
+        run: gh workflow run live.yml --ref main -f tag="$GITHUB_REF_NAME"

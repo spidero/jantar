@@ -14,8 +14,7 @@
 <header class="wrap top">
   <a class="brand" href="./"><img src="img/jantar.svg" alt="" width="32" height="32">Jantar</a>
   <nav aria-label="Site">
-    <a href="./#look">The look</a>
-    <a href="./#parts">What's in it</a>
+    <a href="./#look">Why Jantar</a>
     <a href="./#memory">Performance</a>
     <a href="install.html" aria-current="page">Install</a>
     <a href="docs.html">Docs</a>
@@ -32,8 +31,15 @@
     <a href="https://labwc.github.io/">labwc</a> compositor. Once installed, log out and choose
     <em>Jantar</em> in the session menu of the login screen.</p>
   <p>To see it first without installing anything, start the <a href="#live">live image</a> from a USB stick.</p>
+  <ul class="distros" aria-label="Supported systems">
+    <li><a href="#apt"><img src="img/distros/ubuntu.svg" alt="" width="40" height="40"><span>Ubuntu</span><small>24.04 or newer</small></a></li>
+    <li><a href="#apt"><img src="img/distros/debian.svg" alt="" width="40" height="40"><span>Debian</span><small>13</small></a></li>
+    <li><a href="#fedora"><img src="img/distros/fedora.svg" alt="" width="40" height="40"><span>Fedora</span><small>dnf</small></a></li>
+    <li><a href="#arch"><img src="img/distros/arch.svg" alt="" width="40" height="40"><span>Arch Linux</span><small>pacman</small></a></li>
+    <li><a href="#apt"><img src="img/distros/armbian.svg" alt="" width="40" height="40"><span>Armbian</span><small>arm64</small></a></li>
+  </ul>
 
-  <h2>Ubuntu, Debian and Armbian</h2>
+  <h2 id="apt">Ubuntu, Debian and Armbian</h2>
   <p>Ubuntu 24.04 or newer, Debian 13, and Armbian images based on either, on x86_64 or arm64.</p>
   <div class="code">
     <div class="code-bar">apt<button class="copy" type="button">Copy</button></div>
@@ -42,7 +48,7 @@
 <span class="prompt">$ </span>sudo apt update &amp;&amp; sudo apt install jantar</code></pre>
   </div>
 
-  <h2>Fedora</h2>
+  <h2 id="fedora">Fedora</h2>
   <div class="code">
     <div class="code-bar">dnf<button class="copy" type="button">Copy</button></div>
     <pre><code><span class="prompt">$ </span>sudo dnf config-manager addrepo --from-repofile=@BASE_URL@/rpm/jantar-stable.repo
@@ -153,6 +159,8 @@
 <footer class="wrap foot">
   <p>Jantar is free software under the GNU GPL version 3 or later.</p>
   <p>Jantar is the old Polish word for amber.</p>
+  <p class="marks">Ubuntu, Debian, Fedora, Arch Linux and Armbian are trademarks of their owners; their logos
+    only show where Jantar runs.</p>
 </footer>
 
 <script src="site.js" defer></script>
