@@ -6,3 +6,6 @@ contact_links:
   - name: Installation
     url: https://spidero.github.io/jantar/install.html
     about: How to add the package repositories and install Jantar.
+  - name: Questions and ideas
+    url: https://github.com/spidero/jantar/discussions
+    about: Ask how to do something or talk about an idea before it becomes a request.

@@ -1,29 +1,56 @@
 # Jantar
 
-A lightweight graphical shell for Wayland, written in Rust. It aims to be fast on weak hardware, pleasant to
-use, and good-looking, and it is configured through a single file.
+[![Release](https://img.shields.io/github/v/release/spidero/jantar?label=release&color=d08a1e)](https://github.com/spidero/jantar/releases/latest)
+[![CI](https://github.com/spidero/jantar/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/spidero/jantar/actions/workflows/ci.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+[![Sponsor](https://img.shields.io/github/sponsors/spidero?label=sponsor&logo=githubsponsors&color=ea4aaa)](https://github.com/sponsors/spidero)
+
+A light, modern desktop for Linux on Wayland, written in Rust. It looks good from the first start, stays
+quick on an old computer, and lets you change almost anything without getting in your way.
+
+**[Website](https://spidero.github.io/jantar/)** ·
+**[Install](https://spidero.github.io/jantar/install.html)** ·
+**[Try it from a USB stick](#try-it-without-installing)** ·
+**[What's new](https://spidero.github.io/jantar/changelog.html)** ·
+**[Plugins](https://spidero.github.io/jantar/plugins.html)** ·
+**[Support the project](#contributing-and-support)**
 
 ![Jantar desktop: icons, panel with pinned programs and the wallpaper menu](docs/screenshots/desktop.png)
 
-- [Features](#features)
+- [Why Jantar](#why-jantar)
 - [Screenshots](#screenshots)
 - [Performance](#performance)
 - [Installing](#installing)
 - [Using Jantar](#using-jantar)
 - [Configuration](#configuration)
+- [Contributing and support](#contributing-and-support)
 - [License](#license)
 
-## Features
+## Why Jantar
+
+- **Modern and good-looking:** soft light colors or warm amber, a rounded panel with the amber logo above it,
+  wallpapers that cross-fade. Pick an accent of your own or take it from the wallpaper.
+- **Light and quick:** Jantar draws everything itself and rests at zero CPU while you are not using it. The
+  whole session takes about 70 MB ([measured](#performance)); it stays quick on an old laptop or a small ARM board.
+- **Easy from the first minute:** start typing to find a program, pin it to the panel, change a setting and
+  see it at once. There is no Apply button and nothing to learn first.
+- **Yours to shape:** move the panel to any edge, rearrange its widgets, add your own as small
+  [plugins](docs/plugins.md). All settings live in one file: copy it and your desktop moves with you.
+
+The basics are all there: a window list and tray, volume, network, Bluetooth and battery, notifications,
+four virtual desktops, a terminal with tabs, screenshots, a screensaver and a screen lock.
 
 Jantar runs on the [labwc](https://labwc.github.io/) compositor and is made of:
 
 - **jantar-shell:** the wallpaper, desktop icons, the panel and its menus.
 - **jantar-settings:** the settings application.
-- **jantar-term:** a terminal with tabs, a drop-down mode and color schemes, your own too
-  ([more](docs/terminal.md)).
+- **jantar-term:** a terminal with tabs, a drop-down mode and color schemes ([more](docs/terminal.md)).
 - **jantar-lock:** the screen locker; a matching login screen for SDDM.
 
-What works:
+It is under active development; a compositor of our own (**jantar-wm**, on Smithay) is planned.
+
+<details>
+<summary><b>Everything it does, in detail</b></summary>
 
 - **Desktop:** a single wallpaper, a slideshow or a gradient drawn from colors of your choice (ready-made ones
   to start from, linear or from the middle), or a picture of its own on any monitor, desktop icons (Computer, Trash, the Desktop folder):
@@ -77,7 +104,7 @@ What works:
 - **Safe launchers:** a `.desktop` file on the desktop that is not marked as executable asks first:
   it shows the command it would run and offers "Trust and run".
 
-Status: early development. A compositor of our own (**jantar-wm**, on Smithay) is planned.
+</details>
 
 ## Screenshots
 
@@ -308,7 +335,8 @@ jantar-shell msg quit
 ## Contributing and support
 
 Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING](.github/CONTRIBUTING.md) and the
-[issue forms](https://github.com/spidero/jantar/issues/new/choose). Security problems go privately through
+[issue forms](https://github.com/spidero/jantar/issues/new/choose); questions go to
+[Discussions](https://github.com/spidero/jantar/discussions). Security problems go privately through
 the [security policy](.github/SECURITY.md). Everyone taking part follows the
 [code of conduct](.github/CODE_OF_CONDUCT.md).
 

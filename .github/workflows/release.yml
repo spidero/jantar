@@ -38,13 +38,20 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
           pattern: packages-*
           merge-multiple: true
           path: out
+      - name: Release notes from the website's changelog
+        run: |
+          previous=$(git tag -l 'v*' --sort=-v:refname | grep -A1 -xF "$GITHUB_REF_NAME" | sed -n 2p)
+          python3 tools/release-notes.py "$GITHUB_REF_NAME" $previous > notes.md
       - name: GitHub release
-        run: gh release create "$GITHUB_REF_NAME" out/* --verify-tag --title "Jantar ${GITHUB_REF_NAME#v}" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" out/* --verify-tag --title "Jantar ${GITHUB_REF_NAME#v}" --notes-file notes.md
       - name: Update the package repositories
         run: gh workflow run repo.yml --ref main
       - name: Build the live image (it waits for the packages in the repository)

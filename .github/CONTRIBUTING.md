@@ -13,6 +13,8 @@ version (`jantar-shell --version`), how it is installed (apt/dnf package, nightl
 distribution and labwc version, and the steps to reproduce. The shell log is in
 `~/.local/state/jantar/jantar-shell.log`.
 
+Questions ("how do I…") and early ideas go to [Discussions](https://github.com/spidero/jantar/discussions).
+
 **Security issues must not be reported in public issues**: see the [security policy](SECURITY.md).
 
 ## Development setup
