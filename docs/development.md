@@ -36,6 +36,8 @@ before merging a release, `tools/vm-test.sh test stable` after it. Results in `t
 ## Releases
 
 - **Stable:** a tag `vX.Y.Z` on `main`, equal to the version in `Cargo.toml`, builds the packages
-  (`.github/workflows/release.yml`).
+  (`.github/workflows/release.yml`). The release notes come from the version's section in
+  `site/changelog.html` (`tools/release-notes.py`), so write that section before tagging: without it the
+  release is not published.
 - **Nightly:** `nightly.yml` builds `dev` at 23:37 UTC when it has changed.
 - `repo.yml` then publishes both channels to the signed apt and rpm repositories.
