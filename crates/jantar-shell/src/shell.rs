@@ -1881,6 +1881,7 @@ impl Shell {
             jantar_ui::Request::Calendar => self.open_calendar(output, r.widget),
             jantar_ui::Request::Volume => self.open_volume(output, r.widget),
             jantar_ui::Request::Bluetooth => self.open_bluetooth(output, r.widget),
+            jantar_ui::Request::Disks => self.open_disks(output, r.widget),
             jantar_ui::Request::Notifications => self.open_notes(output, r.widget),
             jantar_ui::Request::PanelMenu { x, y } => {
                 self.open_panel_menu(output, (f64::from(x), f64::from(y)))
@@ -2094,6 +2095,52 @@ impl Shell {
         if let Some(m) = self.menu.as_mut() {
             m.opener = Some(Opener::Bluetooth);
             log::debug!("bluetooth popup opened beside {widget:?}");
+        }
+    }
+
+    /// The removable disks popup beside the widget of the panel on `output`.
+    fn open_disks(&mut self, output: u32, widget: (f64, f64, f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        self.menu = None;
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at: (widget.0, widget.1),
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        let list = self.shared.disks.borrow().clone();
+        let popup = crate::disks_popup::DisksPopup::new(self.lang, list, self.disks.clone());
+        let beside = (widget, self.config.panel.edge);
+        self.menu = ContextMenu::open_disks(&self.globals, &self.qh, place, beside, popup);
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Disks);
+            log::debug!("disks popup opened beside {widget:?}");
+        }
+    }
+
+    /// The new list of removable disks: the panel widget and an open popup follow it.
+    fn disks_changed(&mut self, list: Vec<crate::disks::Disk>) {
+        let mounted = |l: &[crate::disks::Disk]| l.iter().any(|d| d.mounted.is_some());
+        let old = self.shared.disks.replace(list.clone());
+        let looks_other = old.is_empty() != list.is_empty() || mounted(&old) != mounted(&list);
+        if let Some(menu) = self.menu.as_mut().filter(|m| m.is_disks()) {
+            if list.is_empty() {
+                self.menu = None;
+            } else {
+                menu.disks(&self.globals, &mut self.text, &self.config.theme, |d| {
+                    (d.set_disks(list), ())
+                });
+            }
+        }
+        if looks_other {
+            self.refresh_panels();
         }
     }
 
@@ -4323,8 +4370,17 @@ impl Shell {
                 return;
             }
             Event::Ejected(Ok(name)) => note(t(Msg::DiskSafe), name, "drive-removable-media", Vec::new()),
+            Event::List(list) => {
+                self.disks_changed(list);
+                return;
+            }
             Event::Ejected(Err(e)) | Event::Failed(e) => {
                 log::warn!("disks: {e}");
+                if let Some(menu) = self.menu.as_mut() {
+                    menu.disks(&self.globals, &mut self.text, &self.config.theme, |d| {
+                        (d.failed(), ())
+                    });
+                }
                 note(t(Msg::DiskError), e, "dialog-error", Vec::new())
             }
         };
@@ -4978,6 +5034,19 @@ impl Shell {
                     if let Some(program) = spawn::find_own(BT_SETTINGS) {
                         self.run_action(Action::Run(program));
                     }
+                }
+            }
+            PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_disks() => {
+                if menu.disks_press(&self.globals, &mut self.text, theme, ev.position)
+                    == Some(crate::disks_popup::Press::Close)
+                {
+                    self.menu = None;
+                }
+            }
+            PointerEventKind::Axis { vertical, .. } if menu.is_disks() => {
+                let steps = scroll_steps(&mut self.scroll_rest, &vertical);
+                if steps != 0 {
+                    menu.disks(&self.globals, &mut self.text, theme, |d| (d.scroll(steps), ()));
                 }
             }
             PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_notes() => {
@@ -6005,6 +6074,7 @@ fn opener_of(id: u32, request: &jantar_ui::Request) -> Option<(u32, Opener)> {
         jantar_ui::Request::Calendar => Some((id, Opener::Calendar)),
         jantar_ui::Request::Volume => Some((id, Opener::Volume)),
         jantar_ui::Request::Bluetooth => Some((id, Opener::Bluetooth)),
+        jantar_ui::Request::Disks => Some((id, Opener::Disks)),
         jantar_ui::Request::Notifications => Some((id, Opener::Notifications)),
         jantar_ui::Request::NetworkMenu { .. } | jantar_ui::Request::Wifi { .. } => {
             Some((id, Opener::Network))
@@ -6059,7 +6129,12 @@ impl PopupHandler for Shell {
                     cfg.height,
                     panel.map(|p| p.logical_size()),
                 );
-            } else if menu.is_volume() || menu.is_wifi() || menu.is_bluetooth() || menu.is_notes() {
+            } else if menu.is_volume()
+                || menu.is_wifi()
+                || menu.is_bluetooth()
+                || menu.is_notes()
+                || menu.is_disks()
+            {
                 let panel = self.outputs.get(&menu.output).and_then(|e| e.panel.as_ref());
                 log::debug!(
                     "{} popup placed at {} {} {} {} on a panel {:?}",
@@ -6069,6 +6144,8 @@ impl PopupHandler for Shell {
                         "bluetooth"
                     } else if menu.is_notes() {
                         "notifications"
+                    } else if menu.is_disks() {
+                        "disks"
                     } else {
                         "volume"
                     },

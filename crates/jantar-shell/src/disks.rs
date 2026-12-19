@@ -2,10 +2,11 @@
 //! "Open" (mount it, then open it in the file manager) and "Eject" (unmount all its
 //! file systems, then power the drive off so it can be pulled out).
 //!
-//! A thread watches UDisks2's object manager: it reads the objects again whenever
-//! interfaces come or go (no polling) and reports the file systems that appeared or
-//! disappeared since the last reading. The disks present when the shell starts are not
-//! announced. Without UDisks2 the thread ends quietly.
+//! A thread watches UDisks2's object manager and the file systems' mount points: it reads
+//! the objects again whenever interfaces come or go or a file system is mounted or
+//! unmounted (no polling), reports the file systems that appeared or disappeared since
+//! the last reading, and the whole list for the panel's disks widget. The disks present
+//! when the shell starts are not announced. Without UDisks2 the thread ends quietly.
 
 use std::collections::HashMap;
 
@@ -33,6 +34,8 @@ pub struct Disk {
     pub size: u64,
     /// Where it is mounted, if it is.
     pub mounted: Option<String>,
+    /// Free bytes, when it is mounted (read when the list is read).
+    pub free: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,17 +48,26 @@ pub enum Event {
     Opened(String),
     /// "Eject" finished: the drive can be pulled out (name), or an error.
     Ejected(Result<String, String>),
-    /// "Open" failed.
+    /// "Open" or "Unmount" failed.
     Failed(String),
+    /// All removable file systems now (after every change, and on `Refresh`).
+    List(Vec<Disk>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
+    /// Mount the block device (unless it is) and open it.
     Open(String),
+    /// Unmount the block device's file system.
+    Unmount(String),
+    /// Unmount all file systems of the drive, then power it off.
     Eject(String),
+    /// Read the list again (free space changes without a signal).
+    Refresh,
 }
 
 /// Sends commands to the thread.
+#[derive(Clone)]
 pub struct Control(UnboundedSender<Cmd>);
 
 impl Control {
@@ -94,31 +106,55 @@ async fn run(tx: &Sender<Event>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Result
         .interface("org.freedesktop.DBus.ObjectManager")
         .build()?;
     let mut changes = MessageStream::for_match_rule(rule, &conn, None).await?;
+    // Mounts and unmounts, also those made elsewhere (a file manager, an automounter).
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender(UDISKS)
+        .interface("org.freedesktop.DBus.Properties")
+        .member("PropertiesChanged")
+        .arg(0, FILESYSTEM)
+        .build()?;
+    let mut mounts = MessageStream::for_match_rule(rule, &conn, None).await?;
     let mut disks = read(&conn).await?;
     log::info!("disks: UDisks2 has {} removable file system(s)", disks.len());
+    if tx.send(Event::List(disks.clone())).is_err() {
+        return Ok(());
+    }
     loop {
-        match select(rx.next(), changes.next()).await {
-            Either::Left((None, _)) | Either::Right((None, _)) => return Ok(()),
+        let signals = select(changes.next(), mounts.next());
+        let mut refresh = false;
+        match select(rx.next(), signals).await {
+            Either::Left((None, _))
+            | Either::Right((Either::Left((None, _)) | Either::Right((None, _)), _)) => {
+                return Ok(());
+            }
             Either::Left((Some(cmd), _)) => {
-                // Only ObjectManager signals are watched, so mounts made elsewhere (a file
-                // manager) are not known yet: read the state afresh before acting on it.
+                // Read the state afresh before acting on it (a signal may still be on its way).
                 if let Ok(now) = read(&conn).await {
                     disks = now;
                 }
                 let event = match cmd {
                     Cmd::Open(block) => match mount(&conn, &block, &disks).await {
-                        Ok(path) => Event::Opened(path),
-                        Err(e) => Event::Failed(e.to_string()),
+                        Ok(path) => Some(Event::Opened(path)),
+                        Err(e) => Some(Event::Failed(e.to_string())),
                     },
-                    Cmd::Eject(drive) => Event::Ejected(eject(&conn, &drive, &disks).await),
+                    Cmd::Unmount(block) => unmount(&conn, &block, &disks).await.err().map(Event::Failed),
+                    Cmd::Eject(drive) => Some(Event::Ejected(eject(&conn, &drive, &disks).await)),
+                    Cmd::Refresh => {
+                        refresh = true;
+                        None
+                    }
                 };
-                if tx.send(event).is_err() {
+                if let Some(event) = event
+                    && tx.send(event).is_err()
+                {
                     return Ok(());
                 }
             }
-            Either::Right((Some(_), _)) => {
+            Either::Right(_) => {
                 // A burst of signals: read once.
                 while let Some(Some(_)) = changes.next().now_or_never() {}
+                while let Some(Some(_)) = mounts.next().now_or_never() {}
             }
         }
         let now = match read(&conn).await {
@@ -133,6 +169,9 @@ async fn run(tx: &Sender<Event>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Result
             if tx.send(event).is_err() {
                 return Ok(());
             }
+        }
+        if (refresh || now != disks) && tx.send(Event::List(now.clone())).is_err() {
+            return Ok(());
         }
         disks = now;
     }
@@ -209,12 +248,14 @@ fn disks(objects: &Objects) -> Vec<Disk> {
             let mounted = prop::<Vec<Vec<u8>>>(Some(fs), "MountPoints")
                 .and_then(|m| m.into_iter().next())
                 .map(bytes_to_string);
+            let free = mounted.as_deref().and_then(free_space);
             Some(Disk {
                 block: path.to_string(),
                 drive: drive.to_string(),
                 name,
                 size: prop(block, "Size").unwrap_or(0),
                 mounted,
+                free,
             })
         })
         .collect();
@@ -238,6 +279,25 @@ async fn mount(conn: &Connection, block: &str, disks: &[Disk]) -> zbus::Result<S
     let at: String = reply.body().deserialize()?;
     log::info!("disks: {block} mounted at {at}");
     Ok(at)
+}
+
+/// Free bytes of the file system mounted at `at`.
+fn free_space(at: &str) -> Option<u64> {
+    let st = rustix::fs::statvfs(at).ok()?;
+    Some(st.f_bavail.saturating_mul(st.f_frsize))
+}
+
+/// Unmount the file system on `block` (if it is mounted).
+async fn unmount(conn: &Connection, block: &str, disks: &[Disk]) -> Result<(), String> {
+    let Some(d) = disks.iter().find(|d| d.block == block && d.mounted.is_some()) else {
+        return Ok(());
+    };
+    let options: HashMap<&str, OwnedVariant> = HashMap::new();
+    conn.call_method(Some(UDISKS), block, Some(FILESYSTEM), "Unmount", &(options,))
+        .await
+        .map_err(|e| busy_or(e, &d.name))?;
+    log::info!("disks: {block} unmounted");
+    Ok(())
 }
 
 /// Unmount every file system of the drive, then power it off (or eject the medium).
@@ -324,6 +384,7 @@ mod tests {
             name: block.into(),
             size: 0,
             mounted: None,
+            free: None,
         }
     }
 

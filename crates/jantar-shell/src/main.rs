@@ -11,6 +11,7 @@ mod bus;
 mod calendar;
 mod desktop;
 mod disks;
+mod disks_popup;
 mod displays;
 mod fit;
 mod heap;

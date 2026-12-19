@@ -7,7 +7,8 @@ given to the shell as the system bus).
 At the start: the system disk (sda1, hidden from the user) and a card already in
 (mmcblk0p1, "CARD"). SIGUSR1 plugs in a USB stick (sdb1, "STICK"), SIGHUP plugs it in
 mounted already (as an automounter would), SIGUSR2 pulls it out.
-Mount, Unmount, PowerOff and Eject go to LOG; PowerOff takes the stick away."""
+Mount, Unmount, PowerOff and Eject go to LOG; PowerOff takes the stick away. Mount and
+Unmount say so with PropertiesChanged, as UDisks2 does."""
 import signal
 import sys
 
@@ -94,6 +95,16 @@ def emit(member, sig, args):
     bus.emit_signal(None, ROOT, "org.freedesktop.DBus.ObjectManager", member, GLib.Variant(sig, args))
 
 
+def changed(dev):
+    bus.emit_signal(
+        None,
+        B + dev,
+        "org.freedesktop.DBus.Properties",
+        "PropertiesChanged",
+        GLib.Variant("(sa{sv}as)", (U + ".Filesystem", {"MountPoints": GLib.Variant("aay", mounts(dev))}, [])),
+    )
+
+
 def call(_c, _sender, path, iface, method, params, inv):
     name = path.rsplit("/", 1)[-1]
     if method == "GetManagedObjects":
@@ -103,10 +114,12 @@ def call(_c, _sender, path, iface, method, params, inv):
         st[name][4] = at
         log("mount " + name)
         inv.return_value(GLib.Variant("(s)", (at,)))
+        changed(name)
     elif method == "Unmount":
         st[name][4] = None
         log("unmount " + name)
         inv.return_value(None)
+        changed(name)
     elif method in ("PowerOff", "Eject"):
         log(method.lower() + " " + name)
         inv.return_value(None)

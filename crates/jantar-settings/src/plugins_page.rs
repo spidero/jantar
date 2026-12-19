@@ -25,8 +25,9 @@ use crate::autostart_page::render_icon;
 use crate::tr::{Msg, tr};
 
 /// Panel widgets a new plugin is put in front of (the right end of the panel).
-const RIGHT_END: [&str; 7] = [
+const RIGHT_END: [&str; 8] = [
     "tray",
+    "disks",
     "volume",
     "bluetooth",
     "network",

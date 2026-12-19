@@ -481,6 +481,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
         "desktops" => Msg::WDesktops,
         "volume" => Msg::WVolume,
         "bluetooth" => Msg::WBluetooth,
+        "disks" => Msg::WDisks,
         "notifications" => Msg::Notifications,
         "tray" => Msg::WTray,
         "clock" => Msg::Clock,

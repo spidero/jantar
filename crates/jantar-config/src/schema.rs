@@ -1559,6 +1559,7 @@ impl Default for Panel {
                 "spacer",
                 "desktops",
                 "tray",
+                "disks",
                 "volume",
                 "bluetooth",
                 "network",

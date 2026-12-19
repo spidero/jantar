@@ -2,7 +2,8 @@
 # Removable disks in headless labwc, with a stand-in UDisks2 on a private bus (as the
 # system bus) and a stand-in xdg-open: a disk already in is not announced, a stick
 # plugged in is; a click on its notification mounts and opens it; pulling it out takes
-# the notification away; "Eject" unmounts it and powers it off ("safe to remove").
+# the notification away; "Eject" unmounts it and powers it off ("safe to remove"). The
+# panel widget's popup opens, unmounts and ejects disks too.
 #
 #   tools/scenarios/disks.sh [--no-build]
 #
@@ -21,7 +22,7 @@ mode = "single"
 color = "#14243a"
 [panel]
 length = "100%"
-widgets = ["launcher", "spacer", "clock"]
+widgets = ["launcher", "spacer", "disks", "clock"]
 [term]
 autostart = false
 TOML
@@ -89,4 +90,30 @@ after=$(sed -n '/disks: .* ejected/,$p' "$LOG")
 check "then says it is safe to remove, and that stays" \
     "grep -q 'disks: Removed' <<<\"\$after\" && grep -q 'notifications shown: 1' <<<\"\$after\" && ! grep -q 'notifications hidden' <<<\"\$after\""
 shot "$D/disk-safe.png"
+
+# The panel widget (the card is still in): its popup lists the disks, sorted by device
+# (row 0 the card, row 1 the stick).
+kill -USR1 "$FP"
+sleep 1
+# The popup's place from the log (relative to the panel at the bottom of the screen).
+popup() {
+    $TI move 1197 700 sleep 200 click left sleep 800 >>"$D/ti.log" 2>&1
+    read -r PX PY PH < <(grep 'disks popup placed at' "$LOG" | tail -1 |
+        sed -E 's/.*placed at (-?[0-9]+) (-?[0-9]+) .*Some\(\([0-9]+, ([0-9]+)\)\).*/\1 \2 \3/')
+    PY=$((PY + 720 - PH))
+}
+popup
+check "a click on the widget opens its popup" "grep -q 'disks popup placed' '$LOG'"
+shot "$D/disks-popup.png"
+$TI move $((PX + 100)) $((PY + 128)) sleep 200 click left sleep 800 >>"$D/ti.log" 2>&1
+check "a click on a row mounts and opens it" \
+    "[[ \$(grep -c '^mount sdb1' '$FAKE_LOG') == 2 ]] && [[ \$(grep -c '^/media/test/STICK' '$OPENED') == 2 ]]"
+popup
+shot "$D/disks-popup-mounted.png"
+$TI move $((PX + 262)) $((PY + 128)) sleep 200 click left sleep 800 >>"$D/ti.log" 2>&1
+check "Unmount unmounts it" "[[ \$(grep -c '^unmount sdb1' '$FAKE_LOG') == 2 ]]"
+shot "$D/disks-popup-unmounted.png"
+$TI move $((PX + 328)) $((PY + 128)) sleep 200 click left sleep 1000 >>"$D/ti.log" 2>&1
+check "Eject powers it off" "[[ \$(grep -c '^poweroff Stick' '$FAKE_LOG') == 2 ]]"
+shot "$D/disks-popup-ejected.png"
 check "no panics" "! grep -q panicked '$LOG'"
