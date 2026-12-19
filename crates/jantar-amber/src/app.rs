@@ -1070,6 +1070,14 @@ impl App {
             Cmd::Keys => self.keys_help(),
             Cmd::About => self.about(),
             Cmd::Settings => spawn_detached("jantar-settings", &["--page", "amber"]),
+            Cmd::ClipCopy | Cmd::ClipCut => {
+                let items = self.panels[a].targets();
+                self.clip_put(items, cmd == Cmd::ClipCut);
+            }
+            Cmd::Paste => {
+                let dir = self.panels[a].dir.clone();
+                self.clip_paste(dir);
+            }
             Cmd::Quit => self.exit = true,
         }
     }
@@ -1443,6 +1451,9 @@ impl App {
                 item(Cmd::Rename, Msg::Rename, "F2", "edit-rename", self),
                 item(Cmd::Trash, Msg::ToTrash, "F8", "user-trash", self),
                 None,
+                item(Cmd::ClipCopy, Msg::ClipCopy, "Ctrl+C", "edit-copy", self),
+                item(Cmd::ClipCut, Msg::ClipCut, "Ctrl+X", "edit-cut", self),
+                None,
                 item(
                     Cmd::Properties,
                     Msg::Properties,
@@ -1459,6 +1470,7 @@ impl App {
             vec![
                 item(Cmd::NewFolder, Msg::NewFolder, "F7", "folder-new", self),
                 item(Cmd::Reload, Msg::Reload, "Ctrl+R", "view-refresh", self),
+                item(Cmd::Paste, Msg::Paste, "Ctrl+V", "edit-paste", self),
                 None,
                 item(Cmd::NewTab, Msg::NewTab, "Ctrl+T", "tab-new", self),
             ]
@@ -1638,6 +1650,10 @@ impl App {
                 self.switch_tab(a, (self.tab[a] + n - 1) % n);
             }
             Keysym::t | Keysym::T if ctrl => self.cmd(Cmd::NewTab),
+            Keysym::c | Keysym::C | Keysym::Insert | Keysym::KP_Insert if ctrl => self.cmd(Cmd::ClipCopy),
+            Keysym::x | Keysym::X if ctrl => self.cmd(Cmd::ClipCut),
+            Keysym::v | Keysym::V if ctrl => self.cmd(Cmd::Paste),
+            Keysym::Insert | Keysym::KP_Insert if shift => self.cmd(Cmd::Paste),
             Keysym::w | Keysym::W if ctrl => self.cmd(Cmd::CloseTab),
             Keysym::Tab | Keysym::ISO_Left_Tab => {
                 if !self.single {
@@ -2142,6 +2158,9 @@ fn state_of(
         Cmd::Compare => (!single, None),
         Cmd::CloseTab | Cmd::NextTab => (tabs > 1, None),
         Cmd::Copy | Cmd::Move | Cmd::Trash => (has_targets && !busy, None),
+        Cmd::ClipCopy => (has_targets, None),
+        Cmd::ClipCut => (has_targets && !in_trash, None),
+        Cmd::Paste => (!in_trash && !busy, None),
         Cmd::NewFolder => (!in_trash, None),
         Cmd::Back => (!p.back.is_empty(), None),
         Cmd::Forward => (!p.forward.is_empty(), None),
@@ -2309,7 +2328,15 @@ impl KeyboardHandler for App {
         self.stop_repeat();
     }
 
-    fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, event: KeyEvent) {
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        serial: u32,
+        event: KeyEvent,
+    ) {
+        self.dnd.serial = serial;
         self.stop_repeat();
         self.key(&event);
         if let Some((delay, interval)) = self.repeat_info
@@ -2417,6 +2444,7 @@ impl PointerHandler for App {
                     }
                 }
                 PointerEventKind::Press { button, serial, .. } if *button == BTN_LEFT => {
+                    self.dnd.serial = *serial;
                     self.click();
                     self.press_row(*serial);
                 }

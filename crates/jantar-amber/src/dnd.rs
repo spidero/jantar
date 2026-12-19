@@ -6,6 +6,10 @@
 //! anywhere else on a panel into the panel's folder, as a copy or move job with the same
 //! progress and questions as F5 and F6. On one file system files are moved, between file
 //! systems copied, unless the program they come from offers only one of the two.
+//!
+//! The clipboard uses the same device: Ctrl+C and Ctrl+X offer the files as
+//! `x-special/gnome-copied-files` (with "copy" or "cut", as GTK file managers read it),
+//! `text/uri-list` and plain paths; Ctrl+V reads them from any program into the panel.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -15,7 +19,7 @@ use smithay_client_toolkit::{
         DataDeviceManagerState, WritePipe,
         data_device::{DataDevice, DataDeviceHandler},
         data_offer::{DataOfferHandler, DragOffer},
-        data_source::{DataSourceHandler, DragSource},
+        data_source::{CopyPasteSource, DataSourceHandler, DragSource},
     },
     reexports::{
         calloop::PostAction,
@@ -36,6 +40,10 @@ use crate::draw::Hit;
 use crate::ops::Kind;
 
 const URI_LIST: &str = "text/uri-list";
+/// Files on the clipboard as GTK file managers put them: "copy" or "cut", then URIs.
+const GNOME_FILES: &str = "x-special/gnome-copied-files";
+/// Dolphin's mark of files cut (not copied): "1".
+const KDE_CUT: &str = "application/x-kde-cutselection";
 /// Paths, one per line, for programs that take text only.
 const TEXT: &str = "text/plain;charset=utf-8";
 /// A list longer than this is not a list of files someone dragged.
@@ -50,6 +58,16 @@ pub struct Dnd {
     /// Counts drags coming in, so a list read for an earlier one is ignored.
     generation: u64,
     outgoing: Option<Outgoing>,
+    /// The files we put on the clipboard, while they are there.
+    clip: Option<Clip>,
+    /// The serial of the last key or button press (the clipboard needs one).
+    pub serial: u32,
+}
+
+struct Clip {
+    source: CopyPasteSource,
+    files: Vec<PathBuf>,
+    cut: bool,
 }
 
 struct Outgoing {
@@ -79,6 +97,8 @@ impl Dnd {
             incoming: None,
             generation: 0,
             outgoing: None,
+            clip: None,
+            serial: 0,
         }
     }
 
@@ -184,47 +204,55 @@ impl App {
 
     /// Read the offered list of files without waiting for it.
     fn dnd_read_list(&mut self, offer: &DragOffer, generation: u64) {
-        let pipe = match offer.receive(URI_LIST.into()) {
-            Ok(p) => p,
-            Err(e) => {
-                log::warn!("drag and drop: cannot read the files: {e}");
-                return;
-            }
-        };
+        match offer.receive(URI_LIST.into()) {
+            Ok(pipe) => self.read_pipe(pipe, move |app, list| app.dnd_list(generation, &list)),
+            Err(e) => log::warn!("drag and drop: cannot read the files: {e}"),
+        }
+    }
+
+    /// Read `pipe` to its end without blocking the window, then hand the bytes to
+    /// `done` (nothing on an error or when too long).
+    fn read_pipe(
+        &mut self,
+        pipe: smithay_client_toolkit::data_device_manager::ReadPipe,
+        done: impl FnOnce(&mut App, Vec<u8>) + 'static,
+    ) {
         // The pipe comes blocking: a source that stalls must not stall the window.
         let flags = rustix::fs::fcntl_getfl(&pipe).map(|f| f | rustix::fs::OFlags::NONBLOCK);
         if let Err(e) = flags.and_then(|f| rustix::fs::fcntl_setfl(&pipe, f)) {
-            log::warn!("drag and drop: {e}");
+            log::warn!("reading files offered: {e}");
             return;
         }
         let mut got = Vec::new();
+        let mut done = Some(done);
         let read = self.handle.insert_source(pipe, move |(), file, app| {
             let mut f: &std::fs::File = file;
             let mut buf = [0u8; 16 * 1024];
+            let mut finish = |app: &mut App, data: Vec<u8>| {
+                if let Some(done) = done.take() {
+                    done(app, data);
+                }
+                PostAction::Remove
+            };
             loop {
                 match io::Read::read(&mut f, &mut buf) {
-                    Ok(0) => {
-                        app.dnd_list(generation, &got);
-                        return PostAction::Remove;
-                    }
+                    Ok(0) => return finish(app, std::mem::take(&mut got)),
                     Ok(n) if got.len() + n <= MAX_LIST => got.extend_from_slice(&buf[..n]),
                     Ok(_) => {
-                        log::warn!("drag and drop: list of files too long");
-                        app.dnd_list(generation, &[]);
-                        return PostAction::Remove;
+                        log::warn!("list of files offered too long");
+                        return finish(app, Vec::new());
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => return PostAction::Continue,
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                     Err(e) => {
-                        log::warn!("drag and drop: {e}");
-                        app.dnd_list(generation, &[]);
-                        return PostAction::Remove;
+                        log::warn!("reading files offered: {e}");
+                        return finish(app, Vec::new());
                     }
                 }
             }
         });
         if let Err(e) = read {
-            log::warn!("drag and drop: {e}");
+            log::warn!("reading files offered: {e}");
         }
     }
 
@@ -292,6 +320,107 @@ impl App {
         );
         self.start_job(kind, files, Some(dir));
     }
+}
+
+impl App {
+    /// Put `files` on the clipboard, to copy or (`cut`) to move where they are pasted.
+    pub(crate) fn clip_put(&mut self, files: Vec<PathBuf>, cut: bool) {
+        let (Some(manager), Some(device)) = (&self.dnd.manager, &self.dnd.device) else {
+            return;
+        };
+        if files.is_empty() {
+            return;
+        }
+        let mut mimes = vec![GNOME_FILES, URI_LIST, TEXT];
+        if cut {
+            mimes.push(KDE_CUT);
+        }
+        let source = manager.create_copy_paste_source(&self.qh, mimes);
+        source.set_selection(device, self.dnd.serial);
+        log::info!(
+            "clipboard: {} {} file(s)",
+            if cut { "cut" } else { "copied" },
+            files.len()
+        );
+        self.dnd.clip = Some(Clip { source, files, cut });
+    }
+
+    /// Paste the files on the clipboard into `dir`: a copy, or a move when they were cut.
+    pub(crate) fn clip_paste(&mut self, dir: PathBuf) {
+        // Our own: no need to go through a pipe.
+        if let Some(clip) = &self.dnd.clip {
+            let (files, cut) = (clip.files.clone(), clip.cut);
+            if cut {
+                // Moved away: the clipboard would point at nothing.
+                self.dnd.clip = None;
+                if let Some(device) = &self.dnd.device {
+                    device.unset_selection(self.dnd.serial);
+                }
+            }
+            self.clip_pasted(files, cut, dir);
+            return;
+        }
+        let Some(offer) = self.dnd.device.as_ref().and_then(|d| d.data().selection_offer()) else {
+            return;
+        };
+        let (gnome, uris, kde_cut) = offer.with_mime_types(|m| {
+            let has = |t: &str| m.iter().any(|x| x == t);
+            (has(GNOME_FILES), has(URI_LIST), has(KDE_CUT))
+        });
+        let mime = if gnome {
+            GNOME_FILES
+        } else if uris {
+            URI_LIST
+        } else {
+            return;
+        };
+        match offer.receive(mime.into()) {
+            Ok(pipe) => self.read_pipe(pipe, move |app, data| {
+                let (files, cut) = parse_clipboard(&String::from_utf8_lossy(&data), gnome);
+                // Dolphin marks a cut by a mime type of its own, without reading it.
+                app.clip_pasted(files, cut || (!gnome && kde_cut), dir);
+            }),
+            Err(e) => log::warn!("clipboard: {e}"),
+        }
+    }
+
+    fn clip_pasted(&mut self, files: Vec<PathBuf>, cut: bool, dir: PathBuf) {
+        // A folder into itself would never end.
+        let files: Vec<PathBuf> = files.into_iter().filter(|f| !dir.starts_with(f)).collect();
+        if files.is_empty() {
+            return;
+        }
+        if self.job.is_some() {
+            if self.dialog.is_none() {
+                let text = crate::tr::tr(self.lang, crate::tr::Msg::Busy).to_string();
+                self.dialog = Some(crate::dialog::Dialog::message(text, Vec::new()));
+            }
+            return;
+        }
+        // Moving within one folder changes nothing; a copy there asks for a new name.
+        if cut && files.iter().all(|f| f.parent() == Some(dir.as_path())) {
+            return;
+        }
+        log::info!(
+            "clipboard: pasting {} file(s) into {}",
+            files.len(),
+            dir.display()
+        );
+        let kind = if cut { Kind::Move } else { Kind::Copy };
+        self.start_job(kind, files, Some(dir));
+    }
+}
+
+/// The files of a clipboard text: GNOME's ("copy" or "cut", then a URI a line) when
+/// `gnome`, else a URI list. Whether they were cut.
+fn parse_clipboard(text: &str, gnome: bool) -> (Vec<PathBuf>, bool) {
+    if !gnome {
+        return (jantar_xdg::files::parse_uri_list(text), false);
+    }
+    let mut lines = text.lines();
+    let cut = lines.next().is_some_and(|l| l.trim() == "cut");
+    let rest: Vec<&str> = lines.collect();
+    (jantar_xdg::files::parse_uri_list(&rest.join("\n")), cut)
 }
 
 impl DataDeviceHandler for App {
@@ -372,18 +501,15 @@ impl DataSourceHandler for App {
         mime: String,
         mut pipe: WritePipe,
     ) {
-        let Some(out) = self.dnd.outgoing.as_ref().filter(|o| o.source.inner() == source) else {
-            return;
-        };
-        let data: String = if mime == URI_LIST {
-            out.files
-                .iter()
-                .map(|f| jantar_xdg::files::to_uri(f) + "\r\n")
-                .collect()
-        } else {
-            let paths: Vec<_> = out.files.iter().map(|f| f.to_string_lossy()).collect();
-            paths.join("\n")
-        };
+        let (files, cut) =
+            if let Some(out) = self.dnd.outgoing.as_ref().filter(|o| o.source.inner() == source) {
+                (&out.files, false)
+            } else if let Some(clip) = self.dnd.clip.as_ref().filter(|c| c.source.inner() == source) {
+                (&clip.files, clip.cut)
+            } else {
+                return;
+            };
+        let data = offered(files, cut, &mime);
         // A program slow to read must not stop the window (nor our own panels reading it).
         let spawned = std::thread::Builder::new()
             .name("amber-dnd-send".into())
@@ -398,6 +524,10 @@ impl DataSourceHandler for App {
     }
 
     fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        // Another program took the clipboard.
+        if self.dnd.clip.as_ref().is_some_and(|c| c.source.inner() == source) {
+            self.dnd.clip = None;
+        }
         if self
             .dnd
             .outgoing
@@ -423,4 +553,43 @@ impl DataSourceHandler for App {
     }
 
     fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: DndAction) {}
+}
+
+/// `files` as the program asked for them in `mime`.
+fn offered(files: &[PathBuf], cut: bool, mime: &str) -> String {
+    let uris = || files.iter().map(|f| jantar_xdg::files::to_uri(f));
+    match mime {
+        URI_LIST => uris().map(|u| u + "\r\n").collect(),
+        GNOME_FILES => {
+            let head = if cut { "cut" } else { "copy" };
+            std::iter::once(head.to_string())
+                .chain(uris())
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        KDE_CUT => "1".into(),
+        _ => {
+            let paths: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
+            paths.join("\n")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_formats_round_trip() {
+        let files = vec![PathBuf::from("/home/a/x y.txt"), PathBuf::from("/tmp/ż")];
+        let gnome = offered(&files, true, GNOME_FILES);
+        assert!(gnome.starts_with("cut\nfile:///home/a/x%20y.txt\n"));
+        assert_eq!(parse_clipboard(&gnome, true), (files.clone(), true));
+        let copy = offered(&files, false, GNOME_FILES);
+        assert_eq!(parse_clipboard(&copy, true), (files.clone(), false));
+        let list = offered(&files, false, URI_LIST);
+        assert_eq!(parse_clipboard(&list, false), (files.clone(), false));
+        assert_eq!(offered(&files, false, TEXT), "/home/a/x y.txt\n/tmp/ż");
+        assert_eq!(offered(&files, true, KDE_CUT), "1");
+    }
 }

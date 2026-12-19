@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# amber's everyday tools: the clipboard (Ctrl+C, Ctrl+X, Ctrl+V, also with other programs
+# through wl-copy and wl-paste). Works only in a scratch folder.
+#
+#   tools/scenarios/amber-tools.sh [--no-build]
+#
+# Results (PASS/FAIL lines) in target/run-nested/result.txt, screenshots amber-tools-*.png
+# next to it; exit status 1 on a failure.
+set -uo pipefail
+
+if [[ -z ${RESULT:-} ]]; then
+    ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+    SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-amber-tools.XXXXXX")
+    trap 'rm -rf "$SCRATCH"' EXIT
+    mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/data" "$SCRATCH/state" "$SCRATCH/desk" \
+        "$SCRATCH/home/Dokumenty" "$SCRATCH/home/Obrazy" "$SCRATCH/home/Muzyka" "$SCRATCH/home/Kopie"
+    cat >"$SCRATCH/config/jantar/jantar.toml" <<'TOML'
+version = 1
+[term]
+autostart = false
+[wallpaper]
+mode = "single"
+color = "#3a5a7a"
+[panel]
+length = "100%"
+widgets = ["launcher", "spacer", "clock"]
+TOML
+    printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
+    H=$SCRATCH/home
+    printf 'Lista zakupów: mleko, chleb\n' >"$H/notatki.txt"
+    head -c 48000 /dev/zero >"$H/raport-2026.pdf"
+    head -c 2400000 /dev/zero >"$H/zdjecie-gory.jpg"
+    printf '#!/bin/sh\necho hej\n' >"$H/skrypt.sh"
+    for f in budzet.ods umowa.odt; do head -c 23000 /dev/zero >"$H/Dokumenty/$f"; done
+    if [[ ${1:-} != --no-build ]]; then
+        cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput \
+            -p jantar-amber || exit 1
+    fi
+    export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_STATE_HOME=$SCRATCH/state \
+        JANTAR_LOG=debug LANG=${LANG_TEST:-pl_PL.UTF-8} SCRATCH HOME=$SCRATCH/home \
+        JANTAR_LABWC_SHIPPED=$ROOT/tools/labwc JANTAR_LABWC_DIR=$SCRATCH/labwc
+    "$ROOT/target/release/jantar-shell" labwc-config >/dev/null || exit 1
+    "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 90 --labwc "$SCRATCH/labwc" \
+        --script "$ROOT/tools/scenarios/amber-tools.sh"
+    ! grep -q '^FAIL' "$ROOT/target/run-nested/result.txt"
+    exit
+fi
+
+# Inside labwc (sourced by run-nested.sh).
+REL=$(dirname "$BIN")
+TI="$REL/jantar-testinput extent 1280 720"
+D=$(dirname "$LOG")
+H=$SCRATCH/home
+pass() { echo "PASS $1" >>"$RESULT"; }
+fail() { echo "FAIL $1" >>"$RESULT"; }
+check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
+keys() { $TI key Shift_L sleep 400 "$@" >>"$D/ti.log" 2>&1; }
+# Escape from the start of the panel, then the quick search to `name`.
+to() { keys key Escape sleep 100 key Home sleep 100 type "$1" sleep 300 key Escape sleep 200; }
+
+: >"$D/amber-tools.log"
+$TI move 5 5 sleep 300 >>"$D/ti.log" 2>&1 # warm up the virtual pointer
+
+"$REL/jantar-amber" "$H" "$H/Kopie" >>"$D/amber-tools.log" 2>&1 &
+A=$!
+sleep 2
+check "amber runs" 'kill -0 $A 2>/dev/null'
+
+# --- Clipboard ---
+# Ctrl+C on notatki.txt, Tab, Ctrl+V: a copy in Kopie.
+to notatki
+keys key ctrl+c sleep 300 key Tab sleep 200 key ctrl+v sleep 1200
+check "Ctrl+C, Ctrl+V copies" '[[ -f $H/Kopie/notatki.txt && -f $H/notatki.txt ]]'
+# Other programs read it as files.
+check "wl-paste sees a GNOME copy" \
+    '[[ $(timeout 3 wl-paste -n -t x-special/gnome-copied-files | head -1) == copy ]]'
+check "wl-paste sees a URI list" \
+    'timeout 3 wl-paste -n -t text/uri-list | grep -q "^file://$H/notatki.txt"'
+
+# Ctrl+X on skrypt.sh, Ctrl+V in the other panel: moved.
+keys key Tab sleep 200
+to skrypt
+keys key ctrl+x sleep 300 key Tab sleep 200 key ctrl+v sleep 1200
+check "Ctrl+X, Ctrl+V moves" '[[ -f $H/Kopie/skrypt.sh && ! -e $H/skrypt.sh ]]'
+check "after a move the clipboard is free" \
+    '! timeout 3 wl-paste -n -l 2>/dev/null | grep -q gnome-copied-files'
+
+# Files from another program: wl-copy offers a URI list, amber pastes it.
+printf 'file://%s/raport-2026.pdf\r\n' "$H" | wl-copy -t text/uri-list
+sleep 0.5
+keys key ctrl+v sleep 1200
+check "paste from another program" '[[ -f $H/Kopie/raport-2026.pdf && -f $H/raport-2026.pdf ]]'
+# A GNOME cut from another program moves.
+printf 'cut\nfile://%s/zdjecie-gory.jpg' "$H" | wl-copy -t x-special/gnome-copied-files
+sleep 0.5
+keys key ctrl+v sleep 1500
+check "a GNOME cut moves" '[[ -f $H/Kopie/zdjecie-gory.jpg && ! -e $H/zdjecie-gory.jpg ]]'
+shot "$D/amber-tools-1-clipboard.png"
+
+# Mark menu with the clipboard items.
+keys key F9 sleep 300 key Right sleep 400
+shot "$D/amber-tools-2-mark-menu.png"
+keys key Escape sleep 200
+
+keys key F10 sleep 500
+sleep 0.5
+check "amber closed" '! kill -0 $A 2>/dev/null'
+check "no warnings" '! grep -q "WARN" "$D/amber-tools.log"'
