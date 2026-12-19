@@ -26,6 +26,8 @@ pub enum Action {
     Mask(bool),
     /// The properties of this entry (its size is counted while it is open).
     Properties(PathBuf),
+    /// Give these entries the names the typed pattern makes.
+    MultiRename(Vec<PathBuf>),
     /// Give these entries the typed permissions.
     Perms(Vec<PathBuf>),
     /// Alt+F7, first the names to look for, then (with them) the text.

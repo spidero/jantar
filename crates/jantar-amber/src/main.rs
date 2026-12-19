@@ -12,6 +12,7 @@ mod menu;
 mod ops;
 mod panel;
 mod perms;
+mod rename;
 mod state;
 mod tr;
 mod viewer;

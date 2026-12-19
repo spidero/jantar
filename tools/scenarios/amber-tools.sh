@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # amber's everyday tools: the clipboard (Ctrl+C, Ctrl+X, Ctrl+V, also with other programs
 # through wl-copy and wl-paste), searching (Alt+F7), favourite folders (Ctrl+D),
-# changing permissions (File menu). Works only in a scratch folder.
+# changing permissions (File menu), renaming many (Ctrl+M). Works only in a scratch folder.
 #
 #   tools/scenarios/amber-tools.sh [--no-build]
 #
@@ -150,6 +150,18 @@ to Kopie
 perms key ctrl+u type "go-rwx" key ctrl+space sleep 200 key Return sleep 600
 check "go-rwx inside a folder" \
     '[[ $(stat -c %a "$H/Kopie") == 700 && -z $(find "$H/Kopie" -perm /077) && -n $(ls "$H/Kopie") ]]'
+
+# --- Renaming many: everything in Kopie ---
+before=$(ls "$H/Kopie" | wc -l)
+keys key Return sleep 400 key ctrl+a sleep 200 key ctrl+m sleep 300 key ctrl+u type "x" sleep 300
+shot "$D/amber-tools-8-rename-twice.png"
+keys key Return sleep 300 key Escape sleep 300
+check "the same name twice renames nothing" '[[ -f $H/Kopie/notatki.txt ]]'
+keys key ctrl+m sleep 300 key ctrl+u type "plik-[C].[E]" sleep 300
+shot "$D/amber-tools-9-rename.png"
+keys key Return sleep 600
+check "Ctrl+M renames all" \
+    '[[ $(ls "$H/Kopie" | grep -cE "^plik-[0-9]\.") == "$before" && -f $H/Kopie/plik-1.txt ]]'
 
 keys key F10 sleep 500
 sleep 0.5

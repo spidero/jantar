@@ -67,6 +67,7 @@ use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
 use crate::ops::{self, Answer, Job, Kind, Report, Tally};
 use crate::panel::{Activate, Entry, Panel, Sort, SortKey};
 use crate::perms;
+use crate::rename;
 use crate::tr::{self, Msg, tr};
 use crate::viewer::{self, Body, Viewer};
 use crate::watch::Watch;
@@ -861,6 +862,15 @@ impl App {
             return;
         }
         let all = d.check.as_ref().is_some_and(|c| c.1);
+        if let (Action::MultiRename(items), Outcome::Accept(line)) = (&d.action, &outcome) {
+            let (moves, problem) = rename::plan(items, line);
+            if problem.is_some() {
+                self.dialog = Some(d);
+            } else {
+                self.rename_many(&moves);
+            }
+            return;
+        }
         if let (Action::Perms(items), Outcome::Accept(line)) = (&d.action, &outcome) {
             // Typed wrong: the dialog stays, its preview says so.
             match perms::Change::parse(line) {
@@ -939,6 +949,16 @@ impl App {
         match cmd {
             Cmd::Open => self.enter(),
             Cmd::Perms => self.perms_dialog(),
+            Cmd::MultiRename => {
+                let items = self.panels[a].targets();
+                let n = items.len().to_string();
+                self.dialog = Some(Dialog::input(
+                    tr(lang, Msg::MultiRenameAsk).replace("{n}", &n),
+                    "[N].[E]".into(),
+                    Action::MultiRename(items),
+                ));
+                self.dialog_typed();
+            }
             Cmd::Rename => {
                 let Some(entry) = self.panels[a].current() else {
                     return;
@@ -1182,6 +1202,7 @@ impl App {
             | Action::About
             | Action::Properties(_)
             | Action::Perms(_)
+            | Action::MultiRename(_)
             | Action::Searching
             | Action::Close => {}
         }
@@ -1265,6 +1286,10 @@ impl App {
         let Some(d) = &mut self.dialog else {
             return;
         };
+        if let Action::MultiRename(items) = &d.action {
+            d.lines = rename_preview(lang, items, d.input.as_deref().unwrap_or_default());
+            return;
+        }
         let Action::Perms(items) = &d.action else {
             return;
         };
@@ -1299,6 +1324,17 @@ impl App {
             format!("{}\t{after}", tr(lang, Msg::PermsAfter)),
             tr(lang, Msg::PermsHint).into(),
         ];
+    }
+
+    fn rename_many(&mut self, moves: &[(PathBuf, String)]) {
+        let errors = rename::apply(moves);
+        log::info!("{} entries renamed, {} failed", moves.len(), errors.len());
+        for p in &mut self.panels {
+            let _ = p.reload();
+        }
+        if !errors.is_empty() {
+            self.show_error(tr(self.lang, Msg::Failed).into(), errors);
+        }
     }
 
     fn set_perms(&mut self, items: Vec<PathBuf>, how: &perms::Change, inside: bool) {
@@ -1771,6 +1807,7 @@ impl App {
                 item(Cmd::Copy, Msg::Copy, "F5", "edit-copy", self),
                 item(Cmd::Move, Msg::Move, "F6", "go-next", self),
                 item(Cmd::Rename, Msg::Rename, "F2", "edit-rename", self),
+                item(Cmd::MultiRename, Msg::MultiRename, "Ctrl+M", "edit-rename", self),
                 item(Cmd::Trash, Msg::ToTrash, "F8", "user-trash", self),
                 None,
                 item(Cmd::ClipCopy, Msg::ClipCopy, "Ctrl+C", "edit-copy", self),
@@ -2022,6 +2059,7 @@ impl App {
             Keysym::r | Keysym::R if ctrl => self.cmd(Cmd::Reload),
             Keysym::l | Keysym::L if ctrl => self.cmd(Cmd::Goto),
             Keysym::d | Keysym::D if ctrl => self.cmd(Cmd::Favourites),
+            Keysym::m | Keysym::M if ctrl => self.cmd(Cmd::MultiRename),
             Keysym::u | Keysym::U if ctrl => self.cmd(Cmd::Swap),
             Keysym::a | Keysym::A if ctrl && shift => self.cmd(Cmd::UnmarkAll),
             Keysym::a | Keysym::A if ctrl => self.cmd(Cmd::MarkAll),
@@ -2458,6 +2496,30 @@ fn id_name(file: &str, id: u32) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
+/// The lines of the Ctrl+M dialog: what is wrong, the first renames, the tokens.
+fn rename_preview(lang: Lang, items: &[PathBuf], pattern: &str) -> Vec<String> {
+    const SHOWN: usize = 8;
+    let (moves, problem) = rename::plan(items, pattern);
+    let mut lines = Vec::new();
+    if let Some(p) = problem {
+        let (msg, name) = match p {
+            rename::Problem::Invalid(n) => (Msg::BadName, n),
+            rename::Problem::Twice(n) => (Msg::NameTwice, n),
+            rename::Problem::Taken(n) => (Msg::NameTaken, n),
+        };
+        lines.push(format!("⚠\t{}", tr(lang, msg).replace("{name}", &name)));
+    }
+    for (path, new) in moves.iter().take(SHOWN) {
+        let old = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        lines.push(format!("{old}  →  {new}"));
+    }
+    if moves.len() > SHOWN {
+        lines.push(tr(lang, Msg::AndMore).replace("{n}", &(moves.len() - SHOWN).to_string()));
+    }
+    lines.push(tr(lang, Msg::RenameHint).into());
+    lines
+}
+
 /// A search (Alt+F7) running: what it found so far, for panel `side`.
 struct Searching {
     stop: Arc<AtomicBool>,
@@ -2489,6 +2551,7 @@ fn state_of(
         Cmd::Rename => (on_entry && !in_trash && !results, None),
         Cmd::View | Cmd::Properties => (on_entry, None),
         Cmd::Perms => (has_targets && !in_trash, None),
+        Cmd::MultiRename => (has_targets && !in_trash, None),
         Cmd::Edit => (on_file && !in_trash, None),
         Cmd::Compare => (!single, None),
         Cmd::CloseTab | Cmd::NextTab => (tabs > 1, None),
