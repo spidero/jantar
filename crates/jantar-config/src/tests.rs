@@ -731,7 +731,8 @@ fn amber_section() {
     let c = ok("").config;
     assert_eq!(c.amber, Amber::default());
     assert!(c.amber.confirm_trash && c.amber.remember && !c.amber.single);
-    let c = ok("[amber]\nsingle = true\nhidden = true\nsort = \"date\"\nsort_reverse = true\nfont_size = 12\nconfirm_trash = false\nremember = false\n").config;
+    let c = ok("[amber]\nsingle = true\nhidden = true\nsort = \"date\"\nsort_reverse = true\nfont_size = 12\nconfirm_trash = false\nremember = false\nfavourites = [\"~/Dokumenty\", \"/mnt\"]\n").config;
+    assert_eq!(c.amber.favourites, ["~/Dokumenty", "/mnt"]);
     assert!(c.amber.single && c.amber.hidden && c.amber.sort_reverse);
     assert_eq!(c.amber.sort, AmberSort::Date);
     assert_eq!(c.amber.font_size.get(), 12);

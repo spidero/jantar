@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # amber's everyday tools: the clipboard (Ctrl+C, Ctrl+X, Ctrl+V, also with other programs
-# through wl-copy and wl-paste), searching (Alt+F7). Works only in a scratch folder.
+# through wl-copy and wl-paste), searching (Alt+F7), favourite folders (Ctrl+D). Works only in a scratch folder.
 #
 #   tools/scenarios/amber-tools.sh [--no-build]
 #
@@ -120,6 +120,17 @@ keys key BackSpace sleep 300 key alt+F7 sleep 300 key ctrl+u type "*.xyz" key Re
 check "nothing found" 'grep -q "search: 0 found" "$D/amber-tools.log"'
 shot "$D/amber-tools-5-nothing.png"
 keys key Return sleep 300
+
+# --- Favourites ---
+TOML=$SCRATCH/config/jantar/jantar.toml
+to Dokumenty
+keys key Return sleep 300 key ctrl+d sleep 300 key Return sleep 600
+check "Ctrl+D adds the folder" 'grep -q "^favourites = \[\"~/Dokumenty\"\]" "$TOML"'
+keys key BackSpace sleep 300 key ctrl+d sleep 400
+shot "$D/amber-tools-6-favourites.png"
+# The favourite opens; there Ctrl+D offers to remove it.
+keys key Return sleep 500 key ctrl+d sleep 300 key Down sleep 100 key Return sleep 600
+check "Ctrl+D removes it again" 'grep -qE "^favourites = \[ *\]" "$TOML"'
 
 keys key F10 sleep 500
 sleep 0.5

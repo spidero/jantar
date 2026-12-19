@@ -1046,6 +1046,9 @@ impl App {
                 let msg = if on { Msg::MaskAsk } else { Msg::UnmaskAsk };
                 self.dialog = Some(Dialog::input(tr(lang, msg).into(), "*".into(), Action::Mask(on)));
             }
+            Cmd::Favourites => self.favourites_menu(a),
+            Cmd::AddFavourite => self.set_favourite(true),
+            Cmd::RemoveFavourite => self.set_favourite(false),
             Cmd::Search => {
                 let shown = draw::shown_path(&self.panels[a], lang, self.home.as_deref());
                 self.dialog = Some(Dialog::input(
@@ -1515,6 +1518,19 @@ impl App {
                 act: PopAct::Go(trash),
             }));
         }
+        let favourites = self.favourites();
+        if !favourites.is_empty() {
+            items.push(None);
+        }
+        for (label, dir) in favourites {
+            items.push(Some(PopItem {
+                label,
+                key: String::new(),
+                icon: Some("folder"),
+                enabled: dir.is_dir(),
+                act: PopAct::Go(dir),
+            }));
+        }
         if !drives.is_empty() {
             items.push(None);
         }
@@ -1531,13 +1547,97 @@ impl App {
                 act: PopAct::Go(dir),
             }));
         }
-        let at = self
-            .layout
+        self.popup = Some(Popup::new(self.under_head(side), side, items));
+    }
+
+    /// Where a popup of panel `side` opens: under its path.
+    fn under_head(&self, side: usize) -> (u32, u32) {
+        self.layout
             .panels
             .iter()
             .find(|b| b.index == side)
-            .map_or((0, 0), |b| (b.x + (4.0 * self.layout.s) as u32, b.head_y));
-        self.popup = Some(Popup::new(at, side, items));
+            .map_or((0, 0), |b| (b.x + (4.0 * self.layout.s) as u32, b.head_y))
+    }
+
+    /// The favourite folders of `[amber]`: as written there, and where they are.
+    fn favourites(&self) -> Vec<(String, PathBuf)> {
+        let base = jantar_config::config_dir().unwrap_or_default();
+        self.prefs
+            .favourites
+            .iter()
+            .filter_map(|f| jantar_config::resolve_path(f.trim(), &base).map(|p| (f.clone(), p)))
+            .collect()
+    }
+
+    /// Ctrl+D: the favourites of panel `side`, and adding or removing its folder.
+    fn favourites_menu(&mut self, side: usize) {
+        self.active = side;
+        let lang = self.lang;
+        let dir = self.panels[side].dir.clone();
+        let favourites = self.favourites();
+        let known = favourites.iter().any(|(_, p)| *p == dir);
+        let mut items: Vec<Option<PopItem>> = favourites
+            .into_iter()
+            .map(|(label, path)| {
+                Some(PopItem {
+                    label,
+                    key: String::new(),
+                    icon: Some("folder"),
+                    enabled: path.is_dir(),
+                    act: PopAct::Go(path),
+                })
+            })
+            .collect();
+        if !items.is_empty() {
+            items.push(None);
+        }
+        let (msg, cmd, icon) = if known {
+            (Msg::RemoveFavourite, Cmd::RemoveFavourite, "list-remove")
+        } else {
+            (Msg::AddFavourite, Cmd::AddFavourite, "list-add")
+        };
+        items.push(Some(PopItem {
+            label: tr(lang, msg).into(),
+            key: String::new(),
+            icon: Some(icon),
+            enabled: true,
+            act: PopAct::Cmd(cmd),
+        }));
+        self.popup = Some(Popup::new(self.under_head(side), side, items));
+    }
+
+    /// Add the active panel's folder to the favourites (at the end) or take it out,
+    /// in `jantar.toml`.
+    fn set_favourite(&mut self, add: bool) {
+        let dir = self.panels[self.active].dir.clone();
+        let mut list: Vec<String> = self
+            .favourites()
+            .into_iter()
+            .filter(|(_, p)| *p != dir)
+            .map(|(written, _)| written)
+            .collect();
+        if add {
+            // Under the home folder as "~/...", so the file works on another computer.
+            list.push(
+                match self.home.as_deref().and_then(|h| dir.strip_prefix(h).ok()) {
+                    Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+                    Some(rest) => format!("~/{}", rest.display()),
+                    None => dir.display().to_string(),
+                },
+            );
+        }
+        let Some(path) = jantar_config::default_path() else {
+            return;
+        };
+        match jantar_config::edit::ConfigDoc::load(&path)
+            .and_then(|mut doc| doc.change(|d| d.set_strings(&["amber", "favourites"], &list)))
+        {
+            Ok(config) => {
+                log::info!("favourites: {list:?}");
+                self.prefs.favourites = config.amber.favourites;
+            }
+            Err(e) => self.show_error(e, Vec::new()),
+        }
     }
 
     /// The right button at `at` (buffer pixels) on `panel`, over entry `index` or not.
@@ -1819,6 +1919,7 @@ impl App {
             Keysym::q | Keysym::Q if ctrl => self.cmd(Cmd::Quit),
             Keysym::r | Keysym::R if ctrl => self.cmd(Cmd::Reload),
             Keysym::l | Keysym::L if ctrl => self.cmd(Cmd::Goto),
+            Keysym::d | Keysym::D if ctrl => self.cmd(Cmd::Favourites),
             Keysym::u | Keysym::U if ctrl => self.cmd(Cmd::Swap),
             Keysym::a | Keysym::A if ctrl && shift => self.cmd(Cmd::UnmarkAll),
             Keysym::a | Keysym::A if ctrl => self.cmd(Cmd::MarkAll),

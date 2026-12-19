@@ -29,6 +29,7 @@ sort_reverse = false
 font_size = 0              # points; 0 = [theme] font_size
 confirm_trash = true       # ask before moving files to the Trash
 remember = true            # open the tabs and folders of the last session
+favourites = []            # favourite folders (Ctrl+D): "~/..." or absolute paths
 
 [wallpaper]
 mode = "slideshow"         # single | slideshow | gradient

@@ -1203,6 +1203,8 @@ pub struct Amber {
     pub confirm_trash: bool,
     /// Open the tabs and folders of the last session (kept in `~/.local/state/jantar/`).
     pub remember: bool,
+    /// Favourite folders (Ctrl+D), in order: `~/...` or absolute paths.
+    pub favourites: Vec<String>,
 }
 
 impl Default for Amber {
@@ -1215,6 +1217,7 @@ impl Default for Amber {
             font_size: Bounded::new(0),
             confirm_trash: true,
             remember: true,
+            favourites: Vec::new(),
         }
     }
 }
