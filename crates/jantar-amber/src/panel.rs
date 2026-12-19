@@ -24,6 +24,68 @@ impl Entry {
     }
 }
 
+/// The column a panel is sorted by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortKey {
+    #[default]
+    Name,
+    Ext,
+    Size,
+    Date,
+}
+
+/// Sorting: the column and the direction. Folders always come before files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Sort {
+    pub key: SortKey,
+    pub reverse: bool,
+}
+
+impl Sort {
+    /// Sorting by `key`: the same key again turns the direction around.
+    pub fn by(self, key: SortKey) -> Self {
+        if self.key == key {
+            Self {
+                key,
+                reverse: !self.reverse,
+            }
+        } else {
+            // Sizes and dates read best largest and newest first.
+            Self {
+                key,
+                reverse: matches!(key, SortKey::Size | SortKey::Date),
+            }
+        }
+    }
+
+    fn cmp(self, a: &Entry, b: &Entry) -> std::cmp::Ordering {
+        let by_name = || {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.name.cmp(&b.name))
+        };
+        let order = match self.key {
+            SortKey::Name => by_name(),
+            SortKey::Ext => ext(&a.name)
+                .to_lowercase()
+                .cmp(&ext(&b.name).to_lowercase())
+                .then_with(by_name),
+            SortKey::Size => a.size.cmp(&b.size).then_with(by_name),
+            SortKey::Date => a.mtime.cmp(&b.mtime).then_with(by_name),
+        };
+        if self.reverse { order.reverse() } else { order }
+    }
+}
+
+/// The extension of a file name ("" without one; a leading dot is not one).
+pub fn ext(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => ext,
+        _ => "",
+    }
+}
+
 /// What Enter on the cursor leads to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Activate {
@@ -44,12 +106,26 @@ pub struct Panel {
     pub top: usize,
     pub marked: HashSet<String>,
     pub show_hidden: bool,
+    pub sort: Sort,
+    /// Folders visited before (Alt+Left) and after (Alt+Right) this one.
+    pub back: Vec<PathBuf>,
+    pub forward: Vec<PathBuf>,
 }
+
+/// How many folders the history keeps.
+const HISTORY: usize = 50;
 
 impl Panel {
     /// A panel on `dir`; a directory that cannot be read gives an error.
     pub fn new(dir: &Path, trash_root: Option<PathBuf>) -> io::Result<Self> {
-        let mut panel = Self {
+        let mut panel = Self::empty(dir, trash_root);
+        panel.entries = panel.read(dir)?;
+        Ok(panel)
+    }
+
+    /// A panel on `dir` with nothing listed (when not even "/" can be read).
+    pub fn empty(dir: &Path, trash_root: Option<PathBuf>) -> Self {
+        Self {
             dir: dir.to_path_buf(),
             trash_root,
             entries: Vec::new(),
@@ -57,12 +133,13 @@ impl Panel {
             top: 0,
             marked: HashSet::new(),
             show_hidden: false,
-        };
-        panel.entries = panel.read(dir)?;
-        Ok(panel)
+            sort: Sort::default(),
+            back: Vec::new(),
+            forward: Vec::new(),
+        }
     }
 
-    /// The listing of `dir`: "..", folders, then files, each by name (case ignored).
+    /// The listing of `dir`: "..", folders, then files, each group in the panel's order.
     fn read(&self, dir: &Path) -> io::Result<Vec<Entry>> {
         let mut entries = Vec::new();
         for item in std::fs::read_dir(dir)? {
@@ -86,11 +163,16 @@ impl Panel {
                 mtime: shown.mtime(),
             });
         }
+        let sort = self.sort;
         entries.sort_by(|a, b| {
-            b.dir
-                .cmp(&a.dir)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                .then_with(|| a.name.cmp(&b.name))
+            b.dir.cmp(&a.dir).then_with(|| {
+                // Folders have no size or extension: those keep them by name.
+                if a.dir && matches!(sort.key, SortKey::Size | SortKey::Ext) {
+                    Sort::default().cmp(a, b)
+                } else {
+                    sort.cmp(a, b)
+                }
+            })
         });
         if self.has_parent(dir) {
             entries.insert(
@@ -136,6 +218,65 @@ impl Panel {
         Ok(())
     }
 
+    /// Show `dir` as a step of the history (entering, going up, a typed path).
+    pub fn go(&mut self, dir: &Path, select: Option<&str>) -> io::Result<()> {
+        let from = self.dir.clone();
+        self.cd(dir, select)?;
+        if from != self.dir {
+            self.back.push(from);
+            if self.back.len() > HISTORY {
+                self.back.remove(0);
+            }
+            self.forward.clear();
+        }
+        Ok(())
+    }
+
+    /// Back (`forward` false) or forward in the history; folders gone are skipped.
+    /// Whether the panel moved.
+    pub fn history(&mut self, forward: bool) -> bool {
+        loop {
+            let next = if forward {
+                self.forward.pop()
+            } else {
+                self.back.pop()
+            };
+            let Some(dir) = next else { return false };
+            let from = self.dir.clone();
+            // Coming back, the cursor is on the folder left when it is in this one.
+            let select = from
+                .strip_prefix(&dir)
+                .ok()
+                .and_then(|rest| rest.components().next())
+                .map(|c| c.as_os_str().to_string_lossy().into_owned());
+            if self.cd(&dir, select.as_deref()).is_ok() {
+                if forward {
+                    self.back.push(from);
+                } else {
+                    self.forward.push(from);
+                }
+                return true;
+            }
+        }
+    }
+
+    /// Sort by `sort`, the cursor staying on its entry.
+    pub fn set_sort(&mut self, sort: Sort) -> io::Result<()> {
+        self.sort = sort;
+        self.reload()
+    }
+
+    /// Quick search: the first entry from the cursor on (wrapping) whose name starts
+    /// with `prefix`, case ignored.
+    pub fn find(&self, prefix: &str) -> Option<usize> {
+        let prefix = prefix.to_lowercase();
+        let n = self.entries.len();
+        (0..n).map(|i| (self.cursor + i) % n).find(|&i| {
+            let e = &self.entries[i];
+            !e.is_parent() && e.name.to_lowercase().starts_with(&prefix)
+        })
+    }
+
     pub fn current(&self) -> Option<&Entry> {
         self.entries.get(self.cursor)
     }
@@ -150,7 +291,7 @@ impl Panel {
         }
         let path = self.dir.join(&entry.name);
         if entry.dir {
-            self.cd(&path, None)?;
+            self.go(&path, None)?;
             Ok(Activate::Entered)
         } else {
             Ok(Activate::File(path))
@@ -166,7 +307,7 @@ impl Panel {
             return Ok(false);
         };
         let left = self.dir.file_name().map(|n| n.to_string_lossy().into_owned());
-        self.cd(&parent, left.as_deref())?;
+        self.go(&parent, left.as_deref())?;
         Ok(true)
     }
 
@@ -362,6 +503,67 @@ mod tests {
         assert_eq!((p.cursor, p.top), (5, 5));
         p.scroll(100, 10);
         assert_eq!(p.top, 21);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn sorting_by_columns() {
+        let d = tmp("columns");
+        std::fs::write(d.join("b.txt"), "123").expect("write");
+        std::fs::write(d.join("a.zip"), "1").expect("write");
+        std::fs::write(d.join("c.md"), "12").expect("write");
+        std::fs::create_dir(d.join("dir")).expect("mkdir");
+        let mut p = Panel::new(&d, None).expect("panel");
+        p.set_cursor(2);
+        p.set_sort(p.sort.by(SortKey::Ext)).expect("sort");
+        assert_eq!(names(&p), ["..", "dir", "c.md", "b.txt", "a.zip"]);
+        // The cursor stays on its entry.
+        assert_eq!(p.current().map(|e| e.name.as_str()), Some("a.zip"));
+        p.set_sort(p.sort.by(SortKey::Size)).expect("sort");
+        assert_eq!(names(&p), ["..", "dir", "b.txt", "c.md", "a.zip"]);
+        p.set_sort(p.sort.by(SortKey::Size)).expect("sort");
+        assert_eq!(names(&p), ["..", "dir", "a.zip", "c.md", "b.txt"]);
+        assert_eq!(ext(".bashrc"), "");
+        assert_eq!(ext("x.tar.gz"), "gz");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn history_back_and_forward() {
+        let d = tmp("history");
+        std::fs::create_dir_all(d.join("one/two")).expect("mkdir");
+        let mut p = Panel::new(&d, None).expect("panel");
+        p.go(&d.join("one/two"), None).expect("go");
+        p.up().expect("up");
+        assert_eq!(p.dir, d.join("one"));
+        assert!(p.history(false));
+        assert_eq!(p.dir, d.join("one/two"));
+        assert!(p.history(false));
+        assert_eq!(p.dir, d);
+        // Back where it started: the cursor on the folder that led on.
+        assert_eq!(p.current().map(|e| e.name.as_str()), Some("one"));
+        assert!(!p.history(false));
+        assert!(p.history(true));
+        assert_eq!(p.dir, d.join("one/two"));
+        // A new step forgets what was ahead.
+        p.go(&d, None).expect("go");
+        assert!(!p.history(true));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn quick_search() {
+        let d = tmp("find");
+        for f in ["apple", "Banana", "berry"] {
+            std::fs::write(d.join(f), "").expect("write");
+        }
+        let mut p = Panel::new(&d, None).expect("panel");
+        assert_eq!(p.find("b"), Some(2));
+        p.set_cursor(3);
+        assert_eq!(p.find("b"), Some(3));
+        assert_eq!(p.find("ba"), Some(2));
+        assert_eq!(p.find("x"), None);
+        assert_eq!(p.find("."), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

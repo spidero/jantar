@@ -17,6 +17,7 @@ tiny-skia.workspace = true
 jiff.workspace = true
 log.workspace = true
 rustix = { workspace = true, features = ["fs"] }
+inotify.workspace = true
 
 [lints]
 workspace = true

@@ -112,6 +112,57 @@ fn escape_path(path: &Path) -> String {
     out
 }
 
+/// Where the item `name` of the trash came from (its `info/<name>.trashinfo`).
+pub fn original(name: &str) -> Option<PathBuf> {
+    original_in(&dir()?, name)
+}
+
+fn original_in(trash: &Path, name: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let info = std::fs::read_to_string(trash.join("info").join(format!("{name}.trashinfo"))).ok()?;
+    let path = info.lines().find_map(|l| l.strip_prefix("Path="))?;
+    let bytes = crate::files::percent_decode(path.trim())?;
+    let path = PathBuf::from(std::ffi::OsString::from_vec(bytes));
+    // Relative paths belong to trashes on other disks, not this one.
+    path.is_absolute().then_some(path)
+}
+
+/// Put the item `name` of the trash back where it came from (its folder made again
+/// when gone), never replacing what is there now. Returns where it went.
+pub fn restore(name: &str) -> io::Result<PathBuf> {
+    let trash = dir().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no trash directory"))?;
+    restore_in(&trash, name)
+}
+
+fn restore_in(trash: &Path, name: &str) -> io::Result<PathBuf> {
+    let to = original_in(trash, name)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no record of the original place"))?;
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    crate::files::rename_new(&trash.join("files").join(name), &to)?;
+    let _ = std::fs::remove_file(trash.join("info").join(format!("{name}.trashinfo")));
+    Ok(to)
+}
+
+/// Delete the item `name` of the trash for good, with its info.
+pub fn delete(name: &str) -> io::Result<()> {
+    let trash = dir().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no trash directory"))?;
+    delete_in(&trash, name)
+}
+
+fn delete_in(trash: &Path, name: &str) -> io::Result<()> {
+    let path = trash.join("files").join(name);
+    // symlink_metadata: a link to a directory is removed, not followed.
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+        std::fs::remove_dir_all(&path)?;
+    } else {
+        std::fs::remove_file(&path)?;
+    }
+    let _ = std::fs::remove_file(trash.join("info").join(format!("{name}.trashinfo")));
+    Ok(())
+}
+
 /// Delete everything in the trash for good: the contents of `files/` and `info/`, and
 /// the `directorysizes` cache.
 pub fn empty() -> io::Result<()> {
@@ -171,6 +222,20 @@ mod tests {
         // Missing file: nothing left behind.
         assert!(put_in(&trash, &desk.join("none"), now).is_err());
         assert!(!trash.join("info/none.trashinfo").exists());
+        // Back where it was, its folder made again; never over a file there now.
+        assert_eq!(original_in(&trash, "a.2.txt"), Some(desk.join("a.txt")));
+        std::fs::remove_dir_all(&desk).expect("rm");
+        assert_eq!(
+            restore_in(&trash, "a.2.txt").expect("restore"),
+            desk.join("a.txt")
+        );
+        assert!(!trash.join("info/a.2.txt.trashinfo").exists());
+        assert!(restore_in(&trash, "a.txt").is_err());
+        assert!(trash.join("files/a.txt").exists());
+        delete_in(&trash, "a.txt").expect("delete");
+        delete_in(&trash, "dir").expect("delete");
+        assert!(!trash.join("files/a.txt").exists() && !trash.join("files/dir").exists());
+        assert!(!trash.join("info/dir.trashinfo").exists());
         assert_eq!(numbered(".bashrc", 2), ".bashrc.2");
         assert_eq!(numbered("Makefile", 3), "Makefile.3");
         let _ = std::fs::remove_dir_all(&root);

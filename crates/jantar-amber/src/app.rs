@@ -16,7 +16,8 @@ use smithay_client_toolkit::{
     output::{OutputHandler, OutputState},
     reexports::{
         calloop::{
-            EventLoop, LoopHandle, RegistrationToken, channel,
+            EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken, channel,
+            generic::Generic,
             timer::{TimeoutAction, Timer},
         },
         calloop_wayland_source::WaylandSource,
@@ -57,11 +58,18 @@ use smithay_client_toolkit::{
 };
 use tiny_skia::Pixmap;
 
-use crate::dialog::{Action, Dialog, Key, Outcome};
-use crate::draw::{self, Cmd, Hit, IconCache, Layout, Look, Scene};
-use crate::ops::{self, Job, Kind, Report};
-use crate::panel::{Activate, Panel};
-use crate::tr::{Msg, tr};
+use crate::dialog::{Action, Dialog, Key, Outcome, Press};
+use crate::draw::{self, Geometry, Hit, IconCache, Layout, Look, Scene, Spot};
+use crate::menu::{self, Cmd, MENUS};
+use crate::ops::{self, Answer, Job, Kind, Report};
+use crate::panel::{Activate, Panel, SortKey};
+use crate::tr::{self, Msg, tr};
+use crate::watch::Watch;
+
+/// The project's home page, for About.
+const HOMEPAGE: &str = "https://github.com/spidero/jantar";
+/// Changes in the shown folders settle this long before the panels are read again.
+const SETTLE: Duration = Duration::from_millis(200);
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Rows a wheel notch scrolls.
@@ -109,6 +117,14 @@ pub struct App {
     dialog: Option<Dialog>,
     job: Option<Job>,
     reports: channel::Sender<Report>,
+    /// Where the menus, heads and buttons were drawn.
+    geo: Geometry,
+    menu: Option<menu::Open>,
+    /// The quick search typed in the active panel.
+    search: String,
+    watch: Option<Watch>,
+    /// A reload waiting for changes to settle.
+    refresh: Option<RegistrationToken>,
 
     keyboard: Option<WlKeyboard>,
     pointer: Option<WlPointer>,
@@ -131,31 +147,24 @@ fn home() -> Option<PathBuf> {
 
 /// A panel on `dir` (the Trash when `trash`), else on the home folder, else on `/`.
 fn open_panel(dir: &Path, trash: bool) -> Panel {
-    if trash && let Some(root) = jantar_xdg::trash::files_dir() {
-        let _ = std::fs::create_dir_all(&root);
-        match Panel::new(&root, Some(root.clone())) {
+    // Every panel knows the Trash, to tell when it is in there.
+    let trash_root = jantar_xdg::trash::files_dir();
+    if trash && let Some(root) = &trash_root {
+        let _ = std::fs::create_dir_all(root);
+        match Panel::new(root, trash_root.clone()) {
             Ok(p) => return p,
             Err(e) => log::warn!("{}: {e}", root.display()),
         }
     }
-    let trash_root = jantar_xdg::trash::files_dir();
     let fallback = [Some(dir.to_path_buf()), home(), Some(PathBuf::from("/"))];
     for d in fallback.into_iter().flatten() {
-        match Panel::new(&d, trash_root.clone().filter(|r| d.starts_with(r))) {
+        match Panel::new(&d, trash_root.clone()) {
             Ok(p) => return p,
             Err(e) => log::warn!("{}: {e}", d.display()),
         }
     }
     // Not even "/" can be read: an empty panel.
-    Panel {
-        dir: PathBuf::from("/"),
-        trash_root: None,
-        entries: Vec::new(),
-        cursor: 0,
-        top: 0,
-        marked: Default::default(),
-        show_hidden: false,
-    }
+    Panel::empty(Path::new("/"), trash_root)
 }
 
 /// Free bytes on the file system of `dir`.
@@ -209,6 +218,29 @@ pub fn run(start: Start) -> Result<(), String> {
         })
         .map_err(|e| format!("event loop: {e}"))?;
 
+    let watch = match Watch::new() {
+        Ok(w) => match w.fd() {
+            Ok(fd) => {
+                let source = Generic::new(fd, Interest::READ, Mode::Level);
+                let added = handle.insert_source(source, |_, _, app: &mut App| {
+                    if app.watch.as_mut().is_some_and(Watch::read) {
+                        app.settle();
+                    }
+                    Ok(PostAction::Continue)
+                });
+                added.ok().map(|_| w)
+            }
+            Err(e) => {
+                log::warn!("cannot watch folders: {e}");
+                None
+            }
+        },
+        Err(e) => {
+            log::warn!("cannot watch folders: {e}");
+            None
+        }
+    };
+
     let surface = compositor.create_surface(&qh);
     let window = xdg.create_window(surface, WindowDecorations::RequestServer, &qh);
     window.set_title("Amber");
@@ -259,6 +291,11 @@ pub fn run(start: Start) -> Result<(), String> {
         dialog: None,
         job: None,
         reports,
+        geo: Geometry::default(),
+        menu: None,
+        search: String::new(),
+        watch,
+        refresh: None,
         keyboard: None,
         pointer: None,
         modifiers: Modifiers::default(),
@@ -278,7 +315,7 @@ pub fn run(start: Start) -> Result<(), String> {
             .map_err(|e| format!("event loop: {e}"))?;
     }
     if let Some(job) = &app.job {
-        job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        job.stop();
     }
     Ok(())
 }
@@ -328,9 +365,14 @@ impl App {
         for p in &mut self.panels {
             p.keep_visible(rows);
         }
+        if let Some(watch) = &mut self.watch {
+            watch.set(&[&self.panels[0].dir, &self.panels[1].dir]);
+        }
         let Some(mut pixmap) = Pixmap::new(w, h) else {
             return;
         };
+        let (panels, active, single, busy) = (&self.panels, self.active, self.single, self.job.is_some());
+        let state = |cmd| state_of(panels, active, single, busy, cmd);
         let scene = Scene {
             panels: [&self.panels[0], &self.panels[1]],
             active: self.active,
@@ -339,8 +381,11 @@ impl App {
             job: self.job.as_ref(),
             lang: self.lang,
             home: self.home.as_deref(),
+            menu: self.menu,
+            state: &state,
+            search: (!self.search.is_empty()).then_some(self.search.as_str()),
         };
-        draw::draw(
+        self.geo = draw::draw(
             &mut pixmap,
             &mut self.text,
             &mut self.icons,
@@ -405,7 +450,189 @@ impl App {
     }
 
     fn show_error(&mut self, prompt: String, lines: Vec<String>) {
-        self.dialog = Some(Dialog::message(prompt, lines));
+        let mut d = Dialog::message(prompt, lines);
+        d.icon = Some("dialog-warning");
+        self.dialog = Some(d);
+    }
+
+    /// Something changed in a shown folder: read the panels again once it settles.
+    fn settle(&mut self) {
+        if self.refresh.is_some() {
+            return;
+        }
+        let token = self
+            .handle
+            .insert_source(Timer::from_duration(SETTLE), |_, _, app| {
+                app.refresh = None;
+                app.reload();
+                app.redraw();
+                TimeoutAction::Drop
+            });
+        self.refresh = token.ok();
+    }
+
+    fn go(&mut self, dir: &Path) {
+        match self.panel().go(dir, None) {
+            Ok(()) => self.free[self.active] = free_space(dir),
+            Err(e) => self.show_error(format!("{}: {e}", dir.display()), Vec::new()),
+        }
+    }
+
+    fn sort(&mut self, panel: usize, key: SortKey) {
+        let sort = self.panels[panel].sort.by(key);
+        if let Err(e) = self.panels[panel].set_sort(sort) {
+            log::info!("{e}");
+        }
+    }
+
+    /// Names (for a question) of `items`.
+    fn names(items: &[PathBuf]) -> Vec<String> {
+        items
+            .iter()
+            .filter_map(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn ask(&mut self, prompt: String, action: Action, lines: Vec<String>) {
+        let lang = self.lang;
+        let mut d = Dialog::ask(prompt, action, tr(lang, Msg::Ok), tr(lang, Msg::Cancel));
+        d.lines = lines;
+        d.icon = Some("dialog-question");
+        self.dialog = Some(d);
+    }
+
+    fn about(&mut self) {
+        let lang = self.lang;
+        let mut d = Dialog::message(
+            "Amber".into(),
+            vec![
+                tr(lang, Msg::AboutText).into(),
+                String::new(),
+                format!("{}\t{}", tr(lang, Msg::Version), env!("CARGO_PKG_VERSION")),
+                format!("{}\tPiotr Skwarna", tr(lang, Msg::Author)),
+                format!("{}\tGPL-3.0-or-later", tr(lang, Msg::License)),
+                format!("www\t{HOMEPAGE}"),
+            ],
+        );
+        d.action = Action::About;
+        d.icon = Some("system-file-manager");
+        d.buttons = vec![
+            (tr(lang, Msg::Homepage).into(), Press::Accept),
+            (tr(lang, Msg::Close).into(), Press::Cancel),
+        ];
+        d.focus = 1;
+        self.dialog = Some(d);
+    }
+
+    fn keys_help(&mut self) {
+        let lang = self.lang;
+        let mut lines = vec![
+            format!("Tab\t{}", tr(lang, Msg::OtherPanel)),
+            format!("a…z\t{}", tr(lang, Msg::QuickSearch)),
+            format!("F9\t{}", tr(lang, Msg::Menu)),
+        ];
+        // Pairs share a line, so the whole list fits.
+        let pair = |a: Cmd, b: Cmd| -> Option<(Cmd, Cmd)> {
+            [(Cmd::MarkAll, Cmd::UnmarkAll), (Cmd::Back, Cmd::Forward)]
+                .into_iter()
+                .find(|&(x, y)| x == a && y == b)
+        };
+        for (_, items) in &MENUS[..MENUS.len() - 1] {
+            let items: Vec<_> = items.iter().flatten().filter(|it| !it.key.is_empty()).collect();
+            let mut i = 0;
+            while i < items.len() {
+                let it = items[i];
+                match items.get(i + 1).filter(|next| pair(it.cmd, next.cmd).is_some()) {
+                    Some(next) => {
+                        lines.push(format!(
+                            "{} / {}\t{} / {}",
+                            it.key,
+                            next.key,
+                            tr(lang, it.msg),
+                            tr(lang, next.msg)
+                        ));
+                        i += 2;
+                    }
+                    None => {
+                        lines.push(format!("{}\t{}", it.key, tr(lang, it.msg)));
+                        i += 1;
+                    }
+                }
+            }
+        }
+        let mut d = Dialog::message(tr(lang, Msg::KeysHelp).into(), lines);
+        d.buttons = vec![(tr(lang, Msg::Close).into(), Press::Cancel)];
+        self.dialog = Some(d);
+    }
+
+    /// A name is taken while copying or moving: ask what to do.
+    fn conflict(&mut self, source: &Path, target: &Path) {
+        let lang = self.lang;
+        let about = |p: &Path| {
+            let Ok(meta) = std::fs::symlink_metadata(p) else {
+                return String::new();
+            };
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs() as i64);
+            if meta.is_dir() {
+                draw::date(mtime)
+            } else {
+                format!("{} · {}", tr::size(lang, meta.len()), draw::date(mtime))
+            }
+        };
+        let name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut d = Dialog::message(
+            format!("{} {name}", tr(lang, Msg::Exists)),
+            vec![
+                format!("{}\t{}", tr(lang, Msg::ConflictNew), about(source)),
+                format!("{}\t{}", tr(lang, Msg::ConflictOld), about(target)),
+            ],
+        );
+        d.action = Action::Conflict;
+        d.icon = Some("dialog-question");
+        d.buttons = vec![
+            (tr(lang, Msg::Replace).into(), Press::Choice(0)),
+            (tr(lang, Msg::Skip).into(), Press::Choice(1)),
+            (tr(lang, Msg::KeepBoth).into(), Press::Choice(2)),
+            (tr(lang, Msg::Cancel).into(), Press::Choice(3)),
+        ];
+        d.focus = 1;
+        d.check = Some((tr(lang, Msg::ForAll).into(), false));
+        self.dialog = Some(d);
+    }
+
+    /// What a key or a click did to the dialog.
+    fn outcome(&mut self, outcome: Outcome) {
+        if outcome == Outcome::Open {
+            return;
+        }
+        let Some(d) = self.dialog.take() else {
+            return;
+        };
+        let all = d.check.as_ref().is_some_and(|c| c.1);
+        match (d.action, outcome) {
+            (Action::Conflict, outcome) => {
+                let answer = match outcome {
+                    Outcome::Choice(0) => Answer::Replace,
+                    Outcome::Choice(1) => Answer::Skip,
+                    Outcome::Choice(2) => Answer::Rename,
+                    _ => Answer::Cancel,
+                };
+                if let Some(job) = &self.job {
+                    job.answer(answer, all);
+                }
+            }
+            (Action::About, Outcome::Accept(_)) => open_uri(HOMEPAGE),
+            (action, Outcome::Accept(line)) => self.accept(action, line),
+            _ => {}
+        }
     }
 
     /// Enter on the cursor of the active panel.
@@ -439,14 +666,30 @@ impl App {
     }
 
     fn cmd(&mut self, cmd: Cmd) {
+        self.menu = None;
+        self.search.clear();
+        if !state_of(&self.panels, self.active, self.single, self.job.is_some(), cmd).enabled {
+            return;
+        }
         let lang = self.lang;
+        let a = self.active;
         match cmd {
-            Cmd::Copy | Cmd::Move => {
-                let items = self.panels[self.active].targets();
-                if items.is_empty() || self.job.is_some() {
+            Cmd::Open => self.enter(),
+            Cmd::Rename => {
+                let Some(entry) = self.panels[a].current() else {
                     return;
-                }
-                let dest = self.panels[1 - self.active].dir.display().to_string();
+                };
+                let name = entry.name.clone();
+                let path = self.panels[a].dir.join(&name);
+                self.dialog = Some(Dialog::input(
+                    tr(lang, Msg::RenameAsk).into(),
+                    name,
+                    Action::Rename(path),
+                ));
+            }
+            Cmd::Copy | Cmd::Move => {
+                let items = self.panels[a].targets();
+                let dest = self.panels[1 - a].dir.display().to_string();
                 let n = items.len().to_string();
                 let (msg, action) = if cmd == Cmd::Copy {
                     (Msg::CopyTo, Action::Copy(items))
@@ -456,34 +699,81 @@ impl App {
                 self.dialog = Some(Dialog::input(tr(lang, msg).replace("{n}", &n), dest, action));
             }
             Cmd::NewFolder => {
-                if self.panels[self.active].in_trash() {
-                    return;
-                }
                 self.dialog = Some(Dialog::input(
                     tr(lang, Msg::NewFolderAsk).into(),
                     String::new(),
                     Action::NewFolder,
                 ));
             }
+            Cmd::Trash if self.panels[a].in_trash() => self.cmd(Cmd::Delete),
             Cmd::Trash => {
-                let panel = &self.panels[self.active];
-                // Emptying the Trash and deleting from it come later.
-                let items = panel.targets();
-                if panel.in_trash() || items.is_empty() || self.job.is_some() {
-                    return;
-                }
-                let names = items
-                    .iter()
-                    .filter_map(|p| p.file_name())
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .collect();
-                let mut d = Dialog::ask(
-                    tr(lang, Msg::TrashAsk).replace("{n}", &items.len().to_string()),
-                    Action::Trash(items),
-                );
-                d.lines = names;
-                self.dialog = Some(d);
+                let items = self.panels[a].targets();
+                let prompt = tr(lang, Msg::TrashAsk).replace("{n}", &items.len().to_string());
+                let names = Self::names(&items);
+                self.ask(prompt, Action::Trash(items), names);
             }
+            Cmd::Delete => {
+                let items = self.panels[a].targets();
+                let names = Self::names(&items);
+                self.ask(tr(lang, Msg::DeleteAsk).into(), Action::Delete(items), names);
+            }
+            Cmd::EmptyTrash => self.ask(tr(lang, Msg::EmptyAsk).into(), Action::EmptyTrash, Vec::new()),
+            Cmd::Restore => {
+                let mut errors = Vec::new();
+                for item in self.panels[a].targets() {
+                    let name = item.file_name().map(|n| n.to_string_lossy().into_owned());
+                    if let Some(name) = name
+                        && let Err(e) = jantar_xdg::trash::restore(&name)
+                    {
+                        errors.push(format!("{name}: {e}"));
+                    }
+                }
+                self.panels[a].marked.clear();
+                self.reload();
+                if !errors.is_empty() {
+                    self.show_error(tr(lang, Msg::Failed).into(), errors);
+                }
+            }
+            Cmd::MarkToggle => {
+                self.panel().toggle_mark();
+                self.panel().move_by(1);
+            }
+            Cmd::MarkAll | Cmd::UnmarkAll | Cmd::InvertMarks => {
+                let panel = self.panel();
+                let names = panel
+                    .entries
+                    .iter()
+                    .filter(|e| !e.is_parent())
+                    .map(|e| e.name.clone());
+                panel.marked = match cmd {
+                    Cmd::MarkAll => names.collect(),
+                    Cmd::InvertMarks => names.filter(|n| !panel.marked.contains(n)).collect(),
+                    _ => Default::default(),
+                };
+            }
+            Cmd::Goto => {
+                let dir = self.panels[a].dir.display().to_string();
+                self.dialog = Some(Dialog::input(tr(lang, Msg::GotoAsk).into(), dir, Action::Goto));
+            }
+            Cmd::Back | Cmd::Forward => {
+                if self.panel().history(cmd == Cmd::Forward) {
+                    self.free[a] = free_space(&self.panels[a].dir);
+                }
+            }
+            Cmd::Home => {
+                if let Some(home) = self.home.clone() {
+                    self.go(&home);
+                }
+            }
+            Cmd::Reload => self.reload(),
+            Cmd::Swap => {
+                self.panels.swap(0, 1);
+                self.free.swap(0, 1);
+            }
+            Cmd::SortName => self.sort(a, SortKey::Name),
+            Cmd::SortExt => self.sort(a, SortKey::Ext),
+            Cmd::SortDate => self.sort(a, SortKey::Date),
+            Cmd::SortSize => self.sort(a, SortKey::Size),
             Cmd::Hidden => {
                 let show = !self.panels[0].show_hidden;
                 for p in &mut self.panels {
@@ -492,6 +782,14 @@ impl App {
                 self.reload();
             }
             Cmd::Panels => self.single = !self.single,
+            Cmd::Menu => {
+                let (panels, single, busy) = (&self.panels, self.single, self.job.is_some());
+                self.menu = Some(menu::Open::new(0, true, |c| {
+                    state_of(panels, a, single, busy, c).enabled
+                }));
+            }
+            Cmd::Keys => self.keys_help(),
+            Cmd::About => self.about(),
             Cmd::Quit => self.exit = true,
         }
     }
@@ -515,13 +813,38 @@ impl App {
                     Err(e) => self.show_error(e.to_string(), Vec::new()),
                 }
             }
-            Action::Copy(items) | Action::Move(items) if line.trim().is_empty() => {
-                let _ = items;
-            }
+            Action::Copy(_) | Action::Move(_) | Action::Goto if line.trim().is_empty() => {}
             Action::Copy(items) => self.start_job(Kind::Copy, items, Some(self.resolve(&line))),
             Action::Move(items) => self.start_job(Kind::Move, items, Some(self.resolve(&line))),
             Action::Trash(items) => self.start_job(Kind::Trash, items, None),
-            Action::Close => {}
+            Action::Delete(items) => self.start_job(Kind::Delete, items, None),
+            Action::EmptyTrash => {
+                let items = jantar_xdg::trash::files_dir()
+                    .and_then(|d| std::fs::read_dir(d).ok())
+                    .map(|rd| rd.flatten().map(|e| e.path()).collect())
+                    .unwrap_or_default();
+                self.start_job(Kind::Delete, items, None);
+            }
+            Action::Rename(path) => match jantar_xdg::files::rename(&path, &line) {
+                Ok(new) => {
+                    let panel = self.panel();
+                    let _ = panel.reload();
+                    let name = new.file_name().map(|n| n.to_string_lossy().into_owned());
+                    if let Some(i) = panel.entries.iter().position(|e| Some(&e.name) == name.as_ref()) {
+                        panel.set_cursor(i);
+                    }
+                }
+                Err(e) => self.show_error(e.to_string(), Vec::new()),
+            },
+            Action::Goto => {
+                let dir = self.resolve(&line);
+                if dir.is_dir() {
+                    self.go(&dir);
+                } else {
+                    self.show_error(tr(self.lang, Msg::NoFolder).into(), vec![line]);
+                }
+            }
+            Action::Conflict | Action::About | Action::Close => {}
         }
     }
 
@@ -537,7 +860,7 @@ impl App {
     }
 
     fn start_job(&mut self, kind: Kind, items: Vec<PathBuf>, dest: Option<PathBuf>) {
-        if self.job.is_some() {
+        if self.job.is_some() || items.is_empty() {
             return;
         }
         let tx = self.reports.clone();
@@ -548,15 +871,17 @@ impl App {
 
     fn report(&mut self, report: Report) {
         match report {
-            Report::Progress { done, total, name } => {
+            Report::Progress(progress) => {
                 if let Some(job) = &mut self.job {
-                    job.done = done;
-                    job.total = total;
-                    job.name = name;
+                    job.progress = progress;
                 }
             }
+            Report::Conflict { source, target } => self.conflict(&source, &target),
             Report::Finished { errors } => {
                 self.job = None;
+                if self.dialog.as_ref().is_some_and(|d| d.action == Action::Conflict) {
+                    self.dialog = None;
+                }
                 self.panels[self.active].marked.clear();
                 self.reload();
                 if !errors.is_empty() {
@@ -569,27 +894,32 @@ impl App {
 
     fn key(&mut self, event: &KeyEvent) {
         let sym = event.keysym;
-        let ctrl = self.modifiers.ctrl;
+        let (ctrl, alt, shift) = (self.modifiers.ctrl, self.modifiers.alt, self.modifiers.shift);
         if let Some(dialog) = &mut self.dialog {
             let key = match sym {
                 Keysym::Return | Keysym::KP_Enter => Key::Enter,
                 Keysym::Escape => Key::Escape,
                 Keysym::BackSpace => Key::Backspace,
+                Keysym::Left | Keysym::KP_Left => Key::Left,
+                Keysym::Right | Keysym::KP_Right => Key::Right,
+                Keysym::Tab | Keysym::ISO_Left_Tab => Key::Tab,
                 Keysym::u if ctrl => Key::Clear,
                 _ => match event.utf8.as_deref() {
                     Some(t) if !ctrl && !t.is_empty() => Key::Text(t),
                     _ => return,
                 },
             };
-            match dialog.key(key) {
-                Outcome::Open => {}
-                Outcome::Cancel => self.dialog = None,
-                Outcome::Accept(line) => {
-                    if let Some(d) = self.dialog.take() {
-                        self.accept(d.action, line);
-                    }
-                }
-            }
+            let outcome = dialog.key(key);
+            self.outcome(outcome);
+            self.redraw();
+            return;
+        }
+        if self.menu.is_some() {
+            self.menu_key(sym);
+            self.redraw();
+            return;
+        }
+        if self.quick_search(sym, event.utf8.as_deref(), ctrl || alt) {
             self.redraw();
             return;
         }
@@ -597,9 +927,12 @@ impl App {
         match sym {
             Keysym::Escape => {
                 if let Some(job) = &self.job {
-                    job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    job.stop();
                 }
             }
+            Keysym::Left | Keysym::KP_Left if alt => self.cmd(Cmd::Back),
+            Keysym::Right | Keysym::KP_Right if alt => self.cmd(Cmd::Forward),
+            Keysym::Home | Keysym::KP_Home if alt => self.cmd(Cmd::Home),
             Keysym::Up | Keysym::KP_Up => self.panel().move_by(-1),
             Keysym::Down | Keysym::KP_Down => self.panel().move_by(1),
             Keysym::Page_Up | Keysym::KP_Page_Up => self.panel().move_by(-(rows - 1).max(1)),
@@ -613,39 +946,107 @@ impl App {
             }
             Keysym::Return | Keysym::KP_Enter => self.enter(),
             Keysym::BackSpace => self.up(),
-            Keysym::Insert | Keysym::KP_Insert => {
-                self.panel().toggle_mark();
-                self.panel().move_by(1);
-            }
+            Keysym::Insert | Keysym::KP_Insert => self.cmd(Cmd::MarkToggle),
             Keysym::space => self.panel().toggle_mark(),
+            Keysym::KP_Multiply => self.cmd(Cmd::InvertMarks),
+            Keysym::F1 => self.cmd(Cmd::Keys),
+            Keysym::F2 => self.cmd(Cmd::Rename),
+            Keysym::F3 if ctrl => self.cmd(Cmd::SortName),
+            Keysym::F4 if ctrl => self.cmd(Cmd::SortExt),
+            Keysym::F5 if ctrl => self.cmd(Cmd::SortDate),
+            Keysym::F6 if ctrl => self.cmd(Cmd::SortSize),
             Keysym::F5 => self.cmd(Cmd::Copy),
             Keysym::F6 => self.cmd(Cmd::Move),
             Keysym::F7 => self.cmd(Cmd::NewFolder),
             Keysym::F8 | Keysym::Delete | Keysym::KP_Delete => self.cmd(Cmd::Trash),
+            Keysym::F9 => self.cmd(Cmd::Menu),
             Keysym::F10 => self.cmd(Cmd::Quit),
-            Keysym::h if ctrl => self.cmd(Cmd::Hidden),
-            Keysym::p if ctrl => self.cmd(Cmd::Panels),
-            Keysym::q if ctrl => self.cmd(Cmd::Quit),
-            Keysym::r if ctrl => self.reload(),
-            Keysym::a if ctrl => {
-                let panel = self.panel();
-                let all: Vec<String> = panel
-                    .entries
-                    .iter()
-                    .filter(|e| !e.is_parent())
-                    .map(|e| e.name.clone())
-                    .collect();
-                if panel.marked.len() == all.len() {
-                    panel.marked.clear();
-                } else {
-                    panel.marked = all.into_iter().collect();
-                }
-            }
+            Keysym::h | Keysym::H if ctrl => self.cmd(Cmd::Hidden),
+            Keysym::p | Keysym::P if ctrl => self.cmd(Cmd::Panels),
+            Keysym::q | Keysym::Q if ctrl => self.cmd(Cmd::Quit),
+            Keysym::r | Keysym::R if ctrl => self.cmd(Cmd::Reload),
+            Keysym::l | Keysym::L if ctrl => self.cmd(Cmd::Goto),
+            Keysym::u | Keysym::U if ctrl => self.cmd(Cmd::Swap),
+            Keysym::a | Keysym::A if ctrl && shift => self.cmd(Cmd::UnmarkAll),
+            Keysym::a | Keysym::A if ctrl => self.cmd(Cmd::MarkAll),
             _ => return,
         }
         let rows = self.layout.rows();
         self.panel().keep_visible(rows);
         self.redraw();
+    }
+
+    /// Typed letters jump to the first name starting with them; a letter that matches
+    /// nothing is not taken. Whether the key was the search's.
+    fn quick_search(&mut self, sym: Keysym, utf8: Option<&str>, modified: bool) -> bool {
+        if !self.search.is_empty() {
+            match sym {
+                Keysym::Escape => {
+                    self.search.clear();
+                    return true;
+                }
+                Keysym::BackSpace => {
+                    self.search.pop();
+                    if let Some(i) = self.panels[self.active].find(&self.search.clone()) {
+                        self.panel().set_cursor(i);
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        let typed = utf8.filter(|t| {
+            !modified
+                && !t.is_empty()
+                && t.chars().all(|c| !c.is_control())
+                && (*t != " " || !self.search.is_empty())
+        });
+        let Some(typed) = typed else {
+            // Any other key ends the search (and does what it does).
+            self.search.clear();
+            return false;
+        };
+        let wanted = format!("{}{typed}", self.search);
+        if let Some(i) = self.panels[self.active].find(&wanted) {
+            self.search = wanted;
+            self.panel().set_cursor(i);
+            let rows = self.layout.rows();
+            self.panel().keep_visible(rows);
+        }
+        true
+    }
+
+    fn menu_key(&mut self, sym: Keysym) {
+        let Some(mut open) = self.menu else {
+            return;
+        };
+        let (panels, active, single, busy) = (&self.panels, self.active, self.single, self.job.is_some());
+        let enabled = |c| state_of(panels, active, single, busy, c).enabled;
+        match sym {
+            Keysym::Escape | Keysym::F9 | Keysym::F10 => self.menu = None,
+            Keysym::Left | Keysym::KP_Left => {
+                self.menu = Some(menu::Open::new(open.menu + MENUS.len() - 1, true, enabled));
+            }
+            Keysym::Right | Keysym::KP_Right => {
+                self.menu = Some(menu::Open::new(open.menu + 1, true, enabled));
+            }
+            Keysym::Up | Keysym::KP_Up => {
+                open.item = open.step(open.item, -1, &enabled);
+                self.menu = Some(open);
+            }
+            Keysym::Down | Keysym::KP_Down => {
+                open.item = open.step(open.item, 1, &enabled);
+                self.menu = Some(open);
+            }
+            Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                if let Some(cmd) = open.cmd() {
+                    self.cmd(cmd);
+                    let rows = self.layout.rows();
+                    self.panel().keep_visible(rows);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn stop_repeat(&mut self) {
@@ -660,10 +1061,57 @@ impl App {
     }
 
     fn click(&mut self) {
+        let (x, y) = self.device(self.pointer_at);
+        let spot = self.geo.at(x, y);
         if self.dialog.is_some() {
+            let outcome = match spot {
+                Spot::Button(i) => self.dialog.as_ref().map(|d| d.press(i)),
+                Spot::Check => {
+                    if let Some(d) = &mut self.dialog {
+                        d.toggle_check();
+                    }
+                    None
+                }
+                _ => None,
+            };
+            if let Some(outcome) = outcome {
+                self.outcome(outcome);
+            }
+            self.redraw();
             return;
         }
-        let (x, y) = self.device(self.pointer_at);
+        if let Some(open) = self.menu {
+            match spot {
+                Spot::Item(i) => {
+                    let cmd = open.items().get(i).copied().flatten().map(|it| it.cmd);
+                    if let Some(cmd) = cmd {
+                        self.cmd(cmd);
+                    }
+                }
+                Spot::Title(i) if i != open.menu => self.menu = Some(menu::Open::new(i, false, |_| true)),
+                Spot::Dropdown => {}
+                // A click elsewhere only closes the menu.
+                _ => self.menu = None,
+            }
+            self.redraw();
+            return;
+        }
+        match spot {
+            Spot::Title(i) => {
+                self.search.clear();
+                self.menu = Some(menu::Open::new(i, false, |_| true));
+                self.redraw();
+                return;
+            }
+            Spot::Head(panel, key) => {
+                self.active = panel;
+                self.sort(panel, key);
+                self.redraw();
+                return;
+            }
+            _ => {}
+        }
+        self.search.clear();
         match self.layout.hit(x, y) {
             Hit::Row { panel, row } => {
                 self.active = panel;
@@ -686,9 +1134,29 @@ impl App {
             }
             Hit::Panel(panel) => self.active = panel,
             Hit::Key(cmd) => self.cmd(cmd),
-            Hit::Nothing => {}
+            Hit::Menu | Hit::Nothing => {}
         }
         self.redraw();
+    }
+
+    /// The pointer moved: an open menu follows it.
+    fn hover(&mut self) {
+        let Some(open) = self.menu else {
+            return;
+        };
+        let (x, y) = self.device(self.pointer_at);
+        let next = match self.geo.at(x, y) {
+            Spot::Item(i) => menu::Open {
+                item: Some(i),
+                ..open
+            },
+            Spot::Title(i) if i != open.menu => menu::Open::new(i, false, |_| true),
+            _ => open,
+        };
+        if next != open {
+            self.menu = Some(next);
+            self.redraw();
+        }
     }
 
     fn wheel(&mut self, steps: isize) {
@@ -705,13 +1173,46 @@ impl App {
 
 /// Open a file with its program (xdg-open), without waiting for it.
 fn open(path: &Path) {
-    match std::process::Command::new("xdg-open").arg(path).spawn() {
+    open_uri(path.as_os_str());
+}
+
+fn open_uri(what: impl AsRef<std::ffi::OsStr>) {
+    let what = what.as_ref();
+    match std::process::Command::new("xdg-open").arg(what).spawn() {
         // Reaped in a thread: xdg-open ends soon, the program it starts lives on.
         Ok(mut child) => {
             std::thread::spawn(move || child.wait());
         }
-        Err(e) => log::warn!("xdg-open {}: {e}", path.display()),
+        Err(e) => log::warn!("xdg-open {}: {e}", what.to_string_lossy()),
     }
+}
+
+/// Whether `cmd` can be used now, and its tick in the menu.
+fn state_of(panels: &[Panel; 2], active: usize, single: bool, busy: bool, cmd: Cmd) -> menu::State {
+    let p = &panels[active];
+    let in_trash = p.in_trash();
+    let at_trash_root = in_trash && p.trash_root.as_deref() == Some(p.dir.as_path());
+    let has_targets = !p.targets().is_empty();
+    let on_entry = p.current().is_some_and(|e| !e.is_parent());
+    let sorted = |k: SortKey| Some(p.sort.key == k);
+    let (enabled, checked) = match cmd {
+        Cmd::Rename => (on_entry && !in_trash, None),
+        Cmd::Copy | Cmd::Move | Cmd::Trash => (has_targets && !busy, None),
+        Cmd::NewFolder => (!in_trash, None),
+        Cmd::Back => (!p.back.is_empty(), None),
+        Cmd::Forward => (!p.forward.is_empty(), None),
+        Cmd::Restore => (at_trash_root && has_targets, None),
+        Cmd::Delete => (in_trash && has_targets && !busy, None),
+        Cmd::EmptyTrash => (!busy && !jantar_xdg::trash::is_empty(), None),
+        Cmd::SortName => (true, sorted(SortKey::Name)),
+        Cmd::SortExt => (true, sorted(SortKey::Ext)),
+        Cmd::SortDate => (true, sorted(SortKey::Date)),
+        Cmd::SortSize => (true, sorted(SortKey::Size)),
+        Cmd::Hidden => (true, Some(p.show_hidden)),
+        Cmd::Panels => (true, Some(!single)),
+        _ => (true, None),
+    };
+    menu::State { enabled, checked }
 }
 
 impl CompositorHandler for App {
@@ -969,6 +1470,7 @@ impl PointerHandler for App {
                     }
                 }
                 PointerEventKind::Press { button, .. } if *button == BTN_LEFT => self.click(),
+                PointerEventKind::Motion { .. } => self.hover(),
                 PointerEventKind::Axis { vertical, .. } => {
                     let steps = if vertical.discrete != 0 {
                         vertical.discrete as isize

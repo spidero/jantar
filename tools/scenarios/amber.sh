@@ -111,7 +111,42 @@ shot "$D/amber-6-single.png"
 # F6 in the one panel: the archive (below "..") goes to the other panel's folder.
 keys key Down key F6 sleep 500 key Return sleep 800
 check "moved to the other panel" '[[ -f $H/archiwum.tar.gz && ! -e $SCRATCH/kopie/archiwum.tar.gz ]]'
-keys key F10 sleep 300
+keys key ctrl+p sleep 300
+
+# Quick search "s" in the copies, F5 back home: the name is taken, the question comes;
+# Right moves from Skip to Keep both.
+keys type s key F5 sleep 500 key Return sleep 800 &
+K=$!
+sleep 1.6
+shot "$D/amber-8-conflict.png"
+wait $K
+keys key Right key Return sleep 800
+check "conflict keeps both" '[[ $(ls "$H" | grep -c "^skrypt") == 2 ]]'
+
+# F2 renames the file under the cursor.
+keys key F2 sleep 300 key ctrl+u type "nowa.sh" key Return sleep 600
+check "F2 renames" '[[ -f $SCRATCH/kopie/nowa.sh && ! -e $SCRATCH/kopie/skrypt.sh ]]'
+
+# A file made outside shows up in the panel by itself: find it and put it in the Trash.
+printf 'x\n' >"$H/zzz-z-zewnatrz.txt"
+sleep 0.8
+keys key Tab type zzz key F8 sleep 500 key Return sleep 800
+check "live refresh" '[[ -f $XDG_DATA_HOME/Trash/files/zzz-z-zewnatrz.txt ]]'
+
+# Sorting by size (Ctrl+F6), the menu (F9, View) and About (Help, second item).
+keys key ctrl+F6 sleep 300
+sleep 0.3
+shot "$D/amber-9-sorted.png"
+keys key F9 key Right key Right key Right sleep 300
+sleep 0.3
+shot "$D/amber-10-menu.png"
+keys key Right key Down key Return sleep 300
+sleep 0.4
+shot "$D/amber-11-about.png"
+keys key Escape key F1 sleep 300
+sleep 0.4
+shot "$D/amber-12-keys.png"
+keys key Escape key F10 sleep 300
 sleep 0.5
 check "F10 quits" '! kill -0 $A 2>/dev/null'
 

@@ -7,9 +7,11 @@
 mod app;
 mod dialog;
 mod draw;
+mod menu;
 mod ops;
 mod panel;
 mod tr;
+mod watch;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

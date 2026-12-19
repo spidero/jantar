@@ -9,31 +9,21 @@ use jantar_ui::{Rect, Style, Text, line_height};
 use jantar_xdg::{icons::Icons, mime::MimeDb};
 use tiny_skia::{Paint, Pixmap, PixmapPaint, Transform};
 
-use crate::dialog::Dialog;
+use crate::dialog::{Dialog, Press};
+use crate::menu::{self, Cmd, MENUS};
 use crate::ops::{Job, Kind};
-use crate::panel::{Entry, Panel};
+use crate::panel::{Entry, Panel, SortKey};
 use crate::tr::{self, Msg, tr};
 
-/// Commands of the function key bar (also reached by their keys).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Cmd {
-    Copy,
-    Move,
-    NewFolder,
-    Trash,
-    Hidden,
-    Panels,
-    Quit,
-}
-
 /// The bar: key label, text, command.
-pub const KEYS: [(&str, Msg, Cmd); 7] = [
+pub const KEYS: [(&str, Msg, Cmd); 8] = [
+    ("F1", Msg::MenuHelp, Cmd::Keys),
+    ("F2", Msg::Rename, Cmd::Rename),
     ("F5", Msg::Copy, Cmd::Copy),
     ("F6", Msg::Move, Cmd::Move),
     ("F7", Msg::NewFolder, Cmd::NewFolder),
     ("F8", Msg::ToTrash, Cmd::Trash),
-    ("^H", Msg::Hidden, Cmd::Hidden),
-    ("^P", Msg::Panels, Cmd::Panels),
+    ("F9", Msg::Menu, Cmd::Menu),
     ("F10", Msg::Quit, Cmd::Quit),
 ];
 
@@ -53,6 +43,8 @@ pub struct PanelBox {
     pub index: usize,
     pub x: u32,
     pub w: u32,
+    /// The title line (the folder).
+    pub top_y: u32,
     pub head_y: u32,
     pub rows_y: u32,
     pub rows: usize,
@@ -69,6 +61,8 @@ pub struct Layout {
     pub lh: u32,
     pub path_h: u32,
     pub row_h: u32,
+    /// The menu bar at the top.
+    pub menu: Rect,
     pub bar: Rect,
     pub panels: Vec<PanelBox>,
 }
@@ -84,6 +78,8 @@ pub enum Hit {
     /// Elsewhere on a panel.
     Panel(usize),
     Key(Cmd),
+    /// The menu bar (which title: [`Geometry`]).
+    Menu,
     Nothing,
 }
 
@@ -101,6 +97,13 @@ impl Layout {
         let row_h = lh.max(dp(s, 16.0)) + dp(s, 8.0);
         let foot_h = lh + dp(s, 10.0);
         let bar_h = lh + dp(s, 14.0);
+        let menu_h = lh + dp(s, 10.0);
+        let menu = Rect {
+            x: 0,
+            y: 0,
+            w,
+            h: menu_h,
+        };
         let bar = Rect {
             x: 0,
             y: h.saturating_sub(bar_h),
@@ -111,7 +114,9 @@ impl Layout {
         let n = visible.len().max(1) as u32;
         let each = w.saturating_sub(gap * (n - 1)) / n;
         let foot_y = bar.y.saturating_sub(foot_h);
-        let rows_y = path_h + head_h;
+        let top_y = menu_h;
+        let head_y = top_y + path_h;
+        let rows_y = head_y + head_h;
         let rows = (foot_y.saturating_sub(rows_y) / row_h.max(1)) as usize;
         let panels = visible
             .iter()
@@ -122,7 +127,8 @@ impl Layout {
                     index,
                     x,
                     w: if i as u32 == n - 1 { w - x } else { each },
-                    head_y: path_h,
+                    top_y,
+                    head_y,
                     rows_y,
                     rows: rows.max(1),
                     foot_y,
@@ -137,6 +143,7 @@ impl Layout {
             lh,
             path_h,
             row_h,
+            menu,
             bar,
             panels,
         }
@@ -148,6 +155,9 @@ impl Layout {
 
     pub fn hit(&self, x: i32, y: i32) -> Hit {
         let (x, y) = (x.max(0) as u32, y.max(0) as u32);
+        if y < self.menu.h {
+            return Hit::Menu;
+        }
         if y >= self.bar.y {
             let each = self.w / KEYS.len() as u32;
             // The last cell takes the rest of the width.
@@ -177,6 +187,78 @@ pub struct Scene<'a> {
     pub job: Option<&'a Job>,
     pub lang: Lang,
     pub home: Option<&'a Path>,
+    /// The open menu.
+    pub menu: Option<menu::Open>,
+    /// How each command looks in the menus.
+    pub state: &'a dyn Fn(Cmd) -> menu::State,
+    /// What was typed for the quick search in the active panel.
+    pub search: Option<&'a str>,
+}
+
+/// Where the drawn controls are, for the pointer.
+#[derive(Debug, Clone, Default)]
+pub struct Geometry {
+    /// The menu titles, in [`MENUS`] order.
+    pub titles: Vec<Rect>,
+    pub dropdown: Option<Rect>,
+    /// The open menu's items (rectangle, index in the menu).
+    pub items: Vec<(Rect, usize)>,
+    /// Column heads (rectangle, panel, what a click sorts by).
+    pub heads: Vec<(Rect, usize, SortKey)>,
+    pub dialog: Option<Rect>,
+    pub buttons: Vec<Rect>,
+    pub check: Option<Rect>,
+}
+
+/// A spot of [`Geometry`] under the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    Title(usize),
+    Item(usize),
+    /// In the open menu, not on an item (a separator).
+    Dropdown,
+    Head(usize, SortKey),
+    Button(usize),
+    Check,
+    /// In the dialog, on nothing.
+    Dialog,
+    /// None of these: the layout says what is there.
+    Other,
+}
+
+fn inside(r: &Rect, x: i32, y: i32) -> bool {
+    x >= r.x as i32 && y >= r.y as i32 && x < (r.x + r.w) as i32 && y < (r.y + r.h) as i32
+}
+
+impl Geometry {
+    pub fn at(&self, x: i32, y: i32) -> Spot {
+        if let Some(d) = &self.dialog {
+            if let Some(i) = self.buttons.iter().position(|r| inside(r, x, y)) {
+                return Spot::Button(i);
+            }
+            if self.check.as_ref().is_some_and(|r| inside(r, x, y)) {
+                return Spot::Check;
+            }
+            return if inside(d, x, y) {
+                Spot::Dialog
+            } else {
+                Spot::Other
+            };
+        }
+        if let Some(&(_, i)) = self.items.iter().find(|(r, _)| inside(r, x, y)) {
+            return Spot::Item(i);
+        }
+        if self.dropdown.as_ref().is_some_and(|r| inside(r, x, y)) {
+            return Spot::Dropdown;
+        }
+        if let Some(i) = self.titles.iter().position(|r| inside(r, x, y)) {
+            return Spot::Title(i);
+        }
+        if let Some(&(_, p, k)) = self.heads.iter().find(|(r, _, _)| inside(r, x, y)) {
+            return Spot::Head(p, k);
+        }
+        Spot::Other
+    }
 }
 
 /// File type icons, rendered once per size.
@@ -197,11 +279,30 @@ impl IconCache {
         }
     }
 
-    fn get(&mut self, dir: &Path, e: &Entry, px: u32) -> Option<&Pixmap> {
+    fn size(&mut self, px: u32) {
         if px != self.px {
             self.map.clear();
             self.px = px;
         }
+    }
+
+    /// An icon of the theme by its name.
+    fn named(&mut self, name: &str, px: u32) -> Option<&Pixmap> {
+        self.size(px);
+        let key = format!("#{name}");
+        if !self.map.contains_key(&key) {
+            let icon = self
+                .icons
+                // Some themes (Adwaita) have only the symbolic one.
+                .lookup_any(&[name, &format!("{name}-symbolic")], px, 1)
+                .and_then(|p| jantar_xdg::icons::render(&p, px));
+            self.map.insert(key.clone(), icon);
+        }
+        self.map.get(&key).and_then(Option::as_ref)
+    }
+
+    fn get(&mut self, dir: &Path, e: &Entry, px: u32) -> Option<&Pixmap> {
+        self.size(px);
         let names: Vec<String> = if e.is_parent() {
             vec!["go-up".into(), "folder".into()]
         } else if e.dir {
@@ -279,7 +380,7 @@ pub fn shown_path(panel: &Panel, lang: Lang, home: Option<&Path>) -> String {
     }
 }
 
-fn date(mtime: i64) -> String {
+pub fn date(mtime: i64) -> String {
     jiff::Timestamp::from_second(mtime)
         .ok()
         .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()))
@@ -294,16 +395,167 @@ pub fn draw(
     look: &Look,
     lay: &Layout,
     scene: &Scene,
-) {
+) -> Geometry {
+    let mut geo = Geometry::default();
     pm.fill(tiny_skia::Color::from_rgba8(look.bg.r, look.bg.g, look.bg.b, 255));
     let divider = mix(look.bg, look.fg, 0.15);
     fill(pm, 0, 0, lay.w, lay.bar.y, divider);
     for b in &lay.panels {
-        draw_panel(pm, text, icons, look, lay, b, scene);
+        draw_panel(pm, text, icons, look, lay, b, scene, &mut geo);
     }
     draw_bar(pm, text, look, lay, scene);
+    draw_menu_bar(pm, text, look, lay, scene, &mut geo);
+    if let Some(open) = scene.menu {
+        draw_dropdown(pm, text, look, lay, scene, open, &mut geo);
+    }
     if let Some(d) = scene.dialog {
-        draw_dialog(pm, text, look, lay, d, scene.lang);
+        draw_dialog(pm, text, icons, look, lay, d, scene.lang, &mut geo);
+    }
+    geo
+}
+
+fn draw_menu_bar(
+    pm: &mut Pixmap,
+    text: &mut Text,
+    look: &Look,
+    lay: &Layout,
+    scene: &Scene,
+    geo: &mut Geometry,
+) {
+    let s = lay.s;
+    let m = lay.menu;
+    fill(pm, 0, 0, m.w, m.h, mix(look.bg, look.fg, 0.05));
+    let st = style(look, lay.px, look.fg);
+    let pad = dp(s, 10.0);
+    let mut x = dp(s, 4.0);
+    let ty = (m.h.saturating_sub(lay.lh) / 2) as i32;
+    for (i, (title, _)) in MENUS.iter().enumerate() {
+        let label = tr(scene.lang, *title);
+        let w = text.measure(label, &st).0 + 2 * pad;
+        let r = Rect { x, y: 0, w, h: m.h };
+        let open = scene.menu.is_some_and(|o| o.menu == i);
+        let fg = if open {
+            fill(pm, r.x, r.y, r.w, r.h, look.accent);
+            on(look.accent)
+        } else {
+            look.fg
+        };
+        text.draw(pm, label, &style(look, lay.px, fg), (x + pad) as i32, ty, m);
+        geo.titles.push(r);
+        x += w;
+    }
+    fill(
+        pm,
+        0,
+        m.h.saturating_sub(dp(s, 1.0).max(1)),
+        m.w,
+        dp(s, 1.0).max(1),
+        mix(look.bg, look.fg, 0.12),
+    );
+}
+
+fn draw_dropdown(
+    pm: &mut Pixmap,
+    text: &mut Text,
+    look: &Look,
+    lay: &Layout,
+    scene: &Scene,
+    open: menu::Open,
+    geo: &mut Geometry,
+) {
+    let s = lay.s;
+    let Some(title) = geo.titles.get(open.menu).copied() else {
+        return;
+    };
+    let items = open.items();
+    let st = style(look, lay.px, look.fg);
+    let ks = style(look, lay.px * 0.86, look.fg);
+    let pad = dp(s, 10.0);
+    let gutter = dp(s, 22.0);
+    let label_w = items
+        .iter()
+        .flatten()
+        .map(|it| text.measure(tr(scene.lang, it.msg), &st).0)
+        .max()
+        .unwrap_or(0);
+    let key_w = items
+        .iter()
+        .flatten()
+        .map(|it| text.measure(it.key, &ks).0)
+        .max()
+        .unwrap_or(0);
+    let sep_h = dp(s, 9.0);
+    let item_h = lay.row_h;
+    let w = gutter + label_w + dp(s, 32.0) + key_w + pad;
+    let h = items
+        .iter()
+        .map(|it| if it.is_some() { item_h } else { sep_h })
+        .sum::<u32>()
+        + dp(s, 8.0);
+    let x = title.x.min(lay.w.saturating_sub(w));
+    let y = title.y + title.h;
+    let r = Rect { x, y, w, h };
+    // A soft shadow, then the box.
+    fill(
+        pm,
+        x + dp(s, 3.0),
+        y + dp(s, 3.0),
+        w,
+        h,
+        mix(look.bg, Color::rgb(0, 0, 0), 0.35),
+    );
+    fill(pm, x, y, w, h, look.bg);
+    outline(pm, x, y, w, h, dp(s, 1.0).max(1), mix(look.bg, look.fg, 0.25));
+    geo.dropdown = Some(r);
+    let muted = mix(look.fg, look.bg, 0.55);
+    let mut iy = y + dp(s, 4.0);
+    for (i, it) in items.iter().enumerate() {
+        let Some(it) = it else {
+            fill(
+                pm,
+                x + pad,
+                iy + sep_h / 2,
+                w - 2 * pad,
+                dp(s, 1.0).max(1),
+                mix(look.bg, look.fg, 0.15),
+            );
+            iy += sep_h;
+            continue;
+        };
+        let state = (scene.state)(it.cmd);
+        let row = Rect {
+            x: x + dp(s, 3.0),
+            y: iy,
+            w: w - dp(s, 6.0),
+            h: item_h,
+        };
+        let mut fg = if state.enabled { look.fg } else { muted };
+        let mut kfg = mix(fg, look.bg, 0.35);
+        if open.item == Some(i) && state.enabled {
+            fill(pm, row.x, row.y, row.w, row.h, look.accent);
+            fg = on(look.accent);
+            kfg = mix(fg, look.accent, 0.25);
+        }
+        let ty = (iy + item_h.saturating_sub(lay.lh) / 2) as i32;
+        if state.checked == Some(true) {
+            text.draw(pm, "✓", &style(look, lay.px, fg), (x + dp(s, 7.0)) as i32, ty, r);
+        }
+        text.draw(
+            pm,
+            tr(scene.lang, it.msg),
+            &style(look, lay.px, fg),
+            (x + gutter) as i32,
+            ty,
+            r,
+        );
+        let ks = style(look, lay.px * 0.86, kfg);
+        let kw = text.measure(it.key, &ks).0;
+        let ky = (iy + item_h.saturating_sub(line_height(lay.px * 0.86)) / 2) as i32;
+        text.draw(pm, it.key, &ks, (x + w - pad - kw) as i32, ky, r);
+        if state.enabled {
+            geo.items.push((row, i));
+        }
+        iy += item_h;
     }
 }
 
@@ -315,6 +567,7 @@ fn style<'a>(look: &'a Look, px: f32, color: Color) -> Style<'a> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_panel(
     pm: &mut Pixmap,
     text: &mut Text,
@@ -323,6 +576,7 @@ fn draw_panel(
     lay: &Layout,
     b: &PanelBox,
     scene: &Scene,
+    geo: &mut Geometry,
 ) {
     let s = lay.s;
     let panel = scene.panels[b.index];
@@ -331,11 +585,11 @@ fn draw_panel(
     let muted = mix(look.fg, look.bg, 0.45);
     let clip = Rect {
         x: b.x,
-        y: 0,
+        y: b.top_y,
         w: b.w,
-        h: lay.bar.y,
+        h: lay.bar.y - b.top_y,
     };
-    fill(pm, b.x, 0, b.w, lay.bar.y, look.bg);
+    fill(pm, b.x, b.top_y, b.w, lay.bar.y - b.top_y, look.bg);
 
     // Title: the folder, in the accent color on the active panel.
     let (title_bg, title_fg) = if active {
@@ -343,11 +597,11 @@ fn draw_panel(
     } else {
         (mix(look.bg, look.fg, 0.08), look.fg)
     };
-    fill(pm, b.x, 0, b.w, lay.path_h, title_bg);
+    fill(pm, b.x, b.top_y, b.w, lay.path_h, title_bg);
     let path = shown_path(panel, scene.lang, scene.home);
     let st = style(look, lay.px, title_fg);
     let shown = text.ellipsize(&path, &st, b.w.saturating_sub(2 * pad));
-    let ty = (lay.path_h.saturating_sub(lay.lh) / 2) as i32;
+    let ty = (b.top_y + lay.path_h.saturating_sub(lay.lh) / 2) as i32;
     text.draw(pm, &shown, &st, (b.x + pad) as i32, ty, clip);
 
     // Column heads.
@@ -363,12 +617,56 @@ fn draw_panel(
     let name_x = b.x + pad + icon_px + dp(s, 8.0);
     let name_w = size_right.saturating_sub(size_w + dp(s, 12.0) + name_x);
     let hy = (b.head_y + (b.rows_y - b.head_y).saturating_sub(line_height(small)) / 2) as i32;
-    text.draw(pm, tr(scene.lang, Msg::Name), &hs, name_x as i32, hy, clip);
-    let size_head = tr(scene.lang, Msg::Size);
-    let sw = text.measure(size_head, &hs).0;
-    text.draw(pm, size_head, &hs, size_right.saturating_sub(sw) as i32, hy, clip);
+    // The column sorted by carries an arrow (down: largest or newest first).
+    let sort = panel.sort;
+    let arrow = if sort.reverse { " ▼" } else { " ▲" };
+    let head = |key: SortKey, msg: Msg| {
+        let label = tr(scene.lang, msg);
+        match (sort.key == key, key) {
+            (true, _) => format!("{label}{arrow}"),
+            (false, SortKey::Name) if sort.key == SortKey::Ext => format!("{label} (.*){arrow}"),
+            _ => label.to_string(),
+        }
+    };
+    let head_rect = |x0: u32, x1: u32| Rect {
+        x: x0,
+        y: b.head_y,
+        w: x1.saturating_sub(x0),
+        h: b.rows_y - b.head_y,
+    };
+    let name_head = head(SortKey::Name, Msg::Name);
+    let accent_hs = style(look, small, look.accent);
+    let pick = |k: SortKey| {
+        if sort.key == k || (k == SortKey::Name && sort.key == SortKey::Ext) {
+            &accent_hs
+        } else {
+            &hs
+        }
+    };
+    text.draw(pm, &name_head, pick(SortKey::Name), name_x as i32, hy, clip);
+    let size_head = head(SortKey::Size, Msg::Size);
+    let sw = text.measure(&size_head, &hs).0;
+    text.draw(
+        pm,
+        &size_head,
+        pick(SortKey::Size),
+        size_right.saturating_sub(sw) as i32,
+        hy,
+        clip,
+    );
+    let size_left = size_right.saturating_sub(size_w.max(sw) + dp(s, 6.0));
+    geo.heads
+        .push((head_rect(b.x, size_left), b.index, SortKey::Name));
+    geo.heads.push((
+        head_rect(size_left, size_right + dp(s, 8.0)),
+        b.index,
+        SortKey::Size,
+    ));
     if show_date {
-        text.draw(pm, tr(scene.lang, Msg::Modified), &hs, date_x as i32, hy, clip);
+        let date_head = head(SortKey::Date, Msg::Modified);
+        text.draw(pm, &date_head, pick(SortKey::Date), date_x as i32, hy, clip);
+        geo.heads
+            .push((head_rect(date_x - dp(s, 6.0), b.x + b.w), b.index, SortKey::Date));
     }
     fill(
         pm,
@@ -485,7 +783,32 @@ fn draw_panel(
     let fs = style(look, small, muted);
     let foot = text.ellipsize(&foot, &fs, b.w.saturating_sub(2 * pad));
     let fy = (b.foot_y + (lay.bar.y - b.foot_y).saturating_sub(line_height(small)) / 2) as i32;
-    text.draw(pm, &foot, &fs, (b.x + pad) as i32, fy, clip);
+    if let (true, Some(search)) = (active, scene.search) {
+        // The quick search takes the footer: what was typed so far.
+        let top = b.foot_y + dp(s, 1.0).max(1);
+        fill(
+            pm,
+            b.x,
+            top,
+            b.w,
+            lay.bar.y - top,
+            mix(look.bg, look.accent, 0.18),
+        );
+        let line = format!("{} {search}", tr(lang, Msg::Find));
+        let st = style(look, small, look.fg);
+        text.draw(pm, &line, &st, (b.x + pad) as i32, fy, clip);
+        let cw = text.measure(&line, &st).0;
+        fill(
+            pm,
+            b.x + pad + cw + dp(s, 2.0),
+            fy as u32,
+            dp(s, 1.5).max(1),
+            line_height(small),
+            look.accent,
+        );
+    } else {
+        text.draw(pm, &foot, &fs, (b.x + pad) as i32, fy, clip);
+    }
 }
 
 fn draw_bar(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, scene: &Scene) {
@@ -500,12 +823,10 @@ fn draw_bar(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, scene: 
             Kind::Copy => Msg::Copying,
             Kind::Move => Msg::Moving,
             Kind::Trash => Msg::Trashing,
+            Kind::Delete => Msg::Deleting,
         };
-        let part = if job.total == 0 {
-            0.0
-        } else {
-            job.done as f32 / job.total as f32
-        };
+        let p = &job.progress;
+        let part = p.part();
         fill(
             pm,
             0,
@@ -514,20 +835,42 @@ fn draw_bar(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, scene: 
             bar.h,
             mix(bg, look.accent, 0.35),
         );
-        let line = format!(
-            "{} {}/{}: {}  (Esc)",
-            tr(scene.lang, what),
-            (job.done + 1).min(job.total),
-            job.total,
-            job.name
+        let lang = scene.lang;
+        let mut line = format!(
+            "{} {}/{}: {}",
+            tr(lang, what),
+            (p.items_done + 1).min(p.items_total),
+            p.items_total,
+            p.name
         );
+        if p.bytes_total > 0 {
+            line += &format!(
+                " · {} / {}",
+                tr::size(lang, p.bytes_done),
+                tr::size(lang, p.bytes_total)
+            );
+            if let Some(speed) = job.speed() {
+                line += &format!(" · {}/s", tr::size(lang, speed));
+            }
+            if let Some(eta) = job.eta() {
+                line += &format!(" · {}:{:02} {}", eta / 60, eta % 60, tr(lang, Msg::Left));
+            }
+        }
+        line += "  (Esc)";
         let st = style(look, lay.px, look.fg);
         let line = text.ellipsize(&line, &st, bar.w.saturating_sub(dp(s, 20.0)));
         text.draw(pm, &line, &st, dp(s, 10.0) as i32, ty, bar);
         return;
     }
     let each = bar.w / KEYS.len() as u32;
-    for (i, (key, msg, _)) in KEYS.iter().enumerate() {
+    let in_trash = scene.panels[scene.active].in_trash();
+    for (i, &(key, msg, cmd)) in KEYS.iter().enumerate() {
+        // In the Trash F8 deletes for good.
+        let msg = if cmd == Cmd::Trash && in_trash {
+            Msg::DeleteForever
+        } else {
+            msg
+        };
         let x = i as u32 * each;
         let cell = Rect {
             x,
@@ -550,12 +893,22 @@ fn draw_bar(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, scene: 
         let kx = x + dp(s, 8.0);
         text.draw(pm, key, &ks, kx as i32, ty, cell);
         let st = style(look, lay.px, look.fg);
-        let label = text.ellipsize(tr(scene.lang, *msg), &st, each.saturating_sub(kw + dp(s, 20.0)));
+        let label = text.ellipsize(tr(scene.lang, msg), &st, each.saturating_sub(kw + dp(s, 20.0)));
         text.draw(pm, &label, &st, (kx + kw + dp(s, 6.0)) as i32, ty, cell);
     }
 }
 
-fn draw_dialog(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, d: &Dialog, lang: Lang) {
+#[allow(clippy::too_many_arguments)]
+fn draw_dialog(
+    pm: &mut Pixmap,
+    text: &mut Text,
+    icons: &mut IconCache,
+    look: &Look,
+    lay: &Layout,
+    d: &Dialog,
+    lang: Lang,
+    geo: &mut Geometry,
+) {
     let s = lay.s;
     // Dim what is behind.
     let full = Rect {
@@ -570,50 +923,84 @@ fn draw_dialog(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, d: &
         pm.fill_rect(r, &shade, Transform::identity(), None);
     }
     let pad = dp(s, 16.0);
+    let icon_px = dp(s, 48.0);
+    let icon_room = if d.icon.is_some() {
+        icon_px + dp(s, 14.0)
+    } else {
+        0
+    };
     let w = lay.w.saturating_sub(dp(s, 40.0)).min(dp(s, 600.0));
-    let inner = w - 2 * pad;
+    let inner = w.saturating_sub(2 * pad);
+    let text_w = inner.saturating_sub(icon_room);
     let st = style(look, lay.px, look.fg);
-    let muted = mix(look.fg, look.bg, 0.45);
-    let mut lines: Vec<String> = text.wrap(&d.prompt, &st, inner, 3);
-    let extra: Vec<String> = d
+    let bold = style(look, lay.px * 1.08, look.fg);
+    let muted = mix(look.fg, look.bg, 0.4);
+    let small = lay.px * 0.86;
+    let ss = style(look, small, muted);
+    let lines: Vec<String> = text.wrap(&d.prompt, &bold, text_w, 3);
+    let title_lh = line_height(lay.px * 1.08);
+    // A line with a tab is two columns: the key (or label), then the text.
+    let col = d
         .lines
         .iter()
-        .take(8)
-        .map(|l| text.ellipsize(l, &st, inner))
-        .collect();
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(k, _)| text.measure(k, &st).0)
+        .max()
+        .map_or(0, |w| w + dp(s, 16.0));
     let field_h = if d.input.is_some() {
         lay.lh + dp(s, 12.0)
     } else {
         0
     };
-    let h = pad * 2
-        + lay.lh * (lines.len() + extra.len()) as u32
-        + field_h
-        + dp(s, 10.0) * 2
-        + line_height(lay.px * 0.86);
+    let btn_h = lay.lh + dp(s, 12.0);
+    let foot_h = if !d.buttons.is_empty() || d.check.is_some() {
+        btn_h
+    } else {
+        line_height(small)
+    };
+    let fixed = pad * 2 + title_lh * lines.len() as u32 + dp(s, 8.0) + field_h + dp(s, 14.0) + foot_h;
+    let room = (lay.h * 9 / 10).saturating_sub(fixed) / lay.lh.max(1);
+    let extra: Vec<&String> = d.lines.iter().take(room as usize).collect();
+    let body_h = (title_lh * lines.len() as u32 + dp(s, 8.0) + lay.lh * extra.len() as u32)
+        .max(if d.icon.is_some() { icon_px } else { 0 });
+    let h = pad * 2 + body_h + field_h + dp(s, 14.0) + foot_h;
     let x = (lay.w - w) / 2;
     let y = lay.h.saturating_sub(h) / 3;
     fill(pm, x, y, w, h, look.bg);
     outline(pm, x, y, w, h, dp(s, 1.0).max(1), look.accent);
     fill(pm, x, y, w, dp(s, 3.0), look.accent);
-    let mut ty = y + pad;
-    for l in lines.drain(..) {
-        text.draw(pm, &l, &st, (x + pad) as i32, ty as i32, full);
-        ty += lay.lh;
-    }
-    for l in &extra {
-        text.draw(
-            pm,
-            l,
-            &style(look, lay.px, muted),
+    geo.dialog = Some(Rect { x, y, w, h });
+    if let Some(icon) = d.icon.and_then(|n| icons.named(n, icon_px)) {
+        pm.draw_pixmap(
             (x + pad) as i32,
-            ty as i32,
-            full,
+            (y + pad) as i32,
+            icon.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
         );
+    }
+    let tx = x + pad + icon_room;
+    let mut ty = y + pad;
+    for l in &lines {
+        text.draw(pm, l, &bold, tx as i32, ty as i32, full);
+        ty += title_lh;
+    }
+    ty += dp(s, 8.0);
+    for l in &extra {
+        if let Some((k, v)) = l.split_once('\t') {
+            let ks = style(look, lay.px, look.accent);
+            text.draw(pm, k, &ks, tx as i32, ty as i32, full);
+            let v = text.ellipsize(v, &st, text_w.saturating_sub(col));
+            text.draw(pm, &v, &st, (tx + col) as i32, ty as i32, full);
+        } else {
+            let v = text.ellipsize(l, &st, text_w);
+            text.draw(pm, &v, &style(look, lay.px, muted), tx as i32, ty as i32, full);
+        }
         ty += lay.lh;
     }
+    ty = ty.max(y + pad + body_h);
     if let Some(input) = &d.input {
-        ty += dp(s, 10.0);
         let fy = ty;
         fill(pm, x + pad, fy, inner, field_h, mix(look.bg, look.fg, 0.07));
         outline(
@@ -639,30 +1026,111 @@ fn draw_dialog(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, d: &
             w: inner,
             h: field_h,
         };
-        let tx = x + pad + fpad;
-        let tyy = fy + (field_h - lay.lh) / 2;
-        text.draw(pm, shown, &st, tx as i32, tyy as i32, clip);
+        let ix = x + pad + fpad;
+        let iy = fy + (field_h - lay.lh) / 2;
+        text.draw(pm, shown, &st, ix as i32, iy as i32, clip);
         let cw = text.measure(shown, &st).0;
         fill(
             pm,
-            tx + cw + dp(s, 1.0),
-            tyy,
+            ix + cw + dp(s, 1.0),
+            iy,
             dp(s, 1.5).max(1),
             lay.lh,
             look.accent,
         );
         ty += field_h;
     }
-    ty += dp(s, 10.0);
-    let small = lay.px * 0.86;
-    text.draw(
-        pm,
-        tr_keys(d, lang),
-        &style(look, small, muted),
-        (x + pad) as i32,
-        ty as i32,
-        full,
-    );
+    ty += dp(s, 14.0);
+    if d.buttons.is_empty() && d.check.is_none() {
+        text.draw(pm, tr_keys(d, lang), &ss, (x + pad) as i32, ty as i32, full);
+        return;
+    }
+    // Buttons from the right, the first one leftmost; the check box on the left.
+    let bpad = dp(s, 14.0);
+    let widths: Vec<u32> = d
+        .buttons
+        .iter()
+        .map(|(l, _)| (text.measure(l, &st).0 + 2 * bpad).max(dp(s, 84.0)))
+        .collect();
+    let gap = dp(s, 8.0);
+    let total: u32 = widths.iter().sum::<u32>() + gap * widths.len().saturating_sub(1) as u32;
+    let mut bx = (x + w).saturating_sub(pad + total);
+    for (i, ((label, press), bw)) in d.buttons.iter().zip(&widths).enumerate() {
+        let r = Rect {
+            x: bx,
+            y: ty,
+            w: *bw,
+            h: btn_h,
+        };
+        let focused = i == d.focus;
+        let (bg, fg) = if focused {
+            (look.accent, on(look.accent))
+        } else {
+            (mix(look.bg, look.fg, 0.08), look.fg)
+        };
+        fill(pm, r.x, r.y, r.w, r.h, bg);
+        if !focused {
+            let edge = if *press == Press::Cancel {
+                mix(look.bg, look.fg, 0.2)
+            } else {
+                mix(look.bg, look.accent, 0.6)
+            };
+            outline(pm, r.x, r.y, r.w, r.h, dp(s, 1.0).max(1), edge);
+        }
+        let bst = style(look, lay.px, fg);
+        let lw = text.measure(label, &bst).0;
+        text.draw(
+            pm,
+            label,
+            &bst,
+            (r.x + (r.w.saturating_sub(lw)) / 2) as i32,
+            (r.y + (btn_h - lay.lh) / 2) as i32,
+            full,
+        );
+        geo.buttons.push(r);
+        bx += bw + gap;
+    }
+    if let Some((label, on_)) = &d.check {
+        let box_px = dp(s, 16.0);
+        let by = ty + (btn_h - box_px) / 2;
+        let bxx = x + pad;
+        fill(
+            pm,
+            bxx,
+            by,
+            box_px,
+            box_px,
+            if *on_ { look.accent } else { look.bg },
+        );
+        outline(pm, bxx, by, box_px, box_px, dp(s, 1.5).max(1), look.accent);
+        if *on_ {
+            let cs = style(look, lay.px * 0.9, on(look.accent));
+            let cw = text.measure("✓", &cs).0;
+            text.draw(
+                pm,
+                "✓",
+                &cs,
+                (bxx + box_px.saturating_sub(cw) / 2) as i32,
+                (by + box_px / 2) as i32 - (line_height(lay.px * 0.9) / 2) as i32,
+                full,
+            );
+        }
+        let lw = text.measure(label, &st).0;
+        text.draw(
+            pm,
+            label,
+            &st,
+            (bxx + box_px + dp(s, 8.0)) as i32,
+            (ty + (btn_h - lay.lh) / 2) as i32,
+            full,
+        );
+        geo.check = Some(Rect {
+            x: bxx,
+            y: ty,
+            w: box_px + dp(s, 8.0) + lw,
+            h: btn_h,
+        });
+    }
 }
 
 fn tr_keys(d: &Dialog, lang: Lang) -> &'static str {
@@ -690,11 +1158,12 @@ mod tests {
             lay.hit(5, (lay.panels[0].rows_y + lay.row_h * 2 + 1) as i32),
             Hit::Row { panel: 0, row: 2 }
         );
-        assert_eq!(lay.hit(5, 2), Hit::Panel(0));
-        assert_eq!(lay.hit(1, lay.bar.y as i32 + 2), Hit::Key(Cmd::Copy));
+        assert_eq!(lay.hit(5, lay.menu.h as i32 + 2), Hit::Panel(0));
+        assert_eq!(lay.hit(1, lay.bar.y as i32 + 2), Hit::Key(Cmd::Keys));
+        assert_eq!(lay.hit(5, 3), Hit::Menu);
         assert_eq!(lay.hit(999, lay.bar.y as i32 + 2), Hit::Key(Cmd::Quit));
         let one = Layout::new(1000, 600, 1.0, 14.0, &[1]);
         assert_eq!(one.panels[0].w, 1000);
-        assert_eq!(one.hit(900, 2), Hit::Panel(1));
+        assert_eq!(one.hit(900, one.menu.h as i32 + 2), Hit::Panel(1));
     }
 }

@@ -1,34 +1,112 @@
 //! File operations in a thread of their own: the window stays responsive and shows
-//! progress. Nothing is ever replaced: a name already taken at the target is an error
-//! for that entry (in the same folder a copy gets a free name, "name (2)").
+//! progress in bytes. A name already taken at the target is a question for the user
+//! (replace, skip, a new name, or cancel; once or for all); a folder into a folder of
+//! the same name is merged, asking only about the files that clash. A copy into its
+//! own folder gets a free name, "name (2)", without asking.
 
+use std::io::{self, Read, Write};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Copy,
     Move,
     Trash,
+    /// Out of the Trash for good.
+    Delete,
+}
+
+/// The user's answer to a name already taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Replace,
+    Skip,
+    /// The copy gets a free name, "name (2)".
+    Rename,
+    Cancel,
+}
+
+/// How far an operation is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub items_done: usize,
+    pub items_total: usize,
+    /// Bytes to copy (0 when nothing is copied: a rename, the Trash).
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub name: String,
+}
+
+impl Progress {
+    /// Done, 0..=1: by bytes when there are bytes to copy, else by entries.
+    pub fn part(&self) -> f32 {
+        if self.bytes_total > 0 {
+            (self.bytes_done as f64 / self.bytes_total as f64).min(1.0) as f32
+        } else if self.items_total > 0 {
+            (self.items_done as f32 / self.items_total as f32).min(1.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 /// What the thread reports.
 #[derive(Debug)]
 pub enum Report {
-    /// Entry `done` of `total` started: its name.
-    Progress { done: usize, total: usize, name: String },
+    Progress(Progress),
+    /// `target` exists: the thread waits for `Job::answer`.
+    Conflict {
+        source: PathBuf,
+        target: PathBuf,
+    },
     /// All done (or cancelled): one line per entry that failed.
-    Finished { errors: Vec<String> },
+    Finished {
+        errors: Vec<String>,
+    },
 }
 
-/// A running operation: cancel it with `cancel` (between entries).
+/// A running operation: `cancel` stops it (within a moment, also inside a big file).
 pub struct Job {
     pub kind: Kind,
     pub cancel: Arc<AtomicBool>,
-    pub done: usize,
-    pub total: usize,
-    pub name: String,
+    pub progress: Progress,
+    pub started: Instant,
+    answers: mpsc::Sender<(Answer, bool)>,
+}
+
+impl Job {
+    /// Answer a conflict; `all`: the same for every conflict still to come.
+    pub fn answer(&self, answer: Answer, all: bool) {
+        let _ = self.answers.send((answer, all));
+    }
+
+    pub fn stop(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        // A thread waiting for an answer is waiting no more.
+        self.answer(Answer::Cancel, true);
+    }
+
+    /// Seconds still to go, from the speed so far (None until it can be told).
+    pub fn eta(&self) -> Option<u64> {
+        let p = &self.progress;
+        let secs = self.started.elapsed().as_secs_f64();
+        if p.bytes_total == 0 || p.bytes_done == 0 || secs < 1.0 {
+            return None;
+        }
+        let rate = p.bytes_done as f64 / secs;
+        Some((p.bytes_total.saturating_sub(p.bytes_done) as f64 / rate).ceil() as u64)
+    }
+
+    /// Bytes per second so far.
+    pub fn speed(&self) -> Option<u64> {
+        let secs = self.started.elapsed().as_secs_f64();
+        (secs >= 1.0 && self.progress.bytes_done > 0).then(|| (self.progress.bytes_done as f64 / secs) as u64)
+    }
 }
 
 /// Where `item` goes when copied or moved to `dest`: into `dest` when that is a folder,
@@ -54,65 +132,426 @@ pub fn start(
     send: impl Fn(Report) + Send + 'static,
 ) -> Job {
     let cancel = Arc::new(AtomicBool::new(false));
+    let (answers, answer_rx) = mpsc::channel();
     let stop = cancel.clone();
     let total = items.len();
     std::thread::spawn(move || {
-        let mut errors = Vec::new();
-        let single = items.len() == 1;
-        for (i, item) in items.iter().enumerate() {
-            if stop.load(Ordering::Relaxed) {
-                break;
-            }
-            let name = item
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            send(Report::Progress {
-                done: i,
-                total,
-                name: name.clone(),
-            });
-            if let Err(e) = run_one(kind, item, dest.as_deref(), single) {
-                errors.push(format!("{name}: {e}"));
-            }
-        }
+        let mut w = Worker {
+            kind,
+            cancel: &stop,
+            send: &send,
+            answers: &answer_rx,
+            progress: Progress {
+                items_total: total,
+                ..Progress::default()
+            },
+            last_sent: None,
+            always: None,
+            errors: Vec::new(),
+        };
+        w.run(&items, dest.as_deref());
+        let errors = w.errors;
         send(Report::Finished { errors });
     });
     Job {
         kind,
         cancel,
-        done: 0,
-        total,
-        name: String::new(),
+        progress: Progress {
+            items_total: total,
+            ..Progress::default()
+        },
+        started: Instant::now(),
+        answers,
     }
 }
 
-fn run_one(kind: Kind, item: &Path, dest: Option<&Path>, single: bool) -> std::io::Result<()> {
-    let to = || {
-        dest.and_then(|d| target(item, d, single))
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no target"))
-    };
-    match kind {
-        Kind::Copy => jantar_xdg::files::copy_tree(item, &to()?),
-        Kind::Move => {
-            // Moved into the folder it is in: nothing to do.
-            if dest.is_some() && dest == item.parent() {
-                return Ok(());
-            }
-            let to = to()?;
-            if to == item {
-                return Ok(());
-            }
-            jantar_xdg::files::move_to(item, &to)
+const CHUNK: usize = 1 << 20;
+/// Progress reports at most this often.
+const TICK: Duration = Duration::from_millis(100);
+
+fn interrupted() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "cancelled")
+}
+
+struct Worker<'a> {
+    kind: Kind,
+    cancel: &'a AtomicBool,
+    send: &'a dyn Fn(Report),
+    answers: &'a mpsc::Receiver<(Answer, bool)>,
+    progress: Progress,
+    last_sent: Option<Instant>,
+    /// The answer chosen "for all".
+    always: Option<Answer>,
+    errors: Vec<String>,
+}
+
+impl Worker<'_> {
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn tick(&mut self, force: bool) {
+        if force || self.last_sent.is_none_or(|t| t.elapsed() >= TICK) {
+            self.last_sent = Some(Instant::now());
+            (self.send)(Report::Progress(self.progress.clone()));
         }
-        Kind::Trash => jantar_xdg::trash::put(item).map(|_| ()),
+    }
+
+    fn error(&mut self, path: &Path, e: &io::Error) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        self.errors.push(format!("{name}: {e}"));
+    }
+
+    fn run(&mut self, items: &[PathBuf], dest: Option<&Path>) {
+        let single = items.len() == 1;
+        // Bytes that will be copied: everything for a copy, a move only across disks.
+        let copies = |item: &Path| match (self.kind, dest) {
+            (Kind::Copy, _) => true,
+            (Kind::Move, Some(d)) => !jantar_xdg::files::same_device(item, d),
+            _ => false,
+        };
+        let mut total = 0;
+        for item in items {
+            if self.cancelled() {
+                break;
+            }
+            if copies(item) {
+                total += tree_size(item, self.cancel);
+            }
+        }
+        self.progress.bytes_total = total;
+        for (i, item) in items.iter().enumerate() {
+            if self.cancelled() {
+                break;
+            }
+            self.progress.items_done = i;
+            self.progress.name = item
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.tick(true);
+            let done = match (self.kind, dest) {
+                (Kind::Copy | Kind::Move, Some(dest)) => match target(item, dest, single) {
+                    Some(to) => self.transfer(item, &to),
+                    None => Err(io::Error::new(io::ErrorKind::InvalidInput, "no target")),
+                },
+                (Kind::Copy | Kind::Move, None) => {
+                    Err(io::Error::new(io::ErrorKind::InvalidInput, "no target"))
+                }
+                (Kind::Trash, _) => jantar_xdg::trash::put(item).map(|_| ()),
+                (Kind::Delete, _) => delete(item),
+            };
+            match done {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => break,
+                Err(e) => self.error(item, &e),
+                Ok(()) => {}
+            }
+        }
+        self.progress.items_done = items.len();
+        self.tick(true);
+    }
+
+    /// Copy or move one selected entry to `to`.
+    fn transfer(&mut self, item: &Path, to: &Path) -> io::Result<()> {
+        if to == item {
+            return Ok(());
+        }
+        let meta = item.symlink_metadata()?;
+        // A folder cannot go into itself or one of its subfolders.
+        if meta.is_dir()
+            && let (Ok(from), Some(Ok(parent))) = (item.canonicalize(), to.parent().map(Path::canonicalize))
+            && parent.starts_with(&from)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a folder cannot go into itself",
+            ));
+        }
+        if self.kind == Kind::Move {
+            self.move_item(item, to)
+        } else {
+            self.copy_item(item, to)
+        }
+    }
+
+    /// `to` is taken: what to do. A cancel stops the whole operation.
+    fn ask(&mut self, from: &Path, to: &Path) -> Answer {
+        if let Some(a) = self.always {
+            return a;
+        }
+        (self.send)(Report::Conflict {
+            source: from.to_path_buf(),
+            target: to.to_path_buf(),
+        });
+        let (answer, all) = self.answers.recv().unwrap_or((Answer::Cancel, true));
+        if all {
+            self.always = Some(answer);
+        }
+        if answer == Answer::Cancel {
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+        answer
+    }
+
+    /// Resolve a taken target: Ok(None) skips, else the path to write and whether it
+    /// replaces what is there.
+    fn resolve(&mut self, from: &Path, to: &Path, copied: bool) -> io::Result<Option<(PathBuf, bool)>> {
+        match self.ask(from, to) {
+            Answer::Cancel => Err(interrupted()),
+            Answer::Skip => {
+                if copied {
+                    self.progress.bytes_done += tree_size(from, self.cancel);
+                }
+                Ok(None)
+            }
+            Answer::Rename => {
+                let dir = to.parent().unwrap_or(Path::new("/"));
+                let name = to.file_name().unwrap_or_default();
+                Ok(Some((jantar_xdg::files::free_name(dir, name)?, false)))
+            }
+            Answer::Replace => {
+                if is_real_dir(to) {
+                    // Only a folder is put in a folder's place (merged above).
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "a folder of that name is there",
+                    ));
+                }
+                Ok(Some((to.to_path_buf(), true)))
+            }
+        }
+    }
+
+    /// Copy `from` to `to`; errors inside a folder are noted and the rest goes on.
+    fn copy_item(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        if self.cancelled() {
+            return Err(interrupted());
+        }
+        let meta = from.symlink_metadata()?;
+        let mut to = to.to_path_buf();
+        let mut replace = false;
+        if to.symlink_metadata().is_ok() {
+            if meta.is_dir() && is_real_dir(&to) {
+                return self.copy_children(from, &to);
+            }
+            match self.resolve(from, &to, true)? {
+                None => return Ok(()),
+                Some((t, r)) => (to, replace) = (t, r),
+            }
+        }
+        let kind = meta.file_type();
+        if kind.is_dir() {
+            if replace {
+                std::fs::remove_file(&to)?;
+            }
+            std::fs::create_dir(&to)?;
+            self.copy_children(from, &to)?;
+            let _ = std::fs::set_permissions(&to, meta.permissions());
+            Ok(())
+        } else if kind.is_symlink() {
+            if replace {
+                std::fs::remove_file(&to)?;
+            }
+            symlink(std::fs::read_link(from)?, &to)
+        } else if kind.is_file() {
+            self.copy_file(from, &to, &meta, replace)
+        } else {
+            // Devices, pipes and sockets are not copied.
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "not a regular file or folder",
+            ))
+        }
+    }
+
+    fn copy_children(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            match self.copy_item(&entry.path(), &to.join(entry.file_name())) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
+                Err(e) => self.error(&entry.path(), &e),
+                Ok(()) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Copy a file in chunks (progress, cancel). A replaced file is written next to the
+    /// old one and renamed over it: the old one stays whole until the new one is.
+    fn copy_file(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        meta: &std::fs::Metadata,
+        replace: bool,
+    ) -> io::Result<()> {
+        let write_to = if replace {
+            let name = to.file_name().unwrap_or_default().to_string_lossy();
+            to.with_file_name(format!(".{name}.amber-part"))
+        } else {
+            to.to_path_buf()
+        };
+        let mut src = std::fs::File::open(from)?;
+        let mut dst = std::fs::File::create_new(&write_to)?;
+        let copied = (|| {
+            let mut buf = vec![0u8; CHUNK];
+            loop {
+                if self.cancelled() {
+                    return Err(interrupted());
+                }
+                let n = match src.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e),
+                };
+                dst.write_all(&buf[..n])?;
+                self.progress.bytes_done += n as u64;
+                self.tick(false);
+            }
+            dst.set_permissions(meta.permissions())?;
+            if let Ok(t) = meta.modified() {
+                let _ = dst.set_modified(t);
+            }
+            Ok(())
+        })();
+        drop(dst);
+        let done = copied.and_then(|()| {
+            if replace {
+                std::fs::rename(&write_to, to)
+            } else {
+                Ok(())
+            }
+        });
+        if done.is_err() {
+            // Nothing half-made stays behind.
+            let _ = std::fs::remove_file(&write_to);
+        }
+        done
+    }
+
+    /// Move `from` to `to`: a rename on one disk, a copy and removal across disks (each
+    /// file removed once its copy is whole).
+    fn move_item(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        if self.cancelled() {
+            return Err(interrupted());
+        }
+        let meta = from.symlink_metadata()?;
+        let mut to = to.to_path_buf();
+        let mut replace = false;
+        if to.symlink_metadata().is_ok() {
+            if meta.is_dir() && is_real_dir(&to) {
+                self.move_children(from, &to)?;
+                // Left behind only when something in it stayed (skipped, failed).
+                let _ = std::fs::remove_dir(from);
+                return Ok(());
+            }
+            let across = !jantar_xdg::files::same_device(from, to.parent().unwrap_or(Path::new("/")));
+            match self.resolve(from, &to, across)? {
+                None => return Ok(()),
+                Some((t, r)) => (to, replace) = (t, r),
+            }
+        }
+        let renamed = if replace {
+            if meta.is_dir() {
+                // A folder in a file's place: the file goes first.
+                std::fs::remove_file(&to).and_then(|()| jantar_xdg::files::rename_new(from, &to))
+            } else {
+                std::fs::rename(from, &to)
+            }
+        } else {
+            jantar_xdg::files::rename_new(from, &to)
+        };
+        match renamed {
+            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
+            other => return other,
+        }
+        let kind = meta.file_type();
+        if kind.is_dir() {
+            if replace {
+                std::fs::remove_file(&to)?;
+            }
+            std::fs::create_dir(&to)?;
+            self.move_children(from, &to)?;
+            let _ = std::fs::set_permissions(&to, meta.permissions());
+            std::fs::remove_dir(from)
+        } else if kind.is_symlink() {
+            if replace {
+                std::fs::remove_file(&to)?;
+            }
+            symlink(std::fs::read_link(from)?, &to)?;
+            std::fs::remove_file(from)
+        } else if kind.is_file() {
+            self.copy_file(from, &to, &meta, replace)?;
+            std::fs::remove_file(from)
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "not a regular file or folder",
+            ))
+        }
+    }
+
+    fn move_children(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            match self.move_item(&entry.path(), &to.join(entry.file_name())) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
+                Err(e) => self.error(&entry.path(), &e),
+                Ok(()) => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_real_dir(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_dir())
+}
+
+/// Bytes of the files in `path` (links not followed).
+fn tree_size(path: &Path, cancel: &AtomicBool) -> u64 {
+    let Ok(meta) = path.symlink_metadata() else {
+        return 0;
+    };
+    if !meta.is_dir() {
+        return if meta.is_file() { meta.len() } else { 0 };
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut sum = 0;
+    for entry in entries.flatten() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        sum += tree_size(&entry.path(), cancel);
+    }
+    sum
+}
+
+/// Delete for good (only offered in the Trash): an item of the Trash with its info, or
+/// something inside one of its folders.
+fn delete(item: &Path) -> io::Result<()> {
+    let root = jantar_xdg::trash::files_dir();
+    if let (Some(root), Some(name)) = (root, item.file_name())
+        && item.parent() == Some(root.as_path())
+    {
+        return jantar_xdg::trash::delete(&name.to_string_lossy());
+    }
+    if is_real_dir(item) {
+        std::fs::remove_dir_all(item)
+    } else {
+        std::fs::remove_file(item)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
 
     fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("amber-ops-{name}-{}", std::process::id()));
@@ -121,42 +560,154 @@ mod tests {
         dir
     }
 
-    fn run(kind: Kind, items: Vec<PathBuf>, dest: Option<PathBuf>) -> Vec<String> {
+    /// Run to the end, answering every conflict with `answer`; the errors and how many
+    /// conflicts were asked.
+    fn run(
+        kind: Kind,
+        items: Vec<PathBuf>,
+        dest: Option<PathBuf>,
+        answer: (Answer, bool),
+    ) -> (Vec<String>, usize) {
         let (tx, rx) = mpsc::channel();
-        start(kind, items, dest, move |r| {
+        let job = start(kind, items, dest, move |r| {
             let _ = tx.send(r);
         });
+        let mut asked = 0;
         loop {
             match rx.recv().expect("report") {
-                Report::Finished { errors } => return errors,
-                Report::Progress { .. } => {}
+                Report::Finished { errors } => return (errors, asked),
+                Report::Conflict { .. } => {
+                    asked += 1;
+                    job.answer(answer.0, answer.1);
+                }
+                Report::Progress(p) => assert!(p.bytes_done <= p.bytes_total || p.bytes_total == 0),
             }
         }
     }
 
+    fn read(p: &Path) -> String {
+        std::fs::read_to_string(p).expect("read")
+    }
+
     #[test]
-    fn copy_move_never_replace() {
+    fn conflicts_are_asked() {
         let d = tmp("cm");
         let (a, b) = (d.join("a"), d.join("b"));
         std::fs::create_dir_all(a.join("sub")).expect("mkdir");
-        std::fs::create_dir(&b).expect("mkdir");
-        std::fs::write(a.join("f.txt"), "1").expect("write");
+        std::fs::create_dir_all(b.join("sub")).expect("mkdir");
+        std::fs::write(a.join("f.txt"), "new").expect("write");
         std::fs::write(a.join("sub/g.txt"), "2").expect("write");
+        std::fs::write(a.join("sub/h.txt"), "3").expect("write");
         std::fs::write(b.join("f.txt"), "old").expect("write");
+        std::fs::write(b.join("sub/g.txt"), "old").expect("write");
+        let items = || vec![a.join("f.txt"), a.join("sub")];
 
-        // Into another folder: the clash is an error, the rest is copied.
-        let errors = run(Kind::Copy, vec![a.join("f.txt"), a.join("sub")], Some(b.clone()));
-        assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(std::fs::read_to_string(b.join("f.txt")).expect("read"), "old");
-        assert_eq!(std::fs::read_to_string(b.join("sub/g.txt")).expect("read"), "2");
+        // Skip: nothing replaced, the folder merged (h.txt is new there).
+        let (errors, asked) = run(Kind::Copy, items(), Some(b.clone()), (Answer::Skip, false));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(asked, 2);
+        assert_eq!(read(&b.join("f.txt")), "old");
+        assert_eq!(read(&b.join("sub/g.txt")), "old");
+        assert_eq!(read(&b.join("sub/h.txt")), "3");
 
-        // Into its own folder: a free name.
-        assert!(run(Kind::Copy, vec![a.join("f.txt")], Some(a.clone())).is_empty());
+        // Replace for all: asked once.
+        let (errors, asked) = run(Kind::Copy, items(), Some(b.clone()), (Answer::Replace, true));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(asked, 1);
+        assert_eq!(read(&b.join("f.txt")), "new");
+        assert_eq!(read(&b.join("sub/g.txt")), "2");
+        assert!(!b.join(".f.txt.amber-part").exists());
+
+        // A new name.
+        let (_, asked) = run(
+            Kind::Copy,
+            vec![a.join("f.txt")],
+            Some(b.clone()),
+            (Answer::Rename, false),
+        );
+        assert_eq!(asked, 1);
+        assert_eq!(read(&b.join("f (2).txt")), "new");
+
+        // Cancel: nothing more happens.
+        std::fs::write(a.join("z.txt"), "z").expect("write");
+        let (_, asked) = run(
+            Kind::Copy,
+            vec![a.join("f.txt"), a.join("z.txt")],
+            Some(b.clone()),
+            (Answer::Cancel, false),
+        );
+        assert_eq!(asked, 1);
+        assert!(!b.join("z.txt").exists());
+
+        // Into its own folder: a free name, no question.
+        let (errors, asked) = run(
+            Kind::Copy,
+            vec![a.join("f.txt")],
+            Some(a.clone()),
+            (Answer::Cancel, false),
+        );
+        assert!(errors.is_empty() && asked == 0);
         assert!(a.join("f (2).txt").exists());
 
+        // Move with merge: the source folder goes once empty.
+        let (errors, _) = run(
+            Kind::Move,
+            vec![a.join("sub")],
+            Some(b.clone()),
+            (Answer::Replace, true),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(!a.join("sub").exists());
         // One entry to a new name.
-        assert!(run(Kind::Move, vec![a.join("f (2).txt")], Some(b.join("new.txt"))).is_empty());
+        let (errors, _) = run(
+            Kind::Move,
+            vec![a.join("f (2).txt")],
+            Some(b.join("new.txt")),
+            (Answer::Skip, false),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
         assert!(b.join("new.txt").exists() && !a.join("f (2).txt").exists());
+        // Not into itself.
+        std::fs::create_dir_all(a.join("x/y")).expect("mkdir");
+        let (errors, _) = run(
+            Kind::Copy,
+            vec![a.join("x")],
+            Some(a.join("x/y")),
+            (Answer::Skip, false),
+        );
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn bytes_are_counted() {
+        let d = tmp("bytes");
+        std::fs::create_dir_all(d.join("src/in")).expect("mkdir");
+        std::fs::create_dir(d.join("dst")).expect("mkdir");
+        std::fs::write(d.join("src/big"), vec![7u8; 3 * CHUNK + 5]).expect("write");
+        std::fs::write(d.join("src/in/small"), "abc").expect("write");
+        let (tx, rx) = mpsc::channel();
+        start(Kind::Copy, vec![d.join("src")], Some(d.join("dst")), move |r| {
+            let _ = tx.send(r);
+        });
+        let mut last = Progress::default();
+        loop {
+            match rx.recv().expect("report") {
+                Report::Progress(p) => last = p,
+                Report::Finished { errors } => {
+                    assert!(errors.is_empty(), "{errors:?}");
+                    break;
+                }
+                Report::Conflict { .. } => panic!("no conflict here"),
+            }
+        }
+        assert_eq!(last.bytes_total, 3 * CHUNK as u64 + 8);
+        assert_eq!(last.bytes_done, last.bytes_total);
+        assert!((last.part() - 1.0).abs() < f32::EPSILON);
+        assert_eq!(
+            std::fs::metadata(d.join("dst/src/big")).expect("meta").len(),
+            3 * CHUNK as u64 + 5
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }
