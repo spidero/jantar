@@ -2,7 +2,9 @@
 # A different wallpaper on each monitor, in headless labwc with two outputs: the common
 # picture on one, [wallpaper.monitors.HEADLESS-2] on the other; the desktop menu on the
 # second monitor opens the settings on that monitor; a thumbnail clicked there writes its
-# own picture; without the section both monitors show the common one again.
+# own picture; without the section both monitors show the common one again. Then monitor 2
+# gets a slideshow of its own (stepped by `msg wallpaper-next`) while monitor 1 keeps the
+# common picture and then the common gradient; the settings show monitor 2's mode.
 #
 #   tools/scenarios/wallpaper-monitors.sh [--no-build]
 #
@@ -41,7 +43,7 @@ TOML
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput -p jantar-settings || exit 1
     fi
-    # No installed plugins: the desktop menu then starts with "Desktop settings…".
+    # Icons off: the desktop menu is "Add a tile…", "Desktop settings…".
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=$SCRATCH/none \
         XDG_STATE_HOME=$SCRATCH/state XDG_CACHE_HOME=$SCRATCH/cache \
         LANG=${LANG_TEST:-en_US.UTF-8} SCRATCH JANTAR_LOG=debug
@@ -85,7 +87,7 @@ check "monitor 2 shows its own picture" "is \$(color '$D/monitors-1.png' \$X2 30
 $TI move 5 5 sleep 300 >>"$D/ti.log" 2>&1 # warm up the virtual pointer
 $TI move $((X2 - 20)) 300 sleep 200 click right sleep 500 >>"$D/ti.log" 2>&1
 shot "$D/monitors-menu.png"
-$TI move $((X2 + 20)) 315 sleep 200 click left sleep 2500 >>"$D/ti.log" 2>&1
+$TI move $((X2 + 20)) 343 sleep 200 click left sleep 2500 >>"$D/ti.log" 2>&1
 SP=$(pgrep -nx jantar-settings)
 check "the menu started the settings" "[[ -n '$SP' ]]"
 check "on monitor 2" "tr '\\0' ' ' </proc/${SP:-0}/cmdline | grep -q -- '--monitor HEADLESS-2'"
@@ -127,5 +129,39 @@ PY
 sleep 2
 shot "$D/monitors-3.png"
 check "without its own picture monitor 2 shows the common one" "is \$(color '$D/monitors-3.png' \$X2 300) red"
+
+# A slideshow of its own on monitor 2 (in name order: red, blue, green).
+cat >>"$CONF" <<TOML
+[wallpaper.monitors.HEADLESS-2]
+mode = "slideshow"
+[wallpaper.monitors.HEADLESS-2.slideshow]
+dir = "$SCRATCH/pics"
+shuffle = false
+interval = "1h"
+transition = "none"
+TOML
+sleep 2
+ANSWER=$("$BIN" msg wallpaper-next 2>&1)
+echo "wallpaper-next: $ANSWER" >>"$RESULT"
+sleep 1.5
+shot "$D/monitors-4.png"
+check "monitor 2's own slideshow steps on" "is \$(color '$D/monitors-4.png' \$X2 300) blue"
+check "monitor 1 keeps the common picture" "is \$(color '$D/monitors-4.png' \$X1 300) red"
+check "the log names monitor 2's slideshow" "grep -q 'slideshow on HEADLESS-2' '$LOG'"
+
+# The common wallpaper becomes a gradient: monitor 2 keeps its slideshow.
+sed -i 's/^mode = "single"$/mode = "gradient"/' "$CONF"
+sleep 2.5
+shot "$D/monitors-5.png"
+check "monitor 1 shows the common gradient" "! is \$(color '$D/monitors-5.png' \$X1 300) red"
+check "monitor 2 keeps its slideshow" "is \$(color '$D/monitors-5.png' \$X2 300) blue"
+
+# The settings on monitor 2 show its own mode.
+JANTAR_SETTINGS_SIZE=720x620 "$REL/jantar-settings" --page wallpaper --monitor HEADLESS-2 >>"$D/settings.log" 2>&1 &
+SP=$!
+sleep 3
+shot "$D/monitors-settings-mode.png"
+kill "$SP" 2>/dev/null
+cp "$CONF" "$D/jantar-2.toml"
 check "shell alive" 'kill -0 $P 2>/dev/null'
 check "no panic" '! grep -q "panicked" "$LOG"'

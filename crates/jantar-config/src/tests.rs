@@ -497,12 +497,44 @@ fn a_monitor_with_its_own_wallpaper() {
                 [wallpaper.monitors.DP-3]\nfit = \"tile\"\n",
     );
     let w = &l.config.wallpaper;
-    assert_eq!(w.own("HDMI-A-1"), Some(("~/a.jpg", Fit::Fill)));
-    assert_eq!(w.own("DP-2"), Some(("~/b.png", Fit::Center)));
-    // Without a picture it follows the others, as does a monitor not named.
+    let pick = |name| w.own(name).map(|o| (o.mode, o.image, o.fit));
+    assert_eq!(
+        pick("HDMI-A-1"),
+        Some((WallpaperMode::Single, "~/a.jpg".into(), Fit::Fill))
+    );
+    assert_eq!(
+        pick("DP-2"),
+        Some((WallpaperMode::Single, "~/b.png".into(), Fit::Center))
+    );
+    // Without a picture or mode it follows the others, as does a monitor not named.
     assert_eq!(w.own("DP-3"), None);
     assert_eq!(w.own("eDP-1"), None);
+    assert_eq!(*w.for_output("eDP-1"), *w);
     err("[wallpaper.monitors.DP-1]\npicture = \"x.jpg\"\n");
+}
+
+#[test]
+fn a_monitor_with_its_own_mode() {
+    let l = ok(
+        "[wallpaper]\nmode = \"single\"\nimage = \"~/a.jpg\"\ncolor = \"#112233\"\n\n\
+                [wallpaper.slideshow]\ninterval = \"5m\"\n\n\
+                [wallpaper.monitors.DP-1]\nmode = \"slideshow\"\n\n\
+                [wallpaper.monitors.DP-1.slideshow]\nset = \"bieszczady\"\n\n\
+                [wallpaper.monitors.DP-2]\nmode = \"gradient\"\ncolor = \"#445566\"\n",
+    );
+    let w = &l.config.wallpaper;
+    let dp1 = w.own("DP-1").expect("own slideshow");
+    assert_eq!(dp1.mode, WallpaperMode::Slideshow);
+    assert_eq!(dp1.color, w.color);
+    // Its own slideshow table replaces the common one as a whole.
+    assert_eq!(dp1.slideshow.set, "bieszczady");
+    assert_eq!(dp1.slideshow.interval, Slideshow::default().interval);
+    let dp2 = w.own("DP-2").expect("own gradient");
+    assert_eq!(dp2.mode, WallpaperMode::Gradient);
+    assert_eq!(dp2.color.to_string(), "#445566");
+    assert_eq!(dp2.gradient, w.gradient);
+    assert!(dp2.monitors.is_empty());
+    err("[wallpaper.monitors.DP-1]\nmode = \"video\"\n");
 }
 
 #[test]

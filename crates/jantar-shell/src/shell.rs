@@ -299,9 +299,9 @@ pub struct Shell {
     running: bool,
     /// Decodes wallpaper images off the event loop.
     loader: Loader,
-    /// Present in `wallpaper.mode = "slideshow"`, with the timer that advances it.
-    slideshow: Option<Slideshow>,
-    slideshow_timer: Option<RegistrationToken>,
+    /// The running slideshows: the common one (key None) in `wallpaper.mode = "slideshow"`
+    /// and one for each monitor with its own slideshow, each with the timer advancing it.
+    slideshows: Vec<Show>,
     /// Icons on the primary output's wallpaper.
     desktop: desktop::Desktop,
     /// Plugin tiles on the desktop.
@@ -616,8 +616,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         reload_pending: false,
         running: true,
         loader: Loader::new(done_tx),
-        slideshow: None,
-        slideshow_timer: None,
+        slideshows: Vec::new(),
         desktop,
         tiles,
         last_press: 0,
@@ -843,11 +842,12 @@ impl Shell {
             .or_else(jantar_config::config_dir)
     }
 
-    /// What the wallpaper shows now (an image resolved); None for a plain color.
-    fn wallpaper_image(&self) -> Option<loader::Source> {
-        let cfg = &self.config.wallpaper;
+    /// What a wallpaper shows now (an image resolved); None for a plain color. `key`
+    /// names the slideshow: None for the common one, else the monitor.
+    fn wallpaper_image(&self, cfg: &jantar_config::Wallpaper, key: Option<&str>) -> Option<loader::Source> {
         match cfg.mode {
             WallpaperMode::Slideshow => self
+                .show(key)?
                 .slideshow
                 .as_ref()?
                 .current()
@@ -859,78 +859,128 @@ impl Shell {
         }
     }
 
-    /// The slideshow's directory for the current configuration; None when not a slideshow.
-    fn slideshow_dir(&self) -> Option<PathBuf> {
-        let cfg = &self.config.wallpaper;
-        match cfg.mode {
-            WallpaperMode::Slideshow => self
-                .config_dir()
-                .and_then(|c| jantar_config::slideshow_source(&cfg.slideshow, &c))
-                .map(|s| s.dir().to_path_buf()),
-            WallpaperMode::Single | WallpaperMode::Gradient => None,
+    fn show(&self, key: Option<&str>) -> Option<&Show> {
+        self.slideshows.iter().find(|s| s.key.as_deref() == key)
+    }
+
+    /// The wallpaper settings behind slideshow `key`.
+    fn show_config(&self, key: Option<&str>) -> std::borrow::Cow<'_, jantar_config::Wallpaper> {
+        let w = &self.config.wallpaper;
+        match key {
+            Some(name) => w.for_output(name),
+            None => std::borrow::Cow::Borrowed(w),
         }
     }
 
-    /// Start, restart or stop the slideshow to match the configuration.
-    fn sync_slideshow(&mut self) {
-        self.rebuild_slideshow();
-        self.arm_slideshow_timer(); // removes the timer outside slideshow mode
+    /// The slideshows the configuration asks for, with their settings.
+    fn wanted_slideshows(w: &jantar_config::Wallpaper) -> Vec<(Option<String>, jantar_config::Slideshow)> {
+        let common = (w.mode == WallpaperMode::Slideshow).then(|| (None, w.slideshow.clone()));
+        let own = w.monitors.keys().filter_map(|name| {
+            let own = w.own(name)?;
+            (own.mode == WallpaperMode::Slideshow).then(|| (Some(name.clone()), own.slideshow))
+        });
+        common.into_iter().chain(own).collect()
     }
 
-    /// Point the slideshow at its directory. A new directory or order starts over; other
-    /// changes (interval) keep the image.
-    fn rebuild_slideshow(&mut self) {
-        let Some(dir) = self.slideshow_dir() else {
-            self.slideshow = None;
+    /// The slideshow's directory for its settings.
+    fn slideshow_dir(&self, cfg: &jantar_config::Slideshow) -> Option<PathBuf> {
+        self.config_dir()
+            .and_then(|c| jantar_config::slideshow_source(cfg, &c))
+            .map(|s| s.dir().to_path_buf())
+    }
+
+    /// Start, restart or stop the slideshows to match the configuration.
+    fn sync_slideshow(&mut self) {
+        let wanted = Self::wanted_slideshows(&self.config.wallpaper);
+        let handle = self.handle.clone();
+        self.slideshows.retain(|s| {
+            let keep = wanted.iter().any(|(k, _)| *k == s.key);
+            if !keep && let Some(token) = s.timer {
+                handle.remove(token);
+            }
+            keep
+        });
+        for (key, _) in wanted {
+            if self.show(key.as_deref()).is_none() {
+                self.slideshows.push(Show {
+                    key: key.clone(),
+                    slideshow: None,
+                    timer: None,
+                });
+            }
+            self.rebuild_slideshow(key.as_deref());
+            self.arm_slideshow_timer(key.as_deref());
+        }
+    }
+
+    /// Point slideshow `key` at its directory. A new directory or order starts over;
+    /// other changes (interval) keep the image.
+    fn rebuild_slideshow(&mut self, key: Option<&str>) {
+        let cfg = self.show_config(key).slideshow.clone();
+        let dir = self.slideshow_dir(&cfg);
+        let Some(show) = self.slideshows.iter_mut().find(|s| s.key.as_deref() == key) else {
             return;
         };
-        let shuffle = self.config.wallpaper.slideshow.shuffle;
-        if self
+        let Some(dir) = dir else {
+            show.slideshow = None;
+            return;
+        };
+        if show
             .slideshow
             .as_ref()
-            .is_none_or(|s| s.dir() != dir || s.shuffles() != shuffle)
+            .is_none_or(|s| s.dir() != dir || s.shuffles() != cfg.shuffle)
         {
-            let mut slideshow = Slideshow::new(dir, shuffle);
+            let mut slideshow = Slideshow::new(dir, cfg.shuffle);
             match slideshow.next() {
-                Some(first) => log::info!("slideshow: {}", first.display()),
-                None => warn_no_images(slideshow.dir(), !self.config.wallpaper.slideshow.dir.is_empty()),
+                Some(first) => log::info!("slideshow{}: {}", on_monitor(key), first.display()),
+                None => warn_no_images(slideshow.dir(), !cfg.dir.is_empty()),
             }
-            self.slideshow = Some(slideshow);
+            show.slideshow = Some(slideshow);
         }
     }
 
-    /// (Re)start the slideshow timer: the next image comes one interval from now.
-    fn arm_slideshow_timer(&mut self) {
-        if let Some(token) = self.slideshow_timer.take() {
+    /// (Re)start the timer of slideshow `key`: the next image comes one interval from now.
+    fn arm_slideshow_timer(&mut self, key: Option<&str>) {
+        let interval = self.show_config(key).slideshow.interval.0;
+        let Some(show) = self.slideshows.iter_mut().find(|s| s.key.as_deref() == key) else {
+            return;
+        };
+        if let Some(token) = show.timer.take() {
             self.handle.remove(token);
         }
-        // Armed in slideshow mode even with no source yet: each tick looks again, so a
-        // wallpaper set or picture folder that appears later is picked up.
-        if self.config.wallpaper.mode != WallpaperMode::Slideshow {
-            return;
-        }
-        let interval = self.config.wallpaper.slideshow.interval.0;
+        // Armed even with no source yet: each tick looks again, so a wallpaper set or
+        // picture folder that appears later is picked up.
+        let owned = key.map(str::to_string);
         let timer = Timer::from_duration(interval);
-        match self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
+        match self.handle.insert_source(timer, move |_, _, shell: &mut Shell| {
+            let key = owned.as_deref();
             // A wallpaper set installed or removed since (automatic choice, or the named
             // set came or went) moves the slideshow to its new directory.
-            let before = shell.slideshow.as_ref().map(|s| s.dir().to_path_buf());
-            shell.rebuild_slideshow();
-            if shell.slideshow.as_ref().map(Slideshow::dir) == before.as_deref() {
-                shell.slideshow_step(true);
-            } else {
-                shell.update_wallpapers();
+            let dir = |shell: &Shell| {
+                shell
+                    .show(key)
+                    .and_then(|s| s.slideshow.as_ref())
+                    .map(|s| s.dir().to_path_buf())
+            };
+            let before = dir(shell);
+            shell.rebuild_slideshow(key);
+            if dir(shell) == before {
+                shell.slideshow_step(key, true);
             }
-            TimeoutAction::ToDuration(shell.config.wallpaper.slideshow.interval.0)
+            shell.update_wallpapers();
+            TimeoutAction::ToDuration(shell.show_config(key).slideshow.interval.0)
         }) {
-            Ok(token) => self.slideshow_timer = Some(token),
+            Ok(token) => show.timer = Some(token),
             Err(e) => log::error!("cannot create slideshow timer: {e}"),
         }
     }
 
-    /// Show the next (or previous) slideshow image; returns its file name.
-    fn slideshow_step(&mut self, forward: bool) -> Option<String> {
-        let slideshow = self.slideshow.as_mut()?;
+    /// Move slideshow `key` to the next (or previous) image; returns its file name. The
+    /// caller updates the wallpapers.
+    fn slideshow_step(&mut self, key: Option<&str>, forward: bool) -> Option<String> {
+        let explicit = !self.show_config(key).slideshow.dir.is_empty();
+        let show = self.slideshows.iter_mut().find(|s| s.key.as_deref() == key)?;
+        let slideshow = show.slideshow.as_mut()?;
         let before = slideshow.current().map(Path::to_path_buf);
         let path = if forward {
             slideshow.next()
@@ -941,38 +991,42 @@ impl Shell {
             .and_then(Path::file_name)
             .map(|n| n.to_string_lossy().into_owned());
         match path {
-            Some(p) if before.as_deref() != Some(p) => log::info!("slideshow: {}", p.display()),
+            Some(p) if before.as_deref() != Some(p) => {
+                log::info!("slideshow{}: {}", on_monitor(key), p.display());
+            }
             Some(_) => {}
-            None => warn_no_images(slideshow.dir(), !self.config.wallpaper.slideshow.dir.is_empty()),
+            None => warn_no_images(slideshow.dir(), explicit),
         }
-        self.update_wallpapers();
         name
     }
 
     /// Bring every wallpaper in line with the configuration, output size and scale:
     /// request images that are not shown or loading yet, or fall back to the color.
     fn update_wallpapers(&mut self) {
-        let image = self.wallpaper_image();
-        let config_dir = self.config_dir();
-        let cfg = &self.config.wallpaper;
+        // What each output shows: its own wallpaper or the common one.
+        let wanted: HashMap<u32, (Option<loader::Source>, jantar_config::Fit, jantar_config::Color)> = self
+            .outputs
+            .iter()
+            .map(|(&id, entry)| {
+                let own = self.config.wallpaper.own(&entry.name);
+                let key = own.is_some().then_some(entry.name.as_str());
+                let cfg = own.as_ref().unwrap_or(&self.config.wallpaper);
+                (id, (self.wallpaper_image(cfg, key), cfg.fit, cfg.color))
+            })
+            .collect();
         // Outputs of the same size share one job.
         let mut jobs: Vec<(u64, loader::Key)> = self
             .outputs
             .values()
             .filter_map(|e| e.wallpaper.pending_job().cloned())
             .collect();
-        for entry in self.outputs.values_mut() {
-            // A monitor with its own picture shows it in every mode.
-            let own = cfg.own(&entry.name).and_then(|(path, fit)| {
-                let file = jantar_config::resolve_path(path, config_dir.as_deref()?)?;
-                Some((loader::Source::File(file), fit))
-            });
-            let (image, fit) = match &own {
-                Some((source, fit)) => (Some(source), *fit),
-                None => (image.as_ref(), cfg.fit),
+        for (id, entry) in &mut self.outputs {
+            let Some((image, fit, color)) = wanted.get(id) else {
+                continue;
             };
+            let (image, fit, color) = (image.as_ref(), *fit, *color);
             let wallpaper = &mut entry.wallpaper;
-            wallpaper.note_color(cfg.color);
+            wallpaper.note_color(color);
             if image.is_none() {
                 wallpaper.show_color(&self.globals, &self.qh);
                 entry.backdrop = None;
@@ -980,7 +1034,7 @@ impl Shell {
             }
             // The small copy is for the panel's blur and the screensaver.
             let blur = self.config.panel.blur.get() > 0 || self.config.screensaver.after.get() > 0;
-            let Some(key) = wallpaper.want(image, fit, cfg.color, blur) else {
+            let Some(key) = wallpaper.want(image, fit, color, blur) else {
                 continue;
             };
             let id = match jobs.iter().find(|(_, k)| *k == key) {
@@ -1010,10 +1064,10 @@ impl Shell {
         }
     }
 
-    /// Crossfade duration for slideshow changes and a changed gradient; None for a plain
-    /// switch.
-    fn crossfade(&self) -> Option<Duration> {
-        let cfg = &self.config.wallpaper;
+    /// Crossfade duration on `output` for slideshow changes and a changed gradient; None
+    /// for a plain switch.
+    fn crossfade(&self, output: &str) -> Option<Duration> {
+        let cfg = self.config.wallpaper.for_output(output);
         let ms = match cfg.mode {
             WallpaperMode::Slideshow if cfg.slideshow.transition == Transition::Crossfade => {
                 cfg.slideshow.transition_ms.get()
@@ -1024,8 +1078,16 @@ impl Shell {
         (ms > 0).then(|| Duration::from_millis(u64::from(ms)))
     }
 
+    /// Each output's crossfade duration.
+    fn crossfades(&self) -> HashMap<u32, Option<Duration>> {
+        self.outputs
+            .iter()
+            .map(|(&id, e)| (id, self.crossfade(&e.name)))
+            .collect()
+    }
+
     fn on_image_done(&mut self, done: loader::Done) {
-        let crossfade = self.crossfade();
+        let fades = self.crossfades();
         // One small copy for every output that takes this image.
         let backdrop = done
             .result
@@ -1033,14 +1095,12 @@ impl Shell {
             .ok()
             .and_then(|f| f.backdrop.clone())
             .map(std::rc::Rc::new);
-        for entry in self.outputs.values_mut() {
-            if entry.wallpaper.job_done(
-                &self.globals,
-                &self.qh,
-                done.id,
-                &done.result,
-                crossfade.is_some(),
-            ) {
+        for (id, entry) in &mut self.outputs {
+            let fade = fades.get(id).copied().flatten();
+            if entry
+                .wallpaper
+                .job_done(&self.globals, &self.qh, done.id, &done.result, fade.is_some())
+            {
                 if done.result.is_ok() {
                     log::debug!("wallpaper image ready on {}", entry.name);
                 }
@@ -1048,33 +1108,40 @@ impl Shell {
             }
         }
         self.update_backdrops();
-        self.maybe_start_crossfade(crossfade);
+        self.maybe_start_crossfade();
     }
 
-    /// Crossfades start together, once every output has its image; checked when an image
-    /// is ready and when an output that was still waiting for one goes away.
-    fn maybe_start_crossfade(&mut self, crossfade: Option<Duration>) {
-        let Some(duration) = crossfade else {
-            // Turned off while images waited for the others: show them now.
-            for entry in self.outputs.values_mut() {
+    /// Crossfades start together, once every output that fades has its image; checked
+    /// when an image is ready and when an output that was still waiting for one goes
+    /// away. Outputs without a crossfade show a waiting image at once.
+    fn maybe_start_crossfade(&mut self) {
+        let fades = self.crossfades();
+        let fade = |id: &u32| fades.get(id).copied().flatten();
+        for (id, entry) in &mut self.outputs {
+            if fade(id).is_none() {
+                // Turned off while the image waited for the others: show it now.
                 entry.wallpaper.show_ready_now();
             }
-            return;
-        };
-        if self.outputs.values().any(|e| e.wallpaper.pending_job().is_some())
-            || !self.outputs.values().any(|e| e.wallpaper.has_ready())
+        }
+        let fading = || self.outputs.iter().filter(|(id, _)| fade(id).is_some());
+        if fading().any(|(_, e)| e.wallpaper.pending_job().is_some())
+            || !fading().any(|(_, e)| e.wallpaper.has_ready())
         {
             return;
         }
-        for entry in self.outputs.values_mut() {
-            entry
-                .wallpaper
-                .start_transition(&self.globals, &self.qh, duration);
+        let mut longest = Duration::ZERO;
+        for (id, entry) in &mut self.outputs {
+            if let Some(duration) = fade(id) {
+                entry
+                    .wallpaper
+                    .start_transition(&self.globals, &self.qh, duration);
+                longest = longest.max(duration);
+            }
         }
-        log::debug!("crossfade started ({} ms)", duration.as_millis());
+        log::debug!("crossfade started ({} ms)", longest.as_millis());
         // Frame callbacks stop when an output is off: end the crossfades anyway. Only
         // overdue ones, so a crossfade started later is not cut short.
-        let timer = Timer::from_duration(duration + Duration::from_secs(1));
+        let timer = Timer::from_duration(longest + Duration::from_secs(1));
         if let Err(e) = self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
             for entry in shell.outputs.values_mut() {
                 entry.wallpaper.finish_overdue_transition();
@@ -1367,15 +1434,22 @@ impl Shell {
             }
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
             ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
-                if self.slideshow.is_none() {
+                if self.slideshows.is_empty() {
                     return "error: the slideshow is off (wallpaper.mode is not \"slideshow\")".into();
                 }
-                let name = self.slideshow_step(command == ipc::Command::WallpaperNext);
-                // The next automatic change comes a full interval after this one.
-                self.arm_slideshow_timer();
-                match name {
-                    Some(n) => format!("ok: {n}"),
-                    None => "error: no images in the slideshow directory".into(),
+                let forward = command == ipc::Command::WallpaperNext;
+                let keys: Vec<Option<String>> = self.slideshows.iter().map(|s| s.key.clone()).collect();
+                let mut names = Vec::new();
+                for key in keys {
+                    names.extend(self.slideshow_step(key.as_deref(), forward));
+                    // The next automatic change comes a full interval after this one.
+                    self.arm_slideshow_timer(key.as_deref());
+                }
+                self.update_wallpapers();
+                if names.is_empty() {
+                    "error: no images in the slideshow directory".into()
+                } else {
+                    format!("ok: {}", names.join(", "))
                 }
             }
         }
@@ -1488,13 +1562,13 @@ impl Shell {
         }
         if old.wallpaper != self.config.wallpaper {
             // The transition's kind and length do not restart the countdown.
-            let (o, n) = (&old.wallpaper.slideshow, &self.config.wallpaper.slideshow);
-            if old.wallpaper.mode != self.config.wallpaper.mode
-                || o.dir != n.dir
-                || o.set != n.set
-                || o.interval != n.interval
-                || o.shuffle != n.shuffle
-            {
+            let plan = |w| {
+                Self::wanted_slideshows(w)
+                    .into_iter()
+                    .map(|(k, s)| (k, s.dir, s.set, s.interval, s.shuffle))
+                    .collect::<Vec<_>>()
+            };
+            if plan(&old.wallpaper) != plan(&self.config.wallpaper) {
                 self.sync_slideshow();
             }
             self.update_wallpapers();
@@ -5024,6 +5098,19 @@ enum ItemMenuOn {
 
 /// A folder the user chose without pictures is worth a warning; the default one, with no
 /// wallpaper set installed, only means the plain color shows.
+/// One running slideshow and the timer advancing it.
+struct Show {
+    /// None for the common slideshow, else the monitor with its own.
+    key: Option<String>,
+    slideshow: Option<Slideshow>,
+    timer: Option<RegistrationToken>,
+}
+
+/// " on <monitor>" for a monitor's own slideshow in the log.
+fn on_monitor(key: Option<&str>) -> String {
+    key.map(|k| format!(" on {k}")).unwrap_or_default()
+}
+
 fn warn_no_images(dir: &Path, chosen: bool) {
     let kinds = jantar_config::IMAGE_EXTENSIONS.join(", ");
     if chosen {
@@ -5204,7 +5291,7 @@ impl OutputHandler for Shell {
         self.sync_panels(qh);
         self.reshow_notes();
         // The others may have been waiting for its image to start a crossfade.
-        self.maybe_start_crossfade(self.crossfade());
+        self.maybe_start_crossfade();
         // The remaining monitors may have been shifted by the compositor.
         crate::displays::restore(&self.config);
     }

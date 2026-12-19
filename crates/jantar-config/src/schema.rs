@@ -536,22 +536,54 @@ pub struct Wallpaper {
     pub monitors: std::collections::BTreeMap<String, MonitorWallpaper>,
 }
 
-/// One monitor's own wallpaper.
+/// One monitor's own wallpaper: what it sets replaces the common `[wallpaper]` value,
+/// what it leaves out is taken from there.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MonitorWallpaper {
-    /// Image path; empty = the same wallpaper as the other monitors.
+    /// None = a single image when `image` is set, else the same wallpaper as the other
+    /// monitors (files from before 0.13 had only `image` and `fit`).
+    pub mode: Option<WallpaperMode>,
+    /// Image path for the single mode.
     pub image: String,
     /// How the picture fits; None = `wallpaper.fit`.
     pub fit: Option<Fit>,
+    pub color: Option<Color>,
+    pub slideshow: Option<Slideshow>,
+    pub gradient: Option<crate::Gradient>,
+}
+
+impl MonitorWallpaper {
+    /// The mode this monitor shows; None when it follows the other monitors.
+    pub fn mode(&self) -> Option<WallpaperMode> {
+        self.mode
+            .or_else(|| (!self.image.trim().is_empty()).then_some(WallpaperMode::Single))
+    }
 }
 
 impl Wallpaper {
-    /// The monitor's own picture and fit, when it has one.
-    pub fn own(&self, output: &str) -> Option<(&str, Fit)> {
+    /// The monitor's own wallpaper, its missing values taken from the common one; None
+    /// when it shows the same wallpaper as the others.
+    pub fn own(&self, output: &str) -> Option<Self> {
         let m = self.monitors.get(output)?;
-        let image = m.image.trim();
-        (!image.is_empty()).then(|| (image, m.fit.unwrap_or(self.fit)))
+        let mode = m.mode()?;
+        Some(Self {
+            mode,
+            color: m.color.unwrap_or(self.color),
+            image: m.image.trim().to_string(),
+            fit: m.fit.unwrap_or(self.fit),
+            slideshow: m.slideshow.clone().unwrap_or_else(|| self.slideshow.clone()),
+            gradient: m.gradient.clone().unwrap_or_else(|| self.gradient.clone()),
+            monitors: Default::default(),
+        })
+    }
+
+    /// The wallpaper `output` shows: its own, else the common one.
+    pub fn for_output(&self, output: &str) -> std::borrow::Cow<'_, Self> {
+        match self.own(output) {
+            Some(own) => std::borrow::Cow::Owned(own),
+            None => std::borrow::Cow::Borrowed(self),
+        }
     }
 }
 

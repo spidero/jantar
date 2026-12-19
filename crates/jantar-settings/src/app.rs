@@ -27,7 +27,7 @@ use crate::keys_page::{self, KeysPage};
 use crate::mouse_page::{self, MousePage};
 use crate::night_page::{self, NightPage};
 use crate::notes_page::{self, NotesPage};
-use crate::panel_page::{self, PanelPage};
+use crate::panel_page::{self, PanelPage, Write};
 use crate::plugins_page::{self, PluginsPage};
 use crate::portal::{self, Kind};
 use crate::power_page::{self, PowerPage};
@@ -137,6 +137,9 @@ pub struct App {
     dragged_ms: Option<u32>,
     /// The monitor whose own wallpaper the page edits; None = all monitors.
     monitor: Option<String>,
+    /// The wallpaper the page edits: the chosen monitor's own (its missing values from
+    /// the common one), else the common one.
+    wall: jantar_config::Wallpaper,
     /// Connected monitors: connector name and description.
     monitors: Vec<(String, String)>,
     monitors_asked: bool,
@@ -338,13 +341,14 @@ impl App {
     ) -> (Self, Task<Message>) {
         let mut app = Self::new(doc, config, lang);
         app.monitor = monitor;
+        app.show_wall();
         let gallery = app.load_gallery();
         let page = app.update(Message::Page(page));
         (app, Task::batch([gallery, page]))
     }
 
     pub fn new(doc: ConfigDoc, config: Config, lang: Lang) -> Self {
-        let w = &config.wallpaper;
+        let w = config.wallpaper.clone();
         let sets = jantar_config::wallpaper_sets();
         let set_counts = sets
             .iter()
@@ -392,6 +396,7 @@ impl App {
             gallery: Gallery::default(),
             dragged_ms: None,
             monitor: None,
+            wall: w,
             monitors: Vec::new(),
             monitors_asked: false,
         }
@@ -405,7 +410,7 @@ impl App {
     /// The gallery's directory and the name of the automatic choice, worked out again
     /// only when the slideshow's `dir` or `set` changed.
     fn sources(&self) -> (Option<PathBuf>, String) {
-        let s = &self.config.wallpaper.slideshow;
+        let s = &self.wall.slideshow;
         let key = (s.dir.clone(), s.set.clone());
         if let Some((k, v)) = self.sources.borrow().as_ref()
             && *k == key
@@ -503,6 +508,7 @@ impl App {
         match self.doc.change(edit) {
             Ok(config) => {
                 self.config = config;
+                self.wall = self.edited_wall();
                 self.saves += 1;
                 self.status = Status::Saved(self.saves);
             }
@@ -672,35 +678,34 @@ impl App {
             Message::Chosen(Kind::Image, Ok(Some(path))) => return self.update(Message::Pick(path)),
             Message::Monitors(Ok(list)) => self.monitors = list,
             Message::Monitors(Err(e)) => eprintln!("jantar-settings: monitors: {e}"),
-            Message::Monitor(choice) => self.monitor = choice.name,
+            Message::Monitor(choice) => {
+                self.monitor = choice.name;
+                self.show_wall();
+                return self.load_gallery();
+            }
             Message::MonitorReset => {
                 if let Some(name) = self.monitor.clone() {
                     self.write(|d| d.remove(&["wallpaper", "monitors", &name]));
+                    self.show_wall();
+                    return self.load_gallery();
                 }
-            }
-            Message::Pick(path) if self.monitor.is_some() => {
-                let value = jantar_config::portable_path(&path);
-                let name = self.monitor.clone().unwrap_or_default();
-                self.write(|d| d.set(&["wallpaper", "monitors", &name, "image"], value));
             }
             Message::Pick(path) => {
                 let value = jantar_config::portable_path(&path);
                 self.image = value.clone();
-                self.write(|d| {
-                    d.set(&["wallpaper", "image"], value);
-                    d.set(&["wallpaper", "mode"], "single");
-                });
+                self.write_wall(Write::Strs(vec![(IMAGE, value), (MODE, "single".into())]));
             }
-            Message::Mode(m) => self.write(|d| d.set(&["wallpaper", "mode"], m.as_str())),
-            Message::Fit(c) => match self.monitor.clone() {
-                Some(name) => {
-                    self.write(|d| d.set(&["wallpaper", "monitors", &name, "fit"], c.value.as_str()))
+            Message::Mode(m) => {
+                self.write_wall(Write::Str(MODE, m.as_str().into()));
+                if self.monitor.is_some() {
+                    self.show_wall();
+                    return self.load_gallery();
                 }
-                None => self.write(|d| d.set(&["wallpaper", "fit"], c.value.as_str())),
-            },
+            }
+            Message::Fit(c) => self.write_wall(Write::Str(&["wallpaper", "fit"], c.value.as_str().into())),
             Message::Swatch(c) => {
                 self.color = c.to_string();
-                self.write(|d| d.set(&["wallpaper", "color"], c.to_string()));
+                self.write_wall(Write::Str(COLOR, c.to_string()));
             }
             Message::Term(m) => {
                 if let Some(w) = self.term.update(m, &self.config, lang) {
@@ -765,8 +770,8 @@ impl App {
                 }
             }
             Message::Gradient(m) => {
-                if let Some(w) = self.gradient.update(m, &self.config.wallpaper.gradient) {
-                    self.write(|d| w.apply(d));
+                if let Some(w) = self.gradient.update(m, &self.wall.gradient) {
+                    self.write_wall(w);
                 }
             }
             Message::Panel(m) => {
@@ -849,7 +854,7 @@ impl App {
             Message::ColorText(s) => {
                 self.color = s.clone();
                 match Color::try_from(s.trim().to_string()) {
-                    Ok(c) => self.write(|d| d.set(&["wallpaper", "color"], c.to_string())),
+                    Ok(c) => self.write_wall(Write::Str(COLOR, c.to_string())),
                     Err(_) => {
                         self.status = Status::Field(Field::Color, tr(lang, Msg::BadColor).into());
                     }
@@ -859,8 +864,8 @@ impl App {
                 self.image = s.clone();
                 let value = s.trim().to_string();
                 match self.resolve(&value) {
-                    _ if value.is_empty() => self.write(|d| d.set(&["wallpaper", "image"], "")),
-                    Some(p) if p.is_file() => self.write(|d| d.set(&["wallpaper", "image"], value)),
+                    _ if value.is_empty() => self.write_wall(Write::Str(IMAGE, value)),
+                    Some(p) if p.is_file() => self.write_wall(Write::Str(IMAGE, value)),
                     _ => self.status = Status::Field(Field::Image, tr(lang, Msg::NoFile).into()),
                 }
             }
@@ -868,8 +873,8 @@ impl App {
                 self.dir = s.clone();
                 let value = s.trim().to_string();
                 match self.resolve(&value) {
-                    _ if value.is_empty() => self.write(|d| d.set(&["wallpaper", "slideshow", "dir"], "")),
-                    Some(p) if p.is_dir() => self.write(|d| d.set(&["wallpaper", "slideshow", "dir"], value)),
+                    _ if value.is_empty() => self.write_wall(Write::Str(DIR, value)),
+                    Some(p) if p.is_dir() => self.write_wall(Write::Str(DIR, value)),
                     _ => self.status = Status::Field(Field::Dir, tr(lang, Msg::NoDir).into()),
                 }
                 return self.load_gallery();
@@ -882,10 +887,7 @@ impl App {
                 };
                 if !self.own_folder {
                     self.dir.clear();
-                    self.write(|d| {
-                        d.set(&["wallpaper", "slideshow", "dir"], "");
-                        d.set(&["wallpaper", "slideshow", "set"], set);
-                    });
+                    self.write_wall(Write::Strs(vec![(DIR, String::new()), (SET, set)]));
                 }
                 return self.load_gallery();
             }
@@ -894,7 +896,7 @@ impl App {
                 match jantar_config::Interval::try_from(s.trim().to_string()) {
                     Ok(i) => {
                         let v = i.to_string();
-                        self.write(|d| d.set(&["wallpaper", "slideshow", "interval"], v));
+                        self.write_wall(Write::Str(&["wallpaper", "slideshow", "interval"], v));
                     }
                     Err(_) => {
                         self.status = Status::Field(Field::Interval, tr(lang, Msg::BadInterval).into());
@@ -902,26 +904,95 @@ impl App {
                 }
             }
             Message::Transition(c) => {
-                self.write(|d| d.set(&["wallpaper", "slideshow", "transition"], c.value.as_str()));
+                self.write_wall(Write::Str(
+                    &["wallpaper", "slideshow", "transition"],
+                    c.value.as_str().into(),
+                ));
             }
             Message::TransitionMs(ms) => self.dragged_ms = Some(ms),
             Message::TransitionMsReleased => {
                 if let Some(ms) = self.dragged_ms.take() {
-                    self.write(|d| d.set(&["wallpaper", "slideshow", "transition_ms"], i64::from(ms)));
+                    self.write_wall(Write::Int(
+                        &["wallpaper", "slideshow", "transition_ms"],
+                        i64::from(ms),
+                    ));
                 }
             }
-            Message::Shuffle(b) => self.write(|d| d.set(&["wallpaper", "slideshow", "shuffle"], b)),
+            Message::Shuffle(b) => self.write_wall(Write::Bool(&["wallpaper", "slideshow", "shuffle"], b)),
         }
         Task::none()
     }
 
     /// The picture the page edits: the chosen monitor's own, else the common one.
     fn shown_image(&self) -> &str {
-        let w = &self.config.wallpaper;
+        if self.following() { "" } else { &self.wall.image }
+    }
+
+    /// The wallpaper the page edits, worked out from the configuration.
+    fn edited_wall(&self) -> jantar_config::Wallpaper {
         match &self.monitor {
-            Some(name) => w.monitors.get(name).map_or("", |m| m.image.as_str()),
-            None => &w.image,
+            Some(name) => self.config.wallpaper.for_output(name).into_owned(),
+            None => self.config.wallpaper.clone(),
         }
+    }
+
+    /// The chosen monitor shows the same wallpaper as the others.
+    fn following(&self) -> bool {
+        self.monitor
+            .as_ref()
+            .is_some_and(|name| self.config.wallpaper.own(name).is_none())
+    }
+
+    /// Fill the fields with the edited wallpaper (another monitor chosen, or its mode
+    /// changed).
+    fn show_wall(&mut self) {
+        let w = self.edited_wall();
+        self.image = w.image.clone();
+        self.dir = w.slideshow.dir.clone();
+        self.own_folder = !w.slideshow.dir.is_empty();
+        self.interval = w.slideshow.interval.to_string();
+        self.color = w.color.to_string();
+        self.gradient = GradientEditor::new(&w.gradient);
+        self.wall = w;
+    }
+
+    /// Write a wallpaper setting: to `[wallpaper]`, or with a monitor chosen to its
+    /// `[wallpaper.monitors.<name>]`. A monitor's own slideshow or gradient starts as a
+    /// copy of the common one, so changing one value keeps the others.
+    fn write_wall(&mut self, w: Write) {
+        let Some(name) = self.monitor.clone() else {
+            self.write(|d| w.apply(d));
+            return;
+        };
+        let common = self.config.wallpaper.clone();
+        let own = common.monitors.get(&name).cloned().unwrap_or_default();
+        self.write(|d| {
+            let at = |k: &[&str]| under_monitor(&name, k);
+            w.clone().apply_at(d, &at);
+            // The mode now decides which table the monitor needs.
+            let now = d
+                .config()
+                .ok()
+                .and_then(|c| c.wallpaper.monitors.get(&name).cloned())
+                .unwrap_or_default();
+            let copy = match now.mode() {
+                Some(WallpaperMode::Slideshow) if own.slideshow.is_none() => {
+                    Some(slideshow_write(&common.slideshow))
+                }
+                Some(WallpaperMode::Gradient) if own.gradient.is_none() => {
+                    Some(gradient_write(&common.gradient))
+                }
+                Some(WallpaperMode::Single) if now.image.trim().is_empty() && !common.image.is_empty() => {
+                    Some(Write::Str(IMAGE, common.image.clone()))
+                }
+                _ => None,
+            };
+            if let Some(copy) = copy {
+                copy.apply_at(d, &at);
+                // The value just changed wins over the copied one.
+                w.apply_at(d, &at);
+            }
+        });
     }
 
     /// The monitor list above the wallpaper settings: all monitors, each connected one,
@@ -1197,27 +1268,30 @@ impl App {
     fn wallpaper_page(&self) -> Element<'_, Message> {
         let lang = self.lang;
         let t = |m| tr(lang, m);
-        let w = &self.config.wallpaper;
+        let w = &self.wall;
+        let following = self.following();
 
-        let mode = row![
-            radio(t(Msg::Single), WallpaperMode::Single, Some(w.mode), Message::Mode),
-            radio(
-                t(Msg::Slideshow),
-                WallpaperMode::Slideshow,
-                Some(w.mode),
-                Message::Mode
-            ),
-            radio(
-                t(Msg::Gradient),
-                WallpaperMode::Gradient,
-                Some(w.mode),
-                Message::Mode
-            ),
-        ]
-        .spacing(24)
-        .width(Length::Fill)
-        .wrap()
-        .vertical_spacing(8);
+        // With a monitor chosen, None = the same wallpaper as the other monitors.
+        let current = (!following).then_some(w.mode);
+        let on_mode = |m: Option<WallpaperMode>| m.map_or(Message::MonitorReset, Message::Mode);
+        let modes = [
+            (Msg::Single, WallpaperMode::Single),
+            (Msg::Slideshow, WallpaperMode::Slideshow),
+            (Msg::Gradient, WallpaperMode::Gradient),
+        ];
+        let same = self
+            .monitor
+            .is_some()
+            .then(|| radio(t(Msg::WallSame), None, Some(current), on_mode));
+        let mode = modes
+            .into_iter()
+            .fold(row![].push(same), |r, (label, m)| {
+                r.push(radio(t(label), Some(m), Some(current), on_mode))
+            })
+            .spacing(24)
+            .width(Length::Fill)
+            .wrap()
+            .vertical_spacing(8);
 
         let source: Element<'_, Message> = match w.mode {
             WallpaperMode::Gradient => self.gradient.view(&w.gradient, lang).map(Message::Gradient),
@@ -1342,35 +1416,10 @@ impl App {
                     .into(),
             ));
         }
-        let page = if let Some(name) = &self.monitor {
-            // One monitor: its own picture (or the common wallpaper) and its fit.
-            let own = w.monitors.get(name).filter(|m| !m.image.trim().is_empty());
-            let shown = own.map_or_else(|| t(Msg::WallSame).to_string(), |m| m.image.clone());
-            let fit_now = own.and_then(|m| m.fit).unwrap_or(w.fit);
-            let own_row = column![
-                row![
-                    text(shown).width(Length::Fill),
-                    button(text(t(Msg::Choose))).on_press(Message::Browse(Kind::Image)),
-                ]
-                .spacing(8)
-                .align_y(iced::Center),
-                button(text(t(Msg::WallSame)))
-                    .style(button::secondary)
-                    .on_press_maybe(own.is_some().then_some(Message::MonitorReset)),
-            ]
-            .spacing(8);
-            page.push(labeled(t(Msg::WallOwn), own_row.into()))
+        let page = if following {
+            // The same wallpaper as the others until a mode of its own is chosen.
+            page.push(labeled(t(Msg::Mode), mode.into()))
                 .push(text(t(Msg::WallMonitorHelp)).style(text::secondary))
-                .push(self.gallery())
-                .push(labeled(
-                    t(Msg::Fit),
-                    pick_list(
-                        fits,
-                        fits.iter().copied().find(|c| c.value == fit_now),
-                        Message::Fit,
-                    )
-                    .into(),
-                ))
         } else if w.mode == WallpaperMode::Gradient {
             // A gradient fills the screen: no pictures to fit, no color around them.
             page.push(labeled(t(Msg::Mode), mode.into())).push(source)
@@ -1636,7 +1685,7 @@ impl App {
     /// The list of image sources and the current one.
     fn set_choices(&self) -> (Vec<SetChoice>, SetChoice) {
         let t = |m| tr(self.lang, m);
-        let s = &self.config.wallpaper.slideshow;
+        let s = &self.wall.slideshow;
         let auto_name = self.sources().1;
         let mut choices = vec![SetChoice::Auto(format!("{} ({auto_name})", t(Msg::SetAuto)))];
         choices.extend(
@@ -1680,6 +1729,54 @@ impl App {
         };
         text(line).size(12).into()
     }
+}
+
+const MODE: &[&str] = &["wallpaper", "mode"];
+const IMAGE: &[&str] = &["wallpaper", "image"];
+const COLOR: &[&str] = &["wallpaper", "color"];
+const DIR: &[&str] = &["wallpaper", "slideshow", "dir"];
+const SET: &[&str] = &["wallpaper", "slideshow", "set"];
+
+/// `keys` of `[wallpaper]` moved to `[wallpaper.monitors.<name>]`.
+fn under_monitor(name: &str, keys: &[&str]) -> Vec<String> {
+    match keys {
+        ["wallpaper", rest @ ..] => ["wallpaper", "monitors", name]
+            .into_iter()
+            .chain(rest.iter().copied())
+            .map(str::to_string)
+            .collect(),
+        other => other.iter().map(|k| (*k).to_string()).collect(),
+    }
+}
+
+/// All of `[wallpaper.slideshow]`, written out.
+fn slideshow_write(s: &jantar_config::Slideshow) -> Write {
+    Write::Batch(vec![
+        Write::Str(DIR, s.dir.clone()),
+        Write::Str(SET, s.set.clone()),
+        Write::Str(&["wallpaper", "slideshow", "interval"], s.interval.to_string()),
+        Write::Str(
+            &["wallpaper", "slideshow", "transition"],
+            s.transition.as_str().into(),
+        ),
+        Write::Int(
+            &["wallpaper", "slideshow", "transition_ms"],
+            i64::from(s.transition_ms.get()),
+        ),
+        Write::Bool(&["wallpaper", "slideshow", "shuffle"], s.shuffle),
+    ])
+}
+
+/// All of `[wallpaper.gradient]`, written out.
+fn gradient_write(g: &jantar_config::Gradient) -> Write {
+    Write::Batch(vec![
+        Write::List(
+            &["wallpaper", "gradient", "colors"],
+            g.colors.as_slice().iter().map(Color::to_string).collect(),
+        ),
+        Write::Str(&["wallpaper", "gradient", "kind"], g.kind.as_str().into()),
+        Write::Int(&["wallpaper", "gradient", "angle"], i64::from(g.angle.get())),
+    ])
 }
 
 /// `$XDG_PICTURES_DIR/Tapety`, with the home directory shown as `~`.
@@ -1775,6 +1872,39 @@ mod tests {
         let _ = app.update(Message::Interval("10 minutes".into()));
         assert_eq!(app.interval, "10 minutes");
         assert!(matches!(app.status, Status::Field(Field::Interval, _)));
+    }
+
+    #[test]
+    fn a_monitor_gets_its_own_mode() {
+        let dir = std::env::temp_dir().join(format!("jantar-monitor-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("jantar.toml");
+        let text =
+            "version = 1\n\n[wallpaper]\nmode = \"gradient\"\n\n[wallpaper.slideshow]\ninterval = \"5m\"\n";
+        let doc = ConfigDoc::from_text(&path, text).expect("parses");
+        let config = doc.config().expect("valid");
+        let mut app = App::new(doc, config, Lang::En);
+        let _ = app.update(Message::Monitor(MonitorChoice {
+            name: Some("DP-1".into()),
+            label: String::new(),
+        }));
+        assert!(app.following());
+        // Its own slideshow starts as a copy of the common one.
+        let _ = app.update(Message::Mode(WallpaperMode::Slideshow));
+        let _ = app.update(Message::Shuffle(false));
+        let own = app.config.wallpaper.own("DP-1").expect("own wallpaper");
+        assert_eq!(own.mode, WallpaperMode::Slideshow);
+        assert_eq!(own.slideshow.interval.to_string(), "5m");
+        assert!(!own.slideshow.shuffle);
+        assert_eq!(app.interval, "5m");
+        // The common settings stay.
+        assert_eq!(app.config.wallpaper.mode, WallpaperMode::Gradient);
+        assert!(app.config.wallpaper.slideshow.shuffle);
+        // "Same as the other monitors" drops its table.
+        let _ = app.update(Message::MonitorReset);
+        assert!(app.following());
+        assert!(app.config.wallpaper.monitors.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
