@@ -1,0 +1,367 @@
+//! One file panel: a directory's listing, the cursor, marked entries and scrolling.
+//! No drawing and no Wayland here, so all of it is tested directly.
+
+use std::collections::HashSet;
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+/// One line of a panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub dir: bool,
+    pub link: bool,
+    /// Bytes (files only).
+    pub size: u64,
+    /// Modification time, Unix seconds.
+    pub mtime: i64,
+}
+
+impl Entry {
+    pub fn is_parent(&self) -> bool {
+        self.name == ".."
+    }
+}
+
+/// What Enter on the cursor leads to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Activate {
+    /// The panel changed directory.
+    Entered,
+    /// A file to open with its program.
+    File(PathBuf),
+    Nothing,
+}
+
+pub struct Panel {
+    pub dir: PathBuf,
+    /// The panel shows the Trash (`trash:///`): its root has no "..".
+    pub trash_root: Option<PathBuf>,
+    pub entries: Vec<Entry>,
+    pub cursor: usize,
+    /// First entry shown.
+    pub top: usize,
+    pub marked: HashSet<String>,
+    pub show_hidden: bool,
+}
+
+impl Panel {
+    /// A panel on `dir`; a directory that cannot be read gives an error.
+    pub fn new(dir: &Path, trash_root: Option<PathBuf>) -> io::Result<Self> {
+        let mut panel = Self {
+            dir: dir.to_path_buf(),
+            trash_root,
+            entries: Vec::new(),
+            cursor: 0,
+            top: 0,
+            marked: HashSet::new(),
+            show_hidden: false,
+        };
+        panel.entries = panel.read(dir)?;
+        Ok(panel)
+    }
+
+    /// The listing of `dir`: "..", folders, then files, each by name (case ignored).
+    fn read(&self, dir: &Path) -> io::Result<Vec<Entry>> {
+        let mut entries = Vec::new();
+        for item in std::fs::read_dir(dir)? {
+            let Ok(item) = item else { continue };
+            let name = item.file_name().to_string_lossy().into_owned();
+            if !self.show_hidden && name.starts_with('.') {
+                continue;
+            }
+            let Ok(meta) = item.path().symlink_metadata() else {
+                continue;
+            };
+            let link = meta.file_type().is_symlink();
+            // A link to a folder is entered like a folder.
+            let target = if link { item.path().metadata().ok() } else { None };
+            let shown = target.as_ref().unwrap_or(&meta);
+            entries.push(Entry {
+                name,
+                dir: shown.is_dir(),
+                link,
+                size: if shown.is_dir() { 0 } else { shown.len() },
+                mtime: shown.mtime(),
+            });
+        }
+        entries.sort_by(|a, b| {
+            b.dir
+                .cmp(&a.dir)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        if self.has_parent(dir) {
+            entries.insert(
+                0,
+                Entry {
+                    name: "..".into(),
+                    dir: true,
+                    link: false,
+                    size: 0,
+                    mtime: 0,
+                },
+            );
+        }
+        Ok(entries)
+    }
+
+    fn has_parent(&self, dir: &Path) -> bool {
+        dir.parent().is_some() && self.trash_root.as_deref() != Some(dir)
+    }
+
+    /// Read the directory again; the cursor stays on the same name when it is still there.
+    pub fn reload(&mut self) -> io::Result<()> {
+        let current = self.current().map(|e| e.name.clone());
+        self.entries = self.read(&self.dir.clone())?;
+        self.marked.retain(|m| self.entries.iter().any(|e| &e.name == m));
+        self.cursor = current
+            .and_then(|n| self.entries.iter().position(|e| e.name == n))
+            .unwrap_or(self.cursor)
+            .min(self.entries.len().saturating_sub(1));
+        Ok(())
+    }
+
+    /// Show `dir`, the cursor on `select` (by name) or on the first entry.
+    pub fn cd(&mut self, dir: &Path, select: Option<&str>) -> io::Result<()> {
+        let entries = self.read(dir)?;
+        self.dir = dir.to_path_buf();
+        self.entries = entries;
+        self.marked.clear();
+        self.top = 0;
+        self.cursor = select
+            .and_then(|n| self.entries.iter().position(|e| e.name == n))
+            .unwrap_or(0);
+        Ok(())
+    }
+
+    pub fn current(&self) -> Option<&Entry> {
+        self.entries.get(self.cursor)
+    }
+
+    /// Enter: into a folder, up for "..", or the file to open.
+    pub fn activate(&mut self) -> io::Result<Activate> {
+        let Some(entry) = self.current().cloned() else {
+            return Ok(Activate::Nothing);
+        };
+        if entry.is_parent() {
+            return self.up().map(|_| Activate::Entered);
+        }
+        let path = self.dir.join(&entry.name);
+        if entry.dir {
+            self.cd(&path, None)?;
+            Ok(Activate::Entered)
+        } else {
+            Ok(Activate::File(path))
+        }
+    }
+
+    /// To the parent folder, the cursor on the folder left.
+    pub fn up(&mut self) -> io::Result<bool> {
+        if !self.has_parent(&self.dir) {
+            return Ok(false);
+        }
+        let Some(parent) = self.dir.parent().map(Path::to_path_buf) else {
+            return Ok(false);
+        };
+        let left = self.dir.file_name().map(|n| n.to_string_lossy().into_owned());
+        self.cd(&parent, left.as_deref())?;
+        Ok(true)
+    }
+
+    /// Move the cursor by `delta` entries, clamped to the list.
+    pub fn move_by(&mut self, delta: isize) {
+        let last = self.entries.len().saturating_sub(1) as isize;
+        self.cursor = (self.cursor as isize + delta).clamp(0, last.max(0)) as usize;
+    }
+
+    pub fn set_cursor(&mut self, i: usize) {
+        self.cursor = i.min(self.entries.len().saturating_sub(1));
+    }
+
+    /// Scroll so that the cursor is among the `rows` shown.
+    pub fn keep_visible(&mut self, rows: usize) {
+        let rows = rows.max(1);
+        if self.cursor < self.top {
+            self.top = self.cursor;
+        } else if self.cursor >= self.top + rows {
+            self.top = self.cursor + 1 - rows;
+        }
+        let max_top = self.entries.len().saturating_sub(rows);
+        self.top = self.top.min(max_top);
+    }
+
+    /// Scroll by `delta` rows (the wheel); the cursor follows into the view.
+    pub fn scroll(&mut self, delta: isize, rows: usize) {
+        let max_top = self.entries.len().saturating_sub(rows.max(1)) as isize;
+        self.top = (self.top as isize + delta).clamp(0, max_top.max(0)) as usize;
+        if self.cursor < self.top {
+            self.cursor = self.top;
+        } else if self.cursor >= self.top + rows {
+            self.cursor = self.top + rows.max(1) - 1;
+        }
+        self.set_cursor(self.cursor);
+    }
+
+    /// Mark or unmark the entry under the cursor ("..": nothing).
+    pub fn toggle_mark(&mut self) {
+        let Some(entry) = self.current() else { return };
+        if entry.is_parent() {
+            return;
+        }
+        let name = entry.name.clone();
+        if !self.marked.remove(&name) {
+            self.marked.insert(name);
+        }
+    }
+
+    /// What an operation works on: the marked entries, else the one under the cursor.
+    pub fn targets(&self) -> Vec<PathBuf> {
+        if self.marked.is_empty() {
+            self.current()
+                .filter(|e| !e.is_parent())
+                .map(|e| vec![self.dir.join(&e.name)])
+                .unwrap_or_default()
+        } else {
+            self.entries
+                .iter()
+                .filter(|e| self.marked.contains(&e.name))
+                .map(|e| self.dir.join(&e.name))
+                .collect()
+        }
+    }
+
+    /// Folders and files in the listing (without "..").
+    pub fn counts(&self) -> (usize, usize) {
+        let dirs = self.entries.iter().filter(|e| e.dir && !e.is_parent()).count();
+        let files = self.entries.iter().filter(|e| !e.dir).count();
+        (dirs, files)
+    }
+
+    /// Bytes of the marked files.
+    pub fn marked_size(&self) -> u64 {
+        self.entries
+            .iter()
+            .filter(|e| self.marked.contains(&e.name))
+            .map(|e| e.size)
+            .sum()
+    }
+
+    pub fn in_trash(&self) -> bool {
+        self.trash_root
+            .as_deref()
+            .is_some_and(|root| self.dir.starts_with(root))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("amber-panel-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        dir
+    }
+
+    fn names(p: &Panel) -> Vec<&str> {
+        p.entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn folders_first_then_files_by_name() {
+        let d = tmp("sort");
+        for f in ["b.txt", "A.txt", ".hidden"] {
+            std::fs::write(d.join(f), "x").expect("write");
+        }
+        for f in ["zeta", "Alpha"] {
+            std::fs::create_dir(d.join(f)).expect("mkdir");
+        }
+        let mut p = Panel::new(&d, None).expect("panel");
+        assert_eq!(names(&p), ["..", "Alpha", "zeta", "A.txt", "b.txt"]);
+        assert_eq!(p.counts(), (2, 2));
+        p.show_hidden = true;
+        p.reload().expect("reload");
+        assert!(names(&p).contains(&".hidden"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn enter_and_leave_keep_the_cursor_on_the_folder() {
+        let d = tmp("cd");
+        std::fs::create_dir_all(d.join("one/inner")).expect("mkdir");
+        std::fs::create_dir(d.join("two")).expect("mkdir");
+        std::fs::write(d.join("file"), "x").expect("write");
+        let mut p = Panel::new(&d, None).expect("panel");
+        p.set_cursor(2);
+        assert_eq!(p.current().map(|e| e.name.as_str()), Some("two"));
+        assert_eq!(p.activate().expect("enter"), Activate::Entered);
+        assert_eq!(p.dir, d.join("two"));
+        assert_eq!(names(&p), [".."]);
+        // ".." goes back, the cursor on the folder left.
+        assert_eq!(p.activate().expect("up"), Activate::Entered);
+        assert_eq!(p.current().map(|e| e.name.as_str()), Some("two"));
+        p.set_cursor(3);
+        assert_eq!(p.activate().expect("file"), Activate::File(d.join("file")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn trash_root_has_no_parent() {
+        let d = tmp("trash");
+        std::fs::create_dir(d.join("sub")).expect("mkdir");
+        let mut p = Panel::new(&d, Some(d.clone())).expect("panel");
+        assert_eq!(names(&p), ["sub"]);
+        assert!(!p.up().expect("up"));
+        assert!(p.in_trash());
+        p.activate().expect("enter");
+        assert_eq!(names(&p), [".."]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn marks_and_targets() {
+        let d = tmp("marks");
+        for f in ["a", "b", "c"] {
+            std::fs::write(d.join(f), "12345").expect("write");
+        }
+        let mut p = Panel::new(&d, None).expect("panel");
+        // ".." is never a target.
+        assert!(p.targets().is_empty());
+        p.toggle_mark();
+        assert!(p.marked.is_empty());
+        p.set_cursor(1);
+        assert_eq!(p.targets(), [d.join("a")]);
+        p.toggle_mark();
+        p.set_cursor(3);
+        p.toggle_mark();
+        assert_eq!(p.targets(), [d.join("a"), d.join("c")]);
+        assert_eq!(p.marked_size(), 10);
+        std::fs::remove_file(d.join("a")).expect("rm");
+        p.reload().expect("reload");
+        assert_eq!(p.targets(), [d.join("c")]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn scrolling_keeps_the_cursor_in_view() {
+        let d = tmp("scroll");
+        for i in 0..30 {
+            std::fs::write(d.join(format!("f{i:02}")), "").expect("write");
+        }
+        let mut p = Panel::new(&d, None).expect("panel");
+        p.move_by(20);
+        p.keep_visible(10);
+        assert_eq!((p.cursor, p.top), (20, 11));
+        p.move_by(-100);
+        p.keep_visible(10);
+        assert_eq!((p.cursor, p.top), (0, 0));
+        p.scroll(5, 10);
+        assert_eq!((p.cursor, p.top), (5, 5));
+        p.scroll(100, 10);
+        assert_eq!(p.top, 21);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

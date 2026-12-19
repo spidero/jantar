@@ -1,0 +1,1028 @@
+//! The window: Wayland objects, keys, the pointer, and what they do to the panels.
+//!
+//! One window per process. It draws only when something changed, at most once per
+//! frame callback. File operations run in a thread (see `ops`) and report through a
+//! calloop channel.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use jantar_config::{Config, Lang};
+use jantar_ui::Text;
+use smithay_client_toolkit::{
+    compositor::{CompositorHandler, CompositorState, FrameCallbackData},
+    delegate_registry,
+    dispatch2::Dispatch2,
+    output::{OutputHandler, OutputState},
+    reexports::{
+        calloop::{
+            EventLoop, LoopHandle, RegistrationToken, channel,
+            timer::{TimeoutAction, Timer},
+        },
+        calloop_wayland_source::WaylandSource,
+        client::{
+            Connection, Proxy, QueueHandle,
+            globals::registry_queue_init,
+            protocol::{
+                wl_keyboard::WlKeyboard, wl_output, wl_pointer::WlPointer, wl_seat::WlSeat, wl_shm,
+                wl_surface::WlSurface,
+            },
+        },
+        protocols::wp::{
+            cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+            fractional_scale::v1::client::{
+                wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+                wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+            },
+            viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
+        },
+    },
+    registry::{ProvidesRegistryState, RegistryState},
+    registry_handlers,
+    seat::{
+        Capability, SeatHandler, SeatState,
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers, RepeatInfo},
+        pointer::{
+            BTN_LEFT, PointerEvent, PointerEventKind, PointerHandler, cursor_shape::CursorShapeManager,
+        },
+    },
+    shell::{
+        WaylandSurface,
+        xdg::{
+            XdgShell,
+            window::{Window, WindowConfigure, WindowDecorations, WindowHandler},
+        },
+    },
+    shm::{Shm, ShmHandler, slot::SlotPool},
+};
+use tiny_skia::Pixmap;
+
+use crate::dialog::{Action, Dialog, Key, Outcome};
+use crate::draw::{self, Cmd, Hit, IconCache, Layout, Look, Scene};
+use crate::ops::{self, Job, Kind, Report};
+use crate::panel::{Activate, Panel};
+use crate::tr::{Msg, tr};
+
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// Rows a wheel notch scrolls.
+const WHEEL_ROWS: isize = 3;
+const DEFAULT_SIZE: (u32, u32) = (980, 620);
+
+/// How the window starts.
+pub struct Start {
+    pub dirs: [PathBuf; 2],
+    /// The panel shows the Trash.
+    pub trash: [bool; 2],
+    pub single: bool,
+}
+
+pub struct App {
+    registry: RegistryState,
+    seat_state: SeatState,
+    output_state: OutputState,
+    _compositor: CompositorState,
+    shm: Shm,
+    qh: QueueHandle<App>,
+    handle: LoopHandle<'static, App>,
+    window: Window,
+    pool: Option<SlotPool>,
+    /// Logical size and the scale in 1/120 units.
+    size: (u32, u32),
+    scale120: u32,
+    fractional: Option<WpFractionalScaleV1>,
+    viewport: Option<WpViewport>,
+    configured: bool,
+    waiting_frame: bool,
+    dirty: bool,
+    title: String,
+
+    look: Look,
+    lang: Lang,
+    home: Option<PathBuf>,
+    text: Text,
+    icons: IconCache,
+    layout: Layout,
+    panels: [Panel; 2],
+    active: usize,
+    single: bool,
+    free: [Option<u64>; 2],
+    dialog: Option<Dialog>,
+    job: Option<Job>,
+    reports: channel::Sender<Report>,
+
+    keyboard: Option<WlKeyboard>,
+    pointer: Option<WlPointer>,
+    modifiers: Modifiers,
+    repeat_info: Option<(Duration, Duration)>,
+    repeating: Option<(u32, RegistrationToken)>,
+    shapes: Option<CursorShapeManager>,
+    shape_device: Option<WpCursorShapeDeviceV1>,
+    pointer_at: (f64, f64),
+    /// The last left click on an entry: panel, entry, when (for a double click).
+    last_click: Option<(usize, usize, Instant)>,
+    exit: bool,
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// A panel on `dir` (the Trash when `trash`), else on the home folder, else on `/`.
+fn open_panel(dir: &Path, trash: bool) -> Panel {
+    if trash && let Some(root) = jantar_xdg::trash::files_dir() {
+        let _ = std::fs::create_dir_all(&root);
+        match Panel::new(&root, Some(root.clone())) {
+            Ok(p) => return p,
+            Err(e) => log::warn!("{}: {e}", root.display()),
+        }
+    }
+    let trash_root = jantar_xdg::trash::files_dir();
+    let fallback = [Some(dir.to_path_buf()), home(), Some(PathBuf::from("/"))];
+    for d in fallback.into_iter().flatten() {
+        match Panel::new(&d, trash_root.clone().filter(|r| d.starts_with(r))) {
+            Ok(p) => return p,
+            Err(e) => log::warn!("{}: {e}", d.display()),
+        }
+    }
+    // Not even "/" can be read: an empty panel.
+    Panel {
+        dir: PathBuf::from("/"),
+        trash_root: None,
+        entries: Vec::new(),
+        cursor: 0,
+        top: 0,
+        marked: Default::default(),
+        show_hidden: false,
+    }
+}
+
+/// Free bytes on the file system of `dir`.
+fn free_space(dir: &Path) -> Option<u64> {
+    rustix::fs::statvfs(dir)
+        .ok()
+        .map(|v| v.f_bavail.saturating_mul(v.f_frsize))
+}
+
+pub fn run(start: Start) -> Result<(), String> {
+    let conn =
+        Connection::connect_to_env().map_err(|e| format!("cannot connect to the Wayland compositor: {e}"))?;
+    let (globals, queue) = registry_queue_init::<App>(&conn).map_err(|e| format!("Wayland globals: {e}"))?;
+    let qh = queue.handle();
+    let mut event_loop: EventLoop<'static, App> =
+        EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?;
+    let handle = event_loop.handle();
+    WaylandSource::new(conn.clone(), queue)
+        .insert(handle.clone())
+        .map_err(|e| format!("event loop: {e}"))?;
+
+    let compositor = CompositorState::bind(&globals, &qh).map_err(|e| format!("wl_compositor: {e}"))?;
+    let xdg = XdgShell::bind(&globals, &qh).map_err(|e| format!("xdg_wm_base: {e}"))?;
+    let shm = Shm::bind(&globals, &qh).map_err(|e| format!("wl_shm: {e}"))?;
+    let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, Ignore).ok();
+    let fractions: Option<WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, Ignore).ok();
+
+    let config = match jantar_config::default_path().map(|p| jantar_config::load(&p)) {
+        Some(Ok(loaded)) => loaded.config,
+        Some(Err(e)) => {
+            log::warn!("{e}; default settings");
+            Config::default()
+        }
+        None => Config::default(),
+    };
+    let theme = &config.theme;
+    let look = Look {
+        bg: theme.background,
+        fg: theme.foreground,
+        accent: theme.accent,
+        font: theme.font.clone(),
+        font_px: theme.font_size.get() as f32,
+    };
+
+    let (reports, receiver) = channel::channel::<Report>();
+    handle
+        .insert_source(receiver, |event, _, app| {
+            if let channel::Event::Msg(report) = event {
+                app.report(report);
+            }
+        })
+        .map_err(|e| format!("event loop: {e}"))?;
+
+    let surface = compositor.create_surface(&qh);
+    let window = xdg.create_window(surface, WindowDecorations::RequestServer, &qh);
+    window.set_title("amber");
+    window.set_app_id("amber");
+    window.set_min_size(Some((360, 240)));
+    let (viewport, fractional) = match (&viewporter, &fractions) {
+        (Some(v), Some(f)) => (
+            Some(v.get_viewport(window.wl_surface(), &qh, Ignore)),
+            Some(f.get_fractional_scale(window.wl_surface(), &qh, FractionalScale)),
+        ),
+        _ => (None, None),
+    };
+    window.commit();
+
+    let panels = [
+        open_panel(&start.dirs[0], start.trash[0]),
+        open_panel(&start.dirs[1], start.trash[1]),
+    ];
+    let free = [free_space(&panels[0].dir), free_space(&panels[1].dir)];
+    let mut app = App {
+        registry: RegistryState::new(&globals),
+        seat_state: SeatState::new(&globals, &qh),
+        output_state: OutputState::new(&globals, &qh),
+        _compositor: compositor,
+        shm,
+        qh: qh.clone(),
+        handle,
+        window,
+        pool: None,
+        size: (0, 0),
+        scale120: 120,
+        fractional,
+        viewport,
+        configured: false,
+        waiting_frame: false,
+        dirty: false,
+        title: String::new(),
+        look,
+        lang: Lang::detect(),
+        home: home(),
+        text: Text::new(),
+        icons: IconCache::new(),
+        layout: Layout::new(0, 0, 1.0, 14.0, &[0, 1]),
+        panels,
+        active: 0,
+        single: start.single,
+        free,
+        dialog: None,
+        job: None,
+        reports,
+        keyboard: None,
+        pointer: None,
+        modifiers: Modifiers::default(),
+        repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
+        repeating: None,
+        shapes: CursorShapeManager::bind(&globals, &qh).ok(),
+        shape_device: None,
+        pointer_at: (0.0, 0.0),
+        last_click: None,
+        exit: false,
+    };
+    // The xdg shell must live as long as its windows.
+    let _xdg = xdg;
+    while !app.exit {
+        event_loop
+            .dispatch(None, &mut app)
+            .map_err(|e| format!("event loop: {e}"))?;
+    }
+    if let Some(job) = &app.job {
+        job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+impl App {
+    fn scale_factor(&self) -> f64 {
+        if self.fractional.is_some() {
+            f64::from(self.scale120) / 120.0
+        } else {
+            f64::from((self.scale120 / 120).max(1))
+        }
+    }
+
+    fn visible(&self) -> Vec<usize> {
+        if self.single {
+            vec![self.active]
+        } else {
+            vec![0, 1]
+        }
+    }
+
+    fn panel(&mut self) -> &mut Panel {
+        &mut self.panels[self.active]
+    }
+
+    /// Something changed: draw now, or at the next frame callback.
+    fn redraw(&mut self) {
+        self.dirty = true;
+        if !self.waiting_frame {
+            self.draw();
+        }
+    }
+
+    fn draw(&mut self) {
+        if !self.configured {
+            return;
+        }
+        self.dirty = false;
+        let (lw, lh) = self.size;
+        let s = self.scale_factor();
+        let (w, h) = (
+            ((f64::from(lw) * s).round() as u32).max(1),
+            ((f64::from(lh) * s).round() as u32).max(1),
+        );
+        self.layout = Layout::new(w, h, s as f32, self.look.font_px, &self.visible());
+        let rows = self.layout.rows();
+        for p in &mut self.panels {
+            p.keep_visible(rows);
+        }
+        let Some(mut pixmap) = Pixmap::new(w, h) else {
+            return;
+        };
+        let scene = Scene {
+            panels: [&self.panels[0], &self.panels[1]],
+            active: self.active,
+            free: self.free,
+            dialog: self.dialog.as_ref(),
+            job: self.job.as_ref(),
+            lang: self.lang,
+            home: self.home.as_deref(),
+        };
+        draw::draw(
+            &mut pixmap,
+            &mut self.text,
+            &mut self.icons,
+            &self.look,
+            &self.layout,
+            &scene,
+        );
+
+        let title = format!(
+            "{} — amber",
+            draw::shown_path(&self.panels[self.active], self.lang, self.home.as_deref())
+        );
+        if title != self.title {
+            self.window.set_title(&title);
+            self.title = title;
+        }
+
+        let len = (w * h * 4) as usize;
+        let pool = match &mut self.pool {
+            Some(pool) => pool,
+            None => match SlotPool::new(len * 2, &self.shm) {
+                Ok(pool) => self.pool.insert(pool),
+                Err(e) => {
+                    log::error!("cannot create shm pool: {e}");
+                    return;
+                }
+            },
+        };
+        let (buffer, canvas) =
+            match pool.create_buffer(w as i32, h as i32, w as i32 * 4, wl_shm::Format::Abgr8888) {
+                Ok(b) => b,
+                Err(e) => {
+                    log::error!("cannot create shm buffer {w}x{h}: {e}");
+                    return;
+                }
+            };
+        let Some(canvas) = canvas.get_mut(..len) else {
+            return;
+        };
+        // tiny-skia's premultiplied RGBA is ABGR8888 in little-endian words.
+        canvas.copy_from_slice(pixmap.data());
+        let surface = self.window.wl_surface();
+        match &self.viewport {
+            Some(viewport) => viewport.set_destination(lw as i32, lh as i32),
+            None => surface.set_buffer_scale((self.scale120 / 120).max(1) as i32),
+        }
+        surface.damage_buffer(0, 0, w as i32, h as i32);
+        surface.frame(&self.qh, FrameCallbackData(surface.clone()));
+        if let Err(e) = buffer.attach_to(surface) {
+            log::error!("cannot attach buffer: {e}");
+            return;
+        }
+        surface.commit();
+        self.waiting_frame = true;
+    }
+
+    fn set_scale(&mut self, scale120: u32) {
+        if scale120 != self.scale120 && scale120 > 0 {
+            self.scale120 = scale120;
+            self.redraw();
+        }
+    }
+
+    fn show_error(&mut self, prompt: String, lines: Vec<String>) {
+        self.dialog = Some(Dialog::message(prompt, lines));
+    }
+
+    /// Enter on the cursor of the active panel.
+    fn enter(&mut self) {
+        match self.panel().activate() {
+            Ok(Activate::Entered) => self.free[self.active] = free_space(&self.panels[self.active].dir),
+            Ok(Activate::File(path)) => open(&path),
+            Ok(Activate::Nothing) => {}
+            Err(e) => self.show_error(e.to_string(), Vec::new()),
+        }
+    }
+
+    fn up(&mut self) {
+        match self.panel().up() {
+            Ok(_) => self.free[self.active] = free_space(&self.panels[self.active].dir),
+            Err(e) => self.show_error(e.to_string(), Vec::new()),
+        }
+    }
+
+    fn reload(&mut self) {
+        for i in 0..2 {
+            if let Err(e) = self.panels[i].reload() {
+                // The folder went away: up to the first that is still there.
+                log::info!("{}: {e}", self.panels[i].dir.display());
+                let mut dir = self.panels[i].dir.clone();
+                while !dir.is_dir() && dir.pop() {}
+                let _ = self.panels[i].cd(&dir, None);
+            }
+            self.free[i] = free_space(&self.panels[i].dir);
+        }
+    }
+
+    fn cmd(&mut self, cmd: Cmd) {
+        let lang = self.lang;
+        match cmd {
+            Cmd::Copy | Cmd::Move => {
+                let items = self.panels[self.active].targets();
+                if items.is_empty() || self.job.is_some() {
+                    return;
+                }
+                let dest = self.panels[1 - self.active].dir.display().to_string();
+                let n = items.len().to_string();
+                let (msg, action) = if cmd == Cmd::Copy {
+                    (Msg::CopyTo, Action::Copy(items))
+                } else {
+                    (Msg::MoveTo, Action::Move(items))
+                };
+                self.dialog = Some(Dialog::input(tr(lang, msg).replace("{n}", &n), dest, action));
+            }
+            Cmd::NewFolder => {
+                if self.panels[self.active].in_trash() {
+                    return;
+                }
+                self.dialog = Some(Dialog::input(
+                    tr(lang, Msg::NewFolderAsk).into(),
+                    String::new(),
+                    Action::NewFolder,
+                ));
+            }
+            Cmd::Trash => {
+                let panel = &self.panels[self.active];
+                // Emptying the Trash and deleting from it come later.
+                let items = panel.targets();
+                if panel.in_trash() || items.is_empty() || self.job.is_some() {
+                    return;
+                }
+                let names = items
+                    .iter()
+                    .filter_map(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .collect();
+                let mut d = Dialog::ask(
+                    tr(lang, Msg::TrashAsk).replace("{n}", &items.len().to_string()),
+                    Action::Trash(items),
+                );
+                d.lines = names;
+                self.dialog = Some(d);
+            }
+            Cmd::Hidden => {
+                let show = !self.panels[0].show_hidden;
+                for p in &mut self.panels {
+                    p.show_hidden = show;
+                }
+                self.reload();
+            }
+            Cmd::Panels => self.single = !self.single,
+            Cmd::Quit => self.exit = true,
+        }
+    }
+
+    /// A dialog was accepted with the typed `line`.
+    fn accept(&mut self, action: Action, line: String) {
+        let dir = self.panels[self.active].dir.clone();
+        match action {
+            Action::NewFolder => {
+                let made = jantar_xdg::files::valid_name(&line)
+                    .map(str::to_string)
+                    .and_then(|name| std::fs::create_dir(dir.join(&name)).map(|()| name));
+                match made {
+                    Ok(name) => {
+                        let panel = self.panel();
+                        let _ = panel.reload();
+                        if let Some(i) = panel.entries.iter().position(|e| e.name == name) {
+                            panel.set_cursor(i);
+                        }
+                    }
+                    Err(e) => self.show_error(e.to_string(), Vec::new()),
+                }
+            }
+            Action::Copy(items) | Action::Move(items) if line.trim().is_empty() => {
+                let _ = items;
+            }
+            Action::Copy(items) => self.start_job(Kind::Copy, items, Some(self.resolve(&line))),
+            Action::Move(items) => self.start_job(Kind::Move, items, Some(self.resolve(&line))),
+            Action::Trash(items) => self.start_job(Kind::Trash, items, None),
+            Action::Close => {}
+        }
+    }
+
+    /// A typed path: `~/…` in the home folder, a relative one in the active panel's folder.
+    fn resolve(&self, line: &str) -> PathBuf {
+        let line = line.trim();
+        if let (Some(rest), Some(home)) = (line.strip_prefix('~'), &self.home)
+            && (rest.is_empty() || rest.starts_with('/'))
+        {
+            return home.join(rest.trim_start_matches('/'));
+        }
+        self.panels[self.active].dir.join(line)
+    }
+
+    fn start_job(&mut self, kind: Kind, items: Vec<PathBuf>, dest: Option<PathBuf>) {
+        if self.job.is_some() {
+            return;
+        }
+        let tx = self.reports.clone();
+        self.job = Some(ops::start(kind, items, dest, move |r| {
+            let _ = tx.send(r);
+        }));
+    }
+
+    fn report(&mut self, report: Report) {
+        match report {
+            Report::Progress { done, total, name } => {
+                if let Some(job) = &mut self.job {
+                    job.done = done;
+                    job.total = total;
+                    job.name = name;
+                }
+            }
+            Report::Finished { errors } => {
+                self.job = None;
+                self.panels[self.active].marked.clear();
+                self.reload();
+                if !errors.is_empty() {
+                    self.show_error(tr(self.lang, Msg::Failed).into(), errors);
+                }
+            }
+        }
+        self.redraw();
+    }
+
+    fn key(&mut self, event: &KeyEvent) {
+        let sym = event.keysym;
+        let ctrl = self.modifiers.ctrl;
+        if let Some(dialog) = &mut self.dialog {
+            let key = match sym {
+                Keysym::Return | Keysym::KP_Enter => Key::Enter,
+                Keysym::Escape => Key::Escape,
+                Keysym::BackSpace => Key::Backspace,
+                Keysym::u if ctrl => Key::Clear,
+                _ => match event.utf8.as_deref() {
+                    Some(t) if !ctrl && !t.is_empty() => Key::Text(t),
+                    _ => return,
+                },
+            };
+            match dialog.key(key) {
+                Outcome::Open => {}
+                Outcome::Cancel => self.dialog = None,
+                Outcome::Accept(line) => {
+                    if let Some(d) = self.dialog.take() {
+                        self.accept(d.action, line);
+                    }
+                }
+            }
+            self.redraw();
+            return;
+        }
+        let rows = self.layout.rows() as isize;
+        match sym {
+            Keysym::Escape => {
+                if let Some(job) = &self.job {
+                    job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            Keysym::Up | Keysym::KP_Up => self.panel().move_by(-1),
+            Keysym::Down | Keysym::KP_Down => self.panel().move_by(1),
+            Keysym::Page_Up | Keysym::KP_Page_Up => self.panel().move_by(-(rows - 1).max(1)),
+            Keysym::Page_Down | Keysym::KP_Page_Down => self.panel().move_by((rows - 1).max(1)),
+            Keysym::Home | Keysym::KP_Home => self.panel().set_cursor(0),
+            Keysym::End | Keysym::KP_End => self.panel().set_cursor(usize::MAX),
+            Keysym::Tab | Keysym::ISO_Left_Tab => {
+                if !self.single {
+                    self.active = 1 - self.active;
+                }
+            }
+            Keysym::Return | Keysym::KP_Enter => self.enter(),
+            Keysym::BackSpace => self.up(),
+            Keysym::Insert | Keysym::KP_Insert => {
+                self.panel().toggle_mark();
+                self.panel().move_by(1);
+            }
+            Keysym::space => self.panel().toggle_mark(),
+            Keysym::F5 => self.cmd(Cmd::Copy),
+            Keysym::F6 => self.cmd(Cmd::Move),
+            Keysym::F7 => self.cmd(Cmd::NewFolder),
+            Keysym::F8 | Keysym::Delete | Keysym::KP_Delete => self.cmd(Cmd::Trash),
+            Keysym::F10 => self.cmd(Cmd::Quit),
+            Keysym::h if ctrl => self.cmd(Cmd::Hidden),
+            Keysym::p if ctrl => self.cmd(Cmd::Panels),
+            Keysym::q if ctrl => self.cmd(Cmd::Quit),
+            Keysym::r if ctrl => self.reload(),
+            Keysym::a if ctrl => {
+                let panel = self.panel();
+                let all: Vec<String> = panel
+                    .entries
+                    .iter()
+                    .filter(|e| !e.is_parent())
+                    .map(|e| e.name.clone())
+                    .collect();
+                if panel.marked.len() == all.len() {
+                    panel.marked.clear();
+                } else {
+                    panel.marked = all.into_iter().collect();
+                }
+            }
+            _ => return,
+        }
+        let rows = self.layout.rows();
+        self.panel().keep_visible(rows);
+        self.redraw();
+    }
+
+    fn stop_repeat(&mut self) {
+        if let Some((_, token)) = self.repeating.take() {
+            self.handle.remove(token);
+        }
+    }
+
+    fn device(&self, (x, y): (f64, f64)) -> (i32, i32) {
+        let s = self.scale_factor();
+        ((x * s) as i32, (y * s) as i32)
+    }
+
+    fn click(&mut self) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let (x, y) = self.device(self.pointer_at);
+        match self.layout.hit(x, y) {
+            Hit::Row { panel, row } => {
+                self.active = panel;
+                let index = self.panels[panel].top + row;
+                if index >= self.panels[panel].entries.len() {
+                    self.last_click = None;
+                } else {
+                    self.panels[panel].set_cursor(index);
+                    let now = Instant::now();
+                    let double = self
+                        .last_click
+                        .is_some_and(|(p, i, t)| p == panel && i == index && now - t < DOUBLE_CLICK);
+                    if double {
+                        self.last_click = None;
+                        self.enter();
+                    } else {
+                        self.last_click = Some((panel, index, now));
+                    }
+                }
+            }
+            Hit::Panel(panel) => self.active = panel,
+            Hit::Key(cmd) => self.cmd(cmd),
+            Hit::Nothing => {}
+        }
+        self.redraw();
+    }
+
+    fn wheel(&mut self, steps: isize) {
+        let (x, y) = self.device(self.pointer_at);
+        let panel = match self.layout.hit(x, y) {
+            Hit::Row { panel, .. } | Hit::Panel(panel) => panel,
+            _ => return,
+        };
+        let rows = self.layout.rows();
+        self.panels[panel].scroll(steps * WHEEL_ROWS, rows);
+        self.redraw();
+    }
+}
+
+/// Open a file with its program (xdg-open), without waiting for it.
+fn open(path: &Path) {
+    match std::process::Command::new("xdg-open").arg(path).spawn() {
+        // Reaped in a thread: xdg-open ends soon, the program it starts lives on.
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => log::warn!("xdg-open {}: {e}", path.display()),
+    }
+}
+
+impl CompositorHandler for App {
+    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, factor: i32) {
+        if self.fractional.is_none() {
+            self.set_scale(factor.max(1) as u32 * 120);
+        }
+    }
+
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlSurface,
+        _: wl_output::Transform,
+    ) {
+    }
+
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: u32) {
+        self.waiting_frame = false;
+        if self.dirty {
+            self.draw();
+        }
+    }
+
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+}
+
+impl OutputHandler for App {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.output_state
+    }
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+}
+
+impl WindowHandler for App {
+    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &Window) {
+        self.exit = true;
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &Window,
+        configure: WindowConfigure,
+        _: u32,
+    ) {
+        self.size = match configure.new_size {
+            (Some(w), Some(h)) => (w.get(), h.get()),
+            _ if self.size.0 == 0 => DEFAULT_SIZE,
+            _ => self.size,
+        };
+        self.configured = true;
+        // A configure always gets a new buffer (also while waiting for a frame).
+        self.waiting_frame = false;
+        self.draw();
+    }
+}
+
+impl SeatHandler for App {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seat_state
+    }
+
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
+
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            match self.seat_state.get_keyboard(qh, &seat, None) {
+                Ok(k) => self.keyboard = Some(k),
+                Err(e) => log::warn!("keyboard: {e}"),
+            }
+        }
+        if capability == Capability::Pointer && self.pointer.is_none() {
+            match self.seat_state.get_pointer(qh, &seat) {
+                Ok(p) => self.pointer = Some(p),
+                Err(e) => log::warn!("pointer: {e}"),
+            }
+        }
+    }
+
+    fn remove_capability(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Keyboard
+            && let Some(k) = self.keyboard.take()
+        {
+            self.stop_repeat();
+            k.release();
+        }
+        if capability == Capability::Pointer
+            && let Some(p) = self.pointer.take()
+        {
+            if let Some(device) = self.shape_device.take() {
+                device.destroy();
+            }
+            p.release();
+        }
+    }
+
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
+}
+
+impl KeyboardHandler for App {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        _: &WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+    }
+
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: &WlSurface, _: u32) {
+        self.stop_repeat();
+    }
+
+    fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, event: KeyEvent) {
+        self.stop_repeat();
+        self.key(&event);
+        if let Some((delay, interval)) = self.repeat_info
+            && is_repeating(event.keysym)
+        {
+            let code = event.raw_code;
+            let token = self
+                .handle
+                .insert_source(Timer::from_duration(delay), move |_, _, app| {
+                    app.key(&event);
+                    TimeoutAction::ToDuration(interval)
+                });
+            if let Ok(token) = token {
+                self.repeating = Some((code, token));
+            }
+        }
+    }
+
+    fn update_repeat_info(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        info: RepeatInfo,
+    ) {
+        self.repeat_info = match info {
+            RepeatInfo::Repeat { rate, delay } => Some((
+                Duration::from_millis(u64::from(delay)),
+                Duration::from_micros(1_000_000 / u64::from(rate.get())),
+            )),
+            RepeatInfo::Disable => None,
+        };
+    }
+
+    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, event: KeyEvent) {
+        self.key(&event);
+    }
+
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        if self
+            .repeating
+            .as_ref()
+            .is_some_and(|(code, _)| *code == event.raw_code)
+        {
+            self.stop_repeat();
+        }
+    }
+
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        _: u32,
+        modifiers: Modifiers,
+        _: RawModifiers,
+        _: u32,
+    ) {
+        self.modifiers = modifiers;
+    }
+}
+
+/// Keys that repeat when held: moving and typing, not commands (F8 held would ask
+/// again and again).
+fn is_repeating(sym: Keysym) -> bool {
+    matches!(
+        sym,
+        Keysym::Up
+            | Keysym::Down
+            | Keysym::Page_Up
+            | Keysym::Page_Down
+            | Keysym::KP_Up
+            | Keysym::KP_Down
+            | Keysym::Insert
+            | Keysym::BackSpace
+    ) || sym.key_char().is_some_and(|c| !c.is_control())
+}
+
+impl PointerHandler for App {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        pointer: &WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for event in events {
+            self.pointer_at = event.position;
+            match &event.kind {
+                PointerEventKind::Enter { serial } => {
+                    if self.shape_device.is_none()
+                        && let Some(shapes) = &self.shapes
+                    {
+                        self.shape_device = Some(shapes.get_shape_device(pointer, &self.qh));
+                    }
+                    if let Some(device) = &self.shape_device {
+                        device.set_shape(*serial, Shape::Default);
+                    }
+                }
+                PointerEventKind::Press { button, .. } if *button == BTN_LEFT => self.click(),
+                PointerEventKind::Axis { vertical, .. } => {
+                    let steps = if vertical.discrete != 0 {
+                        vertical.discrete as isize
+                    } else {
+                        (vertical.absolute / 10.0) as isize
+                    };
+                    if steps != 0 {
+                        self.wheel(steps);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl ShmHandler for App {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+delegate_registry!(App);
+
+impl ProvidesRegistryState for App {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry
+    }
+    registry_handlers![OutputState, SeatState];
+}
+
+smithay_client_toolkit::delegate_dispatch2!(App);
+
+/// User data for objects whose events we do not need.
+pub struct Ignore;
+
+impl<I: Proxy> Dispatch2<I, App> for Ignore {
+    fn event(&self, _: &mut App, _: &I, _: I::Event, _: &Connection, _: &QueueHandle<App>) {}
+}
+
+/// User data for wp_fractional_scale_v1: the window's preferred scale.
+pub struct FractionalScale;
+
+impl Dispatch2<WpFractionalScaleV1, App> for FractionalScale {
+    fn event(
+        &self,
+        app: &mut App,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            app.set_scale(scale);
+        }
+    }
+}
