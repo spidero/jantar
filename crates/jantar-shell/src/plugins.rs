@@ -155,6 +155,8 @@ pub struct View {
     pub graph: Vec<f32>,
     /// A tile's heading and its lines under the main text.
     pub title: String,
+    /// `title = false`: a tile without its heading (icon and title), e.g. a note.
+    pub bare: bool,
     pub lines: Vec<String>,
     /// A tile's longer text, wrapped to its width (e.g. a note).
     pub body: String,
@@ -1117,7 +1119,11 @@ fn view_from(v: Value) -> mlua::Result<View> {
                     .filter(|x| x.is_finite())
                     .map(|x| x.clamp(0.0, 1.0) as f32),
                 graph,
-                title: clip(t.get::<Option<String>>("title")?.unwrap_or_default()),
+                title: match t.get::<mlua::Value>("title")? {
+                    mlua::Value::String(s) => clip(s.to_str()?.to_owned()),
+                    _ => String::new(),
+                },
+                bare: matches!(t.get::<mlua::Value>("title")?, mlua::Value::Boolean(false)),
                 lines,
                 body: clip_to(t.get::<Option<String>>("body")?.unwrap_or_default(), MAX_BODY),
                 editable: t.get::<Option<bool>>("editable")?.unwrap_or(false),
@@ -1803,6 +1809,9 @@ mod tests {
         assert!(v.editable);
         assert_eq!(v.background.map(|c| (c.r, c.g, c.b)), Some((0xf6, 0xe2, 0x7a)));
         assert_eq!(v.menu, vec![("pink".to_owned(), "Pink".to_owned())]);
+        assert!(!v.bare);
+        let bare = plugin(r#"return { view = function() return { title = false, body = "x" } end }"#);
+        assert!(bare.view().bare && bare.view().title.is_empty());
         let bad = plugin(r#"return { view = function() return { background = "yellow" } end }"#);
         assert_eq!(bad.view().background, None);
     }

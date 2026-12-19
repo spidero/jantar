@@ -688,7 +688,7 @@ pub fn paint_tile(
     };
     let head_h = line_height(small.px) as f32;
     let mut x = pad;
-    if let Some(name) = &view.icon {
+    if let Some(name) = view.icon.as_ref().filter(|_| !view.bare) {
         let px = head_h.round() as u32;
         // (A symbolic icon takes the text's color: a new theme draws it again.)
         if icon
@@ -727,9 +727,12 @@ pub fn paint_tile(
             x += head_h + 6.0 * f;
         }
     }
-    let heading = if view.title.is_empty() { title } else { &view.title };
-    text.draw(pm, heading, &small, x as i32, pad as i32, clip);
-    let mut y = pad + head_h + 4.0 * f;
+    let mut y = pad;
+    if !view.bare {
+        let heading = if view.title.is_empty() { title } else { &view.title };
+        text.draw(pm, heading, &small, x as i32, pad as i32, clip);
+        y += head_h + 4.0 * f;
+    }
     // The graph lies along the bottom, under the text: lines may run over it, so with
     // lines it is drawn faint.
     let bottom = h - pad;

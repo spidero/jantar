@@ -109,6 +109,7 @@ A tile's view can also have:
 - `editable = true`: a left click lets you edit `body` right on the tile. Escape or a
   click elsewhere ends the editing, and the plugin gets `edited(text, id)`. While you
   write, `lines` are hidden, so they can hold a hint for an empty tile;
+- `title = false`: a tile without its heading, only its content (a note);
 - `background`: the tile's color, such as `"#f6e27a"`; the text then becomes dark or
   light, whichever reads better;
 - `menu`: extra entries in the tile's right-click menu, `{ { "key", "Label" }, … }`
