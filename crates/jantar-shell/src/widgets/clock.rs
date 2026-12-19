@@ -3,7 +3,6 @@
 
 use std::time::{Duration, Instant};
 
-use chrono::format::{Item, Numeric, StrftimeItems};
 use jantar_config::ClockSettings;
 use jantar_ui::{Button, Ctx, PointerEvent, Rect, Request, Response, Size, Widget};
 use tiny_skia::Pixmap;
@@ -19,29 +18,13 @@ pub struct Clock {
 }
 
 /// Seconds between possible text changes for a strftime format: 1 when it shows seconds
-/// (in any form: `%S`, `%-S`, `%T`, `%c`, `%s`, ...), otherwise 60. Composite specifiers
-/// are already expanded by the parser, so checking the numeric items is enough.
+/// (in any form: `%S`, `%-S`, `%T`, `%c`, `%s`, ...), otherwise 60.
 fn period_for(format: &str) -> u64 {
-    let seconds = StrftimeItems::new(format).any(|item| match item {
-        Item::Numeric(n, _) => matches!(n, Numeric::Second | Numeric::Timestamp | Numeric::Nanosecond),
-        Item::Fixed(f) => shows_seconds(&f),
-        _ => false,
-    });
-    if seconds { 1 } else { 60 }
-}
-
-/// Fixed items that include seconds (RFC 2822/3339 timestamps, fractional seconds).
-fn shows_seconds(f: &chrono::format::Fixed) -> bool {
-    use chrono::format::Fixed;
-    matches!(
-        f,
-        Fixed::RFC2822
-            | Fixed::RFC3339
-            | Fixed::Nanosecond
-            | Fixed::Nanosecond3
-            | Fixed::Nanosecond6
-            | Fixed::Nanosecond9
-    )
+    if jantar_config::time::format_shows_seconds(format) {
+        1
+    } else {
+        60
+    }
 }
 
 impl Clock {
@@ -62,10 +45,11 @@ impl Clock {
 
     /// Recompute the text and the instant of the next boundary.
     fn refresh(&mut self) {
-        let now = chrono::Local::now();
-        self.text = now.format(&self.format).to_string();
-        let into = now.timestamp().rem_euclid(self.period as i64) as u64;
-        let sub = Duration::from_nanos(u64::from(now.timestamp_subsec_nanos()));
+        let now = jantar_config::time::now();
+        self.text = jantar_config::time::format(&self.format, &now).unwrap_or_default();
+        let stamp = now.timestamp();
+        let into = stamp.as_second().rem_euclid(self.period as i64) as u64;
+        let sub = Duration::from_nanos(stamp.subsec_nanosecond().max(0) as u64);
         let wait = Duration::from_secs(self.period - into).saturating_sub(sub);
         // Wake slightly after the boundary so the new value is already current.
         self.next = Instant::now() + wait + Duration::from_millis(5);
@@ -146,7 +130,6 @@ mod tests {
         assert_eq!(period_for("%H:%M:%_S"), 1);
         assert_eq!(period_for("%c"), 1);
         assert_eq!(period_for("%s"), 1);
-        assert_eq!(period_for("%+"), 1);
         assert_eq!(period_for("%R"), 60);
         assert_eq!(period_for("%A, %d %B %Y"), 60);
     }

@@ -15,7 +15,6 @@ smithay-client-toolkit.workspace = true
 tiny-skia.workspace = true
 image.workspace = true
 fast_image_resize.workspace = true
-chrono.workspace = true
 log.workspace = true
 # PAM without bindgen (no libclang at build time); links libpam.
 nonstick = "0.1.2"

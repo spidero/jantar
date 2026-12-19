@@ -1451,7 +1451,7 @@ impl App {
             return Task::none();
         }
         self.ticking = true;
-        let ms = 1000 - u64::from(chrono::Local::now().timestamp_subsec_millis().min(999));
+        let ms = 1000 - (jiff::Timestamp::now().subsec_millisecond().clamp(0, 999) as u64);
         Task::perform(
             async move { std::thread::sleep(std::time::Duration::from_millis(ms)) },
             |()| Message::ClockTick,
@@ -1473,7 +1473,7 @@ impl App {
     fn clock_page(&self) -> Element<'_, Message> {
         let lang = self.lang;
         let t = |m| tr(lang, m);
-        let now = chrono::Local::now();
+        let now = jantar_config::time::now();
         let current = self.config.panel.widget.clock.format.as_str();
         let selected = CLOCK_PRESETS.iter().position(|(f, _)| *f == current);
         let presets =
@@ -1481,11 +1481,15 @@ impl App {
                 .iter()
                 .enumerate()
                 .fold(column![].spacing(10), |col, (i, (format, label))| {
-                    let shown = format!("{}   {}", t(*label), now.format(format));
+                    let shown = format!(
+                        "{}   {}",
+                        t(*label),
+                        jantar_config::time::format(format, &now).unwrap_or_default()
+                    );
                     col.push(radio(shown, i, selected, Message::ClockPreset))
                 });
         let preview = match jantar_config::TimeFormat::try_from(self.clock.trim().to_string()) {
-            Ok(f) => now.format(f.as_str()).to_string(),
+            Ok(f) => jantar_config::time::format(f.as_str(), &now).unwrap_or_default(),
             Err(_) => String::new(),
         };
         let own = column![

@@ -364,7 +364,7 @@ impl Screensaver {
         if self.mode == Mode::Edit {
             return (0, 0);
         }
-        let minute = chrono::Local::now().timestamp().div_euclid(60);
+        let minute = jantar_config::time::unix_seconds().div_euclid(60);
         SHIFTS[(minute / SHIFT_EVERY).rem_euclid(SHIFTS.len() as i64) as usize]
     }
 
@@ -435,7 +435,7 @@ impl Screensaver {
         if !self.is_shown() {
             return;
         }
-        let minute = chrono::Local::now().timestamp().div_euclid(60);
+        let minute = jantar_config::time::unix_seconds().div_euclid(60);
         if self.minute.is_some_and(|m| m != minute) {
             let shift = self.shift();
             for view in self
@@ -486,13 +486,13 @@ impl Screensaver {
             return Some(FRAME);
         }
         cfg.shown_panels().next().map(|_| {
-            let s = chrono::Local::now().timestamp().rem_euclid(60) as u64;
+            let s = jantar_config::time::unix_seconds().rem_euclid(60) as u64;
             Duration::from_secs(60 - s) + Duration::from_millis(50)
         })
     }
 
     pub fn note_minute(&mut self) {
-        self.minute = Some(chrono::Local::now().timestamp().div_euclid(60));
+        self.minute = Some(jantar_config::time::unix_seconds().div_euclid(60));
     }
 }
 
@@ -774,15 +774,15 @@ fn text_panel(text: &mut Text, lines: &[(&str, Style)], f: f32) -> Option<Pixmap
 
 /// The time, large, and the date under it.
 fn clock(text: &mut Text, look: &Look, h: f32, f: f32, size: TileSize) -> Option<Pixmap> {
-    let now = chrono::Local::now();
+    let now = jantar_config::time::now();
     let k = text_scale(size);
-    let time = now.format("%H:%M").to_string();
+    let time = now.strftime("%H:%M").to_string();
     let big = Style {
         font: &look.theme.font,
         px: (h * 0.14 * k).max(24.0) * f,
         color: WHITE,
     };
-    let date = jantar_config::full_date(look.lang, now.date_naive());
+    let date = jantar_config::full_date(look.lang, now.date());
     let small = Style {
         font: &look.theme.font,
         px: (h * 0.032 * k.sqrt()).max(12.0) * f,
@@ -793,7 +793,7 @@ fn clock(text: &mut Text, look: &Look, h: f32, f: f32, size: TileSize) -> Option
 
 /// The full date alone.
 fn date(text: &mut Text, look: &Look, h: f32, f: f32, size: TileSize) -> Option<Pixmap> {
-    let date = jantar_config::full_date(look.lang, chrono::Local::now().date_naive());
+    let date = jantar_config::full_date(look.lang, jantar_config::time::today());
     let st = Style {
         font: &look.theme.font,
         px: (h * 0.045 * text_scale(size)).max(13.0) * f,

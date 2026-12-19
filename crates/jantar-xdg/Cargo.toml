@@ -13,7 +13,7 @@ resvg.workspace = true
 image.workspace = true
 tiny-skia.workspace = true
 log.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 
 [lints]

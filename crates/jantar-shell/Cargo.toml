@@ -16,7 +16,7 @@ jantar-xdg = { path = "../jantar-xdg" }
 smithay-client-toolkit.workspace = true
 log.workspace = true
 tiny-skia.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 inotify.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "net", "process"] }
 image.workspace = true

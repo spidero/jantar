@@ -117,12 +117,12 @@ fn schemes() {
 fn time_formats() {
     let l = ok("[panel.widget.clock]\nformat = \"%a %d.%m  %H:%M:%-S\"\n");
     assert_eq!(l.config.panel.widget.clock.format.as_str(), "%a %d.%m  %H:%M:%-S");
-    for bad in ["\"%Q\"", "\"\"", "\"%H:%\""] {
+    for bad in ["\"%E\"", "\"\"", "\"%H:%\""] {
         let e = err(&format!("[panel.widget.clock]\nformat = {bad}\n"));
         assert_eq!(e.line, Some(2), "{bad}");
         assert!(e.message.contains("time format"), "{bad}: {}", e.message);
     }
-    err("[panel.widget.clock]\ntooltip = \"%Q\"\n");
+    err("[panel.widget.clock]\ntooltip = \"%E\"\n");
 }
 
 #[test]

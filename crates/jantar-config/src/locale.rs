@@ -1,7 +1,5 @@
 //! The user interface language, shared by the shell, jantar-settings and jantar-lock.
 
-use chrono::Datelike;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
     Pl,
@@ -186,7 +184,7 @@ pub fn month_name(lang: Lang, m0: u32) -> &'static str {
 
 /// "sobota, 5 grudnia 2026", "Saturday, 5 December 2026", "Samstag, 5. Dezember 2026",
 /// "sábado, 5 de diciembre de 2026" (the calendar, the locker).
-pub fn full_date(lang: Lang, d: chrono::NaiveDate) -> String {
+pub fn full_date(lang: Lang, d: jiff::civil::Date) -> String {
     const PL_DAYS: [&str; 7] = [
         "poniedziałek",
         "wtorek",
@@ -286,41 +284,42 @@ pub fn full_date(lang: Lang, d: chrono::NaiveDate) -> String {
     const FR_DAYS: [&str; 7] = [
         "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche",
     ];
-    let wd = d.weekday().num_days_from_monday() as usize;
+    let wd = d.weekday().to_monday_zero_offset() as usize;
+    let month0 = (d.month() - 1) as u32;
     match lang {
         Lang::Pl => format!(
             "{}, {} {} {}",
             PL_DAYS[wd],
             d.day(),
-            PL_MONTHS[d.month0() as usize],
+            PL_MONTHS[month0 as usize],
             d.year()
         ),
         Lang::En => format!(
             "{}, {} {} {}",
             EN_DAYS[wd],
             d.day(),
-            month_name(lang, d.month0()),
+            month_name(lang, month0),
             d.year()
         ),
         Lang::De => format!(
             "{}, {}. {} {}",
             DE_DAYS[wd],
             d.day(),
-            month_name(lang, d.month0()),
+            month_name(lang, month0),
             d.year()
         ),
         Lang::Es => format!(
             "{}, {} de {} de {}",
             ES_DAYS[wd],
             d.day(),
-            month_name(lang, d.month0()).to_lowercase(),
+            month_name(lang, month0).to_lowercase(),
             d.year()
         ),
         Lang::Lt => format!(
             "{}, {} m. {} {} d.",
             LT_DAYS[wd],
             d.year(),
-            LT_MONTHS[d.month0() as usize],
+            LT_MONTHS[month0 as usize],
             d.day()
         ),
         Lang::Lv => format!(
@@ -328,20 +327,20 @@ pub fn full_date(lang: Lang, d: chrono::NaiveDate) -> String {
             LV_DAYS[wd],
             d.year(),
             d.day(),
-            month_name(lang, d.month0()).to_lowercase()
+            month_name(lang, month0).to_lowercase()
         ),
         Lang::Et => format!(
             "{}, {}. {} {}",
             ET_DAYS[wd],
             d.day(),
-            month_name(lang, d.month0()).to_lowercase(),
+            month_name(lang, month0).to_lowercase(),
             d.year()
         ),
         Lang::Nb => format!(
             "{} {}. {} {}",
             NB_DAYS[wd],
             d.day(),
-            month_name(lang, d.month0()).to_lowercase(),
+            month_name(lang, month0).to_lowercase(),
             d.year()
         ),
         // "1er" for the first of the month, as French writes it.
@@ -350,7 +349,7 @@ pub fn full_date(lang: Lang, d: chrono::NaiveDate) -> String {
             FR_DAYS[wd],
             d.day(),
             if d.day() == 1 { "er" } else { "" },
-            month_name(lang, d.month0()).to_lowercase(),
+            month_name(lang, month0).to_lowercase(),
             d.year()
         ),
     }
@@ -361,7 +360,7 @@ mod tests {
     use super::{Lang, full_date};
     #[test]
     fn full_dates_read_naturally() {
-        let d = chrono::NaiveDate::from_ymd_opt(2026, 12, 5).expect("date");
+        let d = jiff::civil::date(2026, 12, 5);
         assert_eq!(full_date(Lang::Pl, d), "sobota, 5 grudnia 2026");
         assert_eq!(full_date(Lang::En, d), "Saturday, 5 December 2026");
         assert_eq!(full_date(Lang::De, d), "Samstag, 5. Dezember 2026");
@@ -371,7 +370,7 @@ mod tests {
         assert_eq!(full_date(Lang::Et, d), "laupäev, 5. detsember 2026");
         assert_eq!(full_date(Lang::Nb, d), "lørdag 5. desember 2026");
         assert_eq!(full_date(Lang::Fr, d), "samedi 5 décembre 2026");
-        let first = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).expect("date");
+        let first = jiff::civil::date(2026, 12, 1);
         assert_eq!(full_date(Lang::Fr, first), "mardi 1er décembre 2026");
     }
 

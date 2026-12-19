@@ -107,13 +107,17 @@ enum Change {
 
 /// "2026-12-13 14:05" (or with seconds) in the local zone: microseconds since the epoch.
 pub fn parse_time(text: &str) -> Option<i64> {
-    use chrono::{Local, NaiveDateTime, TimeZone};
+    use jiff::civil::DateTime;
     let text = text.trim();
-    let naive = NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S")
-        .or_else(|_| NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M"))
+    let civil = DateTime::strptime("%Y-%m-%d %H:%M:%S", text)
+        .or_else(|_| DateTime::strptime("%Y-%m-%d %H:%M", text))
         .ok()?;
-    let local = Local.from_local_datetime(&naive).earliest()?;
-    Some(local.timestamp_micros())
+    // The earlier of two times when the clock goes back (a fold).
+    let local = jiff::tz::TimeZone::system()
+        .to_ambiguous_timestamp(civil)
+        .earlier()
+        .ok()?;
+    Some(local.as_microsecond())
 }
 
 impl DateTime {
@@ -123,7 +127,7 @@ impl DateTime {
         }
         self.loading = true;
         if self.time_text.is_empty() {
-            self.time_text = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+            self.time_text = jantar_config::time::now().strftime("%Y-%m-%d %H:%M").to_string();
         }
         Task::perform(load(), Message::Loaded)
     }

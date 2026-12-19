@@ -1952,7 +1952,7 @@ impl Shell {
             Some(false) => cfg.enabled = false,
             None => {}
         }
-        let (kelvin, wait) = crate::night::temperature(&cfg, self.night_place, chrono::Local::now());
+        let (kelvin, wait) = crate::night::temperature(&cfg, self.night_place, &jantar_config::time::now());
         let outputs: Vec<WlOutput> = self.output_state.outputs().collect();
         let qh = self.qh.clone();
         self.night.set(kelvin, &outputs, &qh);

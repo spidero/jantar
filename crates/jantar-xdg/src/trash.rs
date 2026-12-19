@@ -36,10 +36,10 @@ pub fn count() -> usize {
 /// directory): elsewhere `CrossesDevices`, nothing moved.
 pub fn put(path: &Path) -> io::Result<String> {
     let trash = dir().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no trash directory"))?;
-    put_in(&trash, path, chrono::Local::now().naive_local())
+    put_in(&trash, path, jiff::ZonedDateTime::now().datetime())
 }
 
-fn put_in(trash: &Path, path: &Path, now: chrono::NaiveDateTime) -> io::Result<String> {
+fn put_in(trash: &Path, path: &Path, now: jiff::civil::DateTime) -> io::Result<String> {
     let absolute = std::path::absolute(path)?;
     let name = absolute
         .file_name()
@@ -52,7 +52,7 @@ fn put_in(trash: &Path, path: &Path, now: chrono::NaiveDateTime) -> io::Result<S
     let info_text = format!(
         "[Trash Info]\nPath={}\nDeletionDate={}\n",
         escape_path(&absolute),
-        now.format("%Y-%m-%dT%H:%M:%S")
+        now.strftime("%Y-%m-%dT%H:%M:%S")
     );
     for n in 1..10_000 {
         let candidate = numbered(&name, n);
@@ -150,9 +150,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let (trash, desk) = (root.join("Trash"), root.join("Pulpit zł"));
         std::fs::create_dir_all(&desk).expect("dir");
-        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 11)
-            .and_then(|d| d.and_hms_opt(21, 5, 7))
-            .expect("date");
+        let now = jiff::civil::date(2026, 12, 11).at(21, 5, 7, 0);
         std::fs::write(desk.join("a.txt"), "1").expect("write");
         assert_eq!(put_in(&trash, &desk.join("a.txt"), now).expect("put"), "a.txt");
         std::fs::write(desk.join("a.txt"), "2").expect("write");
