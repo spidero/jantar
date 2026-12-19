@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# amber, the two-panel file manager, in headless labwc: both panels, marks, F7 new
-# folder, F5 copy to the other panel, F8 to the Trash (confirmed), one panel (Ctrl+P),
+# amber, the two-panel file manager, in headless labwc: both panels, marks, F5 copy to
+# the other panel, F7 new folder, F8 to the Trash (confirmed), one panel (Ctrl+P), F6 move,
 # and the Trash opened with trash:///. Works only in a scratch folder.
 #
 #   tools/scenarios/amber.sh [--no-build]
@@ -107,6 +107,10 @@ check "folder in the Trash" '[[ ! -e $H/Nowy && -d $XDG_DATA_HOME/Trash/files/No
 keys key Tab key ctrl+p sleep 300
 sleep 0.4
 shot "$D/amber-6-single.png"
+
+# F6 in the one panel: the archive (below "..") goes to the other panel's folder.
+keys key Down key F6 sleep 500 key Return sleep 800
+check "moved to the other panel" '[[ -f $H/archiwum.tar.gz && ! -e $SCRATCH/kopie/archiwum.tar.gz ]]'
 keys key F10 sleep 300
 sleep 0.5
 check "F10 quits" '! kill -0 $A 2>/dev/null'
