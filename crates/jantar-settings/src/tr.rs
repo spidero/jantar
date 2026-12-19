@@ -6,6 +6,11 @@ use jantar_config::Lang;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Msg {
     Title,
+    GroupLook,
+    GroupScreen,
+    GroupInput,
+    GroupPrograms,
+    GroupSystem,
     Wallpaper,
     Mode,
     Single,
@@ -423,6 +428,11 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
         NoPortal => ["Okno wyboru plików niedostępne (xdg-desktop-portal), wpisz ścieżkę", "File dialog unavailable (xdg-desktop-portal), type the path", "Dateidialog nicht verfügbar (xdg-desktop-portal), Pfad eintippen", "Diálogo de archivos no disponible (xdg-desktop-portal), escriba la ruta", "Failų dialogas nepasiekiamas (xdg-desktop-portal), įveskite kelią", "Failu dialogs nav pieejams (xdg-desktop-portal), ierakstiet ceļu", "Failidialoog pole saadaval (xdg-desktop-portal), sisestage asukoht", "Fildialogen er utilgjengelig (xdg-desktop-portal), skriv inn stien", "Sélecteur de fichiers indisponible (xdg-desktop-portal), saisissez le chemin"],
         Displays => ["Ekrany", "Displays", "Bildschirme", "Pantallas", "Ekranai", "Displeji", "Kuvarid", "Skjermer", "Écrans"],
         Clock => ["Zegar", "Clock", "Uhr", "Reloj", "Laikrodis", "Pulkstenis", "Kell", "Klokke", "Horloge"],
+        GroupLook => ["Wygląd i pulpit", "Look and desktop", "Aussehen und Arbeitsfläche", "Aspecto y escritorio", "Išvaizda ir darbalaukis", "Izskats un darbvirsma", "Välimus ja töölaud", "Utseende og skrivebord", "Apparence et bureau"],
+        GroupScreen => ["Ekran", "Screen", "Bildschirm", "Pantalla", "Ekranas", "Ekrāns", "Ekraan", "Skjerm", "Écran"],
+        GroupInput => ["Urządzenia wejścia", "Input devices", "Eingabegeräte", "Dispositivos de entrada", "Įvesties įrenginiai", "Ievades ierīces", "Sisendseadmed", "Inndataenheter", "Périphériques d'entrée"],
+        GroupPrograms => ["Programy", "Applications", "Anwendungen", "Aplicaciones", "Programos", "Lietotnes", "Rakendused", "Programmer", "Applications"],
+        GroupSystem => ["System", "System", "System", "Sistema", "Sistema", "Sistēma", "Süsteem", "System", "Système"],
         Appearance => ["Wygląd", "Appearance", "Erscheinungsbild", "Apariencia", "Išvaizda", "Izskats", "Välimus", "Utseende", "Apparence"],
         Scheme => ["Schemat kolorów", "Color scheme", "Farbschema", "Esquema de colores", "Spalvų schema", "Krāsu shēma", "Värviskeem", "Fargeoppsett", "Jeu de couleurs"],
         SchemeJantar => ["Jantar", "Jantar", "Jantar", "Jantar", "Jantar", "Jantar", "Jantar", "Jantar", "Jantar"],

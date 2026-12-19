@@ -59,7 +59,7 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler},
 };
 
-use jantar_config::plugin_manifest::{Manifest, Place};
+use jantar_config::plugin_manifest::Place;
 use jantar_config::{Edge, Outputs, Seen, Transition, WallpaperMode};
 
 use crate::appmenu::{self, AppMenu};
@@ -4686,7 +4686,16 @@ impl Shell {
                 Some(Action::NewFolder(spot)),
             ));
         }
-        entries.extend(self.add_tile_entries(spot));
+        // One entry, no list of plugins (owner's decision): the plugins page has the
+        // installed ones with their "On the desktop" switch and the catalog.
+        let add_tile = tr::tr(self.lang, Msg::AddTile);
+        entries.push(match spawn::find_own(SETTINGS) {
+            Some(path) => (
+                jantar_ui::Item::action(add_tile),
+                Some(Action::Settings(path.clone(), "plugins")),
+            ),
+            None => (jantar_ui::Item::disabled(add_tile), None),
+        });
         // With more monitors the page opens on this one: its own picture is one click away.
         let monitor = (self.outputs.len() > 1).then(|| entry.name.clone());
         entries.push(match spawn::find_own(SETTINGS) {
@@ -4718,43 +4727,6 @@ impl Shell {
         if self.menu.is_some() {
             log::debug!("desktop menu opened on {} at {at:?}", entry.name);
         }
-    }
-
-    /// "Add a tile": the installed plugins made for the desktop that are not there yet.
-    fn add_tile_entries(&self, at: desktop::Spot) -> Vec<(jantar_ui::Item, Option<Action>)> {
-        let used = &self.config.desktop.tiles;
-        let mut plugins: Vec<(String, String)> = jantar_xdg::dirs::list_plugins()
-            .into_iter()
-            .filter(|n| !used.iter().any(|t| &t.plugin == n))
-            .filter_map(|name| {
-                let script = jantar_xdg::dirs::find_plugin(&name)?;
-                let manifest = jantar_xdg::dirs::plugin_manifest(&script)
-                    .and_then(|m| std::fs::read_to_string(m).ok())
-                    .and_then(|t| Manifest::parse(&t).ok())?;
-                if !manifest.shows_on(Place::Desktop) {
-                    return None;
-                }
-                let title = manifest.title.get(self.lang);
-                let title = if title.is_empty() {
-                    name.clone()
-                } else {
-                    title.to_owned()
-                };
-                Some((title, name))
-            })
-            .collect();
-        if plugins.is_empty() {
-            return Vec::new();
-        }
-        plugins.sort();
-        let mut entries = vec![(jantar_ui::Item::disabled(tr::tr(self.lang, Msg::AddTile)), None)];
-        entries.extend(plugins.into_iter().map(|(title, name)| {
-            (
-                jantar_ui::Item::action(title).nested(1, None),
-                Some(Action::AddTile(name, at)),
-            )
-        }));
-        entries
     }
 
     /// Right click on a tile: its size and removal.
@@ -5000,27 +4972,6 @@ impl Shell {
                 }
             }
             Action::EditPanel(on) => self.set_editing(on),
-            Action::AddTile(plugin, at) => {
-                let mut tiles = self.config.desktop.tiles.clone();
-                let size = jantar_config::TileSize::default();
-                let (w, h) = size.size();
-                // Centred on the place the menu opened, on that monitor (the main one
-                // needs no name: the tile stays on whichever is main).
-                let hosts = self.desktop.hosts();
-                let output = hosts
-                    .iter()
-                    .position(|h| h.output == at.output)
-                    .filter(|&i| i > 0)
-                    .map(|i| hosts[i].name.clone());
-                tiles.push(jantar_config::Tile {
-                    plugin,
-                    output,
-                    x: at.at.0 as i32 - w as i32 / 2,
-                    y: at.at.1 as i32 - h as i32 / 2,
-                    size,
-                });
-                self.save_tiles(&tiles);
-            }
             Action::TileSize(index, size) => {
                 let mut tiles = self.config.desktop.tiles.clone();
                 if let Some(t) = tiles.get_mut(index) {

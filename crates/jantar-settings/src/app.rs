@@ -1038,28 +1038,60 @@ impl App {
                     }
                 })
         };
-        let sidebar = column![
-            entry(Page::Wallpaper, Msg::Wallpaper),
-            entry(Page::Displays, Msg::Displays),
-            entry(Page::NightLight, Msg::NightLight),
-            entry(Page::Panel, Msg::Panel),
-            entry(Page::Desktops, Msg::WDesktops),
-            entry(Page::Clock, Msg::DateTime),
-            entry(Page::Notifications, Msg::Notifications),
-            entry(Page::Appearance, Msg::Appearance),
-            entry(Page::Terminal, Msg::Terminal),
-            entry(Page::Keyboard, Msg::Keyboard),
-            entry(Page::Mouse, Msg::MouseTouchpad),
-            entry(Page::Keys, Msg::Shortcuts),
-            entry(Page::Power, Msg::Power),
-            entry(Page::DefaultApps, Msg::DefaultApps),
-            entry(Page::Autostart, Msg::Autostart),
-            entry(Page::Plugins, Msg::Plugins),
-            entry(Page::About, Msg::About),
-        ]
-        .spacing(4)
-        .padding(12)
-        .width(170);
+        // The pages by topic, each group under a small heading (owner's decision).
+        let groups: [(Msg, &[(Page, Msg)]); 5] = [
+            (
+                Msg::GroupLook,
+                &[
+                    (Page::Wallpaper, Msg::Wallpaper),
+                    (Page::Appearance, Msg::Appearance),
+                    (Page::Panel, Msg::Panel),
+                    (Page::Desktops, Msg::WDesktops),
+                    (Page::Notifications, Msg::Notifications),
+                ],
+            ),
+            (
+                Msg::GroupScreen,
+                &[
+                    (Page::Displays, Msg::Displays),
+                    (Page::NightLight, Msg::NightLight),
+                    (Page::Power, Msg::Power),
+                ],
+            ),
+            (
+                Msg::GroupInput,
+                &[
+                    (Page::Keyboard, Msg::Keyboard),
+                    (Page::Mouse, Msg::MouseTouchpad),
+                    (Page::Keys, Msg::Shortcuts),
+                ],
+            ),
+            (
+                Msg::GroupPrograms,
+                &[
+                    (Page::DefaultApps, Msg::DefaultApps),
+                    (Page::Autostart, Msg::Autostart),
+                    (Page::Terminal, Msg::Terminal),
+                    (Page::Plugins, Msg::Plugins),
+                ],
+            ),
+            (
+                Msg::GroupSystem,
+                &[(Page::Clock, Msg::DateTime), (Page::About, Msg::About)],
+            ),
+        ];
+        let mut sidebar = column![];
+        for (i, (group, pages)) in groups.into_iter().enumerate() {
+            let top = if i == 0 { 0.0 } else { 10.0 };
+            sidebar = sidebar.push(
+                container(text(t(group).to_uppercase()).size(11).style(text::secondary))
+                    .padding(iced::Padding::new(0.0).top(top).left(10.0)),
+            );
+            for &(page, label) in pages {
+                sidebar = sidebar.push(entry(page, label));
+            }
+        }
+        let sidebar = sidebar.spacing(4).padding(12).width(170);
         let content = match self.page {
             Page::Wallpaper => self.wallpaper_page(),
             Page::Clock => self.clock_page(),

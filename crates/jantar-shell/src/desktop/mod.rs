@@ -336,11 +336,6 @@ impl Desktop {
         &mut self.icons
     }
 
-    /// The monitors showing icons, the main one first.
-    pub fn hosts(&self) -> &[Host] {
-        &self.hosts
-    }
-
     fn host_index(&self, output: u32) -> Option<usize> {
         self.hosts.iter().position(|h| h.output == output)
     }

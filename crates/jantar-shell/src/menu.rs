@@ -62,8 +62,6 @@ pub enum Action {
     Unpin(String),
     /// The panel's edit mode on or off.
     EditPanel(bool),
-    /// Put this plugin's tile on the desktop, at this place on the wallpaper.
-    AddTile(String, crate::desktop::Spot),
     /// Desktop tile .0 gets this size.
     TileSize(usize, jantar_config::TileSize),
     /// Take desktop tile .0 away.
