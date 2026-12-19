@@ -408,6 +408,14 @@ pub fn outline(pm: &mut Pixmap, x: u32, y: u32, w: u32, h: u32, t: u32, c: Color
 
 /// A path for the title line: `~` for the home folder, the Trash by its name.
 pub fn shown_path(panel: &Panel, lang: Lang, home: Option<&Path>) -> String {
+    let path = folder_path(panel, lang, home);
+    match &panel.found {
+        Some(what) => format!("{path} — {}: {what}", tr(lang, Msg::Results)),
+        None => path,
+    }
+}
+
+fn folder_path(panel: &Panel, lang: Lang, home: Option<&Path>) -> String {
     if let Some(root) = &panel.trash_root
         && let Ok(rest) = panel.dir.strip_prefix(root)
     {

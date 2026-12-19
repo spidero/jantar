@@ -74,6 +74,13 @@ pub enum Report {
         tally: Tally,
         done: bool,
     },
+    /// Searching (Alt+F7): entries found since the last report, files looked at so
+    /// far, and whether it is over.
+    Found {
+        entries: Vec<crate::panel::Entry>,
+        scanned: usize,
+        done: bool,
+    },
     /// The picture for the viewer, decoded in a thread.
     Picture {
         path: PathBuf,
@@ -125,6 +132,110 @@ pub fn count(dir: PathBuf, stop: Arc<AtomicBool>, send: impl Fn(Tally, bool) + S
             send(tally, true);
         }
     });
+}
+
+/// What Alt+F7 looks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Search {
+    pub root: PathBuf,
+    /// Name masks (see [`crate::panel::matches_masks`]); empty or `*` takes every name.
+    pub masks: String,
+    /// Text the files contain, case ignored; empty for any.
+    pub text: String,
+    /// Hidden files and folders too.
+    pub hidden: bool,
+}
+
+/// At most this many results; the search stops there.
+pub const MAX_FOUND: usize = 10_000;
+
+/// Folders of the system that are not files on a disk: not searched from "/".
+const PSEUDO: [&str; 4] = ["/proc", "/sys", "/dev", "/run"];
+
+/// Look for `what` under its root in a thread (links not followed): `send` gets what
+/// was found about ten times a second and once more at the end (`true`). Setting
+/// `stop` ends it early, without the last call. Names are paths under the root.
+pub fn search(
+    what: Search,
+    stop: Arc<AtomicBool>,
+    send: impl Fn(Vec<crate::panel::Entry>, usize, bool) + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        let all = what.masks.trim().is_empty() || what.masks.trim() == "*";
+        let needle = what.text.to_lowercase();
+        let mut found = Vec::new();
+        let (mut total, mut scanned) = (0, 0);
+        let mut todo = vec![what.root.clone()];
+        let mut last = Instant::now();
+        while let Some(d) = todo.pop() {
+            let Ok(items) = std::fs::read_dir(&d) else {
+                continue;
+            };
+            for item in items.flatten() {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                let name = item.file_name().to_string_lossy().into_owned();
+                if !what.hidden && name.starts_with('.') {
+                    continue;
+                }
+                let path = item.path();
+                let Ok(kind) = item.file_type() else { continue };
+                if kind.is_dir() && !PSEUDO.iter().any(|p| path == Path::new(p)) {
+                    todo.push(path.clone());
+                }
+                scanned += 1;
+                let hit = (all || crate::panel::matches_masks(&what.masks, &name))
+                    && (needle.is_empty()
+                        || (kind.is_file() && contains(&path, &needle, &stop).unwrap_or(false)));
+                if hit
+                    && let Ok(rel) = path.strip_prefix(&what.root)
+                    && let Some(entry) = crate::panel::Entry::of(&path, rel.to_string_lossy().into_owned())
+                {
+                    found.push(entry);
+                    total += 1;
+                }
+                if total >= MAX_FOUND {
+                    break;
+                }
+                if last.elapsed() >= Duration::from_millis(100) {
+                    last = Instant::now();
+                    send(std::mem::take(&mut found), scanned, false);
+                }
+            }
+            if total >= MAX_FOUND {
+                break;
+            }
+        }
+        if !stop.load(Ordering::Relaxed) {
+            send(found, scanned, true);
+        }
+    });
+}
+
+/// Whether the file at `path` holds `needle` (already in lower case), read a piece at
+/// a time; a piece's end is kept for a match across two pieces.
+fn contains(path: &Path, needle: &str, stop: &AtomicBool) -> io::Result<bool> {
+    const PIECE: usize = 256 * 1024;
+    let mut file = std::fs::File::open(path)?;
+    let keep = needle.len() * 2 + 8;
+    let mut buf = Vec::with_capacity(PIECE + keep);
+    let mut piece = vec![0; PIECE];
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let n = file.read(&mut piece)?;
+        if n == 0 {
+            return Ok(false);
+        }
+        buf.extend_from_slice(&piece[..n]);
+        if String::from_utf8_lossy(&buf).to_lowercase().contains(needle) {
+            return Ok(true);
+        }
+        let cut = buf.len().saturating_sub(keep);
+        buf.drain(..cut);
+    }
 }
 
 /// A running operation: `cancel` stops it (within a moment, also inside a big file).
@@ -609,6 +720,49 @@ fn delete(item: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every result of a search, sorted.
+    fn found(what: Search) -> Vec<String> {
+        let (tx, rx) = mpsc::channel();
+        search(what, Arc::new(AtomicBool::new(false)), move |e, _, done| {
+            let _ = tx.send((e, done));
+        });
+        let mut names = Vec::new();
+        for (entries, done) in rx {
+            names.extend(entries.into_iter().map(|e| e.name));
+            if done {
+                break;
+            }
+        }
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn searching_names_and_text() {
+        let root = tmp("search");
+        std::fs::create_dir_all(root.join("a/b")).expect("dirs");
+        std::fs::create_dir_all(root.join(".hidden")).expect("dirs");
+        std::fs::write(root.join("x.txt"), "Kupić MLEKO i chleb").expect("write");
+        std::fs::write(root.join("a/b/y.txt"), "nic").expect("write");
+        std::fs::write(root.join("a/z.md"), "mleko").expect("write");
+        std::fs::write(root.join(".hidden/w.txt"), "mleko").expect("write");
+        // Across two pieces of the reading.
+        let mut big = vec![b'x'; 256 * 1024 - 3];
+        big.extend_from_slice(b"mleko");
+        std::fs::write(root.join("a/big.log"), big).expect("write");
+        let what = |masks: &str, text: &str, hidden| Search {
+            root: root.clone(),
+            masks: masks.into(),
+            text: text.into(),
+            hidden,
+        };
+        assert_eq!(found(what("*.txt", "", false)), ["a/b/y.txt", "x.txt"]);
+        assert_eq!(found(what("", "Mleko", false)), ["a/big.log", "a/z.md", "x.txt"]);
+        assert_eq!(found(what("*.txt", "mleko", true)), [".hidden/w.txt", "x.txt"]);
+        assert_eq!(found(what("b", "", false)), ["a/b"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("amber-ops-{name}-{}", std::process::id()));

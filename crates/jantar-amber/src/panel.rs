@@ -19,6 +19,32 @@ pub struct Entry {
 }
 
 impl Entry {
+    fn parent() -> Self {
+        Self {
+            name: "..".into(),
+            dir: true,
+            link: false,
+            size: 0,
+            mtime: 0,
+        }
+    }
+
+    /// `path` as an entry called `name` (links shown as what they point to); `None`
+    /// when it is gone.
+    pub fn of(path: &Path, name: String) -> Option<Self> {
+        let meta = path.symlink_metadata().ok()?;
+        let link = meta.file_type().is_symlink();
+        let target = if link { path.metadata().ok() } else { None };
+        let shown = target.as_ref().unwrap_or(&meta);
+        Some(Self {
+            name,
+            dir: shown.is_dir(),
+            link,
+            size: if shown.is_dir() { 0 } else { shown.len() },
+            mtime: shown.mtime(),
+        })
+    }
+
     pub fn is_parent(&self) -> bool {
         self.name == ".."
     }
@@ -110,6 +136,9 @@ pub struct Panel {
     /// Folders visited before (Alt+Left) and after (Alt+Right) this one.
     pub back: Vec<PathBuf>,
     pub forward: Vec<PathBuf>,
+    /// Search results (Alt+F7) in place of the listing: what was looked for. The
+    /// names are then paths under `dir`, and ".." leaves the results.
+    pub found: Option<String>,
 }
 
 /// How many folders the history keeps.
@@ -137,6 +166,7 @@ impl Panel {
             sort: Sort::default(),
             back: Vec::new(),
             forward: Vec::new(),
+            found: None,
         }
     }
 
@@ -149,45 +179,40 @@ impl Panel {
             if !self.show_hidden && name.starts_with('.') {
                 continue;
             }
-            let Ok(meta) = item.path().symlink_metadata() else {
-                continue;
-            };
-            let link = meta.file_type().is_symlink();
             // A link to a folder is entered like a folder.
-            let target = if link { item.path().metadata().ok() } else { None };
-            let shown = target.as_ref().unwrap_or(&meta);
-            entries.push(Entry {
-                name,
-                dir: shown.is_dir(),
-                link,
-                size: if shown.is_dir() { 0 } else { shown.len() },
-                mtime: shown.mtime(),
-            });
+            if let Some(entry) = Entry::of(&item.path(), name) {
+                entries.push(entry);
+            }
         }
-        let sort = self.sort;
-        entries.sort_by(|a, b| {
-            b.dir.cmp(&a.dir).then_with(|| {
-                // Folders have no size or extension: those keep them by name.
-                if a.dir && matches!(sort.key, SortKey::Size | SortKey::Ext) {
-                    Sort::default().cmp(a, b)
-                } else {
-                    sort.cmp(a, b)
-                }
-            })
-        });
+        sort_entries(self.sort, &mut entries);
         if self.has_parent(dir) {
-            entries.insert(
-                0,
-                Entry {
-                    name: "..".into(),
-                    dir: true,
-                    link: false,
-                    size: 0,
-                    mtime: 0,
-                },
-            );
+            entries.insert(0, Entry::parent());
         }
         Ok(entries)
+    }
+
+    /// Show search results: `entries` named by their paths under `dir`.
+    pub fn show_found(&mut self, what: String, mut entries: Vec<Entry>) {
+        sort_entries(self.sort, &mut entries);
+        entries.insert(0, Entry::parent());
+        self.entries = entries;
+        self.found = Some(what);
+        self.marked.clear();
+        self.top = 0;
+        self.cursor = usize::from(self.entries.len() > 1);
+    }
+
+    /// The results again: entries gone are left out, the rest stat'ed anew.
+    fn refresh_found(&self) -> Vec<Entry> {
+        let mut entries: Vec<Entry> = self
+            .entries
+            .iter()
+            .filter(|e| !e.is_parent())
+            .filter_map(|e| Entry::of(&self.dir.join(&e.name), e.name.clone()))
+            .collect();
+        sort_entries(self.sort, &mut entries);
+        entries.insert(0, Entry::parent());
+        entries
     }
 
     fn has_parent(&self, dir: &Path) -> bool {
@@ -197,7 +222,11 @@ impl Panel {
     /// Read the directory again; the cursor stays on the same name when it is still there.
     pub fn reload(&mut self) -> io::Result<()> {
         let current = self.current().map(|e| e.name.clone());
-        self.entries = self.read(&self.dir.clone())?;
+        self.entries = if self.found.is_some() {
+            self.refresh_found()
+        } else {
+            self.read(&self.dir.clone())?
+        };
         self.marked.retain(|m| self.entries.iter().any(|e| &e.name == m));
         self.cursor = current
             .and_then(|n| self.entries.iter().position(|e| e.name == n))
@@ -211,6 +240,7 @@ impl Panel {
         let entries = self.read(dir)?;
         self.dir = dir.to_path_buf();
         self.entries = entries;
+        self.found = None;
         self.marked.clear();
         self.top = 0;
         self.cursor = select
@@ -301,6 +331,11 @@ impl Panel {
 
     /// To the parent folder, the cursor on the folder left.
     pub fn up(&mut self) -> io::Result<bool> {
+        // Out of the results, back to the folder searched.
+        if self.found.is_some() {
+            self.cd(&self.dir.clone(), None)?;
+            return Ok(true);
+        }
         if !self.has_parent(&self.dir) {
             return Ok(false);
         }
@@ -430,6 +465,20 @@ impl Panel {
             .map(|e| e.name.clone())
             .collect()
     }
+}
+
+/// "..", folders, then files, each group in `sort`'s order.
+fn sort_entries(sort: Sort, entries: &mut [Entry]) {
+    entries.sort_by(|a, b| {
+        b.dir.cmp(&a.dir).then_with(|| {
+            // Folders have no size or extension: those keep them by name.
+            if a.dir && matches!(sort.key, SortKey::Size | SortKey::Ext) {
+                Sort::default().cmp(a, b)
+            } else {
+                sort.cmp(a, b)
+            }
+        })
+    });
 }
 
 /// Whether `name` matches one of `masks`: patterns with `*` and `?`, split by spaces

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # amber's everyday tools: the clipboard (Ctrl+C, Ctrl+X, Ctrl+V, also with other programs
-# through wl-copy and wl-paste). Works only in a scratch folder.
+# through wl-copy and wl-paste), searching (Alt+F7). Works only in a scratch folder.
 #
 #   tools/scenarios/amber-tools.sh [--no-build]
 #
@@ -32,6 +32,8 @@ TOML
     head -c 2400000 /dev/zero >"$H/zdjecie-gory.jpg"
     printf '#!/bin/sh\necho hej\n' >"$H/skrypt.sh"
     for f in budzet.ods umowa.odt; do head -c 23000 /dev/zero >"$H/Dokumenty/$f"; done
+    printf 'Mleko 2 l\n' >"$H/Dokumenty/lista.txt"
+    printf 'nic tu nie ma\n' >"$H/Dokumenty/inna.txt"
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput \
             -p jantar-amber || exit 1
@@ -101,6 +103,23 @@ shot "$D/amber-tools-1-clipboard.png"
 keys key F9 sleep 300 key Right sleep 400
 shot "$D/amber-tools-2-mark-menu.png"
 keys key Escape sleep 200
+
+# --- Search ---
+# From the home folder: *.txt containing "mleko" (case ignored), also in subfolders.
+keys key Tab sleep 200 key alt+F7 sleep 300 key ctrl+u type "*.txt" sleep 200
+shot "$D/amber-tools-3-search.png"
+keys key Return sleep 300 type "mleko" key Return sleep 1500
+check "search finds 3 files" 'grep -q "search: 3 found" "$D/amber-tools.log"'
+shot "$D/amber-tools-4-results.png"
+# F5 on a result copies it from its own folder.
+keys key F5 sleep 300 key Return sleep 1200
+check "F5 copies a result" '[[ -f $H/Kopie/lista.txt && -f $H/Dokumenty/lista.txt ]]'
+# Backspace leaves the results; a search finding nothing says so.
+keys key BackSpace sleep 300 key alt+F7 sleep 300 key ctrl+u type "*.xyz" key Return sleep 300 \
+    key Return sleep 1000
+check "nothing found" 'grep -q "search: 0 found" "$D/amber-tools.log"'
+shot "$D/amber-tools-5-nothing.png"
+keys key Return sleep 300
 
 keys key F10 sleep 500
 sleep 0.5

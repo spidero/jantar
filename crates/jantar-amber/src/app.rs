@@ -65,7 +65,7 @@ use crate::dialog::{Action, Dialog, Key, Outcome, Press};
 use crate::draw::{self, Geometry, Hit, IconCache, Layout, Look, Scene, Spot};
 use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
 use crate::ops::{self, Answer, Job, Kind, Report, Tally};
-use crate::panel::{Activate, Panel, Sort, SortKey};
+use crate::panel::{Activate, Entry, Panel, Sort, SortKey};
 use crate::tr::{self, Msg, tr};
 use crate::viewer::{self, Body, Viewer};
 use crate::watch::Watch;
@@ -142,6 +142,10 @@ pub struct App {
     pressed: Option<(usize, usize, (f64, f64), u32)>,
     /// The quick search typed in the active panel.
     search: String,
+    /// Alt+F7 running.
+    searching: Option<Searching>,
+    /// The names and the text looked for last.
+    last_search: (String, String),
     watch: Option<Watch>,
     /// `[amber]` of `jantar.toml`, followed while the window is open.
     prefs: Amber,
@@ -393,6 +397,8 @@ pub fn run(start: Start) -> Result<(), String> {
         viewer: None,
         counting: None,
         search: String::new(),
+        searching: None,
+        last_search: ("*".into(), String::new()),
         watch,
         prefs,
         config_watch,
@@ -849,6 +855,10 @@ impl App {
         if matches!(d.action, Action::Properties(_)) {
             self.stop_counting();
         }
+        if d.action == Action::Searching {
+            self.finish_search();
+            return;
+        }
         let all = d.check.as_ref().is_some_and(|c| c.1);
         match (d.action, outcome) {
             (Action::Conflict, outcome) => {
@@ -1036,6 +1046,14 @@ impl App {
                 let msg = if on { Msg::MaskAsk } else { Msg::UnmaskAsk };
                 self.dialog = Some(Dialog::input(tr(lang, msg).into(), "*".into(), Action::Mask(on)));
             }
+            Cmd::Search => {
+                let shown = draw::shown_path(&self.panels[a], lang, self.home.as_deref());
+                self.dialog = Some(Dialog::input(
+                    tr(lang, Msg::SearchAsk).replace("{dir}", &shown),
+                    self.last_search.0.clone(),
+                    Action::Search,
+                ));
+            }
             Cmd::Compare => {
                 let left = self.panels[0].differing(&self.panels[1]);
                 let right = self.panels[1].differing(&self.panels[0]);
@@ -1124,6 +1142,18 @@ impl App {
                 }
                 Err(e) => self.show_error(e.to_string(), Vec::new()),
             },
+            Action::Search => {
+                self.last_search.0 = line.clone();
+                self.dialog = Some(Dialog::input(
+                    tr(self.lang, Msg::SearchTextAsk).into(),
+                    self.last_search.1.clone(),
+                    Action::SearchText(line),
+                ));
+            }
+            Action::SearchText(masks) => {
+                self.last_search.1 = line.clone();
+                self.start_search(masks, line);
+            }
             Action::Goto => {
                 let dir = self.resolve(&line);
                 if dir.is_dir() {
@@ -1135,7 +1165,7 @@ impl App {
             Action::Mask(on) => {
                 self.panel().mark_mask(&line, on);
             }
-            Action::Conflict | Action::About | Action::Properties(_) | Action::Close => {}
+            Action::Conflict | Action::About | Action::Properties(_) | Action::Searching | Action::Close => {}
         }
     }
 
@@ -1265,6 +1295,104 @@ impl App {
                 });
             });
         }
+    }
+
+    /// Alt+F7 with these masks and text, from the active panel's folder.
+    fn start_search(&mut self, masks: String, text: String) {
+        let side = self.active;
+        let root = self.panels[side].dir.clone();
+        let mut what = if masks.trim().is_empty() {
+            "*".to_string()
+        } else {
+            masks.trim().to_string()
+        };
+        if !text.is_empty() {
+            what.push_str(&format!(" „{text}”"));
+        }
+        log::info!("search: {what} in {}", root.display());
+        let stop = Arc::new(AtomicBool::new(false));
+        let tx = self.reports.clone();
+        ops::search(
+            ops::Search {
+                root,
+                masks,
+                text,
+                hidden: self.panels[side].show_hidden,
+            },
+            stop.clone(),
+            move |entries, scanned, done| {
+                let _ = tx.send(Report::Found {
+                    entries,
+                    scanned,
+                    done,
+                });
+            },
+        );
+        self.searching = Some(Searching {
+            stop,
+            side,
+            what,
+            entries: Vec::new(),
+            scanned: 0,
+        });
+        let mut d = Dialog::message(tr(self.lang, Msg::Searching).into(), Vec::new());
+        d.action = Action::Searching;
+        d.icon = Some("system-search");
+        d.buttons = vec![(tr(self.lang, Msg::Stop).into(), Press::Cancel)];
+        self.dialog = Some(d);
+        self.searching_lines();
+    }
+
+    /// The counts in the search's dialog.
+    fn searching_lines(&mut self) {
+        let lang = self.lang;
+        let (Some(s), Some(d)) = (&self.searching, &mut self.dialog) else {
+            return;
+        };
+        if d.action == Action::Searching {
+            d.lines = vec![
+                format!("{}\t{}", tr(lang, Msg::FoundCount), s.entries.len()),
+                format!("{}\t{}", tr(lang, Msg::Scanned), s.scanned),
+            ];
+        }
+    }
+
+    /// Found so far by the search; at its end the results go into its panel.
+    fn found(&mut self, entries: Vec<Entry>, scanned: usize, done: bool) {
+        let Some(s) = &mut self.searching else {
+            return;
+        };
+        s.entries.extend(entries);
+        s.scanned = scanned;
+        if done {
+            if self
+                .dialog
+                .as_ref()
+                .is_some_and(|d| d.action == Action::Searching)
+            {
+                self.dialog = None;
+            }
+            self.finish_search();
+        } else {
+            self.searching_lines();
+        }
+    }
+
+    /// Stop the search (if still going) and show what it found.
+    fn finish_search(&mut self) {
+        let Some(s) = self.searching.take() else {
+            return;
+        };
+        s.stop.store(true, Ordering::Relaxed);
+        log::info!("search: {} found", s.entries.len());
+        if s.entries.is_empty() {
+            let mut d = Dialog::message(tr(self.lang, Msg::NothingFound).into(), vec![s.what]);
+            d.icon = Some("system-search");
+            self.dialog = Some(d);
+            return;
+        }
+        self.panels[s.side].show_found(s.what, s.entries);
+        self.active = s.side;
     }
 
     fn stop_counting(&mut self) {
@@ -1537,6 +1665,11 @@ impl App {
             }
             Report::Conflict { source, target } => self.conflict(&source, &target),
             Report::Size { path, tally, done } => self.counted(&path, tally, done),
+            Report::Found {
+                entries,
+                scanned,
+                done,
+            } => self.found(entries, scanned, done),
             Report::Picture { path, picture } => {
                 if let Some(v) = &mut self.viewer
                     && v.path == path
@@ -1676,6 +1809,7 @@ impl App {
             Keysym::F6 if ctrl => self.cmd(Cmd::SortSize),
             Keysym::F5 => self.cmd(Cmd::Copy),
             Keysym::F6 => self.cmd(Cmd::Move),
+            Keysym::F7 if alt => self.cmd(Cmd::Search),
             Keysym::F7 => self.cmd(Cmd::NewFolder),
             Keysym::F8 | Keysym::Delete | Keysym::KP_Delete => self.cmd(Cmd::Trash),
             Keysym::F9 => self.cmd(Cmd::Menu),
@@ -2023,6 +2157,9 @@ fn placeholder() -> Panel {
 }
 
 fn tab_label(p: &Panel, lang: Lang) -> String {
+    if p.found.is_some() {
+        return tr(lang, Msg::Results).into();
+    }
     if p.in_trash() && p.trash_root.as_deref() == Some(p.dir.as_path()) {
         return tr(lang, Msg::Trash).into();
     }
@@ -2135,6 +2272,15 @@ fn id_name(file: &str, id: u32) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
+/// A search (Alt+F7) running: what it found so far, for panel `side`.
+struct Searching {
+    stop: Arc<AtomicBool>,
+    side: usize,
+    what: String,
+    entries: Vec<Entry>,
+    scanned: usize,
+}
+
 /// Whether `cmd` can be used now, and its tick in the menu.
 fn state_of(
     panels: &[Panel; 2],
@@ -2146,13 +2292,15 @@ fn state_of(
 ) -> menu::State {
     let p = &panels[active];
     let in_trash = p.in_trash();
+    // Search results: no new folders or pasting there, renaming in their own folders.
+    let results = p.found.is_some();
     let at_trash_root = in_trash && p.trash_root.as_deref() == Some(p.dir.as_path());
     let has_targets = !p.targets().is_empty();
     let on_entry = p.current().is_some_and(|e| !e.is_parent());
     let on_file = p.current().is_some_and(|e| !e.is_parent() && !e.dir);
     let sorted = |k: SortKey| Some(p.sort.key == k);
     let (enabled, checked) = match cmd {
-        Cmd::Rename => (on_entry && !in_trash, None),
+        Cmd::Rename => (on_entry && !in_trash && !results, None),
         Cmd::View | Cmd::Properties => (on_entry, None),
         Cmd::Edit => (on_file && !in_trash, None),
         Cmd::Compare => (!single, None),
@@ -2160,8 +2308,8 @@ fn state_of(
         Cmd::Copy | Cmd::Move | Cmd::Trash => (has_targets && !busy, None),
         Cmd::ClipCopy => (has_targets, None),
         Cmd::ClipCut => (has_targets && !in_trash, None),
-        Cmd::Paste => (!in_trash && !busy, None),
-        Cmd::NewFolder => (!in_trash, None),
+        Cmd::Search => (!busy, None),
+        Cmd::NewFolder | Cmd::Paste => (!in_trash && !results, None),
         Cmd::Back => (!p.back.is_empty(), None),
         Cmd::Forward => (!p.forward.is_empty(), None),
         Cmd::Restore => (at_trash_root && has_targets, None),

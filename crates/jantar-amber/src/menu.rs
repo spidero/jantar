@@ -28,6 +28,7 @@ pub enum Cmd {
     Paste,
     Goto,
     Places,
+    Search,
     NewTab,
     CloseTab,
     NextTab,
@@ -106,6 +107,7 @@ pub const MENUS: [Menu; 5] = [
         &[
             item(Msg::Goto, "Ctrl+L", Cmd::Goto),
             item(Msg::Places, "Alt+F1", Cmd::Places),
+            item(Msg::Search, "Alt+F7", Cmd::Search),
             item(Msg::Back, "Alt+←", Cmd::Back),
             item(Msg::Forward, "Alt+→", Cmd::Forward),
             item(Msg::HomeDir, "Alt+Home", Cmd::Home),
