@@ -66,6 +66,7 @@ use crate::draw::{self, Geometry, Hit, IconCache, Layout, Look, Scene, Spot};
 use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
 use crate::ops::{self, Answer, Job, Kind, Report, Tally};
 use crate::panel::{Activate, Entry, Panel, Sort, SortKey};
+use crate::perms;
 use crate::tr::{self, Msg, tr};
 use crate::viewer::{self, Body, Viewer};
 use crate::watch::Watch;
@@ -860,6 +861,14 @@ impl App {
             return;
         }
         let all = d.check.as_ref().is_some_and(|c| c.1);
+        if let (Action::Perms(items), Outcome::Accept(line)) = (&d.action, &outcome) {
+            // Typed wrong: the dialog stays, its preview says so.
+            match perms::Change::parse(line) {
+                Some(how) => self.set_perms(items.clone(), &how, all),
+                None => self.dialog = Some(d),
+            }
+            return;
+        }
         match (d.action, outcome) {
             (Action::Conflict, outcome) => {
                 let answer = match outcome {
@@ -929,6 +938,7 @@ impl App {
         let a = self.active;
         match cmd {
             Cmd::Open => self.enter(),
+            Cmd::Perms => self.perms_dialog(),
             Cmd::Rename => {
                 let Some(entry) = self.panels[a].current() else {
                     return;
@@ -1168,7 +1178,12 @@ impl App {
             Action::Mask(on) => {
                 self.panel().mark_mask(&line, on);
             }
-            Action::Conflict | Action::About | Action::Properties(_) | Action::Searching | Action::Close => {}
+            Action::Conflict
+            | Action::About
+            | Action::Properties(_)
+            | Action::Perms(_)
+            | Action::Searching
+            | Action::Close => {}
         }
     }
 
@@ -1222,6 +1237,85 @@ impl App {
         self.redraw();
     }
 
+    /// Change permissions: the mode typed as a number or as chmod's clauses, shown
+    /// before and after for the first entry while it is typed.
+    fn perms_dialog(&mut self) {
+        let items = self.panels[self.active].targets();
+        let Some(meta) = items.first().and_then(|p| std::fs::symlink_metadata(p).ok()) else {
+            return;
+        };
+        use std::os::unix::fs::MetadataExt;
+        let mut d = Dialog::input(
+            tr(self.lang, Msg::PermsAsk).replace("{n}", &items.len().to_string()),
+            perms::octal(meta.mode()),
+            Action::Perms(Vec::new()),
+        );
+        if items.iter().any(|p| p.is_dir()) {
+            d.check = Some((tr(self.lang, Msg::AlsoInside).into(), false));
+        }
+        d.icon = Some("emblem-readonly");
+        d.action = Action::Perms(items);
+        self.dialog = Some(d);
+        self.dialog_typed();
+    }
+
+    /// The open dialog's line changed: its preview follows.
+    fn dialog_typed(&mut self) {
+        let lang = self.lang;
+        let Some(d) = &mut self.dialog else {
+            return;
+        };
+        let Action::Perms(items) = &d.action else {
+            return;
+        };
+        let Some(first) = items.first() else {
+            return;
+        };
+        let Ok(meta) = std::fs::symlink_metadata(first) else {
+            return;
+        };
+        use std::os::unix::fs::MetadataExt;
+        let mode = meta.mode();
+        let names: Vec<String> = items
+            .iter()
+            .take(20)
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        let after = match perms::Change::parse(d.input.as_deref().unwrap_or_default()) {
+            Some(how) => {
+                let new = how.apply(mode, meta.is_dir()) | (mode & !0o7777);
+                format!("{} ({})", perms::rwx(new), perms::octal(new))
+            }
+            None => tr(lang, Msg::BadPerms).into(),
+        };
+        d.lines = vec![
+            names.join(", "),
+            format!(
+                "{}\t{} ({})",
+                tr(lang, Msg::PermsNow),
+                perms::rwx(mode),
+                perms::octal(mode)
+            ),
+            format!("{}\t{after}", tr(lang, Msg::PermsAfter)),
+            tr(lang, Msg::PermsHint).into(),
+        ];
+    }
+
+    fn set_perms(&mut self, items: Vec<PathBuf>, how: &perms::Change, inside: bool) {
+        let errors = perms::change(&items, how, inside);
+        log::info!(
+            "permissions of {} entries changed, {} failed",
+            items.len(),
+            errors.len()
+        );
+        for p in &mut self.panels {
+            let _ = p.reload();
+        }
+        if !errors.is_empty() {
+            self.show_error(tr(self.lang, Msg::Failed).into(), errors);
+        }
+    }
+
     /// Alt+Enter: what an entry is, and for a folder how much it holds (counted in a
     /// thread while the dialog is open).
     fn properties(&mut self, path: PathBuf) {
@@ -1264,10 +1358,10 @@ impl App {
         use std::os::unix::fs::MetadataExt;
         let mode = meta.mode();
         lines.push(format!(
-            "{}\t{} ({:04o})",
+            "{}\t{} ({})",
             tr(lang, Msg::Permissions),
-            rwx(mode),
-            mode & 0o7777
+            perms::rwx(mode),
+            perms::octal(mode)
         ));
         lines.push(format!(
             "{}\t{}:{}",
@@ -1689,6 +1783,7 @@ impl App {
                     "document-properties",
                     self,
                 ),
+                item(Cmd::Perms, Msg::ChangePerms, "", "emblem-readonly", self),
             ];
             if trash {
                 items.retain(|it| it.as_ref().is_none_or(|it| it.enabled));
@@ -1803,6 +1898,12 @@ impl App {
             return;
         }
         if let Some(dialog) = &mut self.dialog {
+            // With a line to type, Space is text: Ctrl+Space toggles the check box.
+            if sym == Keysym::space && ctrl {
+                dialog.toggle_check();
+                self.redraw();
+                return;
+            }
             let key = match sym {
                 Keysym::Return | Keysym::KP_Enter => Key::Enter,
                 Keysym::Escape => Key::Escape,
@@ -1818,6 +1919,7 @@ impl App {
             };
             let outcome = dialog.key(key);
             self.outcome(outcome);
+            self.dialog_typed();
             self.redraw();
             return;
         }
@@ -2342,23 +2444,6 @@ fn unescape_mount(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// `drwxr-xr-x` of a mode.
-fn rwx(mode: u32) -> String {
-    let kind = match mode & 0o170000 {
-        0o040000 => 'd',
-        0o120000 => 'l',
-        _ => '-',
-    };
-    let mut s = String::from(kind);
-    for shift in [6, 3, 0] {
-        let bits = (mode >> shift) & 7;
-        s.push(if bits & 4 != 0 { 'r' } else { '-' });
-        s.push(if bits & 2 != 0 { 'w' } else { '-' });
-        s.push(if bits & 1 != 0 { 'x' } else { '-' });
-    }
-    s
-}
-
 /// The name of user or group `id` from `/etc/passwd` or `/etc/group`, else the number.
 fn id_name(file: &str, id: u32) -> String {
     std::fs::read_to_string(file)
@@ -2403,6 +2488,7 @@ fn state_of(
     let (enabled, checked) = match cmd {
         Cmd::Rename => (on_entry && !in_trash && !results, None),
         Cmd::View | Cmd::Properties => (on_entry, None),
+        Cmd::Perms => (has_targets && !in_trash, None),
         Cmd::Edit => (on_file && !in_trash, None),
         Cmd::Compare => (!single, None),
         Cmd::CloseTab | Cmd::NextTab => (tabs > 1, None),

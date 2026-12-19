@@ -10,6 +10,7 @@ pub enum Cmd {
     View,
     Edit,
     Properties,
+    Perms,
     Rename,
     Copy,
     Move,
@@ -84,6 +85,7 @@ pub const MENUS: [Menu; 5] = [
             item(Msg::NewFolder, "F7", Cmd::NewFolder),
             item(Msg::ToTrash, "F8", Cmd::Trash),
             item(Msg::Properties, "Alt+Enter", Cmd::Properties),
+            item(Msg::ChangePerms, "", Cmd::Perms),
             None,
             item(Msg::Quit, "F10", Cmd::Quit),
         ],
@@ -287,7 +289,7 @@ mod tests {
         o.item = o.step(o.item, -1, &all);
         assert_eq!(o.cmd(), Some(Cmd::Quit));
         o.item = o.step(o.item, -1, &all);
-        assert_eq!(o.cmd(), Some(Cmd::Properties));
+        assert_eq!(o.cmd(), Some(Cmd::Perms));
         // In the commands menu without the Trash items.
         let no_trash = |c: Cmd| !matches!(c, Cmd::Restore | Cmd::Delete | Cmd::EmptyTrash);
         let mut o = Open::new(2, true, no_trash);

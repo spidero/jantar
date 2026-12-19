@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # amber's everyday tools: the clipboard (Ctrl+C, Ctrl+X, Ctrl+V, also with other programs
-# through wl-copy and wl-paste), searching (Alt+F7), favourite folders (Ctrl+D). Works only in a scratch folder.
+# through wl-copy and wl-paste), searching (Alt+F7), favourite folders (Ctrl+D),
+# changing permissions (File menu). Works only in a scratch folder.
 #
 #   tools/scenarios/amber-tools.sh [--no-build]
 #
@@ -131,6 +132,24 @@ shot "$D/amber-tools-6-favourites.png"
 # The favourite opens; there Ctrl+D offers to remove it.
 keys key Return sleep 500 key ctrl+d sleep 300 key Down sleep 100 key Return sleep 600
 check "Ctrl+D removes it again" 'grep -qE "^favourites = \[ *\]" "$TOML"'
+
+# --- Permissions (File, Change permissions: the last item before Quit) ---
+chmod 644 "$H/Dokumenty/inna.txt"
+perms() { keys key F9 sleep 300 key Up sleep 100 key Up sleep 100 key Return sleep 400 "$@"; }
+to inna
+perms key ctrl+u type "u+x,go-r" sleep 300
+shot "$D/amber-tools-7-perms.png"
+keys key Return sleep 500
+check "u+x,go-r gives 700" '[[ $(stat -c %a "$H/Dokumenty/inna.txt") == 700 ]]'
+# Not a mode: Enter keeps the dialog, nothing changes.
+perms key ctrl+u type "9" key Return sleep 300 key Escape sleep 300
+check "a wrong mode changes nothing" '[[ $(stat -c %a "$H/Dokumenty/inna.txt") == 700 ]]'
+# A folder with what it holds (Ctrl+Space ticks the box).
+keys key BackSpace sleep 400
+to Kopie
+perms key ctrl+u type "go-rwx" key ctrl+space sleep 200 key Return sleep 600
+check "go-rwx inside a folder" \
+    '[[ $(stat -c %a "$H/Kopie") == 700 && -z $(find "$H/Kopie" -perm /077) && -n $(ls "$H/Kopie") ]]'
 
 keys key F10 sleep 500
 sleep 0.5
