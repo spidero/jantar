@@ -1,0 +1,5 @@
+# Defaults for the Jantar session only (XDG_CURRENT_DESKTOP=jantar): xdg-open and other
+# programs open folders and the Trash in amber. The user's own mimeapps.list still wins.
+[Default Applications]
+inode/directory=jantar-amber.desktop;
+x-scheme-handler/trash=jantar-amber.desktop;

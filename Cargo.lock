@@ -72,20 +72,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "amber"
-version = "0.12.0"
-dependencies = [
- "jantar-config",
- "jantar-ui",
- "jantar-xdg",
- "jiff",
- "log",
- "rustix 1.1.6",
- "smithay-client-toolkit 0.21.1",
- "tiny-skia 0.12.0",
-]
-
-[[package]]
 name = "android-activity"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1227,6 +1213,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c033f80b2c113cdf91ab7a33faa9cbc014726dcad99880c8609af2a370edf37d"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "jantar-amber"
+version = "0.12.0"
+dependencies = [
+ "jantar-config",
+ "jantar-ui",
+ "jantar-xdg",
+ "jiff",
+ "log",
+ "rustix 1.1.6",
+ "smithay-client-toolkit 0.21.1",
+ "tiny-skia 0.12.0",
 ]
 
 [[package]]

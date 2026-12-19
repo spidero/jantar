@@ -1,5 +1,5 @@
 [package]
-name = "amber"
+name = "jantar-amber"
 description = "Jantar file manager: two panels and the keyboard, in the spirit of Total Commander"
 version.workspace = true
 edition.workspace = true

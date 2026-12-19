@@ -3980,9 +3980,15 @@ impl Shell {
         use std::ffi::OsString;
         // Arguments as OsString: a file name need not be UTF-8.
         let xdg_open = |target: OsString| (OsString::from("xdg-open"), vec![target]);
+        // Folders and the Trash go to amber unless the user chose another file manager.
+        let folder = |mime: &str, target: OsString| match amber_for(mime) {
+            Some(amber) => (amber.into_os_string(), vec![target]),
+            None => xdg_open(target),
+        };
         let (program, args) = match open {
-            desktop::Open::Computer => xdg_open("file:///".into()),
-            desktop::Open::Trash => xdg_open("trash:///".into()),
+            desktop::Open::Computer => folder("inode/directory", "/".into()),
+            desktop::Open::Trash => folder("x-scheme-handler/trash", "trash:///".into()),
+            desktop::Open::Path(p) if p.is_dir() => folder("inode/directory", p.clone().into_os_string()),
             desktop::Open::Path(p) => xdg_open(p.clone().into_os_string()),
             desktop::Open::Untrusted(p) => {
                 self.ask_trust(p.clone());
@@ -6204,5 +6210,17 @@ fn output_seen(i: &OutputInfo) -> Seen<'_> {
         model: &i.model,
         serial: None,
         description: i.description.as_deref().unwrap_or_default(),
+    }
+}
+
+/// amber (`jantar-amber`), when it is installed and the default for `mime` is amber or
+/// nothing: a file manager the user picked in their `mimeapps.list` wins.
+fn amber_for(mime: &str) -> Option<PathBuf> {
+    let amber = spawn::find_own("jantar-amber")?;
+    let dirs = jantar_xdg::apps::dirs();
+    let installed = |id: &str| dirs.iter().any(|d| d.join(id).is_file());
+    match jantar_xdg::defaults::default_for(mime, installed) {
+        Some(id) if id != "jantar-amber.desktop" => None,
+        _ => Some(amber),
     }
 }

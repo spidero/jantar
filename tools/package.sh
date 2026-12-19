@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build Jantar packages (.deb and .rpm) from the files in dist/layout.txt, installed under /usr.
+# Build Jantar packages (.deb and .rpm) from the files in dist/layout.txt (jantar) and
+# dist/layout-amber.txt (jantar-amber, the file manager), installed under /usr.
 #
 #   tools/package.sh [--channel stable|nightly] [--no-build] [--out DIR] [--deb-only|--rpm-only]
 #   tools/package.sh [--channel stable|nightly] --version    only print the version
@@ -56,7 +57,7 @@ if [[ $PRINT_VERSION -eq 1 ]]; then
 fi
 
 if [[ $BUILD -eq 1 ]]; then
-    cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-term -p jantar-lock
+    cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-term -p jantar-lock -p jantar-amber
 fi
 
 # Package architecture names of what cargo builds (the toolchain's host, not the kernel's:
@@ -70,25 +71,63 @@ esac
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# stage_layout LAYOUT DIR: install the files a layout lists into DIR (under /usr).
+stage_layout() {
+    grep -v '^\s*\(#\|$\)' "$1" | while read -r mode from to; do
+        [[ -e $ROOT/$from ]] || { echo "missing $ROOT/$from" >&2; exit 1; }
+        [[ $to == /* ]] || to=/usr/$to
+        install -Dm"$mode" "$ROOT/$from" "$2$to"
+    done
+}
+# Two packages: jantar, and jantar-amber (the file manager), which jantar depends on.
 stage=$work/root
-grep -v '^\s*\(#\|$\)' "$ROOT/dist/layout.txt" | while read -r mode from to; do
-    [[ -e $ROOT/$from ]] || { echo "missing $ROOT/$from" >&2; exit 1; }
-    [[ $to == /* ]] || to=/usr/$to
-    install -Dm"$mode" "$ROOT/$from" "$stage$to"
-done
+stage_layout "$ROOT/dist/layout.txt" "$stage"
 install -Dm644 "$ROOT/LICENSE" "$stage/usr/share/licenses/jantar/LICENSE"
+amber=$work/amber
+stage_layout "$ROOT/dist/layout-amber.txt" "$amber"
+install -Dm644 "$ROOT/LICENSE" "$amber/usr/share/licenses/jantar-amber/LICENSE"
 
-# The newest glibc symbol version the binaries use.
-glibc=$(objdump -T "$stage"/usr/bin/jantar-shell "$stage"/usr/bin/jantar-settings "$stage"/usr/bin/jantar-term "$stage"/usr/bin/jantar-lock |
-    grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)
+# The newest glibc symbol version a binary uses.
+glibc_of() {
+    objdump -T "$@" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1
+}
+glibc=$(glibc_of "$stage"/usr/bin/jantar-{shell,settings,term,lock})
+glibc_amber=$(glibc_of "$amber"/usr/bin/jantar-amber)
 mkdir -p "$OUT"
 
-if [[ $DEB -eq 1 ]]; then
-    deb=$work/deb
-    cp -a "$stage" "$deb"
-    install -Dm644 "$ROOT/LICENSE" "$deb/usr/share/doc/jantar/copyright"
+# deb_tree STAGED NAME: a copy of a staged tree laid out for dpkg-deb.
+deb_tree() {
+    local deb=$work/deb-$2
+    cp -a "$1" "$deb"
+    install -Dm644 "$ROOT/LICENSE" "$deb/usr/share/doc/$2/copyright"
     rm -r "$deb/usr/share/licenses"
     mkdir -p "$deb/DEBIAN"
+    echo "$deb"
+}
+
+if [[ $DEB -eq 1 ]]; then
+    deb=$(deb_tree "$amber" jantar-amber)
+    cat >"$deb/DEBIAN/control" <<CONTROL
+Package: jantar-amber
+Version: $VERSION
+Architecture: $DEB_ARCH
+Maintainer: Piotr Skwarna <piotr@skwarna.eu>
+Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
+Depends: libc6 (>= $glibc_amber), libxkbcommon0
+Recommends: xdg-utils
+Section: utils
+Priority: optional
+Homepage: https://github.com/spidero/jantar
+Description: two-panel file manager of the Jantar shell
+ Amber is a simple two-panel file manager driven by the keyboard (F5 copy,
+ F6 move, F7 new folder, F8 to the Trash), part of the Jantar shell. In the
+ Jantar session it opens folders and the Trash.
+CONTROL
+    file=$OUT/jantar-amber_${VERSION}_$DEB_ARCH.deb
+    dpkg-deb --root-owner-group -Zxz --build "$deb" "$file" >/dev/null
+    echo "$file"
+
+    deb=$(deb_tree "$stage" jantar)
     # Files in /etc are the administrator's to change: dpkg keeps their changes.
     (cd "$deb" && find etc -type f 2>/dev/null | sed 's|^|/|') >"$deb/DEBIAN/conffiles"
     [[ -s $deb/DEBIAN/conffiles ]] || rm "$deb/DEBIAN/conffiles"
@@ -98,7 +137,7 @@ Version: $VERSION
 Architecture: $DEB_ARCH
 Maintainer: Piotr Skwarna <piotr@skwarna.eu>
 Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
-Depends: labwc, libc6 (>= $glibc), libxkbcommon0, libpam0g, curl, gpgv
+Depends: jantar-amber (= $VERSION), labwc, libc6 (>= $glibc), libxkbcommon0, libpam0g, curl, gpgv
 Recommends: xdg-utils, grim, wl-clipboard, udisks2, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, mate-polkit | lxqt-policykit | polkit-kde-agent-1, jantar-wallpapers-amber
 Suggests: qml6-module-qtquick-controls, qml6-module-qtquick-layouts, jantar-wallpapers-all, jantar-wallpapers-resin, jantar-wallpapers-mountains, jantar-wallpapers-baltic, jantar-wallpapers-minimal, jantar-wallpapers-atlas, jantar-wallpapers-antiqua, jantar-wallpapers-caelum, jantar-wallpapers-montes, jantar-wallpapers-urbes
 Section: x11
@@ -115,13 +154,18 @@ CONTROL
 fi
 
 if [[ $RPM -eq 1 ]]; then
+    # One build root for both packages: the spec splits it.
+    both=$work/both
+    cp -a "$stage" "$both"
+    cp -a "$amber/." "$both/"
     rpmbuild -bb --quiet \
         --define "_topdir $work/rpm" \
         --define "_rpmdir $OUT" \
         --define "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm" \
         --define "jantar_version $VERSION" \
-        --define "staging $stage" \
+        --define "staging $both" \
         --target "$RPM_ARCH" \
         "$ROOT/dist/pkg/jantar.spec" >/dev/null
     echo "$OUT/jantar-$VERSION-1.$RPM_ARCH.rpm"
+    echo "$OUT/jantar-amber-$VERSION-1.$RPM_ARCH.rpm"
 fi

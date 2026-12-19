@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # amber, the two-panel file manager, in headless labwc: both panels, marks, F5 copy to
 # the other panel, F7 new folder, F8 to the Trash (confirmed), one panel (Ctrl+P), F6 move,
-# and the Trash opened with trash:///. Works only in a scratch folder.
+# and the Trash opened from the desktop (in amber, one panel). Works only in a scratch folder.
 #
 #   tools/scenarios/amber.sh [--no-build]
 #
@@ -41,7 +41,7 @@ TOML
     touch -d '2026-12-18 17:40' "$H/zdjecie-gory.jpg"
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput \
-            -p amber || exit 1
+            -p jantar-amber || exit 1
     fi
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_STATE_HOME=$SCRATCH/state \
         JANTAR_LOG=debug LANG=${LANG_TEST:-pl_PL.UTF-8} SCRATCH HOME=$SCRATCH/home \
@@ -64,7 +64,7 @@ check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 keys() { $TI key Shift_L sleep 400 "$@" >>"$D/ti.log" 2>&1; }
 
 $TI move 5 5 sleep 300 >>"$D/ti.log" 2>&1 # warm up the virtual pointer
-(cd "$H" && exec "$REL/amber" "$H" "$SCRATCH/kopie") >>"$D/amber.log" 2>&1 &
+(cd "$H" && exec "$REL/jantar-amber" "$H" "$SCRATCH/kopie") >>"$D/amber.log" 2>&1 &
 A=$!
 sleep 2
 check "amber runs" 'kill -0 $A 2>/dev/null'
@@ -115,11 +115,12 @@ keys key F10 sleep 300
 sleep 0.5
 check "F10 quits" '! kill -0 $A 2>/dev/null'
 
-# The Trash in one panel.
-"$REL/amber" --single trash:/// >>"$D/amber.log" 2>&1 &
-A=$!
-sleep 1.5
+# The Trash on the desktop (the second icon of the first column): a double click opens it
+# in amber (no mimeapps.list names another file manager), in one panel.
+TX=$((8 + 96 / 2)); TY=$((8 + 100 + 30))
+$TI move "$TX" "$TY" click left sleep 120 click left sleep 1500 >>"$D/ti.log" 2>&1
+A=$(pgrep -nx jantar-amber)
+check "desktop Trash opens amber" '[[ -n $A ]] && tr "\0" " " </proc/$A/cmdline | grep -q "trash:///"'
 shot "$D/amber-7-trash.png"
-check "trash opens" 'kill -0 $A 2>/dev/null'
-kill $A 2>/dev/null
+[[ -n $A ]] && kill "$A" 2>/dev/null
 check "no errors" '! grep -qi "panicked" "$D/amber.log"'

@@ -211,8 +211,8 @@ pub fn run(start: Start) -> Result<(), String> {
 
     let surface = compositor.create_surface(&qh);
     let window = xdg.create_window(surface, WindowDecorations::RequestServer, &qh);
-    window.set_title("amber");
-    window.set_app_id("amber");
+    window.set_title("Amber");
+    window.set_app_id("jantar-amber");
     window.set_min_size(Some((360, 240)));
     let (viewport, fractional) = match (&viewporter, &fractions) {
         (Some(v), Some(f)) => (
@@ -350,7 +350,7 @@ impl App {
         );
 
         let title = format!(
-            "{} — amber",
+            "{} — Amber",
             draw::shown_path(&self.panels[self.active], self.lang, self.home.as_deref())
         );
         if title != self.title {

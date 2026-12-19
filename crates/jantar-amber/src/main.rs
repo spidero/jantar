@@ -1,7 +1,8 @@
-//! amber: a simple two-panel file manager for Jantar (in the spirit of Total Commander).
+//! Amber (jantar-amber): a simple two-panel file manager for Jantar (in the spirit of Total Commander).
 //!
-//! `amber [--single] [PATH [PATH2]]` — PATH may be a folder, a `file://` URI or
-//! `trash:///` (the Trash). Without paths: the current folder and the home folder.
+//! `jantar-amber [--single] [PATH [PATH2]]` — PATH may be a folder, a `file://` URI or
+//! `trash:///` (the Trash). Without paths: the current folder and the home folder. The
+//! Trash alone opens in one panel.
 
 mod app;
 mod dialog;
@@ -13,7 +14,7 @@ mod tr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: amber [--single] [PATH|file://URI|trash:/// [PATH2]]";
+const USAGE: &str = "usage: jantar-amber [--single] [PATH|file://URI|trash:/// [PATH2]]";
 
 /// A command line path: (folder, is the Trash).
 fn parse_path(arg: &str) -> (PathBuf, bool) {
@@ -65,25 +66,29 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "-V" | "--version" => {
-                println!("amber {}", env!("CARGO_PKG_VERSION"));
+                println!("jantar-amber {}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
             "--single" | "-1" => single = true,
             a if a.starts_with('-') && a.len() > 1 => {
-                eprintln!("amber: unknown option {a}\n{USAGE}");
+                eprintln!("jantar-amber: unknown option {a}\n{USAGE}");
                 return ExitCode::from(2);
             }
             a => paths.push(parse_path(a)),
         }
     }
     if paths.len() > 2 {
-        eprintln!("amber: at most two paths\n{USAGE}");
+        eprintln!("jantar-amber: at most two paths\n{USAGE}");
         return ExitCode::from(2);
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| cwd.clone());
+    // The Trash alone: one panel (there is nothing to copy into it).
+    if let [(_, true)] = paths.as_slice() {
+        single = true;
+    }
     let mut iter = paths.into_iter();
     let first = iter.next().unwrap_or((cwd, false));
     let second = iter.next().unwrap_or((home, false));
@@ -95,7 +100,7 @@ fn main() -> ExitCode {
     match app::run(start) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("amber: {e}");
+            eprintln!("jantar-amber: {e}");
             ExitCode::FAILURE
         }
     }

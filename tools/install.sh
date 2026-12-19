@@ -5,7 +5,7 @@
 #   tools/install.sh --no-build   install the existing release build
 #   tools/install.sh --uninstall  remove everything installed here
 #
-# Installs the files listed in dist/layout.txt (under /usr/local, the session file in
+# Installs the files listed in dist/layout.txt and dist/layout-amber.txt (under /usr/local, the session file in
 # /usr/share/wayland-sessions). Requires labwc (apt install labwc); the plugin catalog
 # needs curl and gpgv. Packages: tools/package.sh.
 set -euo pipefail
@@ -26,7 +26,8 @@ done
 [[ $EUID -eq 0 ]] && { echo "run as your user; the script calls sudo only for copying" >&2; exit 1; }
 
 # <mode> <source> <destination>, comments and blank lines skipped.
-layout() { grep -v '^\s*\(#\|$\)' "$ROOT/dist/layout.txt"; }
+# Both packages' files: jantar and jantar-amber (the file manager).
+layout() { grep -hv '^\s*\(#\|$\)' "$ROOT/dist/layout.txt" "$ROOT/dist/layout-amber.txt"; }
 dest() { [[ $1 == /* ]] && echo "$1" || echo "$PREFIX/$1"; }
 
 if [[ $UNINSTALL -eq 1 ]]; then
@@ -37,7 +38,7 @@ fi
 
 command -v labwc >/dev/null || { echo "labwc is not installed (sudo apt install labwc)" >&2; exit 1; }
 if [[ $BUILD -eq 1 ]]; then
-    cargo build --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-term -p jantar-lock
+    cargo build --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-term -p jantar-lock -p jantar-amber
 fi
 layout | while read -r mode from _; do
     [[ -e $ROOT/$from ]] || { echo "missing $ROOT/$from (run without --no-build)" >&2; exit 1; }

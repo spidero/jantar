@@ -1,8 +1,10 @@
 # Maintainer: Piotr Skwarna <piotr@skwarna.eu>
 # Jantar for Arch Linux (the AUR): built from the release's source, installed as
-# dist/layout.txt lists it (the same files as the .deb and .rpm packages).
+# dist/layout.txt and dist/layout-amber.txt list it (the same files and the same two
+# packages as the .deb and .rpm: jantar, and jantar-amber, the file manager it needs).
 # Tested by tools/vm-test.sh --arch.
-pkgname=jantar
+pkgbase=jantar
+pkgname=(jantar jantar-amber)
 pkgver=0.12.0
 pkgrel=1
 pkgdesc='Lightweight graphical shell for Wayland (on labwc)'
@@ -23,27 +25,43 @@ optdepends=(
 )
 backup=(etc/pam.d/jantar-lock)
 options=(!lto !debug)
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('f97301a85ab49d65505ace2fac11e9774a3fb73c57c3665492229f6aa2ef9d57')
 
 prepare() {
-    cd "$pkgname-$pkgver"
+    cd "$pkgbase-$pkgver"
     export RUSTUP_TOOLCHAIN=stable
     cargo fetch --locked --target "$(rustc --print host-tuple)"
 }
 
 build() {
-    cd "$pkgname-$pkgver"
+    cd "$pkgbase-$pkgver"
     export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-    cargo build --frozen --release -p jantar-shell -p jantar-settings -p jantar-term -p jantar-lock
+    cargo build --frozen --release -p jantar-shell -p jantar-settings -p jantar-term -p jantar-lock -p jantar-amber
 }
 
-package() {
-    cd "$pkgname-$pkgver"
-    # <mode> <source> <destination>; destinations without a leading / go under /usr.
-    grep -v '^\s*\(#\|$\)' dist/layout.txt | while read -r mode from to; do
+# _install_layout LAYOUT: <mode> <source> <destination>; destinations without a leading /
+# go under /usr.
+_install_layout() {
+    grep -v '^\s*\(#\|$\)' "$1" | while read -r mode from to; do
         [[ $to == /* ]] || to=/usr/$to
         install -Dm"$mode" "$from" "$pkgdir$to"
     done
+}
+
+package_jantar() {
+    depends=(jantar-amber labwc glibc gcc-libs libxkbcommon pam curl gnupg ttf-font hicolor-icon-theme adwaita-icon-theme)
+    cd "$pkgbase-$pkgver"
+    _install_layout dist/layout.txt
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+
+package_jantar-amber() {
+    pkgdesc='Two-panel file manager of the Jantar shell'
+    depends=(glibc gcc-libs libxkbcommon hicolor-icon-theme)
+    optdepends=('xdg-utils: open files with their programs')
+    backup=()
+    cd "$pkgbase-$pkgver"
+    _install_layout dist/layout-amber.txt
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
