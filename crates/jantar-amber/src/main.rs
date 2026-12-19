@@ -6,11 +6,13 @@
 
 mod app;
 mod dialog;
+mod dnd;
 mod draw;
 mod menu;
 mod ops;
 mod panel;
 mod tr;
+mod viewer;
 mod watch;
 
 use std::path::PathBuf;

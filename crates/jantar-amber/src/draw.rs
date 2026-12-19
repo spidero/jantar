@@ -10,15 +10,17 @@ use jantar_xdg::{icons::Icons, mime::MimeDb};
 use tiny_skia::{Paint, Pixmap, PixmapPaint, Transform};
 
 use crate::dialog::{Dialog, Press};
-use crate::menu::{self, Cmd, MENUS};
+use crate::menu::{self, Cmd, MENUS, Popup};
 use crate::ops::{Job, Kind};
 use crate::panel::{Entry, Panel, SortKey};
 use crate::tr::{self, Msg, tr};
 
 /// The bar: key label, text, command.
-pub const KEYS: [(&str, Msg, Cmd); 8] = [
+pub const KEYS: [(&str, Msg, Cmd); 10] = [
     ("F1", Msg::MenuHelp, Cmd::Keys),
     ("F2", Msg::Rename, Cmd::Rename),
+    ("F3", Msg::View, Cmd::View),
+    ("F4", Msg::Edit, Cmd::Edit),
     ("F5", Msg::Copy, Cmd::Copy),
     ("F6", Msg::Move, Cmd::Move),
     ("F7", Msg::NewFolder, Cmd::NewFolder),
@@ -43,6 +45,8 @@ pub struct PanelBox {
     pub index: usize,
     pub x: u32,
     pub w: u32,
+    /// The tab row (as tall as [`Layout::tab_h`], 0 without tabs).
+    pub tabs_y: u32,
     /// The title line (the folder).
     pub top_y: u32,
     pub head_y: u32,
@@ -61,6 +65,8 @@ pub struct Layout {
     pub lh: u32,
     pub path_h: u32,
     pub row_h: u32,
+    /// The tab row over each panel; 0 when no panel has more than one tab.
+    pub tab_h: u32,
     /// The menu bar at the top.
     pub menu: Rect,
     pub bar: Rect,
@@ -88,8 +94,9 @@ fn dp(s: f32, v: f32) -> u32 {
 }
 
 impl Layout {
-    /// The layout of a `w`×`h` buffer at scale `s`, showing panels `visible`.
-    pub fn new(w: u32, h: u32, s: f32, font_px: f32, visible: &[usize]) -> Self {
+    /// The layout of a `w`×`h` buffer at scale `s`, showing panels `visible`, with a
+    /// tab row when `tabs`.
+    pub fn new(w: u32, h: u32, s: f32, font_px: f32, visible: &[usize], tabs: bool) -> Self {
         let px = font_px * s;
         let lh = line_height(px);
         let path_h = lh + dp(s, 12.0);
@@ -98,6 +105,11 @@ impl Layout {
         let foot_h = lh + dp(s, 10.0);
         let bar_h = lh + dp(s, 14.0);
         let menu_h = lh + dp(s, 10.0);
+        let tab_h = if tabs {
+            line_height(px * 0.9) + dp(s, 10.0)
+        } else {
+            0
+        };
         let menu = Rect {
             x: 0,
             y: 0,
@@ -114,7 +126,8 @@ impl Layout {
         let n = visible.len().max(1) as u32;
         let each = w.saturating_sub(gap * (n - 1)) / n;
         let foot_y = bar.y.saturating_sub(foot_h);
-        let top_y = menu_h;
+        let tabs_y = menu_h;
+        let top_y = menu_h + tab_h;
         let head_y = top_y + path_h;
         let rows_y = head_y + head_h;
         let rows = (foot_y.saturating_sub(rows_y) / row_h.max(1)) as usize;
@@ -127,6 +140,7 @@ impl Layout {
                     index,
                     x,
                     w: if i as u32 == n - 1 { w - x } else { each },
+                    tabs_y,
                     top_y,
                     head_y,
                     rows_y,
@@ -143,6 +157,7 @@ impl Layout {
             lh,
             path_h,
             row_h,
+            tab_h,
             menu,
             bar,
             panels,
@@ -193,6 +208,12 @@ pub struct Scene<'a> {
     pub state: &'a dyn Fn(Cmd) -> menu::State,
     /// What was typed for the quick search in the active panel.
     pub search: Option<&'a str>,
+    /// Each side's tabs (their labels) and which one is shown.
+    pub tabs: [Vec<String>; 2],
+    pub tab: [usize; 2],
+    pub popup: Option<&'a Popup>,
+    /// The row a drag from another program would drop into (panel, entry).
+    pub drop: Option<(usize, Option<usize>)>,
 }
 
 /// Where the drawn controls are, for the pointer.
@@ -208,6 +229,11 @@ pub struct Geometry {
     pub dialog: Option<Rect>,
     pub buttons: Vec<Rect>,
     pub check: Option<Rect>,
+    /// Tabs (rectangle, panel, index).
+    pub tabs: Vec<(Rect, usize, usize)>,
+    pub popup: Option<Rect>,
+    /// The popup's usable lines (rectangle, index).
+    pub pops: Vec<(Rect, usize)>,
 }
 
 /// A spot of [`Geometry`] under the pointer.
@@ -222,6 +248,10 @@ pub enum Spot {
     Check,
     /// In the dialog, on nothing.
     Dialog,
+    Tab(usize, usize),
+    Pop(usize),
+    /// In the popup, not on a usable line.
+    PopBox,
     /// None of these: the layout says what is there.
     Other,
 }
@@ -244,6 +274,17 @@ impl Geometry {
             } else {
                 Spot::Other
             };
+        }
+        if let Some(p) = &self.popup {
+            if let Some(&(_, i)) = self.pops.iter().find(|(r, _)| inside(r, x, y)) {
+                return Spot::Pop(i);
+            }
+            if inside(p, x, y) {
+                return Spot::PopBox;
+            }
+        }
+        if let Some(&(_, p, i)) = self.tabs.iter().find(|(r, _, _)| inside(r, x, y)) {
+            return Spot::Tab(p, i);
         }
         if let Some(&(_, i)) = self.items.iter().find(|(r, _)| inside(r, x, y)) {
             return Spot::Item(i);
@@ -286,8 +327,13 @@ impl IconCache {
         }
     }
 
+    /// The MIME type of a file by its name.
+    pub fn mime_of(&self, name: &str) -> Option<&str> {
+        self.mime.for_name(name)
+    }
+
     /// An icon of the theme by its name.
-    fn named(&mut self, name: &str, px: u32) -> Option<&Pixmap> {
+    pub fn named(&mut self, name: &str, px: u32) -> Option<&Pixmap> {
         self.size(px);
         let key = format!("#{name}");
         if !self.map.contains_key(&key) {
@@ -323,7 +369,7 @@ impl IconCache {
     }
 }
 
-fn mix(a: Color, b: Color, t: f32) -> Color {
+pub fn mix(a: Color, b: Color, t: f32) -> Color {
     let m = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
     Color {
         r: m(a.r, b.r),
@@ -334,7 +380,7 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
 }
 
 /// Black or white, whichever reads better on `c`.
-fn on(c: Color) -> Color {
+pub fn on(c: Color) -> Color {
     let (white, black) = (Color::rgb(255, 255, 255), Color::rgb(24, 24, 24));
     if c.contrast(white) >= c.contrast(black) {
         white
@@ -343,7 +389,7 @@ fn on(c: Color) -> Color {
     }
 }
 
-fn fill(pm: &mut Pixmap, x: u32, y: u32, w: u32, h: u32, c: Color) {
+pub fn fill(pm: &mut Pixmap, x: u32, y: u32, w: u32, h: u32, c: Color) {
     let Some(rect) = tiny_skia::Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) else {
         return;
     };
@@ -353,7 +399,7 @@ fn fill(pm: &mut Pixmap, x: u32, y: u32, w: u32, h: u32, c: Color) {
     pm.fill_rect(rect, &paint, Transform::identity(), None);
 }
 
-fn outline(pm: &mut Pixmap, x: u32, y: u32, w: u32, h: u32, t: u32, c: Color) {
+pub fn outline(pm: &mut Pixmap, x: u32, y: u32, w: u32, h: u32, t: u32, c: Color) {
     fill(pm, x, y, w, t, c);
     fill(pm, x, (y + h).saturating_sub(t), w, t, c);
     fill(pm, x, y, t, h, c);
@@ -407,6 +453,9 @@ pub fn draw(
     draw_menu_bar(pm, text, look, lay, scene, &mut geo);
     if let Some(open) = scene.menu {
         draw_dropdown(pm, text, look, lay, scene, open, &mut geo);
+    }
+    if let Some(popup) = scene.popup {
+        draw_popup(pm, text, icons, look, lay, popup, &mut geo);
     }
     if let Some(d) = scene.dialog {
         draw_dialog(pm, text, icons, look, lay, d, scene.lang, &mut geo);
@@ -559,7 +608,175 @@ fn draw_dropdown(
     }
 }
 
-fn style<'a>(look: &'a Look, px: f32, color: Color) -> Style<'a> {
+/// The tab row over a panel: each tab the name of its folder, the shown one raised.
+fn draw_tabs(
+    pm: &mut Pixmap,
+    text: &mut Text,
+    look: &Look,
+    lay: &Layout,
+    b: &PanelBox,
+    scene: &Scene,
+    geo: &mut Geometry,
+) {
+    let s = lay.s;
+    let labels = &scene.tabs[b.index];
+    let shown = scene.tab[b.index];
+    let active = scene.active == b.index;
+    fill(pm, b.x, b.tabs_y, b.w, lay.tab_h, mix(look.bg, look.fg, 0.1));
+    if labels.is_empty() {
+        return;
+    }
+    let small = lay.px * 0.9;
+    let pad = dp(s, 10.0);
+    let gap = dp(s, 2.0).max(1);
+    let max_w = (b.w.saturating_sub(dp(s, 8.0)) / labels.len() as u32).min(dp(s, 200.0));
+    let mut x = b.x + dp(s, 4.0);
+    let top = b.tabs_y + dp(s, 4.0);
+    let h = lay.tab_h - dp(s, 4.0);
+    for (i, label) in labels.iter().enumerate() {
+        let st = style(look, small, look.fg);
+        let label = text.ellipsize(label, &st, max_w.saturating_sub(2 * pad));
+        let w = (text.measure(&label, &st).0 + 2 * pad).min(max_w);
+        let (bg, fg) = if i == shown {
+            if active {
+                (look.accent, on(look.accent))
+            } else {
+                (mix(look.bg, look.fg, 0.08), look.fg)
+            }
+        } else {
+            (mix(look.bg, look.fg, 0.16), mix(look.fg, look.bg, 0.3))
+        };
+        fill(pm, x, top, w, h, bg);
+        let clip = Rect { x, y: top, w, h };
+        let ty = (top + h.saturating_sub(line_height(small)) / 2) as i32;
+        text.draw(pm, &label, &style(look, small, fg), (x + pad) as i32, ty, clip);
+        geo.tabs.push((clip, b.index, i));
+        x += w + gap;
+    }
+}
+
+/// A popup menu: the context menu of an entry, the drives and places.
+fn draw_popup(
+    pm: &mut Pixmap,
+    text: &mut Text,
+    icons: &mut IconCache,
+    look: &Look,
+    lay: &Layout,
+    popup: &Popup,
+    geo: &mut Geometry,
+) {
+    let s = lay.s;
+    let st = style(look, lay.px, look.fg);
+    let ks = style(look, lay.px * 0.86, look.fg);
+    let pad = dp(s, 10.0);
+    let has_icons = popup.items.iter().flatten().any(|it| it.icon.is_some());
+    let icon_px = dp(s, 16.0);
+    let gutter = if has_icons {
+        icon_px + dp(s, 18.0)
+    } else {
+        pad + dp(s, 4.0)
+    };
+    let label_w = popup
+        .items
+        .iter()
+        .flatten()
+        .map(|it| text.measure(&it.label, &st).0)
+        .max()
+        .unwrap_or(0);
+    let key_w = popup
+        .items
+        .iter()
+        .flatten()
+        .map(|it| text.measure(&it.key, &ks).0)
+        .max()
+        .unwrap_or(0);
+    let sep_h = dp(s, 9.0);
+    let item_h = lay.row_h;
+    let w = (gutter + label_w + dp(s, 32.0) + key_w + pad).min(lay.w);
+    let h = popup
+        .items
+        .iter()
+        .map(|it| if it.is_some() { item_h } else { sep_h })
+        .sum::<u32>()
+        + dp(s, 8.0);
+    // Inside the window, above the key bar when it would not fit below.
+    let x = popup.at.0.min(lay.w.saturating_sub(w));
+    let y = if popup.at.1 + h > lay.bar.y {
+        popup.at.1.saturating_sub(h).max(lay.menu.h)
+    } else {
+        popup.at.1
+    };
+    let r = Rect { x, y, w, h };
+    fill(
+        pm,
+        x + dp(s, 3.0),
+        y + dp(s, 3.0),
+        w,
+        h,
+        mix(look.bg, Color::rgb(0, 0, 0), 0.35),
+    );
+    fill(pm, x, y, w, h, look.bg);
+    outline(pm, x, y, w, h, dp(s, 1.0).max(1), mix(look.bg, look.fg, 0.25));
+    geo.popup = Some(r);
+    let muted = mix(look.fg, look.bg, 0.55);
+    let mut iy = y + dp(s, 4.0);
+    for (i, it) in popup.items.iter().enumerate() {
+        let Some(it) = it else {
+            fill(
+                pm,
+                x + pad,
+                iy + sep_h / 2,
+                w - 2 * pad,
+                dp(s, 1.0).max(1),
+                mix(look.bg, look.fg, 0.15),
+            );
+            iy += sep_h;
+            continue;
+        };
+        let row = Rect {
+            x: x + dp(s, 3.0),
+            y: iy,
+            w: w - dp(s, 6.0),
+            h: item_h,
+        };
+        let mut fg = if it.enabled { look.fg } else { muted };
+        let mut kfg = mix(fg, look.bg, 0.35);
+        if popup.sel == Some(i) && it.enabled {
+            fill(pm, row.x, row.y, row.w, row.h, look.accent);
+            fg = on(look.accent);
+            kfg = mix(fg, look.accent, 0.25);
+        }
+        if let Some(icon) = it.icon.and_then(|n| icons.named(n, icon_px)) {
+            pm.draw_pixmap(
+                (x + pad) as i32,
+                (iy + item_h.saturating_sub(icon.height()) / 2) as i32,
+                icon.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        let ty = (iy + item_h.saturating_sub(lay.lh) / 2) as i32;
+        text.draw(
+            pm,
+            &it.label,
+            &style(look, lay.px, fg),
+            (x + gutter) as i32,
+            ty,
+            r,
+        );
+        let ks = style(look, lay.px * 0.86, kfg);
+        let kw = text.measure(&it.key, &ks).0;
+        let ky = (iy + item_h.saturating_sub(line_height(lay.px * 0.86)) / 2) as i32;
+        text.draw(pm, &it.key, &ks, (x + w - pad - kw) as i32, ky, r);
+        if it.enabled {
+            geo.pops.push((row, i));
+        }
+        iy += item_h;
+    }
+}
+
+pub fn style<'a>(look: &'a Look, px: f32, color: Color) -> Style<'a> {
     Style {
         font: &look.font,
         px,
@@ -589,7 +806,10 @@ fn draw_panel(
         w: b.w,
         h: lay.bar.y - b.top_y,
     };
-    fill(pm, b.x, b.top_y, b.w, lay.bar.y - b.top_y, look.bg);
+    fill(pm, b.x, b.tabs_y, b.w, lay.bar.y - b.tabs_y, look.bg);
+    if lay.tab_h > 0 {
+        draw_tabs(pm, text, look, lay, b, scene, geo);
+    }
 
     // Title: the folder, in the accent color on the active panel.
     let (title_bg, title_fg) = if active {
@@ -708,6 +928,17 @@ fn draw_panel(
                 look.accent,
             );
         }
+        if scene.drop == Some((b.index, Some(row))) {
+            outline(
+                pm,
+                b.x + dp(s, 4.0),
+                y,
+                b.w - dp(s, 8.0),
+                lay.row_h,
+                dp(s, 2.0).max(1),
+                look.accent,
+            );
+        }
         if marked {
             let bar = if cursor && active { fg } else { look.accent };
             fill(
@@ -750,6 +981,11 @@ fn draw_panel(
         if show_date && !entry.is_parent() {
             text.draw(pm, &date(entry.mtime), &ss, date_x as i32, ty, clip);
         }
+    }
+
+    if scene.drop == Some((b.index, None)) {
+        let t = dp(s, 2.0).max(1);
+        outline(pm, b.x, b.top_y, b.w, b.foot_y - b.top_y, t, look.accent);
     }
 
     // Footer: counts, marked, free space.
@@ -929,7 +1165,10 @@ fn draw_dialog(
     } else {
         0
     };
-    let w = lay.w.saturating_sub(dp(s, 40.0)).min(dp(s, 600.0));
+    let w = lay
+        .w
+        .saturating_sub(dp(s, 40.0))
+        .min(dp(s, if d.wide { 940.0 } else { 600.0 }));
     let inner = w.saturating_sub(2 * pad);
     let text_w = inner.saturating_sub(icon_room);
     let st = style(look, lay.px, look.fg);
@@ -960,8 +1199,12 @@ fn draw_dialog(
     };
     let fixed = pad * 2 + title_lh * lines.len() as u32 + dp(s, 8.0) + field_h + dp(s, 14.0) + foot_h;
     let room = (lay.h * 9 / 10).saturating_sub(fixed) / lay.lh.max(1);
-    let extra: Vec<&String> = d.lines.iter().take(room as usize).collect();
-    let body_h = (title_lh * lines.len() as u32 + dp(s, 8.0) + lay.lh * extra.len() as u32)
+    // A wide dialog puts its lines in two columns, the first filled first.
+    let cols: usize = if d.wide { 2 } else { 1 };
+    let per_col = d.lines.len().div_ceil(cols).min(room as usize);
+    let extra: Vec<&String> = d.lines.iter().take(per_col * cols).collect();
+    let col_w = text_w / cols as u32;
+    let body_h = (title_lh * lines.len() as u32 + dp(s, 8.0) + lay.lh * per_col as u32)
         .max(if d.icon.is_some() { icon_px } else { 0 });
     let h = pad * 2 + body_h + field_h + dp(s, 14.0) + foot_h;
     let x = (lay.w - w) / 2;
@@ -987,18 +1230,22 @@ fn draw_dialog(
         ty += title_lh;
     }
     ty += dp(s, 8.0);
-    for l in &extra {
+    let lines_y = ty;
+    for (i, l) in extra.iter().enumerate() {
+        let lx = tx + (i / per_col.max(1)) as u32 * col_w;
+        let ly = lines_y + (i % per_col.max(1)) as u32 * lay.lh;
+        let room = col_w.saturating_sub(if cols > 1 { dp(s, 16.0) } else { 0 });
         if let Some((k, v)) = l.split_once('\t') {
             let ks = style(look, lay.px, look.accent);
-            text.draw(pm, k, &ks, tx as i32, ty as i32, full);
-            let v = text.ellipsize(v, &st, text_w.saturating_sub(col));
-            text.draw(pm, &v, &st, (tx + col) as i32, ty as i32, full);
+            text.draw(pm, k, &ks, lx as i32, ly as i32, full);
+            let v = text.ellipsize(v, &st, room.saturating_sub(col));
+            text.draw(pm, &v, &st, (lx + col) as i32, ly as i32, full);
         } else {
-            let v = text.ellipsize(l, &st, text_w);
-            text.draw(pm, &v, &style(look, lay.px, muted), tx as i32, ty as i32, full);
+            let v = text.ellipsize(l, &st, room);
+            text.draw(pm, &v, &style(look, lay.px, muted), lx as i32, ly as i32, full);
         }
-        ty += lay.lh;
     }
+    ty = lines_y + per_col as u32 * lay.lh;
     ty = ty.max(y + pad + body_h);
     if let Some(input) = &d.input {
         let fy = ty;
@@ -1147,7 +1394,7 @@ mod tests {
 
     #[test]
     fn hits() {
-        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1]);
+        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false);
         assert_eq!(lay.panels.len(), 2);
         let p1 = lay.panels[1];
         assert_eq!(
@@ -1162,8 +1409,9 @@ mod tests {
         assert_eq!(lay.hit(1, lay.bar.y as i32 + 2), Hit::Key(Cmd::Keys));
         assert_eq!(lay.hit(5, 3), Hit::Menu);
         assert_eq!(lay.hit(999, lay.bar.y as i32 + 2), Hit::Key(Cmd::Quit));
-        let one = Layout::new(1000, 600, 1.0, 14.0, &[1]);
+        let one = Layout::new(1000, 600, 1.0, 14.0, &[1], true);
         assert_eq!(one.panels[0].w, 1000);
         assert_eq!(one.hit(900, one.menu.h as i32 + 2), Hit::Panel(1));
+        assert!(one.tab_h > 0 && one.panels[0].top_y == one.menu.h + one.tab_h);
     }
 }

@@ -68,6 +68,63 @@ pub enum Report {
     Finished {
         errors: Vec<String>,
     },
+    /// Counting the size of `path` (Properties): found so far, `done` at the end.
+    Size {
+        path: PathBuf,
+        tally: Tally,
+        done: bool,
+    },
+    /// The picture for the viewer, decoded in a thread.
+    Picture {
+        path: PathBuf,
+        picture: Result<tiny_skia::Pixmap, String>,
+    },
+}
+
+/// What counting a folder found.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub bytes: u64,
+    pub files: u64,
+    pub dirs: u64,
+}
+
+/// Count what is in `dir` (links not followed) in a thread: `send` gets the tally about
+/// ten times a second and once more at the end (`true`). Setting `stop` ends it early,
+/// without the last call.
+pub fn count(dir: PathBuf, stop: Arc<AtomicBool>, send: impl Fn(Tally, bool) + Send + 'static) {
+    std::thread::spawn(move || {
+        let mut tally = Tally::default();
+        let mut todo = vec![dir];
+        let mut last = Instant::now();
+        while let Some(d) = todo.pop() {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let Ok(entries) = std::fs::read_dir(&d) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let Ok(meta) = entry.path().symlink_metadata() else {
+                    continue;
+                };
+                if meta.is_dir() {
+                    tally.dirs += 1;
+                    todo.push(entry.path());
+                } else {
+                    tally.files += 1;
+                    tally.bytes += meta.len();
+                }
+            }
+            if last.elapsed() >= Duration::from_millis(100) {
+                last = Instant::now();
+                send(tally, false);
+            }
+        }
+        if !stop.load(Ordering::Relaxed) {
+            send(tally, true);
+        }
+    });
 }
 
 /// A running operation: `cancel` stops it (within a moment, also inside a big file).
@@ -560,6 +617,26 @@ mod tests {
         dir
     }
 
+    #[test]
+    fn counting_a_tree() {
+        let d = tmp("count");
+        std::fs::create_dir_all(d.join("a/b")).expect("dirs");
+        std::fs::write(d.join("x"), "12345").expect("write");
+        std::fs::write(d.join("a/b/y"), "123").expect("write");
+        symlink("/usr", d.join("link")).expect("link");
+        let (tx, rx) = mpsc::channel();
+        count(d.clone(), Arc::new(AtomicBool::new(false)), move |t, done| {
+            if done {
+                let _ = tx.send(t);
+            }
+        });
+        let t = rx.recv_timeout(Duration::from_secs(5)).expect("tally");
+        // The link counts as a file (its own size), not as the tree it points to.
+        assert_eq!((t.dirs, t.files), (2, 3));
+        assert!(t.bytes >= 8 && t.bytes < 100);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// Run to the end, answering every conflict with `answer`; the errors and how many
     /// conflicts were asked.
     fn run(
@@ -581,6 +658,7 @@ mod tests {
                     job.answer(answer.0, answer.1);
                 }
                 Report::Progress(p) => assert!(p.bytes_done <= p.bytes_total || p.bytes_total == 0),
+                other => panic!("unexpected {other:?}"),
             }
         }
     }
@@ -699,6 +777,7 @@ mod tests {
                     break;
                 }
                 Report::Conflict { .. } => panic!("no conflict here"),
+                other => panic!("unexpected {other:?}"),
             }
         }
         assert_eq!(last.bytes_total, 3 * CHUNK as u64 + 8);

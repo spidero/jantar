@@ -394,6 +394,78 @@ impl Panel {
             .as_deref()
             .is_some_and(|root| self.dir.starts_with(root))
     }
+
+    /// Mark (`on`) or unmark the files whose names match `masks` (see [`matches_masks`]).
+    /// Folders are left alone, as in Total Commander. How many entries changed.
+    pub fn mark_mask(&mut self, masks: &str, on: bool) -> usize {
+        let mut changed = 0;
+        for e in self
+            .entries
+            .iter()
+            .filter(|e| !e.dir && matches_masks(masks, &e.name))
+        {
+            let done = if on {
+                self.marked.insert(e.name.clone())
+            } else {
+                self.marked.remove(&e.name)
+            };
+            changed += usize::from(done);
+        }
+        changed
+    }
+
+    /// The files of this panel that the other one lacks, or has older or of another
+    /// size (by name; folders are not compared).
+    pub fn differing(&self, other: &Panel) -> HashSet<String> {
+        self.entries
+            .iter()
+            .filter(|e| !e.dir)
+            .filter(
+                |e| match other.entries.iter().find(|o| !o.dir && o.name == e.name) {
+                    None => true,
+                    Some(o) => e.mtime > o.mtime || (e.mtime == o.mtime && e.size != o.size),
+                },
+            )
+            .map(|e| e.name.clone())
+            .collect()
+    }
+}
+
+/// Whether `name` matches one of `masks`: patterns with `*` and `?`, split by spaces
+/// or `;`, case ignored. An empty list matches nothing.
+pub fn matches_masks(masks: &str, name: &str) -> bool {
+    let name: Vec<char> = name.to_lowercase().chars().collect();
+    masks
+        .split([' ', ';', ','])
+        .filter(|m| !m.is_empty())
+        .any(|m| glob(&m.to_lowercase().chars().collect::<Vec<_>>(), &name))
+}
+
+/// `*` and `?` matching without recursion blow-up (the classic two-pointer walk).
+fn glob(pat: &[char], name: &[char]) -> bool {
+    let (mut p, mut n) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while n < name.len() {
+        match pat.get(p) {
+            Some('*') => {
+                star = Some((p, n));
+                p += 1;
+            }
+            Some(&c) if c == '?' || c == name[n] => {
+                p += 1;
+                n += 1;
+            }
+            _ => match star {
+                Some((sp, sn)) => {
+                    p = sp + 1;
+                    n = sn + 1;
+                    star = Some((sp, sn + 1));
+                }
+                None => return false,
+            },
+        }
+    }
+    pat[p..].iter().all(|&c| c == '*')
 }
 
 #[cfg(test)]
@@ -409,6 +481,42 @@ mod tests {
 
     fn names(p: &Panel) -> Vec<&str> {
         p.entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn masks() {
+        assert!(matches_masks("*.jpg", "Photo.JPG"));
+        assert!(matches_masks("*.png; *.jpg", "a.jpg"));
+        assert!(matches_masks("a?c*", "abcdef"));
+        assert!(!matches_masks("a?c", "abcd"));
+        assert!(matches_masks("*", "anything"));
+        assert!(matches_masks("*a*b*", "xxaxxbxx"));
+        assert!(!matches_masks("*a*b", "xxaxxbxx"));
+        assert!(!matches_masks("", "a"));
+    }
+
+    #[test]
+    fn mark_by_mask_and_compare() {
+        let d = tmp("mask");
+        let e = tmp("mask-other");
+        for f in ["a.jpg", "b.png", "c.txt"] {
+            std::fs::write(d.join(f), "x").expect("write");
+        }
+        std::fs::create_dir(d.join("dir.jpg")).expect("mkdir");
+        std::fs::write(e.join("a.jpg"), "x").expect("write");
+        std::fs::write(e.join("b.png"), "longer").expect("write");
+        let mut p = Panel::new(&d, None).expect("panel");
+        assert_eq!(p.mark_mask("*.jpg *.png", true), 2);
+        assert!(p.marked.contains("a.jpg") && !p.marked.contains("dir.jpg"));
+        assert_eq!(p.mark_mask("*.png", false), 1);
+        assert_eq!(p.marked.len(), 1);
+        let q = Panel::new(&e, None).expect("panel");
+        // Same mtime second likely; b.png differs in size, c.txt is missing there.
+        let diff = p.differing(&q);
+        assert!(diff.contains("c.txt") && diff.contains("b.png") && !diff.contains("dir.jpg"));
+        assert!(!q.differing(&p).contains("a.jpg"));
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&e);
     }
 
     #[test]

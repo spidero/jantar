@@ -1219,6 +1219,7 @@ dependencies = [
 name = "jantar-amber"
 version = "0.12.0"
 dependencies = [
+ "image",
  "inotify",
  "jantar-config",
  "jantar-ui",

@@ -22,6 +22,10 @@ pub enum Action {
     Conflict,
     /// About: its first button opens the home page.
     About,
+    /// Mark (true) or unmark the files matching the typed masks.
+    Mask(bool),
+    /// The properties of this entry (its size is counted while it is open).
+    Properties(PathBuf),
     /// Only to read (errors, the keys).
     Close,
 }
@@ -50,6 +54,8 @@ pub struct Dialog {
     pub check: Option<(String, bool)>,
     /// An icon (by name) beside the text.
     pub icon: Option<&'static str>,
+    /// Wider, the lines in two columns (the keys).
+    pub wide: bool,
 }
 
 /// What a key did to the dialog.
@@ -74,6 +80,7 @@ impl Dialog {
             focus: 0,
             check: None,
             icon: None,
+            wide: false,
         }
     }
 

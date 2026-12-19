@@ -37,6 +37,25 @@ TOML
     printf '[x]\n' >"$H/.ukryty"
     for f in budzet.ods umowa.odt; do head -c 23000 /dev/zero >"$H/Dokumenty/$f"; done
     printf 'stary\n' >"$SCRATCH/kopie/archiwum.tar.gz"
+    # A real picture and a text to look at (F3), in Obrazy so the home listing stays as it is.
+    python3 -I - "$H/Obrazy/widok.png" <<'PY'
+import struct, sys, zlib
+w, h = 480, 300
+rows = b"".join(
+    b"\0" + bytes(c for x in range(w) for c in (
+        40 + 180 * x // w, 90 + 100 * y // h, 160 - 80 * y // h if y < h * 2 // 3 else 60))
+    for y in range(h))
+def chunk(t, d):
+    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) \
+    + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+open(sys.argv[1], "wb").write(png)
+PY
+    {
+        echo "Wycieczka w Bieszczady"
+        echo
+        for i in $(seq 1 40); do echo "$i. dzień: szlak, schronisko, $((i * 7 % 23 + 5)) km"; done
+    } >"$H/Obrazy/opis.txt"
     touch -d '2026-11-02 09:15' "$H/raport-2026.pdf" "$H/Muzyka"
     touch -d '2026-12-18 17:40' "$H/zdjecie-gory.jpg"
     if [[ ${1:-} != --no-build ]]; then
@@ -146,6 +165,68 @@ shot "$D/amber-11-about.png"
 keys key Escape key F1 sleep 300
 sleep 0.4
 shot "$D/amber-12-keys.png"
+keys key Escape
+
+# Drag and drop (amber is both the program the files come from and the one they go to,
+# through the compositor). notatki.txt onto the other panel: one file system, moved.
+$TI move 230 397 press left sleep 100 move 250 397 sleep 100 move 700 420 sleep 200 \
+    move 900 420 sleep 1500 release left sleep 800 >>"$D/ti.log" 2>&1 &
+K=$!
+sleep 1.6
+shot "$D/amber-13-drag.png"
+wait $K
+check "dragged to the other panel" '[[ -f $SCRATCH/kopie/notatki.txt && ! -e $H/notatki.txt ]]'
+# raport-2026.pdf onto the Dokumenty row: into that folder.
+$TI move 230 319 press left sleep 100 move 250 319 sleep 100 move 230 200 sleep 200 \
+    move 230 163 sleep 600 release left sleep 800 >>"$D/ti.log" 2>&1
+check "dragged into a folder" '[[ -f $H/Dokumenty/raport-2026.pdf && ! -e $H/raport-2026.pdf ]]'
+# "skrypt (2).sh" out to another program: the desktop.
+$TI move 230 345 press left sleep 100 move 250 345 sleep 100 move 90 450 sleep 200 \
+    move 80 460 sleep 600 release left sleep 1000 >>"$D/ti.log" 2>&1
+check "dragged to the desktop" '[[ -f "$SCRATCH/desk/skrypt (2).sh" ]]'
+
+# Marking by mask (+ on the keypad), then Shift+F2: what differs between the panels.
+$TI move 400 520 click left sleep 300 >>"$D/ti.log" 2>&1
+keys key Home key KP_Add sleep 300 key ctrl+u type "*.sh" sleep 200 &
+K=$!
+sleep 1.2
+shot "$D/amber-14-mask.png"
+wait $K
+keys key Return sleep 300 key KP_Subtract sleep 200 key ctrl+u type "*" key Return sleep 300
+keys key shift+F2 sleep 300
+sleep 0.3
+shot "$D/amber-15-compare.png"
+keys key KP_Subtract sleep 200 key ctrl+u type "*" key Return key Tab key KP_Subtract sleep 200 \
+    key ctrl+u type "*" key Return key Tab sleep 300
+
+# Properties of Dokumenty (Alt+Enter): size of what is inside, permissions.
+keys key Home key Down key alt+Return sleep 800
+sleep 0.4
+shot "$D/amber-16-properties.png"
+keys key Escape
+
+# F3 on a text and on a picture, in Obrazy.
+keys key Home key Down key Down key Down key Return sleep 400 key End key F3 sleep 900
+sleep 0.4
+shot "$D/amber-17-view-text.png"
+keys key Escape key Home key Down key F3 sleep 600
+sleep 0.4
+shot "$D/amber-18-view-picture.png"
+keys key Escape
+
+# Ctrl+T: a second tab, which goes back home.
+keys key ctrl+t sleep 300 key BackSpace sleep 400
+sleep 0.3
+shot "$D/amber-19-tabs.png"
+# Alt+F1 on the right panel: its places (the session keeps Alt+F2 for running commands).
+keys key Tab key alt+F1 sleep 400
+sleep 0.3
+shot "$D/amber-20-places.png"
+keys key Escape key Tab
+# The right mouse button on a row of the left panel.
+$TI move 300 240 click right sleep 400 >>"$D/ti.log" 2>&1
+sleep 0.3
+shot "$D/amber-21-context.png"
 keys key Escape key F10 sleep 300
 sleep 0.5
 check "F10 quits" '! kill -0 $A 2>/dev/null'

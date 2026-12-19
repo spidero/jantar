@@ -5,6 +5,8 @@
 //! calloop channel.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use jantar_config::{Config, Lang};
@@ -44,7 +46,8 @@ use smithay_client_toolkit::{
         Capability, SeatHandler, SeatState,
         keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers, RepeatInfo},
         pointer::{
-            BTN_LEFT, PointerEvent, PointerEventKind, PointerHandler, cursor_shape::CursorShapeManager,
+            BTN_LEFT, BTN_RIGHT, PointerEvent, PointerEventKind, PointerHandler,
+            cursor_shape::CursorShapeManager,
         },
     },
     shell::{
@@ -60,10 +63,11 @@ use tiny_skia::Pixmap;
 
 use crate::dialog::{Action, Dialog, Key, Outcome, Press};
 use crate::draw::{self, Geometry, Hit, IconCache, Layout, Look, Scene, Spot};
-use crate::menu::{self, Cmd, MENUS};
-use crate::ops::{self, Answer, Job, Kind, Report};
+use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
+use crate::ops::{self, Answer, Job, Kind, Report, Tally};
 use crate::panel::{Activate, Panel, SortKey};
 use crate::tr::{self, Msg, tr};
+use crate::viewer::{self, Body, Viewer};
 use crate::watch::Watch;
 
 /// The project's home page, for About.
@@ -90,9 +94,9 @@ pub struct App {
     output_state: OutputState,
     _compositor: CompositorState,
     shm: Shm,
-    qh: QueueHandle<App>,
-    handle: LoopHandle<'static, App>,
-    window: Window,
+    pub(crate) qh: QueueHandle<App>,
+    pub(crate) handle: LoopHandle<'static, App>,
+    pub(crate) window: Window,
     pool: Option<SlotPool>,
     /// Logical size and the scale in 1/120 units.
     size: (u32, u32),
@@ -105,21 +109,35 @@ pub struct App {
     title: String,
 
     look: Look,
-    lang: Lang,
+    pub(crate) lang: Lang,
     home: Option<PathBuf>,
     text: Text,
     icons: IconCache,
-    layout: Layout,
-    panels: [Panel; 2],
+    pub(crate) layout: Layout,
+    pub(crate) panels: [Panel; 2],
+    /// Each side's tabs; the shown one's slot holds a placeholder while the panel
+    /// itself is in `panels`.
+    tabs: [Vec<Panel>; 2],
+    tab: [usize; 2],
     active: usize,
     single: bool,
     free: [Option<u64>; 2],
-    dialog: Option<Dialog>,
-    job: Option<Job>,
+    pub(crate) dialog: Option<Dialog>,
+    pub(crate) job: Option<Job>,
     reports: channel::Sender<Report>,
     /// Where the menus, heads and buttons were drawn.
     geo: Geometry,
     menu: Option<menu::Open>,
+    /// The context menu or the list of places.
+    popup: Option<Popup>,
+    /// F3: a file over the whole window.
+    viewer: Option<Viewer>,
+    /// Stops the counting of a folder whose properties are shown.
+    counting: Option<Arc<AtomicBool>>,
+    pub(crate) dnd: crate::dnd::Dnd,
+    /// A left press on a row: panel, entry, where (logical) and its serial; moving
+    /// far enough from it starts a drag.
+    pressed: Option<(usize, usize, (f64, f64), u32)>,
     /// The quick search typed in the active panel.
     search: String,
     watch: Option<Watch>,
@@ -283,7 +301,9 @@ pub fn run(start: Start) -> Result<(), String> {
         home: home(),
         text: Text::new(),
         icons: IconCache::new(),
-        layout: Layout::new(0, 0, 1.0, 14.0, &[0, 1]),
+        layout: Layout::new(0, 0, 1.0, 14.0, &[0, 1], false),
+        tabs: [vec![placeholder()], vec![placeholder()]],
+        tab: [0, 0],
         panels,
         active: 0,
         single: start.single,
@@ -293,6 +313,9 @@ pub fn run(start: Start) -> Result<(), String> {
         reports,
         geo: Geometry::default(),
         menu: None,
+        popup: None,
+        viewer: None,
+        counting: None,
         search: String::new(),
         watch,
         refresh: None,
@@ -302,6 +325,8 @@ pub fn run(start: Start) -> Result<(), String> {
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeating: None,
         shapes: CursorShapeManager::bind(&globals, &qh).ok(),
+        dnd: crate::dnd::Dnd::new(&globals, &qh),
+        pressed: None,
         shape_device: None,
         pointer_at: (0.0, 0.0),
         last_click: None,
@@ -342,7 +367,7 @@ impl App {
     }
 
     /// Something changed: draw now, or at the next frame callback.
-    fn redraw(&mut self) {
+    pub(crate) fn redraw(&mut self) {
         self.dirty = true;
         if !self.waiting_frame {
             self.draw();
@@ -360,7 +385,8 @@ impl App {
             ((f64::from(lw) * s).round() as u32).max(1),
             ((f64::from(lh) * s).round() as u32).max(1),
         );
-        self.layout = Layout::new(w, h, s as f32, self.look.font_px, &self.visible());
+        let tabs_shown = self.visible().iter().any(|&i| self.tabs[i].len() > 1);
+        self.layout = Layout::new(w, h, s as f32, self.look.font_px, &self.visible(), tabs_shown);
         let rows = self.layout.rows();
         for p in &mut self.panels {
             p.keep_visible(rows);
@@ -371,8 +397,45 @@ impl App {
         let Some(mut pixmap) = Pixmap::new(w, h) else {
             return;
         };
+        if let Some(viewer) = &self.viewer {
+            viewer.draw(&mut pixmap, &mut self.text, &self.look, s as f32, self.lang);
+            self.geo = Geometry::default();
+        } else {
+            self.draw_scene(&mut pixmap);
+        }
+
+        let title = match &self.viewer {
+            Some(v) => format!("{} — Amber", v.path.display()),
+            None => format!(
+                "{} — Amber",
+                draw::shown_path(&self.panels[self.active], self.lang, self.home.as_deref())
+            ),
+        };
+        if title != self.title {
+            self.window.set_title(&title);
+            self.title = title;
+        }
+        self.present(&pixmap);
+    }
+
+    fn tab_labels(&self, side: usize) -> Vec<String> {
+        (0..self.tabs[side].len())
+            .map(|i| {
+                let p = if i == self.tab[side] {
+                    &self.panels[side]
+                } else {
+                    &self.tabs[side][i]
+                };
+                tab_label(p, self.lang)
+            })
+            .collect()
+    }
+
+    fn draw_scene(&mut self, pixmap: &mut Pixmap) {
+        let tabs = [self.tab_labels(0), self.tab_labels(1)];
         let (panels, active, single, busy) = (&self.panels, self.active, self.single, self.job.is_some());
-        let state = |cmd| state_of(panels, active, single, busy, cmd);
+        let tab_count = self.tabs[active].len();
+        let state = |cmd| state_of(panels, active, single, busy, tab_count, cmd);
         let scene = Scene {
             panels: [&self.panels[0], &self.panels[1]],
             active: self.active,
@@ -384,25 +447,25 @@ impl App {
             menu: self.menu,
             state: &state,
             search: (!self.search.is_empty()).then_some(self.search.as_str()),
+            tabs,
+            tab: self.tab,
+            popup: self.popup.as_ref(),
+            drop: self.drop_target(),
         };
         self.geo = draw::draw(
-            &mut pixmap,
+            pixmap,
             &mut self.text,
             &mut self.icons,
             &self.look,
             &self.layout,
             &scene,
         );
+    }
 
-        let title = format!(
-            "{} — Amber",
-            draw::shown_path(&self.panels[self.active], self.lang, self.home.as_deref())
-        );
-        if title != self.title {
-            self.window.set_title(&title);
-            self.title = title;
-        }
-
+    /// Put `pixmap` on the window.
+    fn present(&mut self, pixmap: &Pixmap) {
+        let (lw, lh) = self.size;
+        let (w, h) = (pixmap.width(), pixmap.height());
         let len = (w * h * 4) as usize;
         let pool = match &mut self.pool {
             Some(pool) => pool,
@@ -534,9 +597,13 @@ impl App {
         ];
         // Pairs share a line, so the whole list fits.
         let pair = |a: Cmd, b: Cmd| -> Option<(Cmd, Cmd)> {
-            [(Cmd::MarkAll, Cmd::UnmarkAll), (Cmd::Back, Cmd::Forward)]
-                .into_iter()
-                .find(|&(x, y)| x == a && y == b)
+            [
+                (Cmd::MarkAll, Cmd::UnmarkAll),
+                (Cmd::MarkMask, Cmd::UnmarkMask),
+                (Cmd::Back, Cmd::Forward),
+            ]
+            .into_iter()
+            .find(|&(x, y)| x == a && y == b)
         };
         for (_, items) in &MENUS[..MENUS.len() - 1] {
             let items: Vec<_> = items.iter().flatten().filter(|it| !it.key.is_empty()).collect();
@@ -562,6 +629,7 @@ impl App {
             }
         }
         let mut d = Dialog::message(tr(lang, Msg::KeysHelp).into(), lines);
+        d.wide = true;
         d.buttons = vec![(tr(lang, Msg::Close).into(), Press::Cancel)];
         self.dialog = Some(d);
     }
@@ -616,6 +684,9 @@ impl App {
         let Some(d) = self.dialog.take() else {
             return;
         };
+        if matches!(d.action, Action::Properties(_)) {
+            self.stop_counting();
+        }
         let all = d.check.as_ref().is_some_and(|c| c.1);
         match (d.action, outcome) {
             (Action::Conflict, outcome) => {
@@ -668,7 +739,18 @@ impl App {
     fn cmd(&mut self, cmd: Cmd) {
         self.menu = None;
         self.search.clear();
-        if !state_of(&self.panels, self.active, self.single, self.job.is_some(), cmd).enabled {
+        self.popup = None;
+        let tab_count = self.tabs[self.active].len();
+        if !state_of(
+            &self.panels,
+            self.active,
+            self.single,
+            self.job.is_some(),
+            tab_count,
+            cmd,
+        )
+        .enabled
+        {
             return;
         }
         let lang = self.lang;
@@ -769,6 +851,37 @@ impl App {
             Cmd::Swap => {
                 self.panels.swap(0, 1);
                 self.free.swap(0, 1);
+                self.tabs.swap(0, 1);
+                self.tab.swap(0, 1);
+            }
+            Cmd::View => self.view(),
+            Cmd::Edit => {
+                if let Some(path) = self.current_path() {
+                    edit(&path, self.lang);
+                }
+            }
+            Cmd::Properties => {
+                if let Some(path) = self.current_path() {
+                    self.properties(path);
+                }
+            }
+            Cmd::MarkMask | Cmd::UnmarkMask => {
+                let on = cmd == Cmd::MarkMask;
+                let msg = if on { Msg::MaskAsk } else { Msg::UnmaskAsk };
+                self.dialog = Some(Dialog::input(tr(lang, msg).into(), "*".into(), Action::Mask(on)));
+            }
+            Cmd::Compare => {
+                let left = self.panels[0].differing(&self.panels[1]);
+                let right = self.panels[1].differing(&self.panels[0]);
+                self.panels[0].marked = left;
+                self.panels[1].marked = right;
+            }
+            Cmd::Places => self.places(a),
+            Cmd::NewTab => self.new_tab(a),
+            Cmd::CloseTab => self.close_tab(a),
+            Cmd::NextTab => {
+                let n = self.tabs[a].len();
+                self.switch_tab(a, (self.tab[a] + 1) % n);
             }
             Cmd::SortName => self.sort(a, SortKey::Name),
             Cmd::SortExt => self.sort(a, SortKey::Ext),
@@ -785,7 +898,7 @@ impl App {
             Cmd::Menu => {
                 let (panels, single, busy) = (&self.panels, self.single, self.job.is_some());
                 self.menu = Some(menu::Open::new(0, true, |c| {
-                    state_of(panels, a, single, busy, c).enabled
+                    state_of(panels, a, single, busy, tab_count, c).enabled
                 }));
             }
             Cmd::Keys => self.keys_help(),
@@ -844,7 +957,374 @@ impl App {
                     self.show_error(tr(self.lang, Msg::NoFolder).into(), vec![line]);
                 }
             }
-            Action::Conflict | Action::About | Action::Close => {}
+            Action::Mask(on) => {
+                self.panel().mark_mask(&line, on);
+            }
+            Action::Conflict | Action::About | Action::Properties(_) | Action::Close => {}
+        }
+    }
+
+    /// The entry under the cursor of the active panel (not "..").
+    fn current_path(&self) -> Option<PathBuf> {
+        let p = &self.panels[self.active];
+        p.current()
+            .filter(|e| !e.is_parent())
+            .map(|e| p.dir.join(&e.name))
+    }
+
+    /// F3: a file in the viewer, a folder's properties (its size).
+    fn view(&mut self) {
+        let Some(path) = self.current_path() else {
+            return;
+        };
+        if path.is_dir() {
+            self.properties(path);
+            return;
+        }
+        let v = Viewer::open(&path);
+        if matches!(v.body, Body::Loading) {
+            let tx = self.reports.clone();
+            let p = path.clone();
+            std::thread::spawn(move || {
+                let picture = viewer::decode(&p);
+                let _ = tx.send(Report::Picture { path: p, picture });
+            });
+        }
+        self.viewer = Some(v);
+    }
+
+    /// Keys while the viewer is open.
+    fn viewer_key(&mut self, sym: Keysym) {
+        let s = self.scale_factor() as f32;
+        let rows = Viewer::rows(self.layout.h, s, &self.look);
+        let Some(v) = &mut self.viewer else {
+            return;
+        };
+        let page = rows.saturating_sub(1).max(1) as isize;
+        match sym {
+            Keysym::Escape | Keysym::F3 | Keysym::F10 | Keysym::q | Keysym::Q => self.viewer = None,
+            Keysym::Up | Keysym::KP_Up => v.scroll(-1, rows),
+            Keysym::Down | Keysym::KP_Down | Keysym::Return => v.scroll(1, rows),
+            Keysym::Page_Up | Keysym::KP_Page_Up => v.scroll(-page, rows),
+            Keysym::Page_Down | Keysym::KP_Page_Down | Keysym::space => v.scroll(page, rows),
+            Keysym::Home | Keysym::KP_Home => v.top = 0,
+            Keysym::End | Keysym::KP_End => v.scroll(isize::MAX, rows),
+            _ => return,
+        }
+        self.redraw();
+    }
+
+    /// Alt+Enter: what an entry is, and for a folder how much it holds (counted in a
+    /// thread while the dialog is open).
+    fn properties(&mut self, path: PathBuf) {
+        let lang = self.lang;
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            return;
+        };
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let kind = if meta.is_dir() {
+            tr(lang, Msg::FolderKind).to_string()
+        } else {
+            self.icons
+                .mime_of(&name)
+                .unwrap_or("application/octet-stream")
+                .to_string()
+        };
+        let place = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs() as i64);
+        let mut lines = vec![
+            format!("{}\t{kind}", tr(lang, Msg::Type)),
+            format!("{}\t{place}", tr(lang, Msg::Location)),
+        ];
+        if meta.is_dir() {
+            lines.push(format!(
+                "{}\t{}",
+                tr(lang, Msg::Contents),
+                tr(lang, Msg::Counting)
+            ));
+        } else {
+            lines.push(format!("{}\t{}", tr(lang, Msg::Size), tr::size(lang, meta.len())));
+        }
+        lines.push(format!("{}\t{}", tr(lang, Msg::Modified), draw::date(mtime)));
+        use std::os::unix::fs::MetadataExt;
+        let mode = meta.mode();
+        lines.push(format!(
+            "{}\t{} ({:04o})",
+            tr(lang, Msg::Permissions),
+            rwx(mode),
+            mode & 0o7777
+        ));
+        lines.push(format!(
+            "{}\t{}:{}",
+            tr(lang, Msg::Owner),
+            id_name("/etc/passwd", meta.uid()),
+            id_name("/etc/group", meta.gid())
+        ));
+        if meta.file_type().is_symlink()
+            && let Ok(to) = std::fs::read_link(&path)
+        {
+            lines.push(format!("{}\t{}", tr(lang, Msg::LinkTo), to.display()));
+        }
+        let mut d = Dialog::message(name, lines);
+        d.action = Action::Properties(path.clone());
+        d.icon = Some(if meta.is_dir() { "folder" } else { "text-x-generic" });
+        d.buttons = vec![(tr(lang, Msg::Close).into(), Press::Cancel)];
+        self.dialog = Some(d);
+        if meta.is_dir() {
+            self.stop_counting();
+            let stop = Arc::new(AtomicBool::new(false));
+            self.counting = Some(stop.clone());
+            let tx = self.reports.clone();
+            ops::count(path.clone(), stop, move |tally, done| {
+                let _ = tx.send(Report::Size {
+                    path: path.clone(),
+                    tally,
+                    done,
+                });
+            });
+        }
+    }
+
+    fn stop_counting(&mut self) {
+        if let Some(stop) = self.counting.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The counted size of `path`, into its properties if they are still shown.
+    fn counted(&mut self, path: &Path, tally: Tally, done: bool) {
+        let lang = self.lang;
+        let Some(d) = &mut self.dialog else {
+            return;
+        };
+        if d.action != Action::Properties(path.to_path_buf()) {
+            return;
+        }
+        let head = format!("{}\t", tr(lang, Msg::Contents));
+        // Mid-sentence here: in lower case where the word for files is (not in German).
+        let files = tr(lang, Msg::Files);
+        let folders = if files.starts_with(char::is_lowercase) {
+            tr(lang, Msg::Folders).to_lowercase()
+        } else {
+            tr(lang, Msg::Folders).to_string()
+        };
+        let text = format!(
+            "{head}{}{} · {}: {} · {}: {}",
+            tr::size(lang, tally.bytes),
+            if done { "" } else { "…" },
+            files,
+            tally.files,
+            folders,
+            tally.dirs
+        );
+        if let Some(line) = d.lines.iter_mut().find(|l| l.starts_with(&head)) {
+            *line = text;
+        }
+        if done {
+            self.counting = None;
+        }
+    }
+
+    /// Show tab `i` of `side`.
+    fn switch_tab(&mut self, side: usize, i: usize) {
+        let cur = self.tab[side];
+        if i == cur || i >= self.tabs[side].len() {
+            return;
+        }
+        std::mem::swap(&mut self.panels[side], &mut self.tabs[side][cur]);
+        std::mem::swap(&mut self.panels[side], &mut self.tabs[side][i]);
+        self.tab[side] = i;
+        self.active = side;
+        // Hidden files are one setting for all panels.
+        let hidden = self.panels[1 - side].show_hidden;
+        self.panels[side].show_hidden = hidden;
+        self.reload();
+    }
+
+    /// A new tab next to the shown one, on the same folder.
+    fn new_tab(&mut self, side: usize) {
+        let old = &self.panels[side];
+        let mut p = Panel::empty(&old.dir, old.trash_root.clone());
+        p.show_hidden = old.show_hidden;
+        p.sort = old.sort;
+        if let Err(e) = p.reload() {
+            log::info!("{e}");
+        }
+        let cur = self.tab[side];
+        std::mem::swap(&mut self.panels[side], &mut self.tabs[side][cur]);
+        self.tabs[side].insert(cur + 1, placeholder());
+        self.panels[side] = p;
+        self.tab[side] = cur + 1;
+    }
+
+    fn close_tab(&mut self, side: usize) {
+        let n = self.tabs[side].len();
+        if n < 2 {
+            return;
+        }
+        let cur = self.tab[side];
+        self.tabs[side].remove(cur);
+        let next = cur.min(n - 2);
+        self.panels[side] = std::mem::replace(&mut self.tabs[side][next], placeholder());
+        self.tab[side] = next;
+        self.reload();
+    }
+
+    /// Alt+F1: the home folder, the root, the Trash and the mounted drives,
+    /// under the panel's title.
+    fn places(&mut self, side: usize) {
+        self.active = side;
+        let lang = self.lang;
+        let mut items = Vec::new();
+        let mut place = |label: String, icon, dir: PathBuf| {
+            let key = free_space(&dir).map(|f| tr::size(lang, f)).unwrap_or_default();
+            items.push(Some(PopItem {
+                label,
+                key,
+                icon: Some(icon),
+                enabled: dir.is_dir(),
+                act: PopAct::Go(dir),
+            }));
+        };
+        if let Some(home) = self.home.clone() {
+            place(tr(lang, Msg::HomeDir).into(), "user-home", home);
+        }
+        place(tr(lang, Msg::RootFs).into(), "drive-harddisk", PathBuf::from("/"));
+        let drives = mounted_drives();
+        if let Some(trash) = jantar_xdg::trash::files_dir() {
+            let icon = if jantar_xdg::trash::is_empty() {
+                "user-trash"
+            } else {
+                "user-trash-full"
+            };
+            items.push(Some(PopItem {
+                label: tr(lang, Msg::Trash).into(),
+                key: String::new(),
+                icon: Some(icon),
+                enabled: true,
+                act: PopAct::Go(trash),
+            }));
+        }
+        if !drives.is_empty() {
+            items.push(None);
+        }
+        for dir in drives {
+            let label = dir
+                .file_name()
+                .map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
+            let key = free_space(&dir).map(|f| tr::size(lang, f)).unwrap_or_default();
+            items.push(Some(PopItem {
+                label,
+                key,
+                icon: Some("drive-removable-media"),
+                enabled: true,
+                act: PopAct::Go(dir),
+            }));
+        }
+        let at = self
+            .layout
+            .panels
+            .iter()
+            .find(|b| b.index == side)
+            .map_or((0, 0), |b| (b.x + (4.0 * self.layout.s) as u32, b.head_y));
+        self.popup = Some(Popup::new(at, side, items));
+    }
+
+    /// The right button at `at` (buffer pixels) on `panel`, over entry `index` or not.
+    fn context_menu(&mut self, at: (u32, u32), panel: usize, index: Option<usize>) {
+        self.active = panel;
+        let lang = self.lang;
+        let item = |cmd: Cmd, msg: Msg, key: &str, icon: &'static str, this: &Self| {
+            let tab_count = this.tabs[panel].len();
+            Some(PopItem {
+                label: tr(lang, msg).into(),
+                key: key.into(),
+                icon: Some(icon),
+                enabled: state_of(
+                    &this.panels,
+                    panel,
+                    this.single,
+                    this.job.is_some(),
+                    tab_count,
+                    cmd,
+                )
+                .enabled,
+                act: PopAct::Cmd(cmd),
+            })
+        };
+        let on_entry =
+            index.is_some_and(|i| self.panels[panel].entries.get(i).is_some_and(|e| !e.is_parent()));
+        let items = if on_entry {
+            if let Some(i) = index {
+                self.panels[panel].set_cursor(i);
+            }
+            let trash = self.panels[panel].in_trash();
+            let mut items = vec![
+                item(Cmd::Open, Msg::Open, "Enter", "document-open", self),
+                item(Cmd::View, Msg::View, "F3", "document-preview", self),
+                item(Cmd::Edit, Msg::Edit, "F4", "document-edit", self),
+                None,
+                item(Cmd::Copy, Msg::Copy, "F5", "edit-copy", self),
+                item(Cmd::Move, Msg::Move, "F6", "go-next", self),
+                item(Cmd::Rename, Msg::Rename, "F2", "edit-rename", self),
+                item(Cmd::Trash, Msg::ToTrash, "F8", "user-trash", self),
+                None,
+                item(
+                    Cmd::Properties,
+                    Msg::Properties,
+                    "Alt+Enter",
+                    "document-properties",
+                    self,
+                ),
+            ];
+            if trash {
+                items.retain(|it| it.as_ref().is_none_or(|it| it.enabled));
+            }
+            items
+        } else {
+            vec![
+                item(Cmd::NewFolder, Msg::NewFolder, "F7", "folder-new", self),
+                item(Cmd::Reload, Msg::Reload, "Ctrl+R", "view-refresh", self),
+                None,
+                item(Cmd::NewTab, Msg::NewTab, "Ctrl+T", "tab-new", self),
+            ]
+        };
+        self.popup = Some(Popup::new(at, panel, items));
+    }
+
+    /// What line `i` of the popup does.
+    fn popup_act(&mut self, i: usize) {
+        let Some(popup) = self.popup.take() else {
+            return;
+        };
+        self.active = popup.panel;
+        match popup.act(i) {
+            Some(PopAct::Cmd(cmd)) => self.cmd(cmd),
+            Some(PopAct::Go(dir)) => self.go(&dir),
+            None => self.popup = Some(popup),
+        }
+    }
+
+    fn popup_key(&mut self, sym: Keysym) {
+        let Some(popup) = &mut self.popup else {
+            return;
+        };
+        match sym {
+            Keysym::Up | Keysym::KP_Up => popup.sel = popup.step(-1),
+            Keysym::Down | Keysym::KP_Down => popup.sel = popup.step(1),
+            Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                if let Some(i) = popup.sel {
+                    self.popup_act(i);
+                }
+            }
+            _ => self.popup = None,
         }
     }
 
@@ -859,7 +1339,7 @@ impl App {
         self.panels[self.active].dir.join(line)
     }
 
-    fn start_job(&mut self, kind: Kind, items: Vec<PathBuf>, dest: Option<PathBuf>) {
+    pub(crate) fn start_job(&mut self, kind: Kind, items: Vec<PathBuf>, dest: Option<PathBuf>) {
         if self.job.is_some() || items.is_empty() {
             return;
         }
@@ -877,6 +1357,17 @@ impl App {
                 }
             }
             Report::Conflict { source, target } => self.conflict(&source, &target),
+            Report::Size { path, tally, done } => self.counted(&path, tally, done),
+            Report::Picture { path, picture } => {
+                if let Some(v) = &mut self.viewer
+                    && v.path == path
+                {
+                    v.body = match picture {
+                        Ok(p) => Body::Picture(p),
+                        Err(e) => Body::Error(e),
+                    };
+                }
+            }
             Report::Finished { errors } => {
                 self.job = None;
                 if self.dialog.as_ref().is_some_and(|d| d.action == Action::Conflict) {
@@ -895,6 +1386,10 @@ impl App {
     fn key(&mut self, event: &KeyEvent) {
         let sym = event.keysym;
         let (ctrl, alt, shift) = (self.modifiers.ctrl, self.modifiers.alt, self.modifiers.shift);
+        if self.viewer.is_some() {
+            self.viewer_key(sym);
+            return;
+        }
         if let Some(dialog) = &mut self.dialog {
             let key = match sym {
                 Keysym::Return | Keysym::KP_Enter => Key::Enter,
@@ -919,6 +1414,36 @@ impl App {
             self.redraw();
             return;
         }
+        if self.popup.is_some() {
+            self.popup_key(sym);
+            self.redraw();
+            return;
+        }
+        let taken = match sym {
+            Keysym::KP_Add => Some(Cmd::MarkMask),
+            Keysym::KP_Subtract => Some(Cmd::UnmarkMask),
+            Keysym::Return | Keysym::KP_Enter if alt => Some(Cmd::Properties),
+            Keysym::F1 if alt => Some(Cmd::Places),
+            Keysym::F2 if alt => Some(Cmd::Places),
+            _ => None,
+        };
+        if let Some(cmd) = taken {
+            self.search.clear();
+            if cmd == Cmd::Places {
+                // Alt+F1 opens the active panel's list: the session takes Alt+F2 (run a
+                // command), so the Total Commander way (Alt+F1 left, Alt+F2 right) would
+                // leave the right panel without one. Alt+F2, when it gets here, is the right.
+                let side = match sym {
+                    Keysym::F2 if !self.single => 1,
+                    _ => self.active,
+                };
+                self.places(side);
+            } else {
+                self.cmd(cmd);
+            }
+            self.redraw();
+            return;
+        }
         if self.quick_search(sym, event.utf8.as_deref(), ctrl || alt) {
             self.redraw();
             return;
@@ -939,6 +1464,14 @@ impl App {
             Keysym::Page_Down | Keysym::KP_Page_Down => self.panel().move_by((rows - 1).max(1)),
             Keysym::Home | Keysym::KP_Home => self.panel().set_cursor(0),
             Keysym::End | Keysym::KP_End => self.panel().set_cursor(usize::MAX),
+            Keysym::Tab if ctrl => self.cmd(Cmd::NextTab),
+            Keysym::ISO_Left_Tab if ctrl => {
+                let a = self.active;
+                let n = self.tabs[a].len();
+                self.switch_tab(a, (self.tab[a] + n - 1) % n);
+            }
+            Keysym::t | Keysym::T if ctrl => self.cmd(Cmd::NewTab),
+            Keysym::w | Keysym::W if ctrl => self.cmd(Cmd::CloseTab),
             Keysym::Tab | Keysym::ISO_Left_Tab => {
                 if !self.single {
                     self.active = 1 - self.active;
@@ -950,9 +1483,12 @@ impl App {
             Keysym::space => self.panel().toggle_mark(),
             Keysym::KP_Multiply => self.cmd(Cmd::InvertMarks),
             Keysym::F1 => self.cmd(Cmd::Keys),
+            Keysym::F2 if shift => self.cmd(Cmd::Compare),
             Keysym::F2 => self.cmd(Cmd::Rename),
             Keysym::F3 if ctrl => self.cmd(Cmd::SortName),
             Keysym::F4 if ctrl => self.cmd(Cmd::SortExt),
+            Keysym::F3 => self.cmd(Cmd::View),
+            Keysym::F4 => self.cmd(Cmd::Edit),
             Keysym::F5 if ctrl => self.cmd(Cmd::SortDate),
             Keysym::F6 if ctrl => self.cmd(Cmd::SortSize),
             Keysym::F5 => self.cmd(Cmd::Copy),
@@ -1021,7 +1557,8 @@ impl App {
             return;
         };
         let (panels, active, single, busy) = (&self.panels, self.active, self.single, self.job.is_some());
-        let enabled = |c| state_of(panels, active, single, busy, c).enabled;
+        let tab_count = self.tabs[active].len();
+        let enabled = |c| state_of(panels, active, single, busy, tab_count, c).enabled;
         match sym {
             Keysym::Escape | Keysym::F9 | Keysym::F10 => self.menu = None,
             Keysym::Left | Keysym::KP_Left => {
@@ -1055,7 +1592,52 @@ impl App {
         }
     }
 
-    fn device(&self, (x, y): (f64, f64)) -> (i32, i32) {
+    fn drop_target(&self) -> Option<(usize, Option<usize>)> {
+        self.dnd.target()
+    }
+
+    /// Remember a left press on an entry: it may become a drag.
+    fn press_row(&mut self, serial: u32) {
+        self.pressed = None;
+        if self.dialog.is_some() || self.menu.is_some() || self.popup.is_some() || self.viewer.is_some() {
+            return;
+        }
+        let (x, y) = self.device(self.pointer_at);
+        if let Hit::Row { panel, row } = self.layout.hit(x, y) {
+            let index = self.panels[panel].top + row;
+            if self.panels[panel]
+                .entries
+                .get(index)
+                .is_some_and(|e| !e.is_parent())
+            {
+                self.pressed = Some((panel, index, self.pointer_at, serial));
+            }
+        }
+    }
+
+    /// Start dragging when the pointer went far enough with the button down.
+    fn drag_maybe(&mut self) {
+        let Some((panel, index, (x0, y0), serial)) = self.pressed else {
+            return;
+        };
+        let (x, y) = self.pointer_at;
+        if (x - x0).hypot(y - y0) < crate::dnd::DRAG_START {
+            return;
+        }
+        self.pressed = None;
+        let p = &self.panels[panel];
+        let Some(entry) = p.entries.get(index) else { return };
+        let files: Vec<PathBuf> = if p.marked.contains(&entry.name) {
+            p.targets()
+        } else {
+            vec![p.dir.join(&entry.name)]
+        };
+        // Files in the Trash are dragged as they are stored; a drop elsewhere moves
+        // them out of it without restoring.
+        self.dnd_start(files, serial);
+    }
+
+    pub(crate) fn device(&self, (x, y): (f64, f64)) -> (i32, i32) {
         let s = self.scale_factor();
         ((x * s) as i32, (y * s) as i32)
     }
@@ -1076,6 +1658,16 @@ impl App {
             };
             if let Some(outcome) = outcome {
                 self.outcome(outcome);
+            }
+            self.redraw();
+            return;
+        }
+        if self.popup.is_some() {
+            match spot {
+                Spot::Pop(i) => self.popup_act(i),
+                Spot::PopBox => {}
+                // A click elsewhere only closes it.
+                _ => self.popup = None,
             }
             self.redraw();
             return;
@@ -1106,6 +1698,13 @@ impl App {
             Spot::Head(panel, key) => {
                 self.active = panel;
                 self.sort(panel, key);
+                self.redraw();
+                return;
+            }
+            Spot::Tab(panel, i) => {
+                self.search.clear();
+                self.active = panel;
+                self.switch_tab(panel, i);
                 self.redraw();
                 return;
             }
@@ -1141,10 +1740,19 @@ impl App {
 
     /// The pointer moved: an open menu follows it.
     fn hover(&mut self) {
+        let (x, y) = self.device(self.pointer_at);
+        if let Some(popup) = &mut self.popup {
+            if let Spot::Pop(i) = self.geo.at(x, y)
+                && popup.sel != Some(i)
+            {
+                popup.sel = Some(i);
+                self.redraw();
+            }
+            return;
+        }
         let Some(open) = self.menu else {
             return;
         };
-        let (x, y) = self.device(self.pointer_at);
         let next = match self.geo.at(x, y) {
             Spot::Item(i) => menu::Open {
                 item: Some(i),
@@ -1159,7 +1767,36 @@ impl App {
         }
     }
 
+    /// The right button: the context menu of the entry under the pointer.
+    fn right_click(&mut self) {
+        if self.dialog.is_some() || self.viewer.is_some() {
+            return;
+        }
+        self.menu = None;
+        self.search.clear();
+        let (x, y) = self.device(self.pointer_at);
+        let at = (x.max(0) as u32, y.max(0) as u32);
+        match self.layout.hit(x, y) {
+            Hit::Row { panel, row } => {
+                let index = self.panels[panel].top + row;
+                self.context_menu(at, panel, Some(index));
+            }
+            Hit::Panel(panel) => self.context_menu(at, panel, None),
+            _ => self.popup = None,
+        }
+        self.redraw();
+    }
+
     fn wheel(&mut self, steps: isize) {
+        if self.viewer.is_some() {
+            let s = self.scale_factor() as f32;
+            let rows = Viewer::rows(self.layout.h, s, &self.look);
+            if let Some(v) = &mut self.viewer {
+                v.scroll(steps * WHEEL_ROWS, rows);
+            }
+            self.redraw();
+            return;
+        }
         let (x, y) = self.device(self.pointer_at);
         let panel = match self.layout.hit(x, y) {
             Hit::Row { panel, .. } | Hit::Panel(panel) => panel,
@@ -1187,16 +1824,146 @@ fn open_uri(what: impl AsRef<std::ffi::OsStr>) {
     }
 }
 
+/// The slot of a shown tab (its panel is in `App::panels`).
+fn placeholder() -> Panel {
+    Panel::empty(Path::new("/"), None)
+}
+
+fn tab_label(p: &Panel, lang: Lang) -> String {
+    if p.in_trash() && p.trash_root.as_deref() == Some(p.dir.as_path()) {
+        return tr(lang, Msg::Trash).into();
+    }
+    p.dir
+        .file_name()
+        .map_or_else(|| "/".into(), |n| n.to_string_lossy().into_owned())
+}
+
+/// F4: the file in the default text editor, else in its own program.
+fn edit(path: &Path, lang: Lang) {
+    let desktop = jantar_xdg::defaults::default_for("text/plain", |id| {
+        jantar_xdg::apps::dirs().iter().any(|d| d.join(id).is_file())
+    })
+    .and_then(|id| {
+        jantar_xdg::apps::dirs()
+            .into_iter()
+            .map(|d| d.join(&id))
+            .find(|p| p.is_file())
+    });
+    let command = desktop.as_deref().and_then(|d| {
+        let entry = jantar_xdg::entry::DesktopEntry::load(d, lang.code())?;
+        let mut cmd = entry.command(d)?;
+        cmd.push(path.to_string_lossy().into_owned());
+        Some(cmd)
+    });
+    let Some((program, args)) = command.as_deref().and_then(|c| c.split_first()) else {
+        open(path);
+        return;
+    };
+    match std::process::Command::new(program).args(args).spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => {
+            log::warn!("{program}: {e}");
+            open(path);
+        }
+    }
+}
+
+/// Removable and other mounted drives: what is mounted under /media, /run/media and /mnt.
+fn mounted_drives() -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = text
+        .lines()
+        .filter_map(|l| l.split(' ').nth(4))
+        .map(unescape_mount)
+        .filter(|m| {
+            ["/media/", "/run/media/", "/mnt/"]
+                .iter()
+                .any(|p| m.starts_with(p))
+        })
+        .map(PathBuf::from)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Mount points in mountinfo have spaces and such as octal escapes (`\040`).
+fn unescape_mount(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\'
+            && let Some(oct) = s.get(i + 1..i + 4)
+            && let Ok(v) = u8::from_str_radix(oct, 8)
+        {
+            out.push(v);
+            i += 4;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `drwxr-xr-x` of a mode.
+fn rwx(mode: u32) -> String {
+    let kind = match mode & 0o170000 {
+        0o040000 => 'd',
+        0o120000 => 'l',
+        _ => '-',
+    };
+    let mut s = String::from(kind);
+    for shift in [6, 3, 0] {
+        let bits = (mode >> shift) & 7;
+        s.push(if bits & 4 != 0 { 'r' } else { '-' });
+        s.push(if bits & 2 != 0 { 'w' } else { '-' });
+        s.push(if bits & 1 != 0 { 'x' } else { '-' });
+    }
+    s
+}
+
+/// The name of user or group `id` from `/etc/passwd` or `/etc/group`, else the number.
+fn id_name(file: &str, id: u32) -> String {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| {
+            t.lines().find_map(|l| {
+                let mut f = l.split(':');
+                let name = f.next()?;
+                (f.nth(1)?.parse::<u32>().ok()? == id).then(|| name.to_string())
+            })
+        })
+        .unwrap_or_else(|| id.to_string())
+}
+
 /// Whether `cmd` can be used now, and its tick in the menu.
-fn state_of(panels: &[Panel; 2], active: usize, single: bool, busy: bool, cmd: Cmd) -> menu::State {
+fn state_of(
+    panels: &[Panel; 2],
+    active: usize,
+    single: bool,
+    busy: bool,
+    tabs: usize,
+    cmd: Cmd,
+) -> menu::State {
     let p = &panels[active];
     let in_trash = p.in_trash();
     let at_trash_root = in_trash && p.trash_root.as_deref() == Some(p.dir.as_path());
     let has_targets = !p.targets().is_empty();
     let on_entry = p.current().is_some_and(|e| !e.is_parent());
+    let on_file = p.current().is_some_and(|e| !e.is_parent() && !e.dir);
     let sorted = |k: SortKey| Some(p.sort.key == k);
     let (enabled, checked) = match cmd {
         Cmd::Rename => (on_entry && !in_trash, None),
+        Cmd::View | Cmd::Properties => (on_entry, None),
+        Cmd::Edit => (on_file && !in_trash, None),
+        Cmd::Compare => (!single, None),
+        Cmd::CloseTab | Cmd::NextTab => (tabs > 1, None),
         Cmd::Copy | Cmd::Move | Cmd::Trash => (has_targets && !busy, None),
         Cmd::NewFolder => (!in_trash, None),
         Cmd::Back => (!p.back.is_empty(), None),
@@ -1310,6 +2077,9 @@ impl SeatHandler for App {
                 Ok(k) => self.keyboard = Some(k),
                 Err(e) => log::warn!("keyboard: {e}"),
             }
+        }
+        if capability == Capability::Pointer {
+            self.dnd.add_seat(qh, &seat);
         }
         if capability == Capability::Pointer && self.pointer.is_none() {
             match self.seat_state.get_pointer(qh, &seat) {
@@ -1469,8 +2239,17 @@ impl PointerHandler for App {
                         device.set_shape(*serial, Shape::Default);
                     }
                 }
-                PointerEventKind::Press { button, .. } if *button == BTN_LEFT => self.click(),
-                PointerEventKind::Motion { .. } => self.hover(),
+                PointerEventKind::Press { button, serial, .. } if *button == BTN_LEFT => {
+                    self.click();
+                    self.press_row(*serial);
+                }
+                PointerEventKind::Release { button, .. } if *button == BTN_LEFT => self.pressed = None,
+                PointerEventKind::Press { button, .. } if *button == BTN_RIGHT => self.right_click(),
+                PointerEventKind::Motion { .. } => {
+                    self.drag_maybe();
+                    self.hover();
+                }
+                PointerEventKind::Leave { .. } => self.pressed = None,
                 PointerEventKind::Axis { vertical, .. } => {
                     let steps = if vertical.discrete != 0 {
                         vertical.discrete as isize

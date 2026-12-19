@@ -7,6 +7,9 @@ use crate::tr::Msg;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cmd {
     Open,
+    View,
+    Edit,
+    Properties,
     Rename,
     Copy,
     Move,
@@ -17,7 +20,14 @@ pub enum Cmd {
     MarkAll,
     UnmarkAll,
     InvertMarks,
+    MarkMask,
+    UnmarkMask,
+    Compare,
     Goto,
+    Places,
+    NewTab,
+    CloseTab,
+    NextTab,
     Back,
     Forward,
     Home,
@@ -58,11 +68,14 @@ pub const MENUS: [Menu; 5] = [
         Msg::MenuFile,
         &[
             item(Msg::Open, "Enter", Cmd::Open),
+            item(Msg::View, "F3", Cmd::View),
+            item(Msg::Edit, "F4", Cmd::Edit),
             item(Msg::Rename, "F2", Cmd::Rename),
             item(Msg::Copy, "F5", Cmd::Copy),
             item(Msg::Move, "F6", Cmd::Move),
             item(Msg::NewFolder, "F7", Cmd::NewFolder),
             item(Msg::ToTrash, "F8", Cmd::Trash),
+            item(Msg::Properties, "Alt+Enter", Cmd::Properties),
             None,
             item(Msg::Quit, "F10", Cmd::Quit),
         ],
@@ -74,17 +87,26 @@ pub const MENUS: [Menu; 5] = [
             item(Msg::MarkAll, "Ctrl+A", Cmd::MarkAll),
             item(Msg::UnmarkAll, "Ctrl+Shift+A", Cmd::UnmarkAll),
             item(Msg::InvertMarks, "Num *", Cmd::InvertMarks),
+            None,
+            item(Msg::MarkMask, "Num +", Cmd::MarkMask),
+            item(Msg::UnmarkMask, "Num −", Cmd::UnmarkMask),
+            item(Msg::Compare, "Shift+F2", Cmd::Compare),
         ],
     ),
     (
         Msg::MenuCommands,
         &[
             item(Msg::Goto, "Ctrl+L", Cmd::Goto),
+            item(Msg::Places, "Alt+F1", Cmd::Places),
             item(Msg::Back, "Alt+←", Cmd::Back),
             item(Msg::Forward, "Alt+→", Cmd::Forward),
             item(Msg::HomeDir, "Alt+Home", Cmd::Home),
             item(Msg::Swap, "Ctrl+U", Cmd::Swap),
             item(Msg::Reload, "Ctrl+R", Cmd::Reload),
+            None,
+            item(Msg::NewTab, "Ctrl+T", Cmd::NewTab),
+            item(Msg::CloseTab, "Ctrl+W", Cmd::CloseTab),
+            item(Msg::NextTab, "Ctrl+Tab", Cmd::NextTab),
             None,
             item(Msg::Restore, "", Cmd::Restore),
             item(Msg::DeleteForever, "", Cmd::Delete),
@@ -168,6 +190,75 @@ impl Open {
     }
 }
 
+/// What a line of a [`Popup`] does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PopAct {
+    Cmd(Cmd),
+    /// Show this folder in the popup's panel.
+    Go(std::path::PathBuf),
+}
+
+/// One line of a [`Popup`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PopItem {
+    pub label: String,
+    /// Its key, or a note on the right ("" without one).
+    pub key: String,
+    /// An icon by its name.
+    pub icon: Option<&'static str>,
+    pub enabled: bool,
+    pub act: PopAct,
+}
+
+/// A small menu where it was asked for: the context menu of an entry, the list of
+/// drives and places. `None` lines are separators.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Popup {
+    /// Its top left corner, in buffer pixels.
+    pub at: (u32, u32),
+    /// The panel it is about.
+    pub panel: usize,
+    pub items: Vec<Option<PopItem>>,
+    pub sel: Option<usize>,
+}
+
+impl Popup {
+    pub fn new(at: (u32, u32), panel: usize, items: Vec<Option<PopItem>>) -> Self {
+        let mut p = Self {
+            at,
+            panel,
+            items,
+            sel: None,
+        };
+        p.sel = p.step(1);
+        p
+    }
+
+    /// The next usable line in direction `dir` (wrapping).
+    pub fn step(&self, dir: isize) -> Option<usize> {
+        let n = self.items.len() as isize;
+        let mut i = self.sel.map_or(if dir > 0 { -1 } else { n }, |f| f as isize);
+        for _ in 0..n {
+            i = (i + dir).rem_euclid(n);
+            if let Some(Some(it)) = self.items.get(i as usize)
+                && it.enabled
+            {
+                return Some(i as usize);
+            }
+        }
+        self.sel
+    }
+
+    /// What line `i` does, when it can be used.
+    pub fn act(&self, i: usize) -> Option<PopAct> {
+        self.items
+            .get(i)
+            .and_then(Option::as_ref)
+            .filter(|it| it.enabled)
+            .map(|it| it.act.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,14 +271,44 @@ mod tests {
         o.item = o.step(o.item, -1, &all);
         assert_eq!(o.cmd(), Some(Cmd::Quit));
         o.item = o.step(o.item, -1, &all);
-        assert_eq!(o.cmd(), Some(Cmd::Trash));
+        assert_eq!(o.cmd(), Some(Cmd::Properties));
         // In the commands menu without the Trash items.
         let no_trash = |c: Cmd| !matches!(c, Cmd::Restore | Cmd::Delete | Cmd::EmptyTrash);
         let mut o = Open::new(2, true, no_trash);
         o.item = o.step(o.item, -1, &no_trash);
-        assert_eq!(o.cmd(), Some(Cmd::Reload));
+        assert_eq!(o.cmd(), Some(Cmd::NextTab));
         o.item = o.step(o.item, 1, &no_trash);
         assert_eq!(o.cmd(), Some(Cmd::Goto));
         assert_eq!(Open::new(7, false, all).menu, 2);
+    }
+
+    #[test]
+    fn popup_skips_separators_and_disabled_lines() {
+        let line = |cmd, enabled| {
+            Some(PopItem {
+                label: String::new(),
+                key: String::new(),
+                icon: None,
+                enabled,
+                act: PopAct::Cmd(cmd),
+            })
+        };
+        let mut p = Popup::new(
+            (0, 0),
+            0,
+            vec![
+                line(Cmd::Open, false),
+                line(Cmd::View, true),
+                None,
+                line(Cmd::Edit, true),
+            ],
+        );
+        assert_eq!(p.sel, Some(1));
+        p.sel = p.step(1);
+        assert_eq!(p.sel, Some(3));
+        p.sel = p.step(1);
+        assert_eq!(p.sel, Some(1));
+        assert_eq!(p.act(0), None);
+        assert_eq!(p.act(3), Some(PopAct::Cmd(Cmd::Edit)));
     }
 }
