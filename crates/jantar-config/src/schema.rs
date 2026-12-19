@@ -32,6 +32,8 @@ pub struct Config {
     pub input: Input,
     pub desktops: Desktops,
     pub windows: Windows,
+    /// `[amber]`: the file manager.
+    pub amber: Amber,
     /// `[keys]`: the keyboard shortcuts of the session (written into labwc's configuration).
     pub keys: Keys,
     /// `[[display]]`: saved monitor layout, restored by the shell when no profile fits
@@ -275,6 +277,7 @@ impl Default for Config {
             input: Input::default(),
             desktops: Desktops::default(),
             windows: Windows::default(),
+            amber: Amber::default(),
             keys: Keys::default(),
             displays: Vec::new(),
             profiles: Vec::new(),
@@ -1150,6 +1153,68 @@ impl TitleAlign {
             TitleAlign::Left => "left",
             TitleAlign::Center => "center",
             TitleAlign::Right => "right",
+        }
+    }
+}
+
+// ---------------------------------------------------------------- amber (file manager)
+
+/// The column amber's panels are sorted by when they open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AmberSort {
+    #[default]
+    Name,
+    /// The extension (then the name).
+    Ext,
+    Size,
+    /// The modification time.
+    Date,
+}
+
+impl AmberSort {
+    pub const ALL: [AmberSort; 4] = [AmberSort::Name, AmberSort::Ext, AmberSort::Size, AmberSort::Date];
+
+    /// The name in `jantar.toml`.
+    pub fn name(self) -> &'static str {
+        match self {
+            AmberSort::Name => "name",
+            AmberSort::Ext => "ext",
+            AmberSort::Size => "size",
+            AmberSort::Date => "date",
+        }
+    }
+}
+
+/// `[amber]`: the file manager (`jantar-amber`); it follows changes of the file while open.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Amber {
+    /// One panel instead of two when it starts (Ctrl+P switches).
+    pub single: bool,
+    /// Show hidden files (names starting with a dot; Ctrl+H switches).
+    pub hidden: bool,
+    pub sort: AmberSort,
+    /// Sort from the largest/newest/last name down.
+    pub sort_reverse: bool,
+    /// The size of the text in points; 0 = the theme's `font_size`.
+    pub font_size: Bounded<0, 72>,
+    /// Ask before moving files to the Trash (F8, Delete).
+    pub confirm_trash: bool,
+    /// Open the tabs and folders of the last session (kept in `~/.local/state/jantar/`).
+    pub remember: bool,
+}
+
+impl Default for Amber {
+    fn default() -> Self {
+        Self {
+            single: false,
+            hidden: false,
+            sort: AmberSort::Name,
+            sort_reverse: false,
+            font_size: Bounded::new(0),
+            confirm_trash: true,
+            remember: true,
         }
     }
 }

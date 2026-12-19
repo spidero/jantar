@@ -117,6 +117,7 @@ const HISTORY: usize = 50;
 
 impl Panel {
     /// A panel on `dir`; a directory that cannot be read gives an error.
+    #[cfg(test)]
     pub fn new(dir: &Path, trash_root: Option<PathBuf>) -> io::Result<Self> {
         let mut panel = Self::empty(dir, trash_root);
         panel.entries = panel.read(dir)?;

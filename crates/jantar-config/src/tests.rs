@@ -725,3 +725,18 @@ fn new_tile_ids_are_unique() {
     assert_eq!(base36(0), "0");
     assert_eq!(base36(36 * 36 + 35), "10z");
 }
+
+#[test]
+fn amber_section() {
+    let c = ok("").config;
+    assert_eq!(c.amber, Amber::default());
+    assert!(c.amber.confirm_trash && c.amber.remember && !c.amber.single);
+    let c = ok("[amber]\nsingle = true\nhidden = true\nsort = \"date\"\nsort_reverse = true\nfont_size = 12\nconfirm_trash = false\nremember = false\n").config;
+    assert!(c.amber.single && c.amber.hidden && c.amber.sort_reverse);
+    assert_eq!(c.amber.sort, AmberSort::Date);
+    assert_eq!(c.amber.font_size.get(), 12);
+    assert!(!c.amber.confirm_trash && !c.amber.remember);
+    err("[amber]\nsort = \"colour\"\n");
+    err("[amber]\nfont_size = 100\n");
+    err("[amber]\npanels = 1\n");
+}

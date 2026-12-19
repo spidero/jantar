@@ -45,6 +45,7 @@ pub enum Cmd {
     Menu,
     Keys,
     About,
+    Settings,
 }
 
 /// One line of a menu.
@@ -123,6 +124,8 @@ pub const MENUS: [Menu; 5] = [
             None,
             item(Msg::HiddenFiles, "Ctrl+H", Cmd::Hidden),
             item(Msg::TwoPanels, "Ctrl+P", Cmd::Panels),
+            None,
+            item(Msg::Settings, "", Cmd::Settings),
         ],
     ),
     (

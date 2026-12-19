@@ -11,6 +11,7 @@ mod draw;
 mod menu;
 mod ops;
 mod panel;
+mod state;
 mod tr;
 mod viewer;
 mod watch;
@@ -93,6 +94,7 @@ fn main() -> ExitCode {
     if let [(_, true)] = paths.as_slice() {
         single = true;
     }
+    let given = !paths.is_empty();
     let mut iter = paths.into_iter();
     let first = iter.next().unwrap_or((cwd, false));
     let second = iter.next().unwrap_or((home, false));
@@ -100,6 +102,7 @@ fn main() -> ExitCode {
         dirs: [first.0, second.0],
         trash: [first.1, second.1],
         single,
+        given,
     };
     match app::run(start) {
         Ok(()) => ExitCode::SUCCESS,

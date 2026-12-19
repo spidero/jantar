@@ -16,6 +16,7 @@ use iced::{Background, Border, Color as IColor, Element, Length, Task, Theme, th
 use jantar_config::{Color, Config, Fit, Lang, Scheme, Transition, WallpaperMode};
 
 use crate::accent;
+use crate::amber_page::{self, AmberPage};
 use crate::autostart_page::{self, AutostartPage};
 use crate::datetime_page::{self, DateTime};
 use crate::defaults_page::{self, DefaultsPage};
@@ -55,6 +56,7 @@ pub enum Page {
     Power,
     DefaultApps,
     Autostart,
+    Amber,
     Plugins,
     About,
 }
@@ -86,6 +88,7 @@ pub struct App {
     panel: PanelPage,
     term: TermPage,
     windows: WindowsPage,
+    amber: AmberPage,
     power: PowerPage,
     night: NightPage,
     notes: NotesPage,
@@ -205,6 +208,7 @@ pub enum Message {
     Panel(panel_page::Message),
     Term(term_page::Message),
     Windows(windows_page::Message),
+    Amber(amber_page::Message),
     /// The "Saved" message of this save has been shown long enough.
     SavedShown(u64),
     Power(power_page::Message),
@@ -360,6 +364,7 @@ impl App {
             panel: PanelPage::default(),
             term: TermPage::default(),
             windows: WindowsPage::default(),
+            amber: AmberPage,
             power: PowerPage::default(),
             night: NightPage::default(),
             notes: NotesPage::default(),
@@ -709,6 +714,14 @@ impl App {
             }
             Message::Term(m) => {
                 if let Some(w) = self.term.update(m, &self.config, lang) {
+                    self.write(|d| w.apply(d));
+                }
+            }
+            Message::Amber(amber_page::Message::Defaults) => {
+                return self.update(Message::Page(Page::DefaultApps));
+            }
+            Message::Amber(m) => {
+                if let Some(w) = self.amber.update(m) {
                     self.write(|d| w.apply(d));
                 }
             }
@@ -1143,6 +1156,7 @@ impl App {
                     (Page::DefaultApps, Msg::DefaultApps),
                     (Page::Autostart, Msg::Autostart),
                     (Page::Terminal, Msg::Terminal),
+                    (Page::Amber, Msg::AmberPage),
                     (Page::Plugins, Msg::Plugins),
                 ],
             ),
@@ -1181,6 +1195,7 @@ impl App {
                 container(scrollable(page)).height(Length::Fill).into()
             }
             Page::Terminal
+            | Page::Amber
             | Page::Keyboard
             | Page::Mouse
             | Page::Keys
@@ -1196,6 +1211,7 @@ impl App {
                     Page::Keyboard => self.keyboard.view(&self.config, self.lang).map(Message::Keyboard),
                     Page::Mouse => self.mouse.view(&self.config, self.lang).map(Message::Mouse),
                     Page::Keys => self.keys.view(&self.config, self.lang).map(Message::Keys),
+                    Page::Amber => self.amber.view(&self.config, self.lang).map(Message::Amber),
                     _ => self.term.view(&self.config, self.lang).map(Message::Term),
                 };
                 let page = column![

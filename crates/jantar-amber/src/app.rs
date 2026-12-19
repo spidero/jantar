@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use jantar_config::{Config, Lang};
+use jantar_config::{Amber, AmberSort, Config, Lang};
 use jantar_ui::Text;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData},
@@ -65,7 +65,7 @@ use crate::dialog::{Action, Dialog, Key, Outcome, Press};
 use crate::draw::{self, Geometry, Hit, IconCache, Layout, Look, Scene, Spot};
 use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
 use crate::ops::{self, Answer, Job, Kind, Report, Tally};
-use crate::panel::{Activate, Panel, SortKey};
+use crate::panel::{Activate, Panel, Sort, SortKey};
 use crate::tr::{self, Msg, tr};
 use crate::viewer::{self, Body, Viewer};
 use crate::watch::Watch;
@@ -86,6 +86,8 @@ pub struct Start {
     /// The panel shows the Trash.
     pub trash: [bool; 2],
     pub single: bool,
+    /// Folders were named on the command line (else the last session's tabs may open).
+    pub given: bool,
 }
 
 pub struct App {
@@ -141,6 +143,10 @@ pub struct App {
     /// The quick search typed in the active panel.
     search: String,
     watch: Option<Watch>,
+    /// `[amber]` of `jantar.toml`, followed while the window is open.
+    prefs: Amber,
+    /// Watches the folder of `jantar.toml`.
+    config_watch: Option<Watch>,
     /// A reload waiting for changes to settle.
     refresh: Option<RegistrationToken>,
 
@@ -163,26 +169,88 @@ fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// The sorting `[amber]` asks for.
+fn sort_of(prefs: &Amber) -> Sort {
+    let key = match prefs.sort {
+        AmberSort::Name => SortKey::Name,
+        AmberSort::Ext => SortKey::Ext,
+        AmberSort::Size => SortKey::Size,
+        AmberSort::Date => SortKey::Date,
+    };
+    Sort {
+        key,
+        reverse: prefs.sort_reverse,
+    }
+}
+
+/// A panel on `dir` with nothing read yet, sorted and filtered as `[amber]` says.
+fn blank_panel(dir: &Path, trash_root: Option<PathBuf>, prefs: &Amber) -> Panel {
+    let mut p = Panel::empty(dir, trash_root);
+    p.show_hidden = prefs.hidden;
+    p.sort = sort_of(prefs);
+    p
+}
+
 /// A panel on `dir` (the Trash when `trash`), else on the home folder, else on `/`.
-fn open_panel(dir: &Path, trash: bool) -> Panel {
+fn open_panel(dir: &Path, trash: bool, prefs: &Amber) -> Panel {
     // Every panel knows the Trash, to tell when it is in there.
     let trash_root = jantar_xdg::trash::files_dir();
+    let mut tries = vec![dir.to_path_buf()];
     if trash && let Some(root) = &trash_root {
         let _ = std::fs::create_dir_all(root);
-        match Panel::new(root, trash_root.clone()) {
-            Ok(p) => return p,
-            Err(e) => log::warn!("{}: {e}", root.display()),
-        }
+        tries[0] = root.clone();
     }
-    let fallback = [Some(dir.to_path_buf()), home(), Some(PathBuf::from("/"))];
-    for d in fallback.into_iter().flatten() {
-        match Panel::new(&d, trash_root.clone()) {
-            Ok(p) => return p,
+    tries.extend(home());
+    tries.push(PathBuf::from("/"));
+    for d in tries {
+        let mut p = blank_panel(&d, trash_root.clone(), prefs);
+        match p.reload() {
+            Ok(()) => return p,
             Err(e) => log::warn!("{}: {e}", d.display()),
         }
     }
     // Not even "/" can be read: an empty panel.
-    Panel::empty(Path::new("/"), trash_root)
+    blank_panel(Path::new("/"), trash_root, prefs)
+}
+
+/// The look of the window: the theme, the text size of `[amber]` if set.
+fn look_of(config: &Config) -> Look {
+    let theme = &config.theme;
+    let size = match config.amber.font_size.get() {
+        0 => theme.font_size.get(),
+        n => n.max(6),
+    };
+    Look {
+        bg: theme.background,
+        fg: theme.foreground,
+        accent: theme.accent,
+        font: theme.font.clone(),
+        font_px: size as f32,
+    }
+}
+
+/// The panels, their tabs, the tab shown and the active side of the last session.
+type Restored = ([Panel; 2], [Vec<Panel>; 2], [usize; 2], usize);
+
+/// The last session's tabs: only the shown ones are read now, the others when shown.
+fn restore(saved: crate::state::Saved, prefs: &Amber) -> Restored {
+    let trash_root = jantar_xdg::trash::files_dir();
+    let mut shown = [0, 0];
+    let mut tabs: [Vec<Panel>; 2] = [Vec::new(), Vec::new()];
+    let mut panels = [placeholder(), placeholder()];
+    for side in 0..2 {
+        let dirs = &saved.tabs[side];
+        shown[side] = saved.shown[side].min(dirs.len() - 1);
+        for (i, dir) in dirs.iter().enumerate() {
+            if i == shown[side] {
+                panels[side] = open_panel(dir, false, prefs);
+                tabs[side].push(placeholder());
+            } else {
+                tabs[side].push(blank_panel(dir, trash_root.clone(), prefs));
+            }
+        }
+    }
+    (panels, tabs, shown, saved.active.min(1))
 }
 
 /// Free bytes on the file system of `dir`.
@@ -218,14 +286,8 @@ pub fn run(start: Start) -> Result<(), String> {
         }
         None => Config::default(),
     };
-    let theme = &config.theme;
-    let look = Look {
-        bg: theme.background,
-        fg: theme.foreground,
-        accent: theme.accent,
-        font: theme.font.clone(),
-        font_px: theme.font_size.get() as f32,
-    };
+    let look = look_of(&config);
+    let prefs = config.amber.clone();
 
     let (reports, receiver) = channel::channel::<Report>();
     handle
@@ -273,10 +335,24 @@ pub fn run(start: Start) -> Result<(), String> {
     };
     window.commit();
 
-    let panels = [
-        open_panel(&start.dirs[0], start.trash[0]),
-        open_panel(&start.dirs[1], start.trash[1]),
-    ];
+    let saved = (!start.given && prefs.remember)
+        .then(crate::state::load)
+        .flatten();
+    let (panels, tabs, tab, active) = match saved {
+        Some(saved) => restore(saved, &prefs),
+        None => (
+            [
+                open_panel(&start.dirs[0], start.trash[0], &prefs),
+                open_panel(&start.dirs[1], start.trash[1], &prefs),
+            ],
+            [vec![placeholder()], vec![placeholder()]],
+            [0, 0],
+            0,
+        ),
+    };
+    let config_watch = jantar_config::default_path()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .and_then(|dir| watch_config(&handle, &dir));
     let free = [free_space(&panels[0].dir), free_space(&panels[1].dir)];
     let mut app = App {
         registry: RegistryState::new(&globals),
@@ -302,11 +378,11 @@ pub fn run(start: Start) -> Result<(), String> {
         text: Text::new(),
         icons: IconCache::new(),
         layout: Layout::new(0, 0, 1.0, 14.0, &[0, 1], false),
-        tabs: [vec![placeholder()], vec![placeholder()]],
-        tab: [0, 0],
+        tabs,
+        tab,
         panels,
-        active: 0,
-        single: start.single,
+        active,
+        single: start.single || prefs.single,
         free,
         dialog: None,
         job: None,
@@ -318,6 +394,8 @@ pub fn run(start: Start) -> Result<(), String> {
         counting: None,
         search: String::new(),
         watch,
+        prefs,
+        config_watch,
         refresh: None,
         keyboard: None,
         pointer: None,
@@ -342,10 +420,94 @@ pub fn run(start: Start) -> Result<(), String> {
     if let Some(job) = &app.job {
         job.stop();
     }
+    let saved = app.prefs.remember.then(|| app.saved());
+    crate::state::store(saved.as_ref());
     Ok(())
 }
 
+/// Watch the folder of `jantar.toml` (the settings replace the file, so the file
+/// itself cannot be watched).
+fn watch_config(handle: &LoopHandle<'static, App>, dir: &Path) -> Option<Watch> {
+    let mut w = Watch::new().ok()?;
+    w.set(&[dir]);
+    let source = Generic::new(w.fd().ok()?, Interest::READ, Mode::Level);
+    let added = handle.insert_source(source, |_, _, app: &mut App| {
+        if app.config_watch.as_mut().is_some_and(Watch::read) {
+            app.reload_config();
+        }
+        Ok(PostAction::Continue)
+    });
+    if let Err(e) = added {
+        log::warn!("cannot watch the settings: {e}");
+        return None;
+    }
+    Some(w)
+}
+
 impl App {
+    /// The tabs to remember: the folder of each.
+    fn saved(&self) -> crate::state::Saved {
+        let dirs = |side: usize| -> Vec<PathBuf> {
+            (0..self.tabs[side].len())
+                .map(|i| {
+                    let p = if i == self.tab[side] {
+                        &self.panels[side]
+                    } else {
+                        &self.tabs[side][i]
+                    };
+                    p.dir.clone()
+                })
+                .collect()
+        };
+        crate::state::Saved {
+            tabs: [dirs(0), dirs(1)],
+            shown: self.tab,
+            active: self.active,
+        }
+    }
+
+    /// `jantar.toml` changed: the theme and `[amber]` apply at once; a file with an
+    /// error changes nothing.
+    fn reload_config(&mut self) {
+        let Some(path) = jantar_config::default_path() else {
+            return;
+        };
+        let config = match jantar_config::load(&path) {
+            Ok(loaded) => loaded.config,
+            Err(e) => {
+                log::warn!("{e}");
+                return;
+            }
+        };
+        self.look = look_of(&config);
+        if config.amber != self.prefs {
+            log::debug!("[amber] changed: {:?}", config.amber);
+        }
+        let old = std::mem::replace(&mut self.prefs, config.amber);
+        let new = &self.prefs;
+        if new.single != old.single {
+            self.single = new.single;
+            if self.single {
+                self.active = 0;
+            }
+        }
+        let hidden = new.hidden != old.hidden;
+        let sort = (new.sort, new.sort_reverse) != (old.sort, old.sort_reverse);
+        if hidden || sort {
+            let (show, by) = (new.hidden, sort_of(new));
+            for p in self.panels.iter_mut().chain(self.tabs.iter_mut().flatten()) {
+                if hidden {
+                    p.show_hidden = show;
+                }
+                if sort {
+                    p.sort = by;
+                }
+            }
+            self.reload();
+        }
+        self.redraw();
+    }
+
     fn scale_factor(&self) -> f64 {
         if self.fractional.is_some() {
             f64::from(self.scale120) / 120.0
@@ -791,8 +953,12 @@ impl App {
             Cmd::Trash => {
                 let items = self.panels[a].targets();
                 let prompt = tr(lang, Msg::TrashAsk).replace("{n}", &items.len().to_string());
-                let names = Self::names(&items);
-                self.ask(prompt, Action::Trash(items), names);
+                if self.prefs.confirm_trash {
+                    let names = Self::names(&items);
+                    self.ask(prompt, Action::Trash(items), names);
+                } else {
+                    self.start_job(Kind::Trash, items, None);
+                }
             }
             Cmd::Delete => {
                 let items = self.panels[a].targets();
@@ -903,6 +1069,7 @@ impl App {
             }
             Cmd::Keys => self.keys_help(),
             Cmd::About => self.about(),
+            Cmd::Settings => spawn_detached("jantar-settings", &["--page", "amber"]),
             Cmd::Quit => self.exit = true,
         }
     }
@@ -1811,6 +1978,16 @@ impl App {
 /// Open a file with its program (xdg-open), without waiting for it.
 fn open(path: &Path) {
     open_uri(path.as_os_str());
+}
+
+/// Start `program` and leave it running (reaped in a thread).
+fn spawn_detached(program: &str, args: &[&str]) {
+    match std::process::Command::new(program).args(args).spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => log::warn!("{program}: {e}"),
+    }
 }
 
 fn open_uri(what: impl AsRef<std::ffi::OsStr>) {

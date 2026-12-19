@@ -21,6 +21,15 @@ corner_radius = 8          # pixels, 0-16
 shadows = true             # a soft shadow behind windows
 title_align = "center"     # left | center | right
 
+[amber]                    # the file manager
+single = false             # one panel instead of two when it starts (Ctrl+P switches)
+hidden = false             # show hidden files (Ctrl+H switches)
+sort = "name"              # name | ext | size | date
+sort_reverse = false
+font_size = 0              # points; 0 = [theme] font_size
+confirm_trash = true       # ask before moving files to the Trash
+remember = true            # open the tabs and folders of the last session
+
 [wallpaper]
 mode = "slideshow"         # single | slideshow | gradient
 color = "#3a2c1e"          # without an image, and around it with fit/center
