@@ -122,6 +122,9 @@ pub struct Manifest {
     pub requires: Vec<String>,
     #[serde(default)]
     pub settings: Vec<Setting>,
+    /// Several desktop tiles at once (e.g. notes), each told apart by its tile id.
+    #[serde(default)]
+    pub multiple: bool,
 }
 
 fn panel_only() -> Vec<Place> {
@@ -140,6 +143,7 @@ impl Default for Manifest {
             places: panel_only(),
             requires: Vec::new(),
             settings: Vec::new(),
+            multiple: false,
         }
     }
 }

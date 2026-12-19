@@ -15,7 +15,12 @@
 //!
 //! `view` may also return a string, or nil to hide the widget. The `jantar` table gives
 //! `timer(seconds, fn)`, `run(command, fn(output, code))`, `spawn(command)`,
-//! `read(path)`, `log(...)` and `lang()`.
+//! `read(path)`, `save(name, text)`, `load(name)`, `delete(name)`, `log(...)` and `lang()`.
+//!
+//! A plugin with `multiple = true` in its plugin.toml may have several desktop tiles,
+//! each with an id: `view("desktop", id)`, `click(button, id)`, `edited(text, id)` (an
+//! `editable` tile's text was changed), `menu(key, id)` (an entry of the view's `menu`)
+//! and `removed(id)` (the tile was taken off the desktop in its menu).
 //!
 //! Isolation: every plugin runs in a thread of its own, so the shell's event loop never
 //! runs Lua: it sends clicks to the thread and gets views back through the event loop.
@@ -28,14 +33,14 @@
 //! and an output limit.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use mlua::chunk::ChunkMode;
@@ -43,7 +48,7 @@ use mlua::{Function, HookTriggers, Lua, LuaOptions, StdLib, Table, Value, VmStat
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
 use jantar_config::plugin_manifest::{Manifest, Place};
-use jantar_config::{Config, Lang};
+use jantar_config::{Color, Config, Lang};
 
 /// Instructions between two budget checks.
 const HOOK_EVERY: u32 = 1000;
@@ -99,6 +104,8 @@ pub enum Event {
         plugin: String,
         generation: u64,
         place: Place,
+        /// The desktop tile's id ("" for the panel and a tile without one).
+        tile: String,
         view: View,
     },
     /// Start a program (`jantar.spawn`), through `sh -c`, for a current load.
@@ -112,7 +119,16 @@ pub enum Event {
 /// What the shell (and the plugin's commands) tell a plugin's thread.
 #[derive(Debug)]
 enum Msg {
-    Click(&'static str),
+    /// A click on the panel widget (no tile) or on a desktop tile.
+    Click(&'static str, Option<String>),
+    /// An editable tile's text was changed (tile, text).
+    Edited(String, String),
+    /// An entry of a tile's menu (tile, key).
+    Menu(String, String),
+    /// A tile was taken off the desktop in its menu.
+    Removed(String),
+    /// The desktop tiles changed (the list is in `Runtime::ids`).
+    Tiles,
     TimeChanged,
     /// A command started with `jantar.run` ended.
     Ran {
@@ -140,6 +156,14 @@ pub struct View {
     /// A tile's heading and its lines under the main text.
     pub title: String,
     pub lines: Vec<String>,
+    /// A tile's longer text, wrapped to its width (e.g. a note).
+    pub body: String,
+    /// A click on the tile edits `body` in place; the plugin gets `edited(text, id)`.
+    pub editable: bool,
+    /// The tile's card color (the text takes black or white, whichever reads better).
+    pub background: Option<Color>,
+    /// Entries for the tile's menu: (key, label); the plugin gets `menu(key, id)`.
+    pub menu: Vec<(String, String)>,
 }
 
 /// Shared state of a plugin's Lua functions (Lua's app data).
@@ -156,6 +180,8 @@ struct State {
     /// To this plugin's thread (commands' results).
     inbox: Option<mpsc::SyncSender<Msg>>,
     generation: u64,
+    /// Its own data directory (`jantar.save`): `$XDG_DATA_HOME/jantar/plugin-data/<name>`.
+    data: Option<PathBuf>,
 }
 
 /// Instruction budget left for the current call.
@@ -176,6 +202,8 @@ struct Source {
     desktop: bool,
     /// Its name for people (the manifest's title, else the plugin's name).
     title: String,
+    /// Several desktop tiles (`multiple = true` in its plugin.toml).
+    multiple: bool,
 }
 
 /// The view of a plugin that is turned off.
@@ -193,8 +221,10 @@ struct Runtime {
     lua: Lua,
     module: Option<Table>,
     view: View,
-    /// The view for its desktop tile.
-    tile: View,
+    /// The views of its desktop tiles, by tile id ("" for a tile without one).
+    tiles: BTreeMap<String, View>,
+    /// The tile ids the shell shows now (it changes them without a reload).
+    ids: Arc<Mutex<Vec<String>>>,
     errors: u32,
     source: Source,
 }
@@ -208,6 +238,7 @@ impl Runtime {
         inbox: Option<mpsc::SyncSender<Msg>>,
         generation: u64,
         stopped: Arc<AtomicBool>,
+        ids: Arc<Mutex<Vec<String>>>,
     ) -> Result<Self, String> {
         let lua = sandbox().map_err(|e| format!("cannot create a Lua state: {e}"))?;
         lua.set_app_data(Stopped(stopped));
@@ -221,6 +252,7 @@ impl Runtime {
             shell,
             inbox,
             generation,
+            data: jantar_xdg::dirs::data_home().map(|d| d.join("jantar/plugin-data").join(name)),
         });
         Ok(Self {
             name: name.to_owned(),
@@ -230,10 +262,8 @@ impl Runtime {
                 hidden: true,
                 ..View::default()
             },
-            tile: View {
-                hidden: true,
-                ..View::default()
-            },
+            tiles: BTreeMap::new(),
+            ids,
             errors: 0,
             source,
         })
@@ -306,18 +336,24 @@ impl Runtime {
         }
     }
 
+    /// The tile ids shown now ("" for a tile without one).
+    fn tile_ids(&self) -> Vec<String> {
+        if !self.source.desktop {
+            return Vec::new();
+        }
+        self.ids.lock().map(|ids| ids.clone()).unwrap_or_default()
+    }
+
     fn refresh_view(&mut self) {
         let Some(module) = self.module.clone() else {
             return;
         };
-        let places = [
-            (Place::Panel, self.source.panel),
-            (Place::Desktop, self.source.desktop),
-        ];
-        for (place, shown) in places {
-            if !shown {
-                continue;
-            }
+        let ids = self.tile_ids();
+        // Views of tiles that are gone are forgotten.
+        self.tiles.retain(|id, _| ids.contains(id));
+        let panel = self.source.panel.then(|| (Place::Panel, String::new()));
+        let tiles = ids.into_iter().map(|id| (Place::Desktop, id));
+        for (place, id) in panel.into_iter().chain(tiles) {
             let view = (|| -> Result<View, String> {
                 let f: Option<Function> = module.get("view").map_err(|e| e.to_string())?;
                 let Some(f) = f else {
@@ -328,11 +364,12 @@ impl Runtime {
                     Place::Panel => "panel",
                     Place::Desktop => "desktop",
                 };
-                let v: Value = f.call(name).map_err(|e| e.to_string())?;
+                let tile = (!id.is_empty()).then_some(id.as_str());
+                let v: Value = f.call((name, tile)).map_err(|e| e.to_string())?;
                 view_from(v).map_err(|e| e.to_string())
             })();
             match view {
-                Ok(v) => self.set_view(place, v),
+                Ok(v) => self.set_view(place, &id, v),
                 Err(e) => {
                     self.error(&e);
                     return;
@@ -342,10 +379,10 @@ impl Runtime {
     }
 
     /// A changed view goes to the shell.
-    fn set_view(&mut self, place: Place, view: View) {
+    fn set_view(&mut self, place: Place, tile: &str, view: View) {
         let current = match place {
             Place::Panel => &mut self.view,
-            Place::Desktop => &mut self.tile,
+            Place::Desktop => self.tiles.entry(tile.to_owned()).or_default(),
         };
         if view == *current {
             return;
@@ -358,6 +395,7 @@ impl Runtime {
                 plugin: self.name.clone(),
                 generation: st.generation,
                 place,
+                tile: tile.to_owned(),
                 view,
             });
         }
@@ -382,8 +420,10 @@ impl Runtime {
             st.timers.clear();
             st.runs.clear();
         }
-        self.set_view(Place::Panel, failed_view());
-        self.set_view(Place::Desktop, failed_view());
+        self.set_view(Place::Panel, "", failed_view());
+        for id in self.tile_ids() {
+            self.set_view(Place::Desktop, &id, failed_view());
+        }
     }
 
     #[cfg(test)]
@@ -393,7 +433,7 @@ impl Runtime {
 
     #[cfg(test)]
     fn tile(&self) -> &View {
-        &self.tile
+        self.tiles.get("").unwrap_or(&self.view)
     }
 
     #[cfg(test)]
@@ -428,8 +468,21 @@ impl Runtime {
         }
     }
 
-    fn click(&mut self, button: &str) {
-        let r = self.call("click", button.to_owned());
+    fn click(&mut self, button: &str, tile: Option<String>) {
+        let r = self.call("click", (button.to_owned(), tile.filter(|t| !t.is_empty())));
+        self.after(r);
+    }
+
+    /// `name(arg, tile)`: edited, menu.
+    fn tile_call(&mut self, name: &str, arg: String, tile: String) {
+        let tile = (!tile.is_empty()).then_some(tile);
+        let r = self.call(name, (arg, tile));
+        self.after(r);
+    }
+
+    fn removed(&mut self, tile: String) {
+        let tile = (!tile.is_empty()).then_some(tile);
+        let r = self.call("removed", tile);
         self.after(r);
     }
 
@@ -448,7 +501,11 @@ impl Runtime {
             };
             match msg {
                 Ok(Msg::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Ok(Msg::Click(button)) => self.click(button),
+                Ok(Msg::Click(button, tile)) => self.click(button, tile),
+                Ok(Msg::Edited(tile, text)) => self.tile_call("edited", text, tile),
+                Ok(Msg::Menu(tile, key)) => self.tile_call("menu", key, tile),
+                Ok(Msg::Removed(tile)) => self.removed(tile),
+                Ok(Msg::Tiles) => self.refresh_view(),
                 Ok(Msg::TimeChanged) => self.time_changed(),
                 Ok(Msg::Ran { id, output, code }) => self.ran(id, output, code),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -707,6 +764,51 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
         })?,
     )?;
     t.set(
+        "save",
+        lua.create_function(|lua, (name, text): (String, mlua::LuaString)| {
+            let text = text.as_bytes();
+            if text.len() > SAVE_LIMIT {
+                return Err(mlua::Error::runtime("save: more than 64 KiB"));
+            }
+            let path = data_file(lua, &name)?;
+            Ok(match save_file(&path, &text) {
+                Ok(()) => (true, None),
+                Err(e) => (false, Some(e.to_string())),
+            })
+        })?,
+    )?;
+    t.set(
+        "load",
+        lua.create_function(|lua, name: String| {
+            let path = data_file(lua, &name)?;
+            let read = std::fs::File::open(&path).and_then(|f| {
+                let mut buf = Vec::new();
+                f.take(SAVE_LIMIT as u64).read_to_end(&mut buf)?;
+                Ok(String::from_utf8_lossy(&buf).into_owned())
+            });
+            Ok(match read {
+                Ok(text) => (Some(text), None),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, None),
+                Err(e) => (None, Some(e.to_string())),
+            })
+        })?,
+    )?;
+    t.set(
+        "delete",
+        lua.create_function(|lua, name: String| {
+            let path = data_file(lua, &name)?;
+            Ok(match std::fs::remove_file(&path) {
+                Ok(()) => true,
+                Err(e) => {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        log::warn!("cannot delete {}: {e}", path.display());
+                    }
+                    false
+                }
+            })
+        })?,
+    )?;
+    t.set(
         "log",
         lua.create_function(|lua, args: mlua::MultiValue| log_args(lua, args))?,
     )?;
@@ -718,6 +820,58 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
         })?,
     )?;
     Ok(t)
+}
+
+/// The most `jantar.save` writes to one file, and the most files a plugin keeps.
+const SAVE_LIMIT: usize = 64 << 10;
+const MAX_FILES: usize = 1000;
+
+/// A data file name: 1-64 letters, digits, `.`, `-` and `_`, not starting with a dot.
+fn is_data_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+/// The path of the plugin's data file `name`.
+fn data_file(lua: &Lua, name: &str) -> mlua::Result<PathBuf> {
+    if !is_data_name(name) {
+        return Err(mlua::Error::runtime(format!(
+            "bad file name \"{name}\" (letters, digits, '.', '-' and '_')"
+        )));
+    }
+    let st = lua
+        .app_data_ref::<State>()
+        .ok_or_else(|| mlua::Error::runtime("no plugin state"))?;
+    let dir = st
+        .data
+        .clone()
+        .ok_or_else(|| mlua::Error::runtime("no data directory"))?;
+    Ok(dir.join(name))
+}
+
+/// Write `path` whole or not at all (a new file, then renamed over the old one); a new
+/// file only while the directory has fewer than MAX_FILES.
+fn save_file(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("no directory"))?;
+    std::fs::create_dir_all(dir)?;
+    if !path.exists() && std::fs::read_dir(dir)?.count() >= MAX_FILES {
+        return Err(std::io::Error::other("too many files"));
+    }
+    let tmp = dir.join(format!(
+        ".{}.new",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(text)?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, path)
 }
 
 /// What a background command is for: `jantar.run` or `jantar.fetch`.
@@ -896,9 +1050,16 @@ fn run_command(argv: &[String], limit: usize) -> (String, Option<i32>) {
 const MAX_GRAPH: usize = 120;
 const MAX_LINES: usize = 8;
 const MAX_TEXT: usize = 200;
+/// The longest `body` (characters): a note, not a document.
+pub const MAX_BODY: usize = 4000;
+const MAX_MENU: usize = 12;
 
 fn clip(s: String) -> String {
-    match s.char_indices().nth(MAX_TEXT) {
+    clip_to(s, MAX_TEXT)
+}
+
+fn clip_to(s: String, n: usize) -> String {
+    match s.char_indices().nth(n) {
         Some((i, _)) => s[..i].to_owned(),
         None => s,
     }
@@ -933,6 +1094,19 @@ fn view_from(v: Value) -> mlua::Result<View> {
                     .collect(),
                 None => Vec::new(),
             };
+            let menu = match t.get::<Option<Table>>("menu")? {
+                Some(m) => m
+                    .sequence_values::<Table>()
+                    .filter_map(Result::ok)
+                    .filter_map(|e| {
+                        let key: String = e.get(1).ok()?;
+                        let label: String = e.get(2).ok()?;
+                        Some((clip(key), clip(label)))
+                    })
+                    .take(MAX_MENU)
+                    .collect(),
+                None => Vec::new(),
+            };
             View {
                 text: clip(t.get::<Option<String>>("text")?.unwrap_or_default()),
                 icon: t.get::<Option<String>>("icon")?.filter(|s| !s.is_empty()),
@@ -945,6 +1119,12 @@ fn view_from(v: Value) -> mlua::Result<View> {
                 graph,
                 title: clip(t.get::<Option<String>>("title")?.unwrap_or_default()),
                 lines,
+                body: clip_to(t.get::<Option<String>>("body")?.unwrap_or_default(), MAX_BODY),
+                editable: t.get::<Option<bool>>("editable")?.unwrap_or(false),
+                background: t
+                    .get::<Option<String>>("background")?
+                    .and_then(|c| Color::try_from(c).ok()),
+                menu,
             }
         }
         other => View {
@@ -981,7 +1161,12 @@ fn toml_to_lua(lua: &Lua, v: &toml::Value) -> mlua::Result<Value> {
 /// A plugin as the shell sees it: its last view and its thread.
 pub struct Plugin {
     view: View,
-    tile: View,
+    /// The views of its desktop tiles, by tile id ("" for a tile without one).
+    tiles: HashMap<String, View>,
+    /// Shown before a tile's first view.
+    waiting: View,
+    /// The tile ids shown, shared with the plugin's thread.
+    ids: Arc<Mutex<Vec<String>>>,
     generation: u64,
     source: Source,
     inbox: mpsc::SyncSender<Msg>,
@@ -993,9 +1178,41 @@ impl Plugin {
         &self.view
     }
 
-    /// The view of its desktop tile.
-    pub fn tile(&self) -> &View {
-        &self.tile
+    /// The view of its desktop tile `id` ("" for a tile without one).
+    pub fn tile(&self, id: &str) -> &View {
+        self.tiles.get(id).unwrap_or(&self.waiting)
+    }
+
+    /// Whether it may have several desktop tiles.
+    pub fn multiple(&self) -> bool {
+        self.source.multiple
+    }
+
+    /// A click on desktop tile `id`.
+    pub fn tile_click(&self, button: &'static str, id: &str) {
+        let _ = self.inbox.try_send(Msg::Click(button, Some(id.to_owned())));
+    }
+
+    /// The text of editable tile `id` was changed.
+    pub fn edited(&self, id: &str, text: String) {
+        self.send(Msg::Edited(id.to_owned(), text));
+    }
+
+    /// Entry `key` of tile `id`'s menu.
+    pub fn menu(&self, id: &str, key: String) {
+        self.send(Msg::Menu(id.to_owned(), key));
+    }
+
+    /// Tile `id` was taken off the desktop in its menu.
+    pub fn removed(&self, id: &str) {
+        self.send(Msg::Removed(id.to_owned()));
+    }
+
+    /// What people did (not to be lost while the plugin is busy for a moment).
+    fn send(&self, msg: Msg) {
+        if let Err(e) = self.inbox.try_send(msg) {
+            log::warn!("plugin {}: busy, a message was lost ({e})", self.source.title);
+        }
     }
 
     /// Its name for people.
@@ -1006,7 +1223,7 @@ impl Plugin {
     /// "left" or "middle".
     pub fn click(&self, button: &'static str) {
         // A thread that is busy for long gets at most INBOX waiting clicks.
-        let _ = self.inbox.try_send(Msg::Click(button));
+        let _ = self.inbox.try_send(Msg::Click(button, None));
     }
 }
 
@@ -1062,6 +1279,20 @@ impl Host {
             .collect();
         // The screensaver shows the plugin's tile, as the desktop does.
         let on_desktop = |n: &str| config.desktop.tiles.iter().any(|t| t.plugin == n) || on_saver(n);
+        // Its tiles' ids ("" for a tile without one; the screensaver shows that one too).
+        let tile_ids = |n: &str| {
+            let mut ids: Vec<String> = config
+                .desktop
+                .tiles
+                .iter()
+                .filter(|t| t.plugin == n)
+                .map(|t| t.id.clone().unwrap_or_default())
+                .chain(on_saver(n).then(String::new))
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        };
         let mut wanted: Vec<&str> = config
             .panel
             .widgets
@@ -1099,19 +1330,24 @@ impl Host {
             }
             self.missing.retain(|m| m != name);
             // A folder plugin's plugin.toml gives defaults to its settings, and its name.
-            let (settings, title) = match path.as_deref().and_then(jantar_xdg::dirs::plugin_manifest) {
-                Some(file) => match std::fs::read_to_string(&file)
-                    .map_err(|e| e.to_string())
-                    .and_then(|text| Manifest::parse(&text))
-                {
-                    Ok(manifest) => (manifest.merged(&settings), manifest.title.get(lang).to_owned()),
-                    Err(e) => {
-                        log::warn!("plugin {name}: {}: {e}", file.display());
-                        (settings, String::new())
-                    }
-                },
-                None => (settings, String::new()),
-            };
+            let (settings, title, multiple) =
+                match path.as_deref().and_then(jantar_xdg::dirs::plugin_manifest) {
+                    Some(file) => match std::fs::read_to_string(&file)
+                        .map_err(|e| e.to_string())
+                        .and_then(|text| Manifest::parse(&text))
+                    {
+                        Ok(manifest) => (
+                            manifest.merged(&settings),
+                            manifest.title.get(lang).to_owned(),
+                            manifest.multiple,
+                        ),
+                        Err(e) => {
+                            log::warn!("plugin {name}: {}: {e}", file.display());
+                            (settings, String::new(), false)
+                        }
+                    },
+                    None => (settings, String::new(), false),
+                };
             let modified = path
                 .as_ref()
                 .and_then(|p| std::fs::metadata(p).ok())
@@ -1124,16 +1360,26 @@ impl Host {
                 panel: on_panel(name),
                 desktop: on_desktop(name),
                 title: if title.is_empty() { name.to_owned() } else { title },
+                multiple,
             };
-            if self
-                .plugins
-                .get(name)
-                .is_some_and(|p| p.borrow().source == source)
+            let ids = tile_ids(name);
+            if let Some(p) = self.plugins.get(name)
+                && p.borrow().source == source
             {
+                // Tiles added or removed: told without a reload (a new note keeps the others).
+                let mut p = p.borrow_mut();
+                let same = p.ids.lock().is_ok_and(|now| *now == ids);
+                if !same {
+                    p.tiles.retain(|id, _| ids.contains(id));
+                    if let Ok(mut now) = p.ids.lock() {
+                        *now = ids;
+                    }
+                    p.send(Msg::Tiles);
+                }
                 continue;
             }
             self.generations += 1;
-            let plugin = self.start(name, source);
+            let plugin = self.start(name, source, ids);
             self.plugins
                 .insert(name.to_owned(), Rc::new(RefCell::new(plugin)));
             changed = true;
@@ -1142,8 +1388,10 @@ impl Host {
     }
 
     /// Start plugin `name` in a thread of its own.
-    fn start(&self, name: &str, source: Source) -> Plugin {
+    fn start(&self, name: &str, source: Source, ids: Vec<String>) -> Plugin {
         let (inbox, rx) = mpsc::sync_channel(INBOX);
+        let ids = Arc::new(Mutex::new(ids));
+        let thread_ids = ids.clone();
         let stopped = Arc::new(AtomicBool::new(false));
         let thread_stopped = stopped.clone();
         let generation = self.generations;
@@ -1160,16 +1408,21 @@ impl Host {
                     Some(own),
                     generation,
                     thread_stopped,
+                    thread_ids.clone(),
                 ) {
                     Ok(rt) => rt.serve(&rx),
                     Err(e) => {
                         log::error!("plugin {thread_name} turned off: {e}");
                         if let Some(tx) = shell {
-                            for place in [Place::Panel, Place::Desktop] {
+                            let tiles = thread_ids.lock().map(|ids| ids.clone()).unwrap_or_default();
+                            let places = std::iter::once((Place::Panel, String::new()))
+                                .chain(tiles.into_iter().map(|id| (Place::Desktop, id)));
+                            for (place, tile) in places {
                                 let _ = tx.send(Event::View {
                                     plugin: thread_name.clone(),
                                     generation,
                                     place,
+                                    tile,
                                     view: failed_view(),
                                 });
                             }
@@ -1188,8 +1441,10 @@ impl Host {
             }
         };
         Plugin {
-            tile: view.clone(),
+            tiles: HashMap::new(),
+            waiting: view.clone(),
             view,
+            ids,
             generation,
             source,
             inbox,
@@ -1202,7 +1457,14 @@ impl Host {
     }
 
     /// A plugin's thread sent a new view; true when it is shown (a current load).
-    pub fn view_changed(&mut self, plugin: &str, generation: u64, place: Place, view: View) -> bool {
+    pub fn view_changed(
+        &mut self,
+        plugin: &str,
+        generation: u64,
+        place: Place,
+        tile: String,
+        view: View,
+    ) -> bool {
         let Some(p) = self.plugins.get(plugin) else {
             return false;
         };
@@ -1210,9 +1472,16 @@ impl Host {
         if p.generation != generation {
             return false;
         }
+        // A view of a tile removed meanwhile is dropped.
+        if place == Place::Desktop && !p.ids.lock().is_ok_and(|ids| ids.contains(&tile)) {
+            return false;
+        }
         let current = match place {
             Place::Panel => &mut p.view,
-            Place::Desktop => &mut p.tile,
+            Place::Desktop => p.tiles.entry(tile).or_insert_with(|| View {
+                hidden: true,
+                ..View::default()
+            }),
         };
         if *current == view {
             return false;
@@ -1248,12 +1517,21 @@ mod tests {
             panel: true,
             desktop: true,
             title: "Test".into(),
+            multiple: false,
         }
     }
 
     fn plugin(code: &str) -> Runtime {
-        let mut p = Runtime::new("test", source("", Lang::En, None), None, None, 0, Arc::default())
-            .expect("a Lua state");
+        let mut p = Runtime::new(
+            "test",
+            source("", Lang::En, None),
+            None,
+            None,
+            0,
+            Arc::default(),
+            Arc::new(Mutex::new(vec![String::new()])),
+        )
+        .expect("a Lua state");
         if let Err(e) = p.start(code) {
             p.fail(&e);
         }
@@ -1271,7 +1549,7 @@ mod tests {
         );
         assert_eq!(p.view().text, "n=0");
         let mut p = p;
-        p.click("left");
+        p.click("left", None);
         assert_eq!(p.view().text, "n=1");
         assert!(p.view().dim);
     }
@@ -1296,7 +1574,7 @@ mod tests {
                         click = function() while true do end end }"#,
         );
         assert!(!p.failed());
-        p.click("left");
+        p.click("left", None);
         assert!(p.failed());
         assert_eq!(p.view().text, "!");
     }
@@ -1309,7 +1587,7 @@ mod tests {
                           while true do pcall(function() while true do end end) end
                         end }"#,
         );
-        p.click("left");
+        p.click("left", None);
         assert!(p.failed());
         // Ordinary errors are still caught.
         let p = plugin(
@@ -1346,6 +1624,7 @@ mod tests {
         let plugin = host.start(
             "t",
             source("command = \"echo threaded\"\ninterval = 0", Lang::En, None),
+            vec![String::new()],
         );
         // The command plugin's first view comes from its thread, after the command ran.
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1369,7 +1648,7 @@ mod tests {
                     r#"local t = setmetatable({}, { __tostring = function(x) print(x) return "" end })
                     return { view = function() return "x" end, click = function() print(t) end }"#,
                 );
-                p.click("left");
+                p.click("left", None);
             })
             .expect("a thread")
             .join();
@@ -1383,7 +1662,7 @@ mod tests {
             r#"return { view = function() return "x" end,
                         click = function() pcall(string.rep, "x", 1e8) end }"#,
         );
-        p.click("left");
+        p.click("left", None);
         assert!(p.failed());
     }
 
@@ -1394,7 +1673,7 @@ mod tests {
                         click = function() assert(jantar.spawn("true") ~= nil) end }"#,
         );
         for _ in 0..3 * MAX_SPAWNS {
-            p.click("left");
+            p.click("left", None);
         }
         assert!(!p.failed());
     }
@@ -1408,7 +1687,7 @@ mod tests {
             s.0.store(true, Ordering::Relaxed);
         }
         let t = Instant::now();
-        p.click("left");
+        p.click("left", None);
         assert!(p.failed());
         assert!(t.elapsed() < Duration::from_millis(50));
     }
@@ -1419,7 +1698,7 @@ mod tests {
             r#"local t = {}
             return { click = function() for i = 1, 1e7 do t[i] = ("x"):rep(64) .. i end end }"#,
         );
-        p.click("left");
+        p.click("left", None);
         assert!(p.failed());
     }
 
@@ -1428,10 +1707,10 @@ mod tests {
         let mut p =
             plugin(r#"return { view = function() return "a" end, click = function() error("no") end }"#);
         for _ in 0..MAX_ERRORS - 1 {
-            p.click("left");
+            p.click("left", None);
             assert!(!p.failed());
         }
-        p.click("left");
+        p.click("left", None);
         assert!(p.failed());
     }
 
@@ -1466,6 +1745,7 @@ mod tests {
             None,
             0,
             Arc::default(),
+            Arc::new(Mutex::new(vec![String::new()])),
         )
         .expect("a Lua state");
         p.start(
@@ -1511,6 +1791,95 @@ mod tests {
     }
 
     #[test]
+    fn a_note_view_has_body_color_and_menu() {
+        let p = plugin(
+            r##"return { view = function()
+                return { body = "line 1\nline 2", editable = true, background = "#f6e27a",
+                         menu = { { "pink", "Pink" }, { "bad" }, "nope" } }
+            end }"##,
+        );
+        let v = p.view();
+        assert_eq!(v.body, "line 1\nline 2");
+        assert!(v.editable);
+        assert_eq!(v.background.map(|c| (c.r, c.g, c.b)), Some((0xf6, 0xe2, 0x7a)));
+        assert_eq!(v.menu, vec![("pink".to_owned(), "Pink".to_owned())]);
+        let bad = plugin(r#"return { view = function() return { background = "yellow" } end }"#);
+        assert_eq!(bad.view().background, None);
+    }
+
+    #[test]
+    fn each_tile_has_its_own_view_and_calls() {
+        let ids = Arc::new(Mutex::new(vec!["a".to_owned(), "b".to_owned()]));
+        let mut p = Runtime::new(
+            "test",
+            source("", Lang::En, None),
+            None,
+            None,
+            0,
+            Arc::default(),
+            ids.clone(),
+        )
+        .expect("a Lua state");
+        p.start(
+            r#"local p, said = {}, {}
+            function p.view(place, id) return { text = place .. ":" .. tostring(id), lines = { said[id or ""] } } end
+            function p.click(button, id) said[id or ""] = "click " .. button end
+            function p.edited(text, id) said[id] = "edited " .. text end
+            function p.menu(key, id) said[id] = "menu " .. key end
+            function p.removed(id) said.removed = id end
+            return p"#,
+        )
+        .expect("starts");
+        assert_eq!(p.view().text, "panel:nil");
+        assert_eq!(p.tiles["a"].text, "desktop:a");
+        assert_eq!(p.tiles["b"].text, "desktop:b");
+        p.click("left", Some("a".into()));
+        p.tile_call("edited", "hello".into(), "b".into());
+        assert_eq!(p.tiles["a"].lines, vec!["click left"]);
+        assert_eq!(p.tiles["b"].lines, vec!["edited hello"]);
+        p.tile_call("menu", "pink".into(), "a".into());
+        assert_eq!(p.tiles["a"].lines, vec!["menu pink"]);
+        // A tile taken away: its view is forgotten, without a reload.
+        *ids.lock().expect("ids") = vec!["a".to_owned()];
+        p.removed("b".into());
+        assert!(!p.tiles.contains_key("b"));
+        assert_eq!(p.tiles["a"].lines, vec!["menu pink"]);
+    }
+
+    #[test]
+    fn data_files_stay_in_the_plugins_directory() {
+        let dir = std::env::temp_dir().join(format!("jantar-plugin-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut p = plugin("return {}");
+        if let Some(mut st) = p.lua.app_data_mut::<State>() {
+            st.data = Some(dir.join("test"));
+        }
+        let run = |p: &mut Runtime, code: &str| -> Result<(), String> {
+            p.lua.load(code).exec().map_err(|e| e.to_string())
+        };
+        run(
+            &mut p,
+            r#"assert(jantar.load("n1.txt") == nil)
+            assert(jantar.save("n1.txt", "zażółć\ngęślą"))
+            assert(jantar.load("n1.txt") == "zażółć\ngęślą")
+            assert(jantar.save("n1.txt", "second"))
+            assert(jantar.load("n1.txt") == "second")
+            assert(jantar.delete("n1.txt"))
+            assert(not jantar.delete("n1.txt"))
+            assert(jantar.load("n1.txt") == nil)"#,
+        )
+        .expect("save, load and delete");
+        for bad in ["../x", ".hidden", "a/b", "", "x y"] {
+            let e = run(&mut p, &format!("jantar.save({bad:?}, 'x')")).expect_err(bad);
+            assert!(e.contains("bad file name"), "{e}");
+        }
+        let e = run(&mut p, "jantar.save('big', string.rep('x', 65537))").expect_err("too big");
+        assert!(e.contains("64 KiB"), "{e}");
+        assert!(!dir.join("big").exists() && !dir.join("x").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn json_list_and_fetch() {
         let dir = std::env::temp_dir().join(format!("jantar-plugin-list-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a directory");
@@ -1548,6 +1917,7 @@ mod tests {
                 None,
                 0,
                 Arc::default(),
+                Arc::new(Mutex::new(vec![String::new()])),
             )
             .expect("a Lua state");
             rt.load();

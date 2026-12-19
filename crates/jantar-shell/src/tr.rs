@@ -12,6 +12,7 @@ pub enum Msg {
     TileMedium,
     TileLarge,
     TileRemove,
+    TileAnother,
     PluginSettings,
     SoundMixer,
     ClockSettings,
@@ -211,6 +212,17 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
         ],
         TileLarge => [
             "Duży", "Large", "Groß", "Grande", "Didelis", "Liels", "Suur", "Stor", "Grande",
+        ],
+        TileAnother => [
+            "Dodaj kolejny",
+            "Add another",
+            "Weiteren hinzufügen",
+            "Añadir otro",
+            "Pridėti dar vieną",
+            "Pievienot vēl vienu",
+            "Lisa veel üks",
+            "Legg til en til",
+            "En ajouter un autre",
         ],
         TileRemove => [
             "Usuń z pulpitu",

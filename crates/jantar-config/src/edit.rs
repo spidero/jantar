@@ -195,6 +195,9 @@ impl ConfigDoc {
             .map(|t| {
                 let mut table = Table::new();
                 table.insert("plugin", value(t.plugin.as_str()));
+                if let Some(id) = t.id.as_deref().filter(|i| !i.is_empty()) {
+                    table.insert("id", value(id));
+                }
                 if let Some(o) = t.output.as_deref().filter(|o| !o.is_empty()) {
                     table.insert("output", value(o));
                 }
@@ -435,13 +438,15 @@ image = \"~/a.jpg\"
         let tiles = vec![
             Tile {
                 plugin: "cpu".into(),
+                id: None,
                 output: None,
                 x: 40,
                 y: 60,
                 size: TileSize::Large,
             },
             Tile {
-                plugin: "weather".into(),
+                plugin: "notes".into(),
+                id: Some("n1".into()),
                 output: None,
                 x: 0,
                 y: 0,

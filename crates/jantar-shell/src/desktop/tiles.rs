@@ -2,7 +2,8 @@
 //! monitor's wallpaper (`output`, else the main monitor), like the icons, drawn from the
 //! plugin's `view("desktop")`. A tile is dragged with the left button, also to another
 //! monitor (its place is saved), clicked like the plugin's panel widget, and has a menu on
-//! the right button.
+//! the right button. An `editable` tile (a note) is edited in place: a click starts, Enter
+//! is a new line, Escape or a click elsewhere ends it and the plugin gets the text.
 
 use jantar_config::{Color, Config, Theme, Tile, TileSize};
 use jantar_ui::{Rect, Style, Text, line_height};
@@ -15,6 +16,7 @@ use smithay_client_toolkit::{
         },
         protocols::wp::viewporter::client::wp_viewport::WpViewport,
     },
+    seat::keyboard::{KeyEvent, Keysym},
     seat::pointer::{PointerEvent, PointerEventKind},
     shm::slot::SlotPool,
 };
@@ -33,8 +35,14 @@ const PAD: f32 = 12.0;
 
 /// What the shell should do after a pointer event on a tile.
 pub enum Event {
-    /// Pass a click ("left" or "middle") to the plugin.
-    Click(String, &'static str),
+    /// Pass a click ("left" or "middle") on tile `id` ("" none) to the plugin (or edit
+    /// it: `index` in the shown tiles).
+    Click {
+        index: usize,
+        plugin: String,
+        id: String,
+        button: &'static str,
+    },
     /// Right button on tile `index` (its place in `desktop.tiles`) at `at`.
     Menu { index: usize, at: Spot, serial: u32 },
     /// Tile `index` was dragged to `pos` (wallpaper coordinates) on monitor `output` (also
@@ -74,6 +82,89 @@ impl TileView {
     }
 }
 
+/// The text of an editable tile being changed: the text and the cursor (a byte offset
+/// at a char boundary).
+struct NoteEdit {
+    index: usize,
+    text: String,
+    cursor: usize,
+}
+
+/// Drawn at the cursor while a tile's text is edited.
+const CARET: char = '▏';
+
+impl NoteEdit {
+    fn prev(&self, i: usize) -> usize {
+        self.text[..i].char_indices().next_back().map_or(0, |(p, _)| p)
+    }
+
+    fn next(&self, i: usize) -> usize {
+        self.text[i..].chars().next().map_or(i, |c| i + c.len_utf8())
+    }
+
+    fn insert(&mut self, s: &str) {
+        // Not past the most a plugin's view may hold.
+        let room = plugins::MAX_BODY.saturating_sub(self.text.chars().count());
+        let s: String = s.chars().take(room).collect();
+        self.text.insert_str(self.cursor, &s);
+        self.cursor += s.len();
+    }
+
+    /// A key; true when editing ends (Escape).
+    fn key(&mut self, ev: &KeyEvent) -> bool {
+        let c = self.cursor;
+        match ev.keysym {
+            Keysym::Escape => return true,
+            Keysym::Return | Keysym::KP_Enter => self.insert("\n"),
+            Keysym::BackSpace => {
+                let p = self.prev(c);
+                self.text.replace_range(p..c, "");
+                self.cursor = p;
+            }
+            Keysym::Delete | Keysym::KP_Delete => {
+                let n = self.next(c);
+                self.text.replace_range(c..n, "");
+            }
+            Keysym::Left | Keysym::KP_Left => self.cursor = self.prev(c),
+            Keysym::Right | Keysym::KP_Right => self.cursor = self.next(c),
+            // The start and the end of the line.
+            Keysym::Home | Keysym::KP_Home => {
+                self.cursor = self.text[..c].rfind('\n').map_or(0, |i| i + 1);
+            }
+            Keysym::End | Keysym::KP_End => {
+                self.cursor = self.text[c..].find('\n').map_or(self.text.len(), |i| c + i);
+            }
+            _ => {
+                let typed: String = ev
+                    .utf8
+                    .as_deref()
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .collect();
+                if !typed.is_empty() {
+                    self.insert(&typed);
+                }
+            }
+        }
+        false
+    }
+
+    /// The text with the cursor drawn in it.
+    fn shown(&self) -> String {
+        let mut s = self.text.clone();
+        s.insert(self.cursor, CARET);
+        s
+    }
+}
+
+/// A tile's text that was edited: for the plugin's `edited(text, id)`.
+pub struct Edited {
+    pub plugin: String,
+    pub id: String,
+    pub text: String,
+}
+
 struct Press {
     index: usize,
     button: u32,
@@ -89,6 +180,7 @@ pub struct Tiles {
     pool: Option<SlotPool>,
     format: Format,
     press: Option<Press>,
+    edit: Option<NoteEdit>,
 }
 
 impl Tiles {
@@ -99,7 +191,96 @@ impl Tiles {
             pool: None,
             format: render::pick_format(&globals.shm),
             press: None,
+            edit: None,
         }
+    }
+
+    pub fn editing(&self) -> bool {
+        self.edit.is_some()
+    }
+
+    /// The monitor (registry id) of the tile being edited.
+    pub fn edit_output(&self) -> Option<u32> {
+        let v = self.views.get(self.edit.as_ref()?.index)?;
+        Some(self.hosts.get(v.host)?.output)
+    }
+
+    pub fn is_edited(&self, surface: &WlSurface) -> bool {
+        self.edit
+            .as_ref()
+            .and_then(|e| self.views.get(e.index))
+            .is_some_and(|v| v.surface == *surface)
+    }
+
+    /// A key while a tile's text is edited; Some when editing ended.
+    #[allow(clippy::too_many_arguments)]
+    pub fn edit_key(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        icons: &IconTheme,
+        config: &Config,
+        plugins: &plugins::Host,
+        ev: &KeyEvent,
+    ) -> Option<Edited> {
+        let edit = self.edit.as_mut()?;
+        let index = edit.index;
+        if edit.key(ev) {
+            return self.end_edit(globals, text, icons, config, plugins);
+        }
+        self.draw(globals, text, icons, config, plugins, index);
+        None
+    }
+
+    /// Edit the text of tile `index` (shown tiles), starting from `body`, the cursor at
+    /// its end. The caller gives the wallpaper the keyboard.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_edit(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        icons: &IconTheme,
+        config: &Config,
+        plugins: &plugins::Host,
+        index: usize,
+        body: String,
+    ) {
+        if index >= self.views.len() || self.edit.as_ref().is_some_and(|e| e.index == index) {
+            return;
+        }
+        log::debug!("tiles: editing tile {index}");
+        self.edit = Some(NoteEdit {
+            index,
+            cursor: body.len(),
+            text: body,
+        });
+        self.draw(globals, text, icons, config, plugins, index);
+    }
+
+    /// Whether tile `index` (shown tiles) is the one edited.
+    pub fn edits(&self, index: usize) -> bool {
+        self.edit.as_ref().is_some_and(|e| e.index == index)
+    }
+
+    /// Stop editing (a click elsewhere, the keyboard gone): the text for the plugin.
+    pub fn end_edit(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        icons: &IconTheme,
+        config: &Config,
+        plugins: &plugins::Host,
+    ) -> Option<Edited> {
+        let edit = self.edit.take()?;
+        let v = self.views.get(edit.index)?;
+        let done = Edited {
+            plugin: v.tile.plugin.clone(),
+            id: v.tile.id.clone().unwrap_or_default(),
+            text: edit.text,
+        };
+        // Until the plugin's new view comes, the tile shows what was typed.
+        self.draw(globals, text, icons, config, plugins, edit.index);
+        Some(done)
     }
 
     pub fn owns(&self, surface: &WlSurface) -> bool {
@@ -142,7 +323,11 @@ impl Tiles {
         let same_hosts = self.hosts == hosts;
         let same_tiles = self.views.len() == tiles.len()
             && self.views.iter().zip(&tiles).all(|(v, (slot, t, h))| {
-                v.slot == *slot && v.tile.plugin == t.plugin && v.tile.size == t.size && v.host == *h
+                v.slot == *slot
+                    && v.tile.plugin == t.plugin
+                    && v.tile.id == t.id
+                    && v.tile.size == t.size
+                    && v.host == *h
             });
         if same_hosts && same_tiles {
             // Only places may have changed (a drag saved, the file edited).
@@ -164,6 +349,11 @@ impl Tiles {
             return;
         }
         self.press = None;
+        // A tile being edited stays edited when it is still there (another note added).
+        let mut edit = self.edit.take().and_then(|e| {
+            let v = self.views.get(e.index)?;
+            Some((v.tile.plugin.clone(), v.tile.id.clone(), e))
+        });
         for v in self.views.drain(..) {
             v.destroy();
         }
@@ -195,6 +385,15 @@ impl Tiles {
                 pos,
                 icon: None,
             });
+        }
+        if let Some((plugin, id, mut e)) = edit.take()
+            && let Some(i) = self
+                .views
+                .iter()
+                .position(|v| v.tile.plugin == plugin && v.tile.id == id)
+        {
+            e.index = i;
+            self.edit = Some(e);
         }
         for i in 0..self.views.len() {
             self.draw(globals, text, icons, config, plugins, i);
@@ -254,10 +453,11 @@ impl Tiles {
             return;
         };
         let plugin = plugins.get(&view.tile.plugin);
-        let (tile, title) = match &plugin {
+        let id = view.tile.id.as_deref().unwrap_or_default();
+        let (mut tile, title) = match &plugin {
             Some(p) => {
                 let p = p.borrow();
-                (p.tile().clone(), p.title().to_owned())
+                (p.tile(id).clone(), p.title().to_owned())
             }
             None => (
                 View {
@@ -268,6 +468,11 @@ impl Tiles {
                 view.tile.plugin.clone(),
             ),
         };
+        if let Some(e) = self.edit.as_ref().filter(|e| e.index == index) {
+            // The lines are an empty note's hint ("click to write"): gone while writing.
+            tile.lines.clear();
+            tile.body = e.shown();
+        }
         let theme = &config.theme;
         let card = faded(theme.background, 0.82);
         paint_tile(
@@ -384,12 +589,18 @@ impl Tiles {
                         output: self.hosts.get(host).map(|h| h.name.clone()),
                         pos,
                     })
-                } else if press.button == BTN_LEFT {
-                    Some(Event::Click(v.tile.plugin.clone(), "left"))
-                } else if press.button == BTN_MIDDLE {
-                    Some(Event::Click(v.tile.plugin.clone(), "middle"))
                 } else {
-                    None
+                    let button = match press.button {
+                        BTN_LEFT => "left",
+                        BTN_MIDDLE => "middle",
+                        _ => return None,
+                    };
+                    Some(Event::Click {
+                        index: press.index,
+                        plugin: v.tile.plugin.clone(),
+                        id: v.tile.id.clone().unwrap_or_default(),
+                        button,
+                    })
                 }
             }
             _ => None,
@@ -455,9 +666,12 @@ pub fn paint_tile(
     f: f32,
 ) {
     let (w, h) = (pm.width() as f32, pm.height() as f32);
+    // A card of the plugin's color has text in black or white, whichever reads better.
+    let card = view.background.unwrap_or(card);
+    let ink = view.background.map_or(theme.foreground, readable_on);
     render::fill_rounded(pm, 0.0, 0.0, w, h, 12.0 * f, card);
     let fade = if view.dim || view.hidden { 0.5 } else { 1.0 };
-    let fg = faded(theme.foreground, fade);
+    let fg = faded(ink, fade);
     let pad = PAD * f;
     let clip = Rect {
         x: 0,
@@ -470,7 +684,7 @@ pub fn paint_tile(
     let small = Style {
         font: &theme.font,
         px: font * 0.9 * f,
-        color: faded(theme.foreground, 0.7),
+        color: faded(ink, 0.7),
     };
     let head_h = line_height(small.px) as f32;
     let mut x = pad;
@@ -479,7 +693,7 @@ pub fn paint_tile(
         // (A symbolic icon takes the text's color: a new theme draws it again.)
         if icon
             .as_ref()
-            .is_none_or(|(n, s, c, _)| n != name || *s != px || *c != theme.foreground)
+            .is_none_or(|(n, s, c, _)| n != name || *s != px || *c != ink)
         {
             let mut icon_theme = icons.borrow_mut();
             let image = icon_theme
@@ -491,11 +705,11 @@ pub fn paint_tile(
                     if p.file_stem()
                         .is_some_and(|s| s.to_string_lossy().ends_with("-symbolic"))
                     {
-                        tint(&mut img, theme.foreground);
+                        tint(&mut img, ink);
                     }
                     Some(img)
                 });
-            *icon = Some((name.clone(), px, theme.foreground, image));
+            *icon = Some((name.clone(), px, ink, image));
         }
         if let Some((_, _, _, Some(img))) = &*icon {
             let paint = PixmapPaint {
@@ -559,7 +773,7 @@ pub fn paint_tile(
                     pm,
                     (w - pad - mw, (y + (lh - meter_h) / 2.0).round(), mw, meter_h),
                     value,
-                    theme.foreground,
+                    ink,
                     theme.accent,
                     view.dim,
                 );
@@ -576,7 +790,7 @@ pub fn paint_tile(
             pm,
             (pad, y + 2.0 * f, w - 2.0 * pad, meter_h),
             value,
-            theme.foreground,
+            ink,
             theme.accent,
             view.dim,
         );
@@ -585,7 +799,7 @@ pub fn paint_tile(
     let normal = Style {
         font: &theme.font,
         px: font * 0.95 * f,
-        color: faded(theme.foreground, 0.85 * fade),
+        color: faded(ink, 0.85 * fade),
     };
     let lh = line_height(normal.px) as f32;
     for line in &view.lines {
@@ -594,6 +808,58 @@ pub fn paint_tile(
         }
         text.draw(pm, line, &normal, pad as i32, y as i32, clip);
         y += lh;
+    }
+    if !view.body.is_empty() {
+        let body = Style {
+            font: &theme.font,
+            px: font * f,
+            color: faded(ink, fade),
+        };
+        let lh = line_height(body.px) as f32;
+        let room = ((bottom + 2.0 * f - y) / lh).floor().max(0.0) as usize;
+        let max_w = (w - 2.0 * pad).max(1.0) as u32;
+        let lines = if view.body.contains(CARET) {
+            // Being edited: all of it, the lines around the cursor shown.
+            let all = text.wrap(&view.body, &body, max_w, 400);
+            let at = all.iter().position(|l| l.contains(CARET)).unwrap_or(0);
+            let first = (at + 1).saturating_sub(room);
+            all.into_iter().skip(first).take(room).collect()
+        } else {
+            text.wrap(&view.body, &body, max_w, room)
+        };
+        for line in lines {
+            text.draw(pm, &line, &body, pad as i32, y as i32, clip);
+            y += lh;
+        }
+    }
+}
+
+/// Black or white text on `bg`, whichever has more contrast.
+fn readable_on(bg: Color) -> Color {
+    let lin = |v: u8| {
+        let c = f32::from(v) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let l = 0.2126 * lin(bg.r) + 0.7152 * lin(bg.g) + 0.0722 * lin(bg.b);
+    // Contrast with black (l + 0.05) / 0.05 against white 1.05 / (l + 0.05).
+    if (l + 0.05) * (l + 0.05) > 0.0525 {
+        Color {
+            r: 0x22,
+            g: 0x22,
+            b: 0x22,
+            a: 255,
+        }
+    } else {
+        Color {
+            r: 0xff,
+            g: 0xff,
+            b: 0xff,
+            a: 255,
+        }
     }
 }
 

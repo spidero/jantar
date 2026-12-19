@@ -743,6 +743,11 @@ impl TileSize {
 #[serde(deny_unknown_fields)]
 pub struct Tile {
     pub plugin: String,
+    /// Tells apart several tiles of one plugin (a plugin with `multiple = true`, e.g.
+    /// notes); passed to the plugin with each call for this tile. None: the plugin's
+    /// only tile.
+    #[serde(default)]
+    pub id: Option<String>,
     /// The monitor (connector name, e.g. "HDMI-A-1") the tile stands on; none or one
     /// not connected: the main monitor.
     #[serde(default)]

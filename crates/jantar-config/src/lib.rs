@@ -72,6 +72,36 @@ pub fn is_plugin_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// A new id for one more tile of a plugin with `multiple = true`: the time in
+/// milliseconds, base 36 (unlikely ever to be given again, so a removed tile's data is
+/// not picked up by a later one); also a valid plugin data file name.
+pub fn new_tile_id(tiles: &[Tile]) -> String {
+    let mut n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    loop {
+        let id = base36(n);
+        if !tiles.iter().any(|t| t.id.as_deref() == Some(id.as_str())) {
+            return id;
+        }
+        n += 1;
+    }
+}
+
+fn base36(mut n: u128) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut out = Vec::new();
+    loop {
+        out.push(DIGITS[(n % 36) as usize]);
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_default()
+}
+
 /// A successfully loaded configuration together with non-fatal warnings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Loaded {

@@ -702,3 +702,26 @@ fn custom_keys_are_written_and_removed() {
     assert!(!doc.text().contains("custom"));
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn new_tile_ids_are_unique() {
+    let mut tiles = Vec::new();
+    for _ in 0..50 {
+        let id = new_tile_id(&tiles);
+        assert!(
+            !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+            "{id}"
+        );
+        assert!(tiles.iter().all(|t: &Tile| t.id.as_deref() != Some(id.as_str())));
+        tiles.push(Tile {
+            plugin: "notes".into(),
+            id: Some(id),
+            output: None,
+            x: 0,
+            y: 0,
+            size: TileSize::default(),
+        });
+    }
+    assert_eq!(base36(0), "0");
+    assert_eq!(base36(36 * 36 + 35), "10z");
+}

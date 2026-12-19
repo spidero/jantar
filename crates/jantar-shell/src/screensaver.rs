@@ -903,7 +903,7 @@ fn plugin(
 ) -> Option<Pixmap> {
     let p = look.plugins.get(name)?;
     let p = p.borrow();
-    let (view, title) = (p.tile().clone(), p.title().to_owned());
+    let (view, title) = (p.tile("").clone(), p.title().to_owned());
     drop(p);
     card(text, look, f, size, &view, &title, icon)
 }

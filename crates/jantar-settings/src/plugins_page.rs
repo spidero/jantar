@@ -229,7 +229,9 @@ impl PluginsPage {
             Message::Desktop(name, on) => {
                 let mut tiles = config.desktop.tiles.clone();
                 if on {
-                    tiles.push(new_tile(&tiles, name));
+                    let multiple = self.row(&name).is_some_and(|r| r.manifest.multiple);
+                    let id = multiple.then(|| jantar_config::new_tile_id(&tiles));
+                    tiles.push(new_tile(&tiles, name, id));
                 } else {
                     tiles.retain(|t| t.plugin != name);
                 }
@@ -724,7 +726,7 @@ const RIGHT_EDGE: i32 = 10_000;
 /// A tile for `plugin` where no other one is: first in a column at the right edge of the
 /// monitor (the desktop icons are on the left), then in rows of three in the middle. The
 /// shell keeps it inside the free area of the monitor; it can be dragged from there.
-fn new_tile(tiles: &[Tile], plugin: String) -> Tile {
+fn new_tile(tiles: &[Tile], plugin: String, id: Option<String>) -> Tile {
     let (w, h) = TileSize::Medium.size();
     let (w, h) = (w as i32 + 16, h as i32 + 16);
     let right = (0..4).map(|k| (RIGHT_EDGE, 16 + k * h));
@@ -735,6 +737,7 @@ fn new_tile(tiles: &[Tile], plugin: String) -> Tile {
         .unwrap_or((RIGHT_EDGE, 16));
     Tile {
         plugin,
+        id,
         output: None,
         x,
         y,
@@ -882,7 +885,7 @@ mod tests {
     fn new_tiles_do_not_cover_others() {
         let mut tiles = Vec::new();
         for n in 0..6 {
-            let t = new_tile(&tiles, format!("p{n}"));
+            let t = new_tile(&tiles, format!("p{n}"), None);
             assert!(!tiles.iter().any(|o: &Tile| (o.x, o.y) == (t.x, t.y)));
             tiles.push(t);
         }

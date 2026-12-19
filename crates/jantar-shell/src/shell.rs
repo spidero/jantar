@@ -2985,13 +2985,14 @@ impl Shell {
                 plugin,
                 generation,
                 place,
+                tile,
                 view,
             } => {
                 if self
                     .shared
                     .plugins
                     .borrow_mut()
-                    .view_changed(&plugin, generation, place, view)
+                    .view_changed(&plugin, generation, place, tile, view)
                 {
                     match place {
                         Place::Panel => self.refresh_panels(),
@@ -4537,11 +4538,17 @@ impl Shell {
 
     /// The wallpaper with the icon whose name is edited takes the keyboard, and only then.
     fn desktop_keyboard(&self, on: bool) {
-        use smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity;
-        let edited = if on { self.desktop.edit_output() } else { None };
-        if on && edited.is_none() {
+        if on && self.desktop.edit_output().is_none() {
             return;
         }
+        self.wallpaper_keyboard(if on { self.desktop.edit_output() } else { None });
+    }
+
+    /// The wallpaper of `output` takes the keyboard (something on it is edited); None: no
+    /// wallpaper has it.
+    fn wallpaper_keyboard(&self, edited: Option<u32>) {
+        use smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity;
+        let on = edited.is_some();
         for (&id, entry) in &self.outputs {
             if on && Some(id) != edited {
                 continue;
@@ -4582,6 +4589,73 @@ impl Shell {
                     self.desktop_error(Msg::NotRenamed, vec![detail]);
                 }
             }
+        }
+    }
+
+    /// A click on a desktop tile: an editable one (a note) is edited, others get the click.
+    fn tile_click(&mut self, index: usize, plugin: &str, id: &str, button: &'static str) {
+        let Some(p) = self.shared.plugins.borrow().get(plugin) else {
+            return;
+        };
+        let body = {
+            let p = p.borrow();
+            let view = p.tile(id);
+            if !(button == "left" && view.editable) {
+                p.tile_click(button, id);
+                return;
+            }
+            view.body.clone()
+        };
+        if self.tiles.edits(index) {
+            return;
+        }
+        self.end_tile_edit();
+        self.cancel_desktop_edit();
+        self.tiles.start_edit(
+            &self.globals,
+            &mut self.text,
+            &self.shared.icons,
+            &self.config,
+            &self.shared.plugins.borrow(),
+            index,
+            body,
+        );
+        self.wallpaper_keyboard(self.tiles.edit_output());
+    }
+
+    /// A key while a tile's text is edited.
+    fn tile_key(&mut self, ev: &KeyEvent) {
+        let done = self.tiles.edit_key(
+            &self.globals,
+            &mut self.text,
+            &self.shared.icons,
+            &self.config,
+            &self.shared.plugins.borrow(),
+            ev,
+        );
+        if let Some(done) = done {
+            self.tile_edited(done);
+        }
+    }
+
+    /// End editing a tile's text (a click elsewhere, the keyboard gone): the plugin gets it.
+    fn end_tile_edit(&mut self) {
+        let done = self.tiles.end_edit(
+            &self.globals,
+            &mut self.text,
+            &self.shared.icons,
+            &self.config,
+            &self.shared.plugins.borrow(),
+        );
+        if let Some(done) = done {
+            self.tile_edited(done);
+        }
+    }
+
+    fn tile_edited(&mut self, done: tiles::Edited) {
+        self.wallpaper_keyboard(None);
+        if let Some(p) = self.shared.plugins.borrow().get(&done.plugin) {
+            p.borrow().edited(&done.id, done.text);
         }
     }
 
@@ -4803,7 +4877,7 @@ impl Shell {
         }
     }
 
-    /// Right click on a tile: its size and removal.
+    /// Right click on a tile: the plugin's entries, its size and removal.
     fn open_tile_menu(&mut self, index: usize, at: desktop::Spot, serial: u32) {
         let Some(seat) = self.seat.clone() else {
             return;
@@ -4817,10 +4891,24 @@ impl Shell {
             .borrow()
             .get(&tile.plugin)
             .map_or_else(|| tile.plugin.clone(), |p| p.borrow().title().to_owned());
-        let mut entries = vec![
-            (jantar_ui::Item::disabled(title), None),
-            (jantar_ui::Item::disabled(tr::tr(self.lang, Msg::TileSize)), None),
-        ];
+        // The plugin's own entries first (a note's colors), then size, another tile of a
+        // plugin that may have several, removal.
+        let (own, multiple) = self
+            .shared
+            .plugins
+            .borrow()
+            .get(&tile.plugin)
+            .map(|p| {
+                let p = p.borrow();
+                let id = tile.id.as_deref().unwrap_or_default();
+                (p.tile(id).menu.clone(), p.multiple())
+            })
+            .unwrap_or_default();
+        let mut entries = vec![(jantar_ui::Item::disabled(title), None)];
+        for (key, label) in own {
+            entries.push((jantar_ui::Item::action(label), Some(Action::TileMenu(index, key))));
+        }
+        entries.push((jantar_ui::Item::disabled(tr::tr(self.lang, Msg::TileSize)), None));
         for size in jantar_config::TileSize::ALL {
             let label = tr::tr(
                 self.lang,
@@ -4833,6 +4921,12 @@ impl Shell {
             entries.push((
                 jantar_ui::Item::action(label).nested(1, Some(size == tile.size)),
                 Some(Action::TileSize(index, size)),
+            ));
+        }
+        if multiple {
+            entries.push((
+                jantar_ui::Item::action(tr::tr(self.lang, Msg::TileAnother)),
+                Some(Action::TileAnother(index)),
             ));
         }
         entries.push((
@@ -5056,8 +5150,33 @@ impl Shell {
             Action::TileRemove(index) => {
                 let mut tiles = self.config.desktop.tiles.clone();
                 if index < tiles.len() {
-                    tiles.remove(index);
+                    let t = tiles.remove(index);
+                    // The plugin may forget the tile's data (a note's text).
+                    if let Some(p) = self.shared.plugins.borrow().get(&t.plugin) {
+                        p.borrow().removed(t.id.as_deref().unwrap_or_default());
+                    }
                     self.save_tiles(&tiles);
+                }
+            }
+            Action::TileAnother(index) => {
+                let mut tiles = self.config.desktop.tiles.clone();
+                if let Some(t) = tiles.get(index) {
+                    // Beside it, a little lower: the new one is seen at once.
+                    let new = jantar_config::Tile {
+                        id: Some(jantar_config::new_tile_id(&tiles)),
+                        x: t.x + 24,
+                        y: t.y + 24,
+                        ..t.clone()
+                    };
+                    tiles.push(new);
+                    self.save_tiles(&tiles);
+                }
+            }
+            Action::TileMenu(index, key) => {
+                if let Some(t) = self.config.desktop.tiles.get(index)
+                    && let Some(p) = self.shared.plugins.borrow().get(&t.plugin)
+                {
+                    p.borrow().menu(t.id.as_deref().unwrap_or_default(), key);
                 }
             }
             Action::AddWidget(name) => {
@@ -5550,6 +5669,10 @@ impl Shell {
             }
             return;
         }
+        if self.tiles.editing() {
+            self.tile_key(&ev);
+            return;
+        }
         if self.desktop.editing() {
             self.desktop_key(&ev);
             return;
@@ -5600,6 +5723,7 @@ impl KeyboardHandler for Shell {
         }
         self.stop_repeat();
         self.cancel_desktop_edit();
+        self.end_tile_edit();
     }
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, ev: KeyEvent) {
         self.stop_repeat();
@@ -5709,6 +5833,9 @@ impl PointerHandler for Shell {
                 if !self.desktop.is_edited(&ev.surface) {
                     self.cancel_desktop_edit();
                 }
+                if !self.tiles.is_edited(&ev.surface) {
+                    self.end_tile_edit();
+                }
             }
             if let Some(runner) = self.runner.as_mut() {
                 if runner.surface() == &ev.surface {
@@ -5758,11 +5885,12 @@ impl PointerHandler for Shell {
                     }
                 }
                 match self.tiles.pointer(ev) {
-                    Some(tiles::Event::Click(plugin, button)) => {
-                        if let Some(p) = self.shared.plugins.borrow().get(&plugin) {
-                            p.borrow().click(button);
-                        }
-                    }
+                    Some(tiles::Event::Click {
+                        index,
+                        plugin,
+                        id,
+                        button,
+                    }) => self.tile_click(index, &plugin, &id, button),
                     Some(tiles::Event::Menu { index, at, serial }) => self.open_tile_menu(index, at, serial),
                     Some(tiles::Event::Moved { index, output, pos }) => {
                         let mut tiles = self.config.desktop.tiles.clone();

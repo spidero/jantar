@@ -66,6 +66,10 @@ pub enum Action {
     TileSize(usize, jantar_config::TileSize),
     /// Take desktop tile .0 away.
     TileRemove(usize),
+    /// One more tile of the plugin of tile `usize` (a plugin with `multiple`).
+    TileAnother(usize),
+    /// Entry (key) of the plugin's own menu for tile `usize`.
+    TileMenu(usize, String),
     /// Append a built-in widget to the panel.
     AddWidget(String),
     /// Start a program (no arguments).
