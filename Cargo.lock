@@ -1298,7 +1298,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-amber"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "bzip2",
  "flate2",
@@ -1320,7 +1320,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-config"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "inotify",
  "jiff",
@@ -1332,7 +1332,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-displays"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "jantar-config",
  "log",
@@ -1342,7 +1342,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-lock"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "fast_image_resize",
  "image",
@@ -1356,7 +1356,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-settings"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "iced",
  "image",
@@ -1371,7 +1371,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-shell"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "fast_image_resize",
  "futures-channel",
@@ -1394,7 +1394,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-term"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "alacritty_terminal",
  "cosmic-text 0.19.0",
@@ -1408,7 +1408,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-testinput"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "smithay-client-toolkit 0.21.1",
  "xkbcommon",
@@ -1416,7 +1416,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-ui"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "cosmic-text 0.19.0",
  "jantar-config",
@@ -1425,7 +1425,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-xdg"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "futures-util",
  "image",
