@@ -6,24 +6,39 @@
 # overwrite it; the progress shows in the note and in the disks popup; at the end the
 # "device" holds the image, byte for byte. A second write is cancelled.
 #
-#   tools/scenarios/disk-image.sh [--no-build]
+#   tools/scenarios/disk-image.sh [--no-build] [--site]
 #
+# --site: on a wallpaper from ../jantar-wallpapers, and the popup's shot copied to
+# docs/screenshots/usb-image.png (the website's Features page).
 # Results (PASS/FAIL lines) in target/run-nested/result.txt; exit status 1 on a failure.
 set -uo pipefail
 
 if [[ -z ${RESULT:-} ]]; then
     ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+    build=1 SITE=
+    for a in "$@"; do
+        case $a in
+            --no-build) build=0 ;;
+            --site) SITE=$ROOT/docs/screenshots/usb-image.png ;;
+            *) echo "unknown option: $a" >&2; exit 2 ;;
+        esac
+    done
+    background='color = "#14243a"'
+    if [[ -n $SITE ]]; then
+        wall=$(realpath "$ROOT/../jantar-wallpapers/mountains/mountains-4.webp") || exit 1
+        background="image = \"$wall\""
+    fi
     SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-image.XXXXXX")
     # Big files on the build disk, not in memory (/tmp is often tmpfs).
     BIG=$(mktemp -d "$ROOT/target/disk-image.XXXXXX")
     trap 'rm -rf "$SCRATCH" "$BIG"' EXIT
     mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/data" "$SCRATCH/state" "$SCRATCH/desk" "$SCRATCH/bin"
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
-    cat >"$SCRATCH/config/jantar/jantar.toml" <<'TOML'
+    cat >"$SCRATCH/config/jantar/jantar.toml" <<TOML
 version = 1
 [wallpaper]
 mode = "single"
-color = "#14243a"
+$background
 [panel]
 length = "100%"
 widgets = ["launcher", "spacer", "disks", "clock"]
@@ -39,13 +54,13 @@ TOML
     head -c 1M /dev/zero >"$BIG/windows.iso"
     echo text >"$BIG/notes.txt"
     : >"$BIG/device"
-    if [[ ${1:-} != --no-build ]]; then
+    if ((build)); then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput || exit 1
     fi
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=/usr/share \
         XDG_STATE_HOME=$SCRATCH/state JANTAR_LOG=debug LANG=en_US.UTF-8 PATH="$SCRATCH/bin:$PATH" \
         FAKE="$ROOT/tools/scenarios/fake-udisks.py" FAKE_LOG=$SCRATCH/udisks.log \
-        FAKE_PID=$SCRATCH/fake.pid BIG
+        FAKE_PID=$SCRATCH/fake.pid BIG SITE
     dbus-run-session -- bash -c '
         export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
         python3 "$FAKE" "$FAKE_LOG" "$BIG/device" & echo $! >"$FAKE_PID"
@@ -105,6 +120,7 @@ shot "$D/image-writing.png"
 # The popup follows it too.
 $TI move 1197 700 sleep 200 click left sleep 700 >>"$D/ti.log" 2>&1
 shot "$D/image-popup.png"
+[[ -n ${SITE:-} ]] && cp "$D/image-popup.png" "$SITE"
 wait_for 'writing .*live.iso ended' "$LOG" 900
 check "the image is written and checked ($(grep -o 'live.iso ended: .*' "$LOG"))" \
     "grep -q 'live.iso ended: Ok(Done { checked: true })' '$LOG'"

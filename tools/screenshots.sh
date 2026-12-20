@@ -7,7 +7,7 @@
 # panel.png (a close-up of the panel), terminal.png, menu.png, calendar.png,
 # tray-notifications.png (notifications), panel-edit.png, desktop-select.png, desktop-rename.png,
 # screenshot-editor.png (Shift+Print's editor, marked up), terminal-quake.png, settings.png, appearance.png, settings-desktops.png, settings-terminal.png,
-# settings-autostart.png, settings-gradient.png, tiles.png, settings-plugins.png, screensaver.png
+# amber.png (the file manager, two panels), settings-autostart.png, settings-gradient.png, tiles.png, settings-plugins.png, screensaver.png
 # (with the catalog's plugins from ../jantar-plugins) and lock.png. Needs dbus-run-session and notify-send.
 #
 #   tools/screenshots.sh [--no-build] [WALLPAPER]
@@ -26,6 +26,20 @@ if [[ -z ${RESULT:-} ]]; then
     mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/data" "$SCRATCH/state" "$SCRATCH/desk/Projects" \
         "$SCRATCH/desk/Photos"
     touch "$SCRATCH/desk/notes.txt" "$SCRATCH/desk/Quarterly report.pdf"
+    # A home folder for amber: folders, a few files of different kinds and sizes.
+    H=$SCRATCH/home
+    mkdir -p "$H/Documents/Invoices" "$H/Music" "$H/Pictures/Holidays" "$H/Projects/website" "$H/Downloads" \
+        "$H/Videos"
+    head -c 18000 /dev/zero >"$H/Documents/Budget 2027.ods"
+    head -c 52000 /dev/zero >"$H/Documents/Letter.odt"
+    head -c 230000 /dev/zero >"$H/Documents/Manual.pdf"
+    printf 'Buy milk\n' >"$H/Documents/todo.txt"
+    head -c 2400000 /dev/zero >"$H/Downloads/debian-13-live.iso"
+    for i in 1 2 3 4 5 6; do head -c $((900000 + i * 77000)) /dev/zero >"$H/Pictures/Holidays/IMG_20$((40 + i)).jpg"; done
+    head -c 3100000 /dev/zero >"$H/Pictures/Mountains.webp"
+    (cd "$H/Documents" && zip -q "$H/Downloads/photos.zip" todo.txt)
+    touch -d '2026-12-14 18:20' "$H"/*/* "$H"/Pictures/Holidays/*
+    touch -d '2026-12-18 09:41' "$H"/* "$H/Pictures/Holidays"
     # The wallpaper under a neutral path (the settings show it).
     cp "$WALL" "$SCRATCH/wallpaper.${WALL##*.}"
     WALL=$SCRATCH/wallpaper.${WALL##*.}
@@ -81,11 +95,11 @@ SH
     chmod +x "$SCRATCH/demo-shell"
     if ((build)); then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-term \
-            -p jantar-testinput -p jantar-settings -p jantar-lock || exit 1
+            -p jantar-testinput -p jantar-settings -p jantar-lock -p jantar-amber || exit 1
     fi
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=$SCRATCH/share:/usr/share \
         XDG_STATE_HOME=$SCRATCH/state JANTAR_LOG=debug LANG=en_US.UTF-8 OUT=$ROOT/docs/screenshots \
-        SHELL=$SCRATCH/demo-shell XDG_CURRENT_DESKTOP=jantar:wlroots \
+        SHELL=$SCRATCH/demo-shell HOME_DEMO=$H XDG_CURRENT_DESKTOP=jantar:wlroots \
         XDG_CONFIG_DIRS=$SCRATCH/xdg PATH=$SCRATCH/bin:$PATH JANTAR_LABWC_SHIPPED=$ROOT/tools/labwc JANTAR_LABWC_DIR=$SCRATCH/labwc
     # labwc's config as the session makes it (its desktops show on the panel's switcher).
     "$ROOT/target/release/jantar-shell" labwc-config >/dev/null || exit 1
@@ -192,6 +206,17 @@ $TI type 'ls /usr/share/jantar/wallpapers' key Return sleep 400 key ctrl+shift+t
 shot "$OUT/terminal-quake.png"
 "$REL/jantar-term" --toggle >>"$D/term.log" 2>&1
 sleep 0.6
+
+# amber: the home folder on the left, the pictures on the right.
+HOME=$HOME_DEMO "$REL/jantar-amber" "$HOME_DEMO" "$HOME_DEMO/Pictures/Holidays" >>"$D/amber.log" 2>&1 &
+AP=$!
+sleep 2
+$TI key Shift_L sleep 400 key Down sleep 200 key Down sleep 200 key Insert sleep 200 key Insert sleep 400 \
+    >>"$D/ti.log" 2>&1
+shot "$OUT/amber.png"
+kill "$AP" 2>/dev/null
+wait "$AP" 2>/dev/null
+sleep 0.5
 
 # Settings pages.
 for page in wallpaper appearance desktops terminal autostart; do

@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jantar features</title>
+<meta name="description" content="What sets Jantar apart: a good-looking desktop that stays light, one settings file, a drop-down terminal, a two-panel file manager and boot sticks made in a click.">
+<meta name="theme-color" content="#f7f4ee">
+<link rel="icon" href="img/jantar.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<!-- langs:head --><!-- /langs -->
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="./"><img src="img/jantar.svg" alt="" width="32" height="32">Jantar</a>
+  <nav aria-label="Site">
+    <a href="./#look">Why Jantar</a>
+    <a href="features.html" aria-current="page">Features</a>
+    <a href="./#memory">Performance</a>
+    <a href="install.html">Install</a>
+    <a href="docs.html">Docs</a>
+    <a href="plugins.html">Plugins</a>
+    <a href="changelog.html">Changes</a>
+    <a href="https://github.com/spidero/jantar">Source code</a>
+  </nav>
+  <!-- langs:menu --><!-- /langs -->
+</header>
+
+<main>
+  <section class="wrap parts features" aria-labelledby="features-title">
+    <h1 id="features-title">What makes Jantar different</h1>
+    <p class="parts-intro">Many desktops are either good-looking or light. Jantar tries to be both, and adds a few
+      things you would otherwise install separately: a drop-down terminal, a file manager with two panels and a
+      way to make a boot stick.</p>
+
+    <article class="part" id="looks">
+      <figure class="shot"><img src="img/desktop.png" width="1280" height="720" loading="lazy"
+        alt="The Jantar desktop in the light scheme: a misty mountain wallpaper, a terminal window, desktop icons and the panel with the amber logo rising above it"></figure>
+      <div>
+        <h2>Good-looking from the first start</h2>
+        <p>A rounded, see-through panel with the amber logo rising above it, soft light colors or warm amber,
+          wallpapers that cross-fade, icons that grow under the pointer. The menu, the notifications and the
+          settings share one look.</p>
+        <p>Ten sets of 4K wallpapers come as packages; pick an accent color of your own or take it from the
+          wallpaper.</p>
+      </div>
+    </article>
+
+    <article class="part" id="light">
+      <figure class="figure-bars">
+        <ul class="bars">
+          <li class="jantar" style="--v:71;--i:0"><span class="name">Jantar 0.12</span><span class="track"><span class="bar"></span><span class="value">71 MB</span></span></li>
+          <li style="--v:261;--i:1"><span class="name">Xfce 4.20</span><span class="track"><span class="bar"></span><span class="value">261 MB</span></span></li>
+          <li style="--v:305;--i:2"><span class="name">LXQt</span><span class="track"><span class="bar"></span><span class="value">305 MB</span></span></li>
+          <li style="--v:832;--i:3"><span class="name">KDE Plasma 6</span><span class="track"><span class="bar"></span><span class="value">832 MB</span></span></li>
+        </ul>
+        <figcaption>Memory used by the whole session, right after login, in the same virtual machine.</figcaption>
+      </figure>
+      <div>
+        <h2>Light enough for an old laptop</h2>
+        <p>The panel, the menu and the wallpaper are drawn by one small program that rests at zero CPU while you
+          are not using it. The whole session, compositor included, needs about 70&nbsp;MB of memory.</p>
+        <p>It runs well without a graphics card and on small ARM boards. <a href="./#memory">See the
+          comparison</a>.</p>
+      </div>
+    </article>
+
+    <article class="part" id="portable">
+      <div class="code">
+        <div class="code-bar">~/.config/jantar/jantar.toml</div>
+        <pre><code>version = 1
+[wallpaper]
+mode = "slideshow"
+[wallpaper.slideshow]
+dir = "~/Pictures/Wallpapers"
+[panel]
+edge = "bottom"
+opacity = 0.7
+[term]
+colors = "solarized-dark"
+[plugins.weather]
+city = "Gdańsk"</code></pre>
+      </div>
+      <div>
+        <h2>Your whole desktop in one file</h2>
+        <p>Every setting, the panel, the wallpaper, the keys, the terminal and the plugins, lives in one text
+          file. Copy it to another computer and the desktop there looks and works the same.</p>
+        <p>The settings window writes the same file, and the desktop picks up a change as soon as it is
+          saved.</p>
+      </div>
+    </article>
+
+    <article class="part" id="quake">
+      <figure class="shot"><img src="img/terminal-quake.png" width="1280" height="720" loading="lazy"
+        alt="jantar-term as a drop-down terminal with three tabs"></figure>
+      <div>
+        <h2>A terminal one key away</h2>
+        <p>Press F12 and the terminal slides down from the top of the screen, on the monitor you are working on;
+          press it again and it slides away. It keeps its tabs, so your work is still there.</p>
+        <p>A see-through background, color schemes, copy and paste with the mouse, and ordinary windows when
+          you want them.</p>
+      </div>
+    </article>
+
+    <article class="part" id="amber">
+      <figure class="shot"><img src="img/amber.png" width="1280" height="720" loading="lazy"
+        alt="Amber, the file manager: the home folder on the left, a folder of photos on the right, function keys at the bottom"></figure>
+      <div>
+        <h2>Amber, a file manager with two panels</h2>
+        <p>Two folders side by side and the keys you may know from Total Commander: F5 copies, F6 moves,
+          F7 makes a folder, F8 moves to the Trash. Tabs, drives and places, and a quick viewer included.</p>
+        <p>Archives open like folders, zip and tar built in. Open with… lets you pick the program for a file and
+          make it the default.</p>
+      </div>
+    </article>
+
+    <article class="part" id="usb">
+      <figure class="shot"><img src="img/usb-image.png" width="1280" height="720" loading="lazy"
+        alt="A notification with a progress bar while an image is written to a USB stick, and the removable disks popup showing the stick's progress"></figure>
+      <div>
+        <h2>Boot sticks in a click</h2>
+        <p>The removable disks on the panel can write a Linux image (.iso or .img) to a USB stick: choose the
+          image, choose the stick, confirm. A progress bar shows how far it got, and at the end every byte is
+          read back and checked.</p>
+        <p>Images that would not start a computer from a stick, such as Windows ISOs, are refused before
+          anything is overwritten. Amber can do it too: Write to USB stick… on an image.</p>
+      </div>
+    </article>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>Jantar is free software under the GNU GPL version 3 or later.</p>
+  <p>Jantar is the old Polish word for amber.</p>
+</footer>
+
+<script src="site.js" defer></script>
+</body>
+</html>
