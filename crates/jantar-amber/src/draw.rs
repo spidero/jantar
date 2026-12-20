@@ -229,6 +229,8 @@ pub struct Geometry {
     pub dialog: Option<Rect>,
     pub buttons: Vec<Rect>,
     pub check: Option<Rect>,
+    /// The lines of the dialog's list (rectangle, index).
+    pub choices: Vec<(Rect, usize)>,
     /// Tabs (rectangle, panel, index).
     pub tabs: Vec<(Rect, usize, usize)>,
     pub popup: Option<Rect>,
@@ -246,6 +248,8 @@ pub enum Spot {
     Head(usize, SortKey),
     Button(usize),
     Check,
+    /// A line of the dialog's list.
+    Choice(usize),
     /// In the dialog, on nothing.
     Dialog,
     Tab(usize, usize),
@@ -268,6 +272,9 @@ impl Geometry {
             }
             if self.check.as_ref().is_some_and(|r| inside(r, x, y)) {
                 return Spot::Check;
+            }
+            if let Some(&(_, i)) = self.choices.iter().find(|(r, _)| inside(r, x, y)) {
+                return Spot::Choice(i);
             }
             return if inside(d, x, y) {
                 Spot::Dialog
@@ -1219,12 +1226,19 @@ fn draw_dialog(
         0
     };
     let btn_h = lay.lh + dp(s, 12.0);
+    let row_h = lay.lh + dp(s, 10.0);
+    let list_h = if d.choices.is_some() {
+        dp(s, 8.0) + row_h * crate::dialog::CHOICE_ROWS as u32 + 2
+    } else {
+        0
+    };
     let foot_h = if !d.buttons.is_empty() || d.check.is_some() {
         btn_h
     } else {
         line_height(small)
     };
-    let fixed = pad * 2 + title_lh * lines.len() as u32 + dp(s, 8.0) + field_h + dp(s, 14.0) + foot_h;
+    let fixed =
+        pad * 2 + title_lh * lines.len() as u32 + dp(s, 8.0) + field_h + list_h + dp(s, 14.0) + foot_h;
     let room = (lay.h * 9 / 10).saturating_sub(fixed) / lay.lh.max(1);
     // A wide dialog puts its lines in two columns, the first filled first.
     let cols: usize = if d.wide { 2 } else { 1 };
@@ -1233,7 +1247,7 @@ fn draw_dialog(
     let col_w = text_w / cols as u32;
     let body_h = (title_lh * lines.len() as u32 + dp(s, 8.0) + lay.lh * per_col as u32)
         .max(if d.icon.is_some() { icon_px } else { 0 });
-    let h = pad * 2 + body_h + field_h + dp(s, 14.0) + foot_h;
+    let h = pad * 2 + body_h + field_h + list_h + dp(s, 14.0) + foot_h;
     let x = (lay.w - w) / 2;
     let y = lay.h.saturating_sub(h) / 3;
     fill(pm, x, y, w, h, look.bg);
@@ -1313,6 +1327,20 @@ fn draw_dialog(
             look.accent,
         );
         ty += field_h;
+    }
+    if let Some(choices) = &d.choices {
+        ty += dp(s, 8.0);
+        draw_choices(
+            pm,
+            text,
+            icons,
+            look,
+            lay,
+            choices,
+            (x + pad, ty, inner, list_h - dp(s, 8.0)),
+            geo,
+        );
+        ty += list_h - dp(s, 8.0);
     }
     ty += dp(s, 14.0);
     if d.buttons.is_empty() && d.check.is_none() {
@@ -1404,6 +1432,79 @@ fn draw_dialog(
             w: box_px + dp(s, 8.0) + lw,
             h: btn_h,
         });
+    }
+}
+
+/// The dialog's list in the box `(x, y, w, h)`: an icon, the name and a dimmed note on
+/// each line, the picked one in the accent colour.
+#[allow(clippy::too_many_arguments)]
+fn draw_choices(
+    pm: &mut Pixmap,
+    text: &mut Text,
+    icons: &mut IconCache,
+    look: &Look,
+    lay: &Layout,
+    choices: &crate::dialog::Choices,
+    (x, y, w, h): (u32, u32, u32, u32),
+    geo: &mut Geometry,
+) {
+    let s = lay.s;
+    fill(pm, x, y, w, h, mix(look.bg, look.fg, 0.04));
+    outline(pm, x, y, w, h, dp(s, 1.0).max(1), mix(look.bg, look.fg, 0.25));
+    let row_h = lay.lh + dp(s, 10.0);
+    let icon_px = lay.lh.max(dp(s, 16.0));
+    let clip = Rect { x, y, w, h };
+    let shown = choices
+        .rows
+        .iter()
+        .enumerate()
+        .skip(choices.top)
+        .take(crate::dialog::CHOICE_ROWS);
+    for (n, (i, c)) in shown.enumerate() {
+        let r = Rect {
+            x: x + 1,
+            y: y + 1 + n as u32 * row_h,
+            w: w.saturating_sub(2),
+            h: row_h,
+        };
+        let picked = choices.sel == Some(i);
+        let fg = if picked {
+            fill(pm, r.x, r.y, r.w, r.h, look.accent);
+            on(look.accent)
+        } else {
+            look.fg
+        };
+        let mut tx = r.x + dp(s, 8.0);
+        if !c.icon.is_empty()
+            && let Some(icon) = icons.named(&c.icon, icon_px)
+        {
+            pm.draw_pixmap(
+                tx as i32,
+                (r.y + (row_h - icon_px) / 2) as i32,
+                icon.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        tx += icon_px + dp(s, 10.0);
+        let st = style(look, lay.px, fg);
+        let ty = (r.y + (row_h - lay.lh) / 2) as i32;
+        let room = (r.x + r.w).saturating_sub(tx + dp(s, 8.0));
+        let name = text.ellipsize(&c.name, &st, room);
+        text.draw(pm, &name, &st, tx as i32, ty, clip);
+        if !c.note.is_empty() {
+            let nw = text.measure(&name, &st).0 + dp(s, 10.0);
+            let ns = style(
+                look,
+                lay.px * 0.86,
+                mix(fg, if picked { look.accent } else { look.bg }, 0.35),
+            );
+            let note = text.ellipsize(&c.note, &ns, room.saturating_sub(nw));
+            let ny = ty + (lay.lh.saturating_sub(line_height(lay.px * 0.86)) / 2) as i32;
+            text.draw(pm, &note, &ns, (tx + nw) as i32, ny, clip);
+        }
+        geo.choices.push((r, i));
     }
 }
 

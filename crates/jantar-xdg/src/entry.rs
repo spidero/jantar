@@ -94,32 +94,76 @@ impl DesktopEntry {
         for arg in split_exec(&self.exec)? {
             match arg.as_str() {
                 "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => {}
-                "%i" => {
-                    if !self.icon.is_empty() {
-                        out.push("--icon".into());
-                        out.push(self.icon.clone());
-                    }
-                }
-                _ => {
-                    let mut s = String::new();
-                    let mut chars = arg.chars();
-                    while let Some(c) = chars.next() {
-                        if c != '%' {
-                            s.push(c);
-                            continue;
-                        }
-                        match chars.next() {
-                            Some('%') => s.push('%'),
-                            Some('c') => s.push_str(&self.name),
-                            Some('k') => s.push_str(&file.to_string_lossy()),
-                            _ => {}
-                        }
-                    }
-                    out.push(s);
-                }
+                _ => self.expand(&arg, file, &mut out),
             }
         }
         (!out.is_empty()).then_some(out)
+    }
+
+    /// One argument of `Exec` other than a file code: `%i` the icon (two arguments or
+    /// none), `%c` the name and `%k` the desktop file inside it, `%%` a percent sign.
+    fn expand(&self, arg: &str, file: &Path, out: &mut Vec<String>) {
+        if arg == "%i" {
+            if !self.icon.is_empty() {
+                out.push("--icon".into());
+                out.push(self.icon.clone());
+            }
+            return;
+        }
+        let mut s = String::new();
+        let mut chars = arg.chars();
+        while let Some(c) = chars.next() {
+            if c != '%' {
+                s.push(c);
+                continue;
+            }
+            match chars.next() {
+                Some('%') => s.push('%'),
+                Some('c') => s.push_str(&self.name),
+                Some('k') => s.push_str(&file.to_string_lossy()),
+                _ => {}
+            }
+        }
+        out.push(s);
+    }
+
+    /// The command that opens `files` with it: `%f` the first file, `%F` all of them,
+    /// `%u`/`%U` the same as `file://` links; with none of these the files go at the end
+    /// (as KDE does, so that `gimp` given by hand still gets its file).
+    pub fn command_with(&self, desktop: &Path, files: &[&Path]) -> Option<Vec<String>> {
+        let mut out = Vec::new();
+        let mut placed = false;
+        let uri = |f: &&Path| crate::files::to_uri(f);
+        let path = |f: &&Path| f.to_string_lossy().into_owned();
+        for arg in split_exec(&self.exec)? {
+            match arg.as_str() {
+                "%f" => {
+                    out.extend(files.first().map(path));
+                    placed = true;
+                }
+                "%F" => {
+                    out.extend(files.iter().map(path));
+                    placed = true;
+                }
+                "%u" => {
+                    out.extend(files.first().map(uri));
+                    placed = true;
+                }
+                "%U" => {
+                    out.extend(files.iter().map(uri));
+                    placed = true;
+                }
+                "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => {}
+                _ => self.expand(&arg, desktop, &mut out),
+            }
+        }
+        if out.is_empty() {
+            return None;
+        }
+        if !placed {
+            out.extend(files.iter().map(path));
+        }
+        Some(out)
     }
 }
 
@@ -220,5 +264,40 @@ mod tests {
         assert_eq!(split_exec("a \"b"), None);
         assert_eq!(list(Some("Audio;Video;;a\\;b;")), vec!["Audio", "Video", "a;b"]);
         assert!(DesktopEntry::parse("[Desktop Entry]\nType=Service\nName=x\n", "").is_none());
+    }
+
+    #[test]
+    fn opening_files() {
+        let e = |exec: &str| {
+            DesktopEntry::parse(
+                &format!("[Desktop Entry]\nType=Application\nName=X\nExec={exec}\n"),
+                "",
+            )
+            .expect("entry")
+        };
+        let d = Path::new("/a/x.desktop");
+        let (one, two) = (Path::new("/t/a b.png"), Path::new("/t/c.png"));
+        assert_eq!(
+            e("viewer --new %F").command_with(d, &[one, two]),
+            Some(vec![
+                "viewer".into(),
+                "--new".into(),
+                "/t/a b.png".into(),
+                "/t/c.png".into()
+            ])
+        );
+        assert_eq!(
+            e("web %u").command_with(d, &[one]),
+            Some(vec!["web".into(), "file:///t/a%20b.png".into()])
+        );
+        assert_eq!(
+            e("gimp").command_with(d, &[one]),
+            Some(vec!["gimp".into(), "/t/a b.png".into()])
+        );
+        assert_eq!(
+            e("\"my app\" %f %i").command_with(d, &[one]),
+            Some(vec!["my app".into(), "/t/a b.png".into()])
+        );
+        assert_eq!(e("%f").command_with(d, &[]), None);
     }
 }

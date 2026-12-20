@@ -113,6 +113,14 @@ pub fn scan(lang: &str) -> Vec<App> {
     scan_dirs(&dirs(), lang, &desktops)
 }
 
+/// The application with desktop file ID `id`, also one kept out of menus (NoDisplay, like
+/// the entries file managers write for a typed command), for showing it as a default.
+pub fn by_id(id: &str, lang: &str) -> Option<App> {
+    let file = dirs().into_iter().map(|d| d.join(id)).find(|p| p.is_file())?;
+    let entry = DesktopEntry::load(&file, lang)?;
+    (entry.kind == Kind::Application && !entry.exec.is_empty()).then(|| App::new(id.to_string(), file, entry))
+}
+
 pub fn scan_dirs(dirs: &[PathBuf], lang: &str, desktops: &[&str]) -> Vec<App> {
     let mut seen = HashSet::new();
     let mut apps = Vec::new();

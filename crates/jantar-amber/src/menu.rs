@@ -7,6 +7,7 @@ use crate::tr::Msg;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cmd {
     Open,
+    OpenWith,
     View,
     Edit,
     Properties,
@@ -80,6 +81,7 @@ pub const MENUS: [Menu; 5] = [
         Msg::MenuFile,
         &[
             item(Msg::Open, "Enter", Cmd::Open),
+            item(Msg::OpenWith, "Shift+Enter", Cmd::OpenWith),
             item(Msg::View, "F3", Cmd::View),
             item(Msg::Edit, "F4", Cmd::Edit),
             item(Msg::Rename, "F2", Cmd::Rename),

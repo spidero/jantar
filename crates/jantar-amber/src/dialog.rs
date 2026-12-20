@@ -49,6 +49,12 @@ pub enum Action {
     ArcDelete(Vec<String>),
     /// An archive being read: any button stops it.
     Opening,
+    /// Open this file (of this MIME type) with the program picked from the list, or
+    /// with the typed command.
+    OpenWith {
+        path: PathBuf,
+        mime: String,
+    },
     /// Only to read (errors, the keys).
     Close,
 }
@@ -79,6 +85,71 @@ pub struct Dialog {
     pub icon: Option<&'static str>,
     /// Wider, the lines in two columns (the keys).
     pub wide: bool,
+    /// A list to pick from under the line (programs to open a file with).
+    pub choices: Option<Choices>,
+}
+
+/// One line of a list: a program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub name: String,
+    /// Its icon, by name or path ("" without one).
+    pub icon: String,
+    /// Its desktop file ID.
+    pub id: String,
+    /// Shown dimmed after the name (the default one says so).
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Choices {
+    pub rows: Vec<Choice>,
+    /// The picked line; None when nothing matches (the typed command runs).
+    pub sel: Option<usize>,
+    /// The first line shown.
+    pub top: usize,
+    /// What was typed when the list was made.
+    pub query: String,
+}
+
+/// Lines of a list shown at once.
+pub const CHOICE_ROWS: usize = 8;
+
+impl Choices {
+    pub fn new(rows: Vec<Choice>) -> Self {
+        let sel = (!rows.is_empty()).then_some(0);
+        Self {
+            rows,
+            sel,
+            top: 0,
+            query: String::new(),
+        }
+    }
+
+    /// Move the pick by `by` lines, kept on the list and in view.
+    pub fn step(&mut self, by: isize) {
+        let Some(last) = self.rows.len().checked_sub(1) else {
+            return;
+        };
+        let at = self.sel.unwrap_or(0) as isize + by;
+        self.pick(at.clamp(0, last as isize) as usize);
+    }
+
+    pub fn pick(&mut self, i: usize) {
+        if i >= self.rows.len() {
+            return;
+        }
+        self.sel = Some(i);
+        if i < self.top {
+            self.top = i;
+        } else if i >= self.top + CHOICE_ROWS {
+            self.top = i + 1 - CHOICE_ROWS;
+        }
+    }
+
+    pub fn picked(&self) -> Option<&Choice> {
+        self.sel.and_then(|i| self.rows.get(i))
+    }
 }
 
 /// What a key did to the dialog.
@@ -104,6 +175,7 @@ impl Dialog {
             check: None,
             icon: None,
             wide: false,
+            choices: None,
         }
     }
 
@@ -158,6 +230,19 @@ impl Dialog {
                 Outcome::Open
             }
             Key::Left | Key::Right | Key::Tab => Outcome::Open,
+            Key::Up | Key::Down => {
+                if let Some(c) = &mut self.choices {
+                    c.step(if key == Key::Up { -1 } else { 1 });
+                }
+                Outcome::Open
+            }
+            Key::PageUp | Key::PageDown => {
+                if let Some(c) = &mut self.choices {
+                    let page = CHOICE_ROWS as isize;
+                    c.step(if key == Key::PageUp { -page } else { page });
+                }
+                Outcome::Open
+            }
             Key::Backspace => {
                 if let Some(t) = &mut self.input {
                     t.pop();
@@ -192,6 +277,10 @@ pub enum Key<'a> {
     Left,
     Right,
     Tab,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
     Text(&'a str),
 }
 
@@ -226,5 +315,30 @@ mod tests {
         d.check = Some(("All".into(), false));
         d.key(Key::Text(" "));
         assert_eq!(d.check, Some(("All".into(), true)));
+    }
+
+    #[test]
+    fn picking_from_a_list() {
+        let row = |n: &str| Choice {
+            name: n.into(),
+            icon: String::new(),
+            id: format!("{n}.desktop"),
+            note: String::new(),
+        };
+        let mut d = Dialog::input("Open with".into(), String::new(), Action::Goto);
+        d.choices = Some(Choices::new((0..12).map(|i| row(&i.to_string())).collect()));
+        d.key(Key::Up);
+        let c = d.choices.as_ref().expect("list");
+        assert_eq!((c.sel, c.top), (Some(0), 0));
+        d.key(Key::PageDown);
+        d.key(Key::Down);
+        let c = d.choices.as_ref().expect("list");
+        assert_eq!((c.sel, c.top), (Some(9), 2));
+        d.key(Key::PageDown);
+        let c = d.choices.as_mut().expect("list");
+        assert_eq!(c.picked().map(|c| c.id.as_str()), Some("11.desktop"));
+        c.pick(1);
+        assert_eq!((c.sel, c.top), (Some(1), 1));
+        assert_eq!(Choices::new(Vec::new()).sel, None);
     }
 }

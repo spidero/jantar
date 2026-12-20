@@ -62,7 +62,7 @@ use smithay_client_toolkit::{
 use tiny_skia::Pixmap;
 
 use crate::archive::{self, Format, Pick};
-use crate::dialog::{Action, Dialog, Key, Outcome, Press};
+use crate::dialog::{Action, Choice, Choices, Dialog, Key, Outcome, Press};
 use crate::draw::{self, Geometry, Hit, IconCache, Layout, Look, Scene, Spot};
 use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
 use crate::ops::{self, Answer, Job, Kind, Meta, Report, Tally, Worker};
@@ -177,6 +177,10 @@ pub struct App {
     pointer_at: (f64, f64),
     /// The last left click on an entry: panel, entry, when (for a double click).
     last_click: Option<(usize, usize, Instant)>,
+    /// The last click on a line of the dialog's list (for a double click).
+    last_choice: Option<(usize, Instant)>,
+    /// The programs "Open with" lists, read when it opens.
+    apps: Vec<jantar_xdg::apps::App>,
     exit: bool,
 }
 
@@ -433,6 +437,8 @@ pub fn run(start: Start) -> Result<(), String> {
         shape_device: None,
         pointer_at: (0.0, 0.0),
         last_click: None,
+        last_choice: None,
+        apps: Vec::new(),
         exit: false,
     };
     // The xdg shell must live as long as its windows.
@@ -901,6 +907,16 @@ impl App {
             }
             return;
         }
+        if let (Action::OpenWith { path, mime }, Outcome::Accept(line)) = (&d.action, &outcome) {
+            let picked = d.choices.as_ref().and_then(Choices::picked).map(|c| c.id.clone());
+            if picked.is_none() && line.trim().is_empty() {
+                self.dialog = Some(d);
+                return;
+            }
+            let (path, mime, line) = (path.clone(), mime.clone(), line.clone());
+            self.run_open_with(&path, &mime, picked.as_deref(), &line, all);
+            return;
+        }
         if let (Action::Perms(items), Outcome::Accept(line)) = (&d.action, &outcome) {
             // Typed wrong: the dialog stays, its preview says so.
             match perms::Change::parse(line) {
@@ -922,6 +938,7 @@ impl App {
                 }
             }
             (Action::About, Outcome::Accept(_)) => open_uri(HOMEPAGE),
+            (Action::Properties(path), Outcome::Choice(0)) => self.open_with(path),
             (action, Outcome::Accept(line)) => self.accept(action, line),
             _ => {}
         }
@@ -995,6 +1012,11 @@ impl App {
         let a = self.active;
         match cmd {
             Cmd::Open => self.enter(),
+            Cmd::OpenWith => {
+                if let Some(path) = self.current_path().filter(|p| !p.is_dir()) {
+                    self.open_with(path);
+                }
+            }
             Cmd::Perms => self.perms_dialog(),
             Cmd::MultiRename => {
                 let items = self.panels[a].targets();
@@ -1307,6 +1329,7 @@ impl App {
             | Action::MultiRename(_)
             | Action::Searching
             | Action::Opening
+            | Action::OpenWith { .. }
             | Action::Close => {}
         }
     }
@@ -1404,6 +1427,19 @@ impl App {
         };
         if let Action::MultiRename(items) = &d.action {
             d.lines = rename_preview(lang, items, d.input.as_deref().unwrap_or_default());
+            return;
+        }
+        if let Action::OpenWith { path, mime } = &d.action {
+            let typed = d.input.clone().unwrap_or_default();
+            if d.choices.as_ref().is_some_and(|c| c.query == typed) {
+                return;
+            }
+            let default = default_app(&self.apps, mime);
+            let rows = open_choices(&self.apps, mime, default.as_deref(), &typed, lang);
+            let mut choices = Choices::new(rows);
+            d.lines = vec![open_with_hint(lang, path, &typed, &choices)];
+            choices.query = typed;
+            d.choices = Some(choices);
             return;
         }
         let Action::Perms(items) = &d.action else {
@@ -1526,10 +1562,20 @@ impl App {
         {
             lines.push(format!("{}\t{}", tr(lang, Msg::LinkTo), to.display()));
         }
+        let file = meta.is_file();
+        if file {
+            let opener = opener_name(&kind, lang).unwrap_or_else(|| tr(lang, Msg::NoApp).into());
+            lines.insert(1, format!("{}\t{opener}", tr(lang, Msg::OpensWith)));
+        }
         let mut d = Dialog::message(name, lines);
         d.action = Action::Properties(path.clone());
         d.icon = Some(if meta.is_dir() { "folder" } else { "text-x-generic" });
         d.buttons = vec![(tr(lang, Msg::Close).into(), Press::Cancel)];
+        if file {
+            d.buttons
+                .insert(0, (tr(lang, Msg::ChangeApp).into(), Press::Choice(0)));
+            d.focus = 1;
+        }
         self.dialog = Some(d);
         if meta.is_dir() {
             self.stop_counting();
@@ -1543,6 +1589,83 @@ impl App {
                     done,
                 });
             });
+        }
+    }
+
+    /// Shift+Enter: the program to open a file with, picked from a list or typed, and
+    /// maybe made the default for files of its type.
+    fn open_with(&mut self, path: PathBuf) {
+        let lang = self.lang;
+        let name = file_name(&path);
+        let mime = self
+            .icons
+            .mime_of(&name)
+            .unwrap_or("application/octet-stream")
+            .to_string();
+        self.apps = jantar_xdg::apps::scan(lang.code());
+        // A default kept out of menus (a typed command made the default) is still listed.
+        let on_disk = |id: &str| jantar_xdg::apps::dirs().iter().any(|d| d.join(id).is_file());
+        if let Some(id) = jantar_xdg::defaults::opener_for(&mime, on_disk)
+            && !self.apps.iter().any(|a| a.id == id)
+            && let Some(app) = jantar_xdg::apps::by_id(&id, lang.code())
+        {
+            self.apps.push(app);
+        }
+        let kind = match name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => format!(".{}", ext.to_lowercase()),
+            _ => mime.clone(),
+        };
+        let mut d = Dialog::input(
+            tr(lang, Msg::OpenWithAsk).replace("{name}", &name),
+            String::new(),
+            Action::OpenWith { path, mime },
+        );
+        d.check = Some((tr(lang, Msg::AlwaysOpen).replace("{type}", &kind), false));
+        d.buttons = vec![
+            (tr(lang, Msg::Open).into(), Press::Accept),
+            (tr(lang, Msg::Cancel).into(), Press::Cancel),
+        ];
+        self.last_choice = None;
+        self.dialog = Some(d);
+        self.dialog_typed();
+    }
+
+    /// Open `path` with the program `picked` from the list, else with the typed `line`;
+    /// with `always` that becomes the default for `mime`.
+    fn run_open_with(&mut self, path: &Path, mime: &str, picked: Option<&str>, line: &str, always: bool) {
+        let lang = self.lang;
+        let chosen = match picked.and_then(|id| self.apps.iter().find(|a| a.id == id)) {
+            Some(app) => Some((app.entry.clone(), app.file.clone(), Some(app.id.clone()))),
+            None => typed_entry(line).map(|e| (e, PathBuf::new(), None)),
+        };
+        let command = chosen.as_ref().and_then(|(entry, desktop, _)| {
+            let cmd = entry.command_with(desktop, &[path])?;
+            jantar_xdg::terminal::command_for(cmd, entry.terminal)
+        });
+        let Some((entry_id, (program, args))) = chosen
+            .map(|c| c.2)
+            .zip(command.as_deref().and_then(|c| c.split_first()))
+        else {
+            self.show_error(tr(lang, Msg::Failed).into(), vec![line.trim().to_string()]);
+            return;
+        };
+        if let Err(e) = std::process::Command::new(program)
+            .args(args)
+            .current_dir(path.parent().unwrap_or(Path::new("/")))
+            .spawn()
+            .map(|mut child| std::thread::spawn(move || child.wait()))
+        {
+            self.show_error(tr(lang, Msg::Failed).into(), vec![format!("{program}: {e}")]);
+            return;
+        }
+        if always {
+            let made = match entry_id {
+                Some(id) => Ok(id),
+                None => own_entry(line, mime),
+            };
+            if let Err(e) = made.and_then(|id| jantar_xdg::defaults::set_default(&[mime], &id)) {
+                self.show_error(tr(lang, Msg::Failed).into(), vec![e.to_string()]);
+            }
         }
     }
 
@@ -1917,6 +2040,7 @@ impl App {
             let trash = self.panels[panel].in_trash();
             let mut items = vec![
                 item(Cmd::Open, Msg::Open, "Enter", "document-open", self),
+                item(Cmd::OpenWith, Msg::OpenWith, "Shift+Enter", "system-run", self),
                 item(Cmd::View, Msg::View, "F3", "document-preview", self),
                 item(Cmd::Edit, Msg::Edit, "F4", "document-edit", self),
                 None,
@@ -2353,6 +2477,10 @@ impl App {
                 Keysym::Left | Keysym::KP_Left => Key::Left,
                 Keysym::Right | Keysym::KP_Right => Key::Right,
                 Keysym::Tab | Keysym::ISO_Left_Tab => Key::Tab,
+                Keysym::Up | Keysym::KP_Up => Key::Up,
+                Keysym::Down | Keysym::KP_Down => Key::Down,
+                Keysym::Page_Up | Keysym::KP_Page_Up => Key::PageUp,
+                Keysym::Page_Down | Keysym::KP_Page_Down => Key::PageDown,
                 Keysym::u if ctrl => Key::Clear,
                 _ => match event.utf8.as_deref() {
                     Some(t) if !ctrl && !t.is_empty() => Key::Text(t),
@@ -2379,6 +2507,7 @@ impl App {
             Keysym::KP_Add => Some(Cmd::MarkMask),
             Keysym::KP_Subtract => Some(Cmd::UnmarkMask),
             Keysym::Return | Keysym::KP_Enter if alt => Some(Cmd::Properties),
+            Keysym::Return | Keysym::KP_Enter if shift && !ctrl => Some(Cmd::OpenWith),
             Keysym::F1 if alt => Some(Cmd::Places),
             Keysym::F2 if alt => Some(Cmd::Places),
             _ => None,
@@ -2618,6 +2747,17 @@ impl App {
                         d.toggle_check();
                     }
                     None
+                }
+                Spot::Choice(i) => {
+                    let now = Instant::now();
+                    let double = self
+                        .last_choice
+                        .is_some_and(|(j, t)| j == i && now - t < DOUBLE_CLICK);
+                    self.last_choice = if double { None } else { Some((i, now)) };
+                    self.dialog.as_mut().and_then(|d| {
+                        d.choices.as_mut()?.pick(i);
+                        double.then(|| Outcome::Accept(d.input.clone().unwrap_or_default()))
+                    })
                 }
                 _ => None,
             };
@@ -2861,6 +3001,118 @@ fn tab_label(p: &Panel, lang: Lang) -> String {
         .map_or_else(|| "/".into(), |n| n.to_string_lossy().into_owned())
 }
 
+/// The desktop file ID of the program that opens `mime` now, among `apps`.
+fn default_app(apps: &[jantar_xdg::apps::App], mime: &str) -> Option<String> {
+    jantar_xdg::defaults::opener_for(mime, |id| apps.iter().any(|a| a.id == id))
+}
+
+/// The name of the program that opens `mime` now (shown in the properties).
+fn opener_name(mime: &str, lang: Lang) -> Option<String> {
+    let dirs = jantar_xdg::apps::dirs();
+    let find = |id: &str| dirs.iter().map(|d| d.join(id)).find(|p| p.is_file());
+    let id = jantar_xdg::defaults::opener_for(mime, |id| find(id).is_some())?;
+    jantar_xdg::entry::DesktopEntry::load(&find(&id)?, lang.code()).map(|e| e.name)
+}
+
+/// The programs "Open with" lists. Nothing typed: those that open `mime` (all, when none
+/// does), the default first; typed: every program matching it, best first.
+fn open_choices(
+    apps: &[jantar_xdg::apps::App],
+    mime: &str,
+    default: Option<&str>,
+    typed: &str,
+    lang: Lang,
+) -> Vec<Choice> {
+    let row = |a: &jantar_xdg::apps::App| Choice {
+        name: a.entry.name.clone(),
+        icon: a.entry.icon.clone(),
+        id: a.id.clone(),
+        note: if default == Some(a.id.as_str()) {
+            tr(lang, Msg::DefaultApp).into()
+        } else {
+            String::new()
+        },
+    };
+    if !typed.trim().is_empty() {
+        return jantar_xdg::apps::search(apps, typed)
+            .into_iter()
+            .map(row)
+            .collect();
+    }
+    let major = mime.split('/').next().unwrap_or_default();
+    let opens = |a: &jantar_xdg::apps::App| {
+        default == Some(a.id.as_str())
+            || a.entry.mime_types.iter().any(|m| {
+                m == mime || m.strip_suffix("/*") == Some(major) || (major == "text" && m == "text/plain")
+            })
+    };
+    let mut rows: Vec<&jantar_xdg::apps::App> = apps.iter().filter(|a| opens(a)).collect();
+    if rows.is_empty() {
+        rows = apps.iter().collect();
+    }
+    // Stable: the rest stay in name order.
+    rows.sort_by_key(|a| default != Some(a.id.as_str()));
+    rows.into_iter().map(row).collect()
+}
+
+/// The line over the list: how to use it, or the command the typed line runs.
+fn open_with_hint(lang: Lang, path: &Path, typed: &str, choices: &Choices) -> String {
+    if typed.trim().is_empty() || !choices.rows.is_empty() {
+        return tr(lang, Msg::OpenWithHint).into();
+    }
+    let shown = typed_entry(typed)
+        .and_then(|e| e.command_with(Path::new(""), &[path]))
+        .map_or_else(|| typed.trim().to_string(), |c| c.join(" "));
+    format!("{}\t{shown}", tr(lang, Msg::RunCommand))
+}
+
+/// A typed command as a desktop entry (`%f` and the others work in it).
+fn typed_entry(line: &str) -> Option<jantar_xdg::entry::DesktopEntry> {
+    let line = line.trim();
+    let program = jantar_xdg::entry::split_args(line)?.into_iter().next()?;
+    let name = program.rsplit('/').next().unwrap_or(&program).to_string();
+    jantar_xdg::entry::DesktopEntry::parse(
+        &format!("[Desktop Entry]\nType=Application\nName={name}\nExec={line}\n"),
+        "",
+    )
+}
+
+/// A typed command made the default: a hidden desktop file of the user's for it
+/// (`amber-<program>.desktop`), as other file managers do; its ID.
+fn own_entry(line: &str, mime: &str) -> std::io::Result<String> {
+    let entry = typed_entry(line).ok_or_else(|| std::io::Error::other("bad command"))?;
+    let slug: String = entry
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let id = format!("amber-{slug}.desktop");
+    let dir = jantar_xdg::dirs::data_home()
+        .ok_or_else(|| std::io::Error::other("no home directory"))?
+        .join("applications");
+    std::fs::create_dir_all(&dir)?;
+    let line = line.trim();
+    let takes_file = jantar_xdg::entry::split_args(line)
+        .is_some_and(|a| a.iter().any(|a| matches!(a.as_str(), "%f" | "%F" | "%u" | "%U")));
+    let exec = if takes_file {
+        line.to_string()
+    } else {
+        format!("{line} %f")
+    };
+    let text = format!(
+        "[Desktop Entry]\nType=Application\nName={}\nIcon=application-x-executable\nExec={exec}\nMimeType={mime};\nNoDisplay=true\n",
+        entry.name
+    );
+    std::fs::write(dir.join(&id), text)?;
+    Ok(id)
+}
+
 /// F4: the file in the default text editor, else in its own program.
 fn edit(path: &Path, lang: Lang) {
     let desktop = jantar_xdg::defaults::default_for("text/plain", |id| {
@@ -3013,7 +3265,7 @@ fn state_of(
         Cmd::View | Cmd::Properties => (on_entry, None),
         Cmd::Perms => (has_targets && !in_trash, None),
         Cmd::MultiRename => (has_targets && !in_trash, None),
-        Cmd::Edit => (on_file && !in_trash, None),
+        Cmd::Edit | Cmd::OpenWith => (on_file && !in_trash, None),
         Cmd::Compare => (!single, None),
         Cmd::CloseTab | Cmd::NextTab => (tabs > 1, None),
         Cmd::Copy => (has_targets && !busy, None),
@@ -3059,6 +3311,7 @@ fn arc_state(p: &Panel, other: &Panel, busy: bool, cmd: Cmd) -> Option<bool> {
         Cmd::Trash => has_targets && writable && !busy,
         Cmd::Unpack => !busy,
         Cmd::Edit
+        | Cmd::OpenWith
         | Cmd::Properties
         | Cmd::Perms
         | Cmd::Rename
@@ -3408,5 +3661,44 @@ impl Dispatch2<WpFractionalScaleV1, App> for FractionalScale {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
             app.set_scale(scale);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_with_list() {
+        let dir = std::env::temp_dir().join(format!("amber-open-with-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let app = |id: &str, name: &str, mime: &str| {
+            let text =
+                format!("[Desktop Entry]\nType=Application\nName={name}\nExec={id} %f\nMimeType={mime}\n");
+            std::fs::write(dir.join(format!("{id}.desktop")), text).expect("write");
+        };
+        app("view", "Viewer", "image/png;");
+        app("paint", "Paint", "image/*;");
+        app("edit", "Editor", "text/plain;");
+        app("web", "Browser", "text/html;");
+        let apps = jantar_xdg::apps::scan_dirs(std::slice::from_ref(&dir), "", &[]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let ids = |rows: Vec<Choice>| rows.into_iter().map(|c| c.id).collect::<Vec<_>>();
+        let lang = Lang::detect();
+        let png = open_choices(&apps, "image/png", Some("view.desktop"), "", lang);
+        assert!(!png[0].note.is_empty());
+        assert_eq!(ids(png), ["view.desktop", "paint.desktop"]);
+        assert_eq!(
+            ids(open_choices(&apps, "text/x-csrc", None, "", lang)),
+            ["edit.desktop"]
+        );
+        assert_eq!(ids(open_choices(&apps, "audio/ogg", None, "", lang)).len(), 4);
+        assert_eq!(
+            ids(open_choices(&apps, "image/png", None, "brow", lang)),
+            ["web.desktop"]
+        );
+        let none = Choices::new(open_choices(&apps, "image/png", None, "mytool %f", lang));
+        let hint = open_with_hint(lang, Path::new("/t/a.png"), "mytool -x %f", &none);
+        assert!(hint.ends_with("\tmytool -x /t/a.png"), "{hint}");
     }
 }
