@@ -1,7 +1,9 @@
 //! The removable disks popup a click on the disks widget opens: one row per file system
 //! with its name, size and free space. A click on a row mounts it (unless it is) and
 //! opens it in the file manager; the row's buttons unmount it (when it is mounted) and
-//! eject its drive (unmount all, then power it off: safe to pull out).
+//! eject its drive (unmount all, then power it off: safe to pull out). "Write image…" in
+//! the header writes a disk image to a stick; while it runs, the stick's rows show how
+//! far it got and have no buttons.
 
 use jantar_config::{Color, Theme};
 use jantar_ui::{Rect, Style, Text, line_height};
@@ -21,6 +23,8 @@ const MAX_ROWS: usize = 5;
 const BTN_W: u32 = 92;
 const BTN_H: u32 = 28;
 const ICON_W: u32 = 34;
+/// The header's "Write image…" button.
+const WRITE_W: u32 = 150;
 
 /// What is under the pointer (by block device).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +32,7 @@ pub enum Spot {
     Row(String),
     Unmount(String),
     Eject(String),
+    WriteImage,
 }
 
 /// What the shell does after a press.
@@ -35,6 +40,8 @@ pub enum Spot {
 pub enum Press {
     /// A disk is being opened: the popup can go.
     Close,
+    /// "Write image…": the popup goes, a file chooser comes.
+    WriteImage,
 }
 
 pub struct DisksPopup {
@@ -47,6 +54,8 @@ pub struct DisksPopup {
     /// The disk an Unmount or Eject was asked for, until the list changes or it fails.
     pending: Option<String>,
     top: usize,
+    /// An image being written: to this drive, so far.
+    flash: Option<(String, crate::flash::Progress)>,
 }
 
 impl DisksPopup {
@@ -63,6 +72,7 @@ impl DisksPopup {
             hovered: None,
             pending: None,
             top: 0,
+            flash: None,
         }
     }
 
@@ -92,6 +102,26 @@ impl DisksPopup {
         true
     }
 
+    /// The image being written now (None: none); true when the popup shows something else.
+    pub fn set_flash(&mut self, flash: Option<(String, crate::flash::Progress)>) -> bool {
+        let changed = self.flash != flash;
+        self.flash = flash;
+        changed
+    }
+
+    fn flashing(&self, d: &Disk) -> bool {
+        self.flash.as_ref().is_some_and(|(drive, _)| *drive == d.drive)
+    }
+
+    fn write_x() -> u32 {
+        WIDTH - PAD - WRITE_W
+    }
+
+    /// The header's button, from the top of the popup.
+    fn write_y() -> u32 {
+        PAD + (HEAD - BTN_H) / 2
+    }
+
     /// An Unmount or Eject failed (the shell shows why): the row is usable again.
     pub fn failed(&mut self) -> bool {
         self.pending.take().is_some()
@@ -107,6 +137,12 @@ impl DisksPopup {
 
     pub fn spot_at(&self, x: f64, y: f64) -> Option<Spot> {
         let inside = |l: u32, r: u32| (f64::from(l)..f64::from(r)).contains(&x);
+        if self.flash.is_none()
+            && inside(Self::write_x(), WIDTH - PAD)
+            && (f64::from(Self::write_y())..f64::from(Self::write_y() + BTN_H)).contains(&y)
+        {
+            return Some(Spot::WriteImage);
+        }
         let top = f64::from(Self::list_top());
         let bottom = top + f64::from(ROW) * self.rows as f64;
         if !(top..bottom).contains(&y) || !inside(PAD, WIDTH - PAD) {
@@ -115,6 +151,10 @@ impl DisksPopup {
         let row = ((y - top) / f64::from(ROW)) as usize;
         let row_y = y - top - f64::from(row as u32 * ROW);
         let d = self.disks.get(self.top + row)?;
+        if self.flashing(d) {
+            // Its file systems are being overwritten: nothing to open or eject.
+            return None;
+        }
         let on_buttons = (f64::from((ROW - BTN_H) / 2)..f64::from((ROW + BTN_H) / 2)).contains(&row_y);
         let block = d.block.clone();
         Some(
@@ -153,6 +193,7 @@ impl DisksPopup {
             return (false, None);
         };
         match spot {
+            Spot::WriteImage => return (false, Some(Press::WriteImage)),
             Spot::Row(block) => {
                 self.send(Cmd::Open(block));
                 return (false, Some(Press::Close));
@@ -176,6 +217,15 @@ impl DisksPopup {
     fn status(&self, d: &Disk) -> String {
         if self.pending.as_deref() == Some(d.block.as_str()) {
             return tr(self.lang, Msg::DiskWorking).to_string();
+        }
+        if let Some((drive, p)) = &self.flash
+            && *drive == d.drive
+        {
+            let what = match p.stage {
+                crate::flash::Stage::Writing => Msg::FlashWritingShort,
+                crate::flash::Stage::Checking => Msg::FlashCheckingShort,
+            };
+            return format!("{} {}%", tr(self.lang, what), p.percent());
         }
         let size = human_size(d.size);
         match (&d.mounted, d.free) {
@@ -223,6 +273,36 @@ impl DisksPopup {
             mid - lh / 2,
             full,
         );
+        if self.flash.is_none() {
+            let on = self.hovered == Some(Spot::WriteImage);
+            let (x, y) = (Self::write_x(), Self::write_y());
+            rounded(
+                pm,
+                s(x),
+                s(y),
+                s(WRITE_W),
+                s(BTN_H),
+                s(BTN_H) / 2.0,
+                with_alpha(accent, if on { 120 } else { 60 }),
+            );
+            let label = text.ellipsize(tr(self.lang, Msg::FlashButton), &small, s(WRITE_W - 16) as u32);
+            let label_style = Style {
+                color: Color {
+                    a: 255,
+                    ..small.color
+                },
+                ..small
+            };
+            let (tw, _) = text.measure(&label, &label_style);
+            text.draw(
+                pm,
+                &label,
+                &label_style,
+                px(x + WRITE_W / 2) - tw as i32 / 2,
+                px(y + BTN_H / 2) - slh / 2,
+                full,
+            );
+        }
         rounded(
             pm,
             s(PAD),
@@ -250,6 +330,7 @@ impl DisksPopup {
             let y0 = top + row as u32 * ROW;
             let spot_of = |s: &Spot| match s {
                 Spot::Row(b) | Spot::Unmount(b) | Spot::Eject(b) => b == &d.block,
+                Spot::WriteImage => false,
             };
             let row_hovered = self.hovered.as_ref().is_some_and(spot_of);
             if row_hovered {
@@ -275,7 +356,7 @@ impl DisksPopup {
                 s(ROW) * 0.42 / 12.0,
                 skia(icon),
             );
-            let busy = self.pending.as_deref() == Some(d.block.as_str());
+            let busy = self.pending.as_deref() == Some(d.block.as_str()) || self.flashing(d);
             // The buttons: Eject always, Unmount while it is mounted.
             let mut right = Self::eject_x() - 6;
             if !busy {
@@ -374,6 +455,7 @@ mod tests {
             drive: format!("/drive{block}"),
             name: block.into(),
             size: 16_000_000_000,
+            drive_size: 16_000_000_000,
             mounted: mounted.then(|| format!("/media/u{block}")),
             free: mounted.then_some(3_200_000_000),
         }

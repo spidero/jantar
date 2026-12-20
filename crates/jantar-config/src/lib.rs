@@ -237,6 +237,11 @@ pub fn desktop_dir() -> Option<PathBuf> {
     xdg_user_dir("XDG_DESKTOP_DIR", "Desktop")
 }
 
+/// `XDG_DOWNLOAD_DIR` from the environment or `user-dirs.dirs`, else `~/Downloads`.
+pub fn download_dir() -> Option<PathBuf> {
+    xdg_user_dir("XDG_DOWNLOAD_DIR", "Downloads")
+}
+
 fn xdg_user_dir(key: &str, fallback: &str) -> Option<PathBuf> {
     let home = home_dir()?;
     if let Some(dir) = std::env::var_os(key).filter(|v| !v.is_empty()) {

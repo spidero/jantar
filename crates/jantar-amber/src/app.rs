@@ -1018,6 +1018,11 @@ impl App {
                 }
             }
             Cmd::Perms => self.perms_dialog(),
+            Cmd::WriteImage => {
+                if let Some(path) = self.current_path().filter(|p| is_disk_image(p)) {
+                    write_image(&path);
+                }
+            }
             Cmd::MultiRename => {
                 let items = self.panels[a].targets();
                 let n = items.len().to_string();
@@ -2064,6 +2069,21 @@ impl App {
                 ),
                 item(Cmd::Perms, Msg::ChangePerms, "", "emblem-readonly", self),
             ];
+            // Only for disk images (the File menu has it always, greyed out).
+            if self.panels[panel]
+                .current()
+                .is_some_and(|e| !e.dir && is_disk_image(Path::new(&e.name)))
+            {
+                let at = items.iter().position(|it| it.is_none()).unwrap_or(items.len());
+                let write = item(
+                    Cmd::WriteImage,
+                    Msg::WriteImage,
+                    "",
+                    "drive-removable-media",
+                    self,
+                );
+                items.insert(at, write);
+            }
             if trash || self.panels[panel].arc.is_some() {
                 items.retain(|it| it.as_ref().is_none_or(|it| it.enabled));
             }
@@ -2918,6 +2938,35 @@ fn open(path: &Path) {
     open_uri(path.as_os_str());
 }
 
+/// A disk image the shell can write to a USB stick (.iso, .img).
+fn is_disk_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("iso") || e.eq_ignore_ascii_case("img"))
+}
+
+/// Hand `path` to the shell, which asks which stick and whether to overwrite it
+/// (`jantar-shell msg write-image PATH`).
+fn write_image(path: &Path) {
+    // Next to amber first (a build tree), else from PATH.
+    let shell = std::env::current_exe()
+        .ok()
+        .and_then(|e| Some(e.parent()?.join("jantar-shell")))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("jantar-shell"));
+    match std::process::Command::new(&shell)
+        .args(["msg", "write-image"])
+        .arg(path)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => log::warn!("{}: {e}", shell.display()),
+    }
+}
+
 /// Start `program` and leave it running (reaped in a thread).
 fn spawn_detached(program: &str, args: &[&str]) {
     match std::process::Command::new(program).args(args).spawn() {
@@ -3266,6 +3315,10 @@ fn state_of(
         Cmd::Perms => (has_targets && !in_trash, None),
         Cmd::MultiRename => (has_targets && !in_trash, None),
         Cmd::Edit | Cmd::OpenWith => (on_file && !in_trash, None),
+        Cmd::WriteImage => (
+            on_file && !in_trash && p.current().is_some_and(|e| is_disk_image(Path::new(&e.name))),
+            None,
+        ),
         Cmd::Compare => (!single, None),
         Cmd::CloseTab | Cmd::NextTab => (tabs > 1, None),
         Cmd::Copy => (has_targets && !busy, None),
@@ -3312,6 +3365,7 @@ fn arc_state(p: &Panel, other: &Panel, busy: bool, cmd: Cmd) -> Option<bool> {
         Cmd::Unpack => !busy,
         Cmd::Edit
         | Cmd::OpenWith
+        | Cmd::WriteImage
         | Cmd::Properties
         | Cmd::Perms
         | Cmd::Rename

@@ -30,15 +30,22 @@ use crate::night_page::{self, NightPage};
 use crate::notes_page::{self, NotesPage};
 use crate::panel_page::{self, PanelPage, Write};
 use crate::plugins_page::{self, PluginsPage};
-use crate::portal::{self, Kind};
 use crate::power_page::{self, PowerPage};
 use crate::term_page::{self, TermPage};
 use crate::thumbs::{self, Rgba};
 use crate::tr::{Msg, tr};
 use crate::windows_page::{self, WindowsPage};
 use jantar_config::edit::ConfigDoc;
+use jantar_xdg::portal;
 
 /// Pages of the window, listed in the sidebar.
+/// What a "Choose…" button asks the file dialog for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Image,
+    Directory,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Wallpaper,
@@ -667,8 +674,15 @@ impl App {
                     ),
                     Kind::Directory => (Msg::ChooseDir, self.gallery.dir.clone()),
                 };
-                let (title, filter) = (tr(lang, title).to_string(), tr(lang, Msg::Images).to_string());
-                return Task::perform(portal::choose(kind, title, filter, folder), move |r| {
+                let what = match kind {
+                    Kind::Image => portal::Kind::Files {
+                        name: tr(lang, Msg::Images).to_string(),
+                        extensions: &jantar_config::IMAGE_EXTENSIONS,
+                    },
+                    Kind::Directory => portal::Kind::Directory,
+                };
+                let title = tr(lang, title).to_string();
+                return Task::perform(portal::choose(what, title, folder), move |r| {
                     Message::Chosen(kind, r)
                 });
             }

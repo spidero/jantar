@@ -2,19 +2,23 @@
 """A stand-in for UDisks2, for the removable disks scenario (run it on a private bus
 given to the shell as the system bus).
 
-    fake-udisks.py LOG
+    fake-udisks.py LOG [DEVICE]
 
 At the start: the system disk (sda1, hidden from the user) and a card already in
 (mmcblk0p1, "CARD"). SIGUSR1 plugs in a USB stick (sdb1, "STICK"), SIGHUP plugs it in
 mounted already (as an automounter would), SIGUSR2 pulls it out.
 Mount, Unmount, PowerOff and Eject go to LOG; PowerOff takes the stick away. Mount and
-Unmount say so with PropertiesChanged, as UDisks2 does."""
+Unmount say so with PropertiesChanged, as UDisks2 does.
+The stick's whole device (sdb) answers OpenDevice with the file DEVICE (never a real
+disk), opened for reading and writing; "open sdb MODE FLAGS" goes to LOG."""
+import os
 import signal
 import sys
 
 from gi.repository import Gio, GLib
 
 LOG = sys.argv[1]
+DEVICE = sys.argv[2] if len(sys.argv) > 2 else None
 U = "org.freedesktop.UDisks2"
 ROOT = "/org/freedesktop/UDisks2"
 XML = """<node>
@@ -27,6 +31,11 @@ XML = """<node>
   <method name="Mount"><arg type="a{sv}" direction="in"/><arg type="s" direction="out"/></method>
   <method name="Unmount"><arg type="a{sv}" direction="in"/></method>
   <property name="MountPoints" type="aay" access="read"/>
+</interface>
+<interface name="org.freedesktop.UDisks2.Block">
+  <method name="OpenDevice">
+    <arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="h" direction="out"/>
+  </method>
 </interface>
 <interface name="org.freedesktop.UDisks2.Drive">
   <method name="PowerOff"><arg type="a{sv}" direction="in"/></method>
@@ -44,7 +53,13 @@ st = {
     "sda1": ["Internal", "root", 256_000_000_000, True, "/"],
     "mmcblk0p1": ["Card", "CARD", 32_000_000_000, False, None],
 }
-DRIVES = {"Internal": ("ACME", "SSD"), "Card": ("", "SD Card"), "Stick": ("Kingston", "DataTraveler")}
+# drive -> (vendor, model, size)
+DRIVES = {
+    "Internal": ("ACME", "SSD", 256_060_514_304),
+    "Card": ("", "SD Card", 31_914_983_424),
+    "Stick": ("Kingston", "DataTraveler", 15_938_355_200),
+}
+WHOLE = "sdb"
 regs = {}
 
 
@@ -59,8 +74,9 @@ def mounts(dev):
 
 
 def drive_props(name):
-    vendor, model = DRIVES[name]
+    vendor, model, size = DRIVES[name]
     return {
+        "Size": GLib.Variant("t", size),
         "Vendor": GLib.Variant("s", vendor),
         "Model": GLib.Variant("s", model),
         "CanPowerOff": GLib.Variant("b", name == "Stick"),
@@ -80,6 +96,20 @@ def ifaces_of(dev):
             "Device": GLib.Variant("ay", list(b"/dev/" + dev.encode() + b"\0")),
         },
         U + ".Filesystem": {"MountPoints": GLib.Variant("aay", mounts(dev))},
+        U + ".Partition": {"Number": GLib.Variant("u", 1)},
+    }
+
+
+def whole_ifaces():
+    return {
+        U + ".Block": {
+            "Drive": GLib.Variant("o", D + "Stick"),
+            "IdLabel": GLib.Variant("s", ""),
+            "Size": GLib.Variant("t", DRIVES["Stick"][2]),
+            "HintSystem": GLib.Variant("b", False),
+            "HintIgnore": GLib.Variant("b", False),
+            "Device": GLib.Variant("ay", list(b"/dev/sdb\0")),
+        }
     }
 
 
@@ -88,6 +118,8 @@ def objects():
     for dev in st:
         out[B + dev] = ifaces_of(dev)
         out[D + st[dev][0]] = {U + ".Drive": drive_props(st[dev][0])}
+    if "sdb1" in st:
+        out[B + WHOLE] = whole_ifaces()
     return out
 
 
@@ -120,6 +152,14 @@ def call(_c, _sender, path, iface, method, params, inv):
         log("unmount " + name)
         inv.return_value(None)
         changed(name)
+    elif method == "OpenDevice":
+        mode, options = params.unpack()
+        log("open %s %s %s" % (name, mode, options.get("flags", 0)))
+        if name != WHOLE or not DEVICE:
+            inv.return_error_literal(Gio.dbus_error_quark(), Gio.DBusError.ACCESS_DENIED, "no device")
+            return
+        fd = os.open(DEVICE, os.O_RDWR)
+        inv.return_value_with_unix_fd_list(GLib.Variant("(h)", (0,)), Gio.UnixFDList.new_from_array([fd]))
     elif method in ("PowerOff", "Eject"):
         log(method.lower() + " " + name)
         inv.return_value(None)
@@ -146,7 +186,9 @@ def register(dev):
 def plug(mounted=False):
     st["sdb1"] = ["Stick", "STICK", 15_931_539_456, False, "/media/test/STICK" if mounted else None]
     register("sdb1")
+    regs["sdb1"].append(bus.register_object(B + WHOLE, IFACES[U + ".Block"], call, None, None))
     emit("InterfacesAdded", "(oa{sa{sv}})", (D + "Stick", {U + ".Drive": drive_props("Stick")}))
+    emit("InterfacesAdded", "(oa{sa{sv}})", (B + WHOLE, whole_ifaces()))
     emit("InterfacesAdded", "(oa{sa{sv}})", (B + "sdb1", ifaces_of("sdb1")))
     log("plugged sdb1")
     return True
@@ -158,7 +200,8 @@ def unplug():
     del st["sdb1"]
     for r in regs.pop("sdb1", []):
         bus.unregister_object(r)
-    emit("InterfacesRemoved", "(oas)", (B + "sdb1", [U + ".Block", U + ".Filesystem"]))
+    emit("InterfacesRemoved", "(oas)", (B + "sdb1", [U + ".Block", U + ".Filesystem", U + ".Partition"]))
+    emit("InterfacesRemoved", "(oas)", (B + WHOLE, [U + ".Block"]))
     emit("InterfacesRemoved", "(oas)", (D + "Stick", [U + ".Drive"]))
     log("unplugged sdb1")
     return True

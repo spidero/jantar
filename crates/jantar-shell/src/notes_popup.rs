@@ -428,6 +428,7 @@ mod tests {
             timeout: None,
             critical: false,
             transient,
+            progress: None,
         }
     }
 

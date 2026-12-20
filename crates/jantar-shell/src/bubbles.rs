@@ -33,6 +33,8 @@ const GAP: u32 = 8;
 const ICON: u32 = 40;
 const CLOSE: u32 = 18;
 const BUTTON_H: u32 = 28;
+/// The progress bar's thickness.
+const BAR_H: u32 = 6;
 const MARGIN: i32 = 12;
 const SUMMARY_LINES: usize = 2;
 const BODY_LINES: usize = 5;
@@ -50,6 +52,8 @@ struct Shown {
     body: Vec<String>,
     /// Action buttons (not "default"): the action's index in the note, x, width.
     buttons: Vec<(usize, u32, u32)>,
+    /// The progress bar's top, from the card's top (None: no bar).
+    bar: Option<u32>,
     icon: Option<(u32, Option<Pixmap>)>,
 }
 
@@ -123,9 +127,12 @@ impl Bubbles {
     ) {
         let deadline = deadline(&note, settings);
         if let Some(s) = self.shown.iter_mut().find(|s| s.note.id == note.id) {
+            // Progress updates come often: the icon is drawn again only when it changed.
+            if s.note.icon != note.icon || s.note.image != note.image {
+                s.icon = None;
+            }
             s.note = note;
             s.deadline = deadline;
-            s.icon = None;
         } else if let Some(w) = self.waiting.iter_mut().find(|w| w.id == note.id) {
             *w = note;
         } else if self.shown.len() < settings.max_visible.get() as usize {
@@ -301,6 +308,11 @@ impl Bubbles {
             let line = jantar_ui::line_height(st.px);
             let lines = (s.summary.len() + s.body.len()).max(1) as u32;
             let mut h = PAD + (lines * line).max(ICON) + PAD;
+            s.bar = s.note.progress.map(|_| {
+                let y = h;
+                h += BAR_H + PAD;
+                y
+            });
             // Buttons in a row, right-aligned.
             s.buttons.clear();
             let buttons: Vec<(usize, &str)> = (s.note.actions.iter().enumerate())
@@ -383,7 +395,13 @@ impl Bubbles {
                     .and_then(|(w, h, rgba)| render::picture(*w, *h, rgba, icon_px))
                     .or_else(|| {
                         let name = s.note.icon.as_deref()?;
-                        let path = icons.lookup(name, ICON, self.scale as u32)?;
+                        let scale = self.scale as u32;
+                        // Themes such as Adwaita have some icons only as symbolic ones.
+                        let path = icons.lookup(name, ICON, scale).or_else(|| {
+                            (!name.ends_with("-symbolic") && !name.contains('/'))
+                                .then(|| icons.lookup(&format!("{name}-symbolic"), ICON, scale))
+                                .flatten()
+                        })?;
                         jantar_xdg::icons::render(&path, icon_px)
                     });
                 s.icon = Some((icon_px, pixmap));
@@ -439,6 +457,27 @@ impl Bubbles {
                     ..Stroke::default()
                 };
                 pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+            }
+            // Progress: a track across the card, filled to the percentage.
+            if let (Some(bar), Some(pct)) = (s.bar, s.note.progress) {
+                let (bx, by, bw) = (px(PAD) as f32, px(s.top + bar) as f32, px(WIDTH - 2 * PAD) as f32);
+                let bh = px(BAR_H) as f32;
+                let a = theme.accent;
+                let mut paint = Paint {
+                    anti_alias: true,
+                    ..Paint::default()
+                };
+                paint.set_color_rgba8(a.r, a.g, a.b, 60);
+                if let Some(path) = render::rounded_path(bx, by, bw, bh, bh / 2.0) {
+                    pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+                }
+                let fill = bw * f32::from(pct.min(100)) / 100.0;
+                paint.set_color_rgba8(a.r, a.g, a.b, 255);
+                if fill >= 1.0
+                    && let Some(path) = render::rounded_path(bx, by, fill.max(bh), bh, bh / 2.0)
+                {
+                    pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+                }
             }
             // Action buttons.
             let by = s.top + s.height - PAD - BUTTON_H;
@@ -553,6 +592,7 @@ impl Shown {
             summary: Vec::new(),
             body: Vec::new(),
             buttons: Vec::new(),
+            bar: None,
             icon: None,
         }
     }

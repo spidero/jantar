@@ -89,6 +89,8 @@ use jantar_config::watch::ConfigWatcher;
 
 #[path = "dnd.rs"]
 mod dnd;
+#[path = "write_image.rs"]
+mod write_image;
 
 /// The mixer the volume popup opens (when it is installed).
 /// The brightness keys' and the wheel's step (percent).
@@ -291,6 +293,9 @@ pub struct Shell {
     /// Removable disks: the UDisks2 thread, and the disk the notification is about.
     disks: Option<crate::disks::Control>,
     disk_note: Option<crate::disks::Disk>,
+    /// A disk image being written to a stick (or asked about), and the file chooser's answer.
+    flash: Option<write_image::Job>,
+    flash_pick_tx: channel::Sender<Result<Option<PathBuf>, String>>,
     /// The clipboard history (in memory only) and the data-control device that fills it.
     clipboard: crate::clipboard::Clipboard,
     config_path: Option<PathBuf>,
@@ -552,6 +557,15 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the disks: {e}")))?;
     let disks = crate::disks::start(disk_tx);
+    let (flash_pick_tx, flash_pick_rx) = channel::channel::<Result<Option<PathBuf>, String>>();
+    event_loop
+        .handle()
+        .insert_source(flash_pick_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(picked) = event {
+                shell.flash_picked(picked);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the file chooser: {e}")))?;
 
     let (clip_tx, clip_rx) = channel::channel::<crate::clipboard::Copied>();
     event_loop
@@ -691,6 +705,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         last_shot: None,
         disks,
         disk_note: None,
+        flash: None,
+        flash_pick_tx,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
@@ -1376,6 +1392,10 @@ impl Shell {
         };
         log::info!("ipc: {command:?}");
         match command {
+            ipc::Command::WriteImage(path) => match self.flash_start(path) {
+                Ok(()) => "ok".into(),
+                Err(e) => format!("error: {e}"),
+            },
             ipc::Command::Reload => match self.reload_config() {
                 Ok(()) => "ok".into(),
                 Err(e) => format!("error: {}", e.replace('\n', " | ")),
@@ -2176,7 +2196,8 @@ impl Shell {
             scale120: entry.wallpaper.scale120(),
         };
         let list = self.shared.disks.borrow().clone();
-        let popup = crate::disks_popup::DisksPopup::new(self.lang, list, self.disks.clone());
+        let mut popup = crate::disks_popup::DisksPopup::new(self.lang, list, self.disks.clone());
+        popup.set_flash(self.flash_now());
         let beside = (widget, self.config.panel.edge);
         self.menu = ContextMenu::open_disks(&self.globals, &self.qh, place, beside, popup);
         if let Some(m) = self.menu.as_mut() {
@@ -3053,6 +3074,9 @@ impl Shell {
                     if id == DISK_NOTE {
                         self.close_note(id, notifications::Reason::Dismissed);
                         self.disk_action(&key);
+                    } else if id == write_image::FLASH_NOTE {
+                        // The progress note is replaced by the next one, not closed.
+                        self.flash_action(&key);
                     } else if id == SHOT_NOTE {
                         self.close_note(id, notifications::Reason::Dismissed);
                         self.open_shot(key == SHOT_FOLDER);
@@ -3077,7 +3101,12 @@ impl Shell {
                         self.close_note(id, notifications::Reason::Dismissed);
                     }
                 }
-                Some(notifications::Reply::Closed(id, reason)) => self.close_note(id, reason),
+                Some(notifications::Reply::Closed(id, reason)) => {
+                    if id == write_image::FLASH_NOTE {
+                        self.flash_closed();
+                    }
+                    self.close_note(id, reason);
+                }
                 None => {}
             },
             _ => {}
@@ -3227,6 +3256,7 @@ impl Shell {
                 timeout: critical.then_some(None),
                 critical,
                 transient: false,
+                progress: None,
             }));
         }
         // On the charger: the warnings are out of date.
@@ -4317,6 +4347,7 @@ impl Shell {
                     timeout: Some(Some(Duration::from_secs(4))),
                     critical: false,
                     transient: false,
+                    progress: None,
                 }
             }
             Ok(shot) => {
@@ -4353,6 +4384,7 @@ impl Shell {
                     timeout: None,
                     critical: false,
                     transient: false,
+                    progress: None,
                 }
             }
             Err(e) => {
@@ -4368,6 +4400,7 @@ impl Shell {
                     timeout: None,
                     critical: false,
                     transient: false,
+                    progress: None,
                 }
             }
         };
@@ -4405,6 +4438,7 @@ impl Shell {
                 timeout: None,
                 critical: false,
                 transient: false,
+                progress: None,
             };
         let shown = match event {
             Event::Added(disk) => {
@@ -4438,6 +4472,14 @@ impl Shell {
             Event::Ejected(Ok(name)) => note(t(Msg::DiskSafe), name, "drive-removable-media", Vec::new()),
             Event::List(list) => {
                 self.disks_changed(list);
+                return;
+            }
+            Event::Flash(progress) => {
+                self.flash_progress(progress);
+                return;
+            }
+            Event::Flashed(result) => {
+                self.flash_finished(result);
                 return;
             }
             Event::Ejected(Err(e)) | Event::Failed(e) => {
@@ -4477,6 +4519,7 @@ impl Shell {
                     timeout: Some(None),
                     critical: false,
                     transient: false,
+                    progress: None,
                 }));
                 TimeoutAction::Drop
             },
@@ -4554,6 +4597,7 @@ impl Shell {
             timeout: Some(None),
             critical: false,
             transient: false,
+            progress: None,
         }));
     }
 
@@ -4623,6 +4667,7 @@ impl Shell {
             timeout: None,
             critical: false,
             transient: false,
+            progress: None,
         }));
     }
 
@@ -5103,10 +5148,13 @@ impl Shell {
                 }
             }
             PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_disks() => {
-                if menu.disks_press(&self.globals, &mut self.text, theme, ev.position)
-                    == Some(crate::disks_popup::Press::Close)
-                {
-                    self.menu = None;
+                match menu.disks_press(&self.globals, &mut self.text, theme, ev.position) {
+                    Some(crate::disks_popup::Press::Close) => self.menu = None,
+                    Some(crate::disks_popup::Press::WriteImage) => {
+                        self.menu = None;
+                        self.flash_choose();
+                    }
+                    None => {}
                 }
             }
             PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_clip() => {

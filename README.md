@@ -70,7 +70,10 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   picture keeps the sharpest one. Settings → Keyboard shortcuts (or `[screenshot] editor`) choose what Shift+Print
   opens: this editor, only the area (saved and copied at once) or another program, such as `flameshot gui`.
 - **Removable disks:** a notification when a USB stick or card is plugged in, with Open (mounts it and opens
-  the file manager) and Eject (unmounts it and powers it off, then says it is safe to remove).
+  the file manager) and Eject (unmounts it and powers it off, then says it is safe to remove). The panel's disks
+  widget writes an .iso or .img image to a stick to start a computer from (also "Write to USB stick…" in the file
+  manager): a question before anything is overwritten, a progress bar, then the stick is read back and compared
+  (can be skipped); images that would not start anything from a stick (Windows ISOs, for one) are refused.
 - **Clipboard history:** a panel widget keeps the last 10 copied texts (in memory only, never written to disk;
   password managers' copies are skipped); a click on one puts it on the clipboard again.
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,

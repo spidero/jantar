@@ -24,7 +24,6 @@ mod night_page;
 mod notes_page;
 mod panel_page;
 mod plugins_page;
-mod portal;
 mod power_page;
 mod term_page;
 mod thumbcache;

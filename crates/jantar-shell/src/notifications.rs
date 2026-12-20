@@ -38,6 +38,8 @@ pub struct Note {
     pub critical: bool,
     /// Not kept in the history (the `transient` hint).
     pub transient: bool,
+    /// A bar under the text, 0–100 (the `value` hint).
+    pub progress: Option<u8>,
 }
 
 #[derive(Debug)]
@@ -148,6 +150,10 @@ impl Server {
                 .get("transient")
                 .and_then(|v| bool::try_from(v).ok())
                 .unwrap_or(false),
+            progress: hints
+                .get("value")
+                .and_then(|v| i32::try_from(v).ok())
+                .map(|v| v.clamp(0, 100) as u8),
         };
         log::debug!(
             "notification {id} from {:?}: {:?}, {} actions",

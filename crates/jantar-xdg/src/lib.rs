@@ -13,6 +13,8 @@ pub mod icons;
 mod ini;
 pub mod json;
 pub mod mime;
+#[cfg(feature = "portal")]
+pub mod portal;
 pub mod sha256;
 pub mod terminal;
 pub mod trash;
