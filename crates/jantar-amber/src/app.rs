@@ -128,6 +128,16 @@ pub struct App {
     tab: [usize; 2],
     active: usize,
     single: bool,
+    /// The left panel's part of the width; the line between the panels is dragged
+    /// (`resizing`), a double click on it (the last click's time) makes them equal.
+    split: f32,
+    resizing: bool,
+    last_divider: Option<Instant>,
+    /// The serial of the pointer's enter and the cursor shape set.
+    enter_serial: u32,
+    shape: Shape,
+    /// The path line of a panel being typed in.
+    path_edit: Option<crate::pathbar::PathEdit>,
     free: [Option<u64>; 2],
     pub(crate) dialog: Option<Dialog>,
     pub(crate) job: Option<Job>,
@@ -358,9 +368,9 @@ pub fn run(start: Start) -> Result<(), String> {
     };
     window.commit();
 
-    let saved = (!start.given && prefs.remember)
-        .then(crate::state::load)
-        .flatten();
+    let loaded = prefs.remember.then(crate::state::load).flatten();
+    let split = loaded.as_ref().map_or(0.5, |s| s.split);
+    let saved = loaded.filter(|_| !start.given);
     let (panels, tabs, tab, active) = match saved {
         Some(saved) => restore(saved, &prefs),
         None => (
@@ -400,12 +410,18 @@ pub fn run(start: Start) -> Result<(), String> {
         home: home(),
         text: Text::new(),
         icons: IconCache::new(),
-        layout: Layout::new(0, 0, 1.0, 14.0, &[0, 1], false),
+        layout: Layout::new(0, 0, 1.0, 14.0, &[0, 1], false, 0.5),
         tabs,
         tab,
         panels,
         active,
         single: start.single || prefs.single,
+        split,
+        resizing: false,
+        last_divider: None,
+        enter_serial: 0,
+        shape: Shape::Default,
+        path_edit: None,
         free,
         dialog: None,
         job: None,
@@ -495,6 +511,7 @@ impl App {
             tabs: [dirs(0), dirs(1)],
             shown: self.tab,
             active: self.active,
+            split: self.split,
         }
     }
 
@@ -581,7 +598,15 @@ impl App {
             ((f64::from(lh) * s).round() as u32).max(1),
         );
         let tabs_shown = self.visible().iter().any(|&i| self.tabs[i].len() > 1);
-        self.layout = Layout::new(w, h, s as f32, self.look.font_px, &self.visible(), tabs_shown);
+        self.layout = Layout::new(
+            w,
+            h,
+            s as f32,
+            self.look.font_px,
+            &self.visible(),
+            tabs_shown,
+            self.split,
+        );
         let rows = self.layout.rows();
         for p in &mut self.panels {
             p.keep_visible(rows);
@@ -646,6 +671,7 @@ impl App {
             tab: self.tab,
             popup: self.popup.as_ref(),
             drop: self.drop_target(),
+            path_edit: self.path_edit.as_ref(),
         };
         self.geo = draw::draw(
             pixmap,
@@ -1137,10 +1163,7 @@ impl App {
                     _ => Default::default(),
                 };
             }
-            Cmd::Goto => {
-                let dir = self.panels[a].dir.display().to_string();
-                self.dialog = Some(Dialog::input(tr(lang, Msg::GotoAsk).into(), dir, Action::Goto));
-            }
+            Cmd::Goto => self.edit_path(a, true),
             Cmd::Back | Cmd::Forward => {
                 if self.panel().history(cmd == Cmd::Forward) {
                     self.free[a] = free_space(&self.panels[a].dir);
@@ -1250,7 +1273,7 @@ impl App {
                     Err(e) => self.show_error(e.to_string(), Vec::new()),
                 }
             }
-            Action::Copy(_) | Action::Move(_) | Action::Goto | Action::Pack(_) | Action::Extract { .. }
+            Action::Copy(_) | Action::Move(_) | Action::Pack(_) | Action::Extract { .. }
                 if line.trim().is_empty() => {}
             Action::Extract { file, format, pick } => {
                 let dest = self.resolve(&line);
@@ -1315,14 +1338,6 @@ impl App {
             Action::SearchText(masks) => {
                 self.last_search.1 = line.clone();
                 self.start_search(masks, line);
-            }
-            Action::Goto => {
-                let dir = self.resolve(&line);
-                if dir.is_dir() {
-                    self.go(&dir);
-                } else {
-                    self.show_error(tr(self.lang, Msg::NoFolder).into(), vec![line]);
-                }
             }
             Action::Mask(on) => {
                 self.panel().mark_mask(&line, on);
@@ -2131,13 +2146,18 @@ impl App {
 
     /// A typed path: `~/…` in the home folder, a relative one in the active panel's folder.
     fn resolve(&self, line: &str) -> PathBuf {
+        self.resolve_in(self.active, line)
+    }
+
+    /// `line` as a path: `~` is the home folder, a relative path is in panel `side`'s.
+    fn resolve_in(&self, side: usize, line: &str) -> PathBuf {
         let line = line.trim();
         if let (Some(rest), Some(home)) = (line.strip_prefix('~'), &self.home)
             && (rest.is_empty() || rest.starts_with('/'))
         {
             return home.join(rest.trim_start_matches('/'));
         }
-        self.panels[self.active].dir.join(line)
+        self.panels[side].dir.join(line)
     }
 
     pub(crate) fn start_job(&mut self, kind: Kind, items: Vec<PathBuf>, dest: Option<PathBuf>) {
@@ -2523,6 +2543,11 @@ impl App {
             self.redraw();
             return;
         }
+        if self.path_edit.is_some() {
+            self.path_key(sym, event.utf8.as_deref(), ctrl);
+            self.redraw();
+            return;
+        }
         let taken = match sym {
             Keysym::KP_Add => Some(Cmd::MarkMask),
             Keysym::KP_Subtract => Some(Cmd::UnmarkMask),
@@ -2813,6 +2838,21 @@ impl App {
             self.redraw();
             return;
         }
+        if let Spot::Sugg(i) = spot {
+            if let Some(e) = &mut self.path_edit {
+                e.sel = Some(i);
+            }
+            self.path_go();
+            self.redraw();
+            return;
+        }
+        let on_line = self.layout.hit(x, y);
+        if let Some(e) = &self.path_edit
+            && on_line != Hit::Path(e.side)
+        {
+            // A click elsewhere leaves the line as it was.
+            self.path_edit = None;
+        }
         match spot {
             Spot::Title(i) => {
                 self.search.clear();
@@ -2856,16 +2896,162 @@ impl App {
                     }
                 }
             }
+            Hit::Path(panel) => {
+                if self.path_edit.is_none() {
+                    self.edit_path(panel, false);
+                }
+            }
             Hit::Panel(panel) => self.active = panel,
             Hit::Key(cmd) => self.cmd(cmd),
+            Hit::Divider => {
+                let now = Instant::now();
+                if self.last_divider.is_some_and(|t| now - t < DOUBLE_CLICK) {
+                    self.last_divider = None;
+                    self.split = 0.5;
+                } else {
+                    self.last_divider = Some(now);
+                    self.resizing = true;
+                }
+            }
             Hit::Menu | Hit::Nothing => {}
         }
         self.redraw();
     }
 
+    /// Turn the path line of panel `side` into a line to type in, all of it selected
+    /// when `all` (typing replaces it).
+    fn edit_path(&mut self, side: usize, all: bool) {
+        self.search.clear();
+        self.active = side;
+        let text = draw::edit_path(&self.panels[side], self.home.as_deref());
+        self.path_edit = Some(crate::pathbar::PathEdit::new(side, text, all));
+    }
+
+    /// A key for the path line being typed in.
+    fn path_key(&mut self, sym: Keysym, utf8: Option<&str>, ctrl: bool) {
+        use crate::pathbar::Key as K;
+        let key = match sym {
+            Keysym::Escape => {
+                self.path_edit = None;
+                return;
+            }
+            Keysym::Return | Keysym::KP_Enter => {
+                self.path_go();
+                return;
+            }
+            Keysym::l | Keysym::L if ctrl => {
+                if let Some(e) = &mut self.path_edit {
+                    e.all = true;
+                }
+                return;
+            }
+            Keysym::BackSpace if ctrl => K::DeleteWord,
+            Keysym::w if ctrl => K::DeleteWord,
+            Keysym::u if ctrl => K::Clear,
+            Keysym::BackSpace => K::Backspace,
+            Keysym::Delete | Keysym::KP_Delete => K::Delete,
+            Keysym::Left | Keysym::KP_Left => K::Left,
+            Keysym::Right | Keysym::KP_Right => K::Right,
+            Keysym::Home | Keysym::KP_Home => K::Home,
+            Keysym::End | Keysym::KP_End => K::End,
+            Keysym::Up | Keysym::KP_Up => K::Up,
+            Keysym::Down | Keysym::KP_Down => K::Down,
+            Keysym::Tab => K::Tab,
+            _ => match utf8 {
+                Some(t) if !ctrl && !t.is_empty() => K::Text(t),
+                _ => return,
+            },
+        };
+        let Some(mut e) = self.path_edit.take() else {
+            return;
+        };
+        if e.key(key) {
+            let side = e.side;
+            let hidden = self.panels[side].show_hidden;
+            e.suggest(|t| self.resolve_in(side, t), hidden);
+        }
+        self.path_edit = Some(e);
+    }
+
+    /// Enter on the path line: show the folder typed (or picked); a file's folder with
+    /// the file under the cursor. What is not there is drawn as an error.
+    fn path_go(&mut self) {
+        let Some(e) = &self.path_edit else { return };
+        let (side, target) = (e.side, e.target().to_string());
+        let path = tidy(&self.resolve_in(side, &target));
+        self.active = side;
+        let result = if path.is_dir() {
+            Some(self.panels[side].go(&path, None).map(|()| path.clone()))
+        } else if path.is_file()
+            && let (Some(dir), Some(name)) = (path.parent(), path.file_name())
+        {
+            let name = name.to_string_lossy().into_owned();
+            Some(self.panels[side].go(dir, Some(&name)).map(|()| dir.to_path_buf()))
+        } else {
+            None
+        };
+        match result {
+            Some(Ok(dir)) => {
+                self.free[side] = free_space(&dir);
+                self.path_edit = None;
+            }
+            Some(Err(err)) => {
+                self.path_edit = None;
+                self.show_error(format!("{}: {err}", path.display()), Vec::new());
+            }
+            None => {
+                if let Some(e) = &mut self.path_edit {
+                    e.bad = true;
+                    e.sel = None;
+                }
+            }
+        }
+    }
+
+    /// The pointer moved with the line between the panels held.
+    fn resize(&mut self) {
+        let (x, _) = self.device(self.pointer_at);
+        let w = self.layout.w.max(1) as f32;
+        let split = (x as f32 / w).clamp(draw::SPLIT_MIN, 1.0 - draw::SPLIT_MIN);
+        if (split - self.split).abs() > f32::EPSILON {
+            self.split = split;
+            self.redraw();
+        }
+    }
+
+    /// The cursor: arrows over the line between the panels, a text cursor over a path line.
+    fn update_shape(&mut self) {
+        let (x, y) = self.device(self.pointer_at);
+        let over = || {
+            if self.dialog.is_some() || self.menu.is_some() || self.popup.is_some() || self.viewer.is_some() {
+                return Shape::Default;
+            }
+            match self.layout.hit(x, y) {
+                Hit::Divider => Shape::ColResize,
+                Hit::Path(_) => Shape::Text,
+                _ => Shape::Default,
+            }
+        };
+        let shape = if self.resizing { Shape::ColResize } else { over() };
+        if shape != self.shape
+            && let Some(device) = &self.shape_device
+        {
+            device.set_shape(self.enter_serial, shape);
+            self.shape = shape;
+        }
+    }
+
     /// The pointer moved: an open menu follows it.
     fn hover(&mut self) {
         let (x, y) = self.device(self.pointer_at);
+        if let Some(e) = &mut self.path_edit
+            && let Spot::Sugg(i) = self.geo.at(x, y)
+            && e.sel != Some(i)
+        {
+            e.sel = Some(i);
+            self.redraw();
+            return;
+        }
         if let Some(popup) = &mut self.popup {
             if let Spot::Pop(i) = self.geo.at(x, y)
                 && popup.sel != Some(i)
@@ -3644,22 +3830,39 @@ impl PointerHandler for App {
                     {
                         self.shape_device = Some(shapes.get_shape_device(pointer, &self.qh));
                     }
+                    self.enter_serial = *serial;
+                    self.shape = Shape::Default;
                     if let Some(device) = &self.shape_device {
                         device.set_shape(*serial, Shape::Default);
                     }
+                    self.update_shape();
                 }
                 PointerEventKind::Press { button, serial, .. } if *button == BTN_LEFT => {
                     self.dnd.serial = *serial;
                     self.click();
-                    self.press_row(*serial);
+                    if !self.resizing {
+                        self.press_row(*serial);
+                    }
                 }
-                PointerEventKind::Release { button, .. } if *button == BTN_LEFT => self.pressed = None,
+                PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
+                    self.pressed = None;
+                    self.resizing = false;
+                    self.update_shape();
+                }
                 PointerEventKind::Press { button, .. } if *button == BTN_RIGHT => self.right_click(),
                 PointerEventKind::Motion { .. } => {
-                    self.drag_maybe();
-                    self.hover();
+                    if self.resizing {
+                        self.resize();
+                    } else {
+                        self.drag_maybe();
+                        self.hover();
+                    }
+                    self.update_shape();
                 }
-                PointerEventKind::Leave { .. } => self.pressed = None,
+                PointerEventKind::Leave { .. } => {
+                    self.pressed = None;
+                    self.resizing = false;
+                }
                 PointerEventKind::Axis { vertical, .. } => {
                     let steps = if vertical.discrete != 0 {
                         vertical.discrete as isize
@@ -3718,9 +3921,35 @@ impl Dispatch2<WpFractionalScaleV1, App> for FractionalScale {
     }
 }
 
+/// `path` written out plainly: no trailing slash, no "." and ".." taken off with the
+/// folder before it (by the text, not following links), as a typed path should show.
+fn tidy(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !out.pop() && !out.has_root() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_paths_tidied() {
+        assert_eq!(tidy(Path::new("/a/b/")), PathBuf::from("/a/b"));
+        assert_eq!(tidy(Path::new("/a/./b/../c")), PathBuf::from("/a/c"));
+        assert_eq!(tidy(Path::new("/")), PathBuf::from("/"));
+        assert_eq!(tidy(Path::new("/..")), PathBuf::from("/"));
+    }
 
     #[test]
     fn open_with_list() {

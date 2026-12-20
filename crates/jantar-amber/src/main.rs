@@ -12,6 +12,7 @@ mod draw;
 mod menu;
 mod ops;
 mod panel;
+mod pathbar;
 mod perms;
 mod rename;
 mod state;

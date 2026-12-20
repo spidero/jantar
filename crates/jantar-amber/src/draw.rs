@@ -13,6 +13,7 @@ use crate::dialog::{Dialog, Press};
 use crate::menu::{self, Cmd, MENUS, Popup};
 use crate::ops::{Job, Kind};
 use crate::panel::{Entry, Panel, SortKey};
+use crate::pathbar::{self, PathEdit};
 use crate::tr::{self, Msg, tr};
 
 /// The bar: key label, text, command.
@@ -71,7 +72,12 @@ pub struct Layout {
     pub menu: Rect,
     pub bar: Rect,
     pub panels: Vec<PanelBox>,
+    /// Where the line between two panels can be dragged (a little wider than it).
+    pub divider: Option<Rect>,
 }
+
+/// How far each panel can be narrowed: a share of the width.
+pub const SPLIT_MIN: f32 = 0.15;
 
 /// What is under the pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +87,10 @@ pub enum Hit {
         panel: usize,
         row: usize,
     },
+    /// The path line of a panel.
+    Path(usize),
+    /// The line between the panels.
+    Divider,
     /// Elsewhere on a panel.
     Panel(usize),
     Key(Cmd),
@@ -95,8 +105,8 @@ fn dp(s: f32, v: f32) -> u32 {
 
 impl Layout {
     /// The layout of a `w`×`h` buffer at scale `s`, showing panels `visible`, with a
-    /// tab row when `tabs`.
-    pub fn new(w: u32, h: u32, s: f32, font_px: f32, visible: &[usize], tabs: bool) -> Self {
+    /// tab row when `tabs`; two panels share the width at `split` (the left one's part).
+    pub fn new(w: u32, h: u32, s: f32, font_px: f32, visible: &[usize], tabs: bool, split: f32) -> Self {
         let px = font_px * s;
         let lh = line_height(px);
         let path_h = lh + dp(s, 12.0);
@@ -124,7 +134,12 @@ impl Layout {
         };
         let gap = dp(s, 1.0).max(1);
         let n = visible.len().max(1) as u32;
-        let each = w.saturating_sub(gap * (n - 1)) / n;
+        let room = w.saturating_sub(gap * (n - 1));
+        let first = if n == 2 {
+            (room as f32 * split.clamp(SPLIT_MIN, 1.0 - SPLIT_MIN)).round() as u32
+        } else {
+            room
+        };
         let foot_y = bar.y.saturating_sub(foot_h);
         let tabs_y = menu_h;
         let top_y = menu_h + tab_h;
@@ -135,11 +150,11 @@ impl Layout {
             .iter()
             .enumerate()
             .map(|(i, &index)| {
-                let x = i as u32 * (each + gap);
+                let x = if i == 0 { 0 } else { first + gap };
                 PanelBox {
                     index,
                     x,
-                    w: if i as u32 == n - 1 { w - x } else { each },
+                    w: if i as u32 == n - 1 { w - x } else { first },
                     tabs_y,
                     top_y,
                     head_y,
@@ -149,6 +164,13 @@ impl Layout {
                 }
             })
             .collect();
+        let grab = dp(s, 4.0);
+        let divider = (n == 2).then(|| Rect {
+            x: first.saturating_sub(grab),
+            y: menu_h,
+            w: gap + 2 * grab,
+            h: bar.y.saturating_sub(menu_h),
+        });
         Self {
             w,
             h,
@@ -161,6 +183,7 @@ impl Layout {
             menu,
             bar,
             panels,
+            divider,
         }
     }
 
@@ -179,8 +202,18 @@ impl Layout {
             let i = ((x / each.max(1)) as usize).min(KEYS.len() - 1);
             return KEYS.get(i).map_or(Hit::Nothing, |k| Hit::Key(k.2));
         }
+        if self
+            .divider
+            .as_ref()
+            .is_some_and(|d| inside(d, x as i32, y as i32))
+        {
+            return Hit::Divider;
+        }
         for p in &self.panels {
             if x >= p.x && x < p.x + p.w {
+                if y >= p.top_y && y < p.top_y + self.path_h {
+                    return Hit::Path(p.index);
+                }
                 if y >= p.rows_y && y < p.rows_y + p.rows as u32 * self.row_h {
                     let row = ((y - p.rows_y) / self.row_h) as usize;
                     return Hit::Row { panel: p.index, row };
@@ -214,6 +247,8 @@ pub struct Scene<'a> {
     pub popup: Option<&'a Popup>,
     /// The row a drag from another program would drop into (panel, entry).
     pub drop: Option<(usize, Option<usize>)>,
+    /// The path line being typed in.
+    pub path_edit: Option<&'a PathEdit>,
 }
 
 /// Where the drawn controls are, for the pointer.
@@ -236,6 +271,9 @@ pub struct Geometry {
     pub popup: Option<Rect>,
     /// The popup's usable lines (rectangle, index).
     pub pops: Vec<(Rect, usize)>,
+    /// The folders offered under the path line (rectangle, index).
+    pub sugg: Vec<(Rect, usize)>,
+    pub sugg_box: Option<Rect>,
 }
 
 /// A spot of [`Geometry`] under the pointer.
@@ -253,6 +291,10 @@ pub enum Spot {
     /// In the dialog, on nothing.
     Dialog,
     Tab(usize, usize),
+    /// A folder offered under the path line.
+    Sugg(usize),
+    /// Under the path line, not on a folder.
+    SuggBox,
     Pop(usize),
     /// In the popup, not on a usable line.
     PopBox,
@@ -289,6 +331,12 @@ impl Geometry {
             if inside(p, x, y) {
                 return Spot::PopBox;
             }
+        }
+        if let Some(&(_, i)) = self.sugg.iter().find(|(r, _)| inside(r, x, y)) {
+            return Spot::Sugg(i);
+        }
+        if self.sugg_box.as_ref().is_some_and(|r| inside(r, x, y)) {
+            return Spot::SuggBox;
         }
         if let Some(&(_, p, i)) = self.tabs.iter().find(|(r, _, _)| inside(r, x, y)) {
             return Spot::Tab(p, i);
@@ -448,6 +496,11 @@ fn folder_path(panel: &Panel, lang: Lang, home: Option<&Path>) -> String {
     disk_path(panel, home)
 }
 
+/// The path line's text when it is typed in: the folder on disk, `~` for the home folder.
+pub fn edit_path(panel: &Panel, home: Option<&Path>) -> String {
+    disk_path(panel, home)
+}
+
 fn disk_path(panel: &Panel, home: Option<&Path>) -> String {
     match home.and_then(|h| panel.dir.strip_prefix(h).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
@@ -478,6 +531,11 @@ pub fn draw(
     fill(pm, 0, 0, lay.w, lay.bar.y, divider);
     for b in &lay.panels {
         draw_panel(pm, text, icons, look, lay, b, scene, &mut geo);
+    }
+    if let Some(e) = scene.path_edit
+        && let Some(b) = lay.panels.iter().find(|b| b.index == e.side)
+    {
+        draw_suggestions(pm, text, icons, look, lay, b, e, scene.lang, &mut geo);
     }
     draw_bar(pm, text, look, lay, scene);
     draw_menu_bar(pm, text, look, lay, scene, &mut geo);
@@ -848,11 +906,16 @@ fn draw_panel(
         (mix(look.bg, look.fg, 0.08), look.fg)
     };
     fill(pm, b.x, b.top_y, b.w, lay.path_h, title_bg);
-    let path = shown_path(panel, scene.lang, scene.home);
-    let st = style(look, lay.px, title_fg);
-    let shown = text.ellipsize(&path, &st, b.w.saturating_sub(2 * pad));
-    let ty = (b.top_y + lay.path_h.saturating_sub(lay.lh) / 2) as i32;
-    text.draw(pm, &shown, &st, (b.x + pad) as i32, ty, clip);
+    match scene.path_edit.filter(|e| e.side == b.index) {
+        Some(e) => draw_path_edit(pm, text, look, lay, b, e),
+        None => {
+            let path = shown_path(panel, scene.lang, scene.home);
+            let st = style(look, lay.px, title_fg);
+            let shown = text.ellipsize(&path, &st, b.w.saturating_sub(2 * pad));
+            let ty = (b.top_y + lay.path_h.saturating_sub(lay.lh) / 2) as i32;
+            text.draw(pm, &shown, &st, (b.x + pad) as i32, ty, clip);
+        }
+    }
 
     // Column heads.
     let small = lay.px * 0.86;
@@ -1075,6 +1138,173 @@ fn draw_panel(
         );
     } else {
         text.draw(pm, &foot, &fs, (b.x + pad) as i32, fy, clip);
+    }
+}
+
+/// The path line typed in: a field with the caret, the text scrolled to keep it in view.
+fn draw_path_edit(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, b: &PanelBox, e: &PathEdit) {
+    let s = lay.s;
+    let pad = dp(s, 10.0);
+    let inset = dp(s, 3.0);
+    let field = Rect {
+        x: b.x + inset,
+        y: b.top_y + inset,
+        w: b.w.saturating_sub(2 * inset),
+        h: lay.path_h.saturating_sub(2 * inset),
+    };
+    let error = Color::rgb(0xd0, 0x3a, 0x3a);
+    let edge = if e.bad { error } else { look.accent };
+    fill(pm, field.x, field.y, field.w, field.h, look.bg);
+    outline(pm, field.x, field.y, field.w, field.h, dp(s, 2.0).max(1), edge);
+    let st = style(look, lay.px, if e.bad { error } else { look.fg });
+    let room = field.w.saturating_sub(2 * (pad - inset)) as i32;
+    let caret_x = text.measure(&e.text[..e.caret], &st).0 as i32;
+    let full_w = text.measure(&e.text, &st).0 as i32;
+    // Scrolled so that the caret stays in the field.
+    let shift = (caret_x - room + dp(s, 2.0) as i32).max(0);
+    let x0 = (b.x + pad) as i32 - shift;
+    let ty = (b.top_y + lay.path_h.saturating_sub(lay.lh) / 2) as i32;
+    let inner = Rect {
+        x: field.x + dp(s, 2.0),
+        y: field.y,
+        w: field.w.saturating_sub(dp(s, 4.0)),
+        h: field.h,
+    };
+    if e.all && !e.text.is_empty() {
+        let sx = x0.max(inner.x as i32);
+        let sw = (x0 + full_w).min((inner.x + inner.w) as i32) - sx;
+        if sw > 0 {
+            fill(
+                pm,
+                sx as u32,
+                ty as u32,
+                sw as u32,
+                lay.lh,
+                mix(look.bg, look.accent, 0.35),
+            );
+        }
+    }
+    text.draw(pm, &e.text, &st, x0, ty, inner);
+    if !e.all {
+        let cx = (x0 + caret_x).max(inner.x as i32) as u32;
+        fill(pm, cx, ty as u32, dp(s, 1.5).max(1), lay.lh, look.fg);
+    }
+}
+
+/// The folders offered for the path line, in a list under it.
+#[allow(clippy::too_many_arguments)]
+fn draw_suggestions(
+    pm: &mut Pixmap,
+    text: &mut Text,
+    icons: &mut IconCache,
+    look: &Look,
+    lay: &Layout,
+    b: &PanelBox,
+    e: &PathEdit,
+    lang: Lang,
+    geo: &mut Geometry,
+) {
+    let s = lay.s;
+    let pad = dp(s, 10.0);
+    let inset = dp(s, 3.0);
+    let item_h = lay.row_h;
+    if e.bad {
+        // Enter found nothing there: said under the line.
+        let (x, y) = (b.x + inset, b.top_y + lay.path_h);
+        let st = style(look, lay.px, Color::rgb(0xd0, 0x3a, 0x3a));
+        let msg = tr(lang, Msg::NoFolder);
+        let w = (text.measure(msg, &st).0 + 2 * pad).min(b.w.saturating_sub(2 * inset));
+        fill(pm, x, y, w, item_h, look.bg);
+        outline(
+            pm,
+            x,
+            y,
+            w,
+            item_h,
+            dp(s, 1.0).max(1),
+            mix(look.bg, look.fg, 0.25),
+        );
+        let r = Rect { x, y, w, h: item_h };
+        let ty = (y + item_h.saturating_sub(lay.lh) / 2) as i32;
+        text.draw(pm, msg, &st, (x + pad) as i32, ty, r);
+        return;
+    }
+    if e.sugg.is_empty() {
+        return;
+    }
+    let shown = e.sugg.len().min(pathbar::ROWS);
+    let x = b.x + inset;
+    let y = b.top_y + lay.path_h;
+    let w = b.w.saturating_sub(2 * inset);
+    let h = (shown as u32 * item_h + dp(s, 6.0)).min(lay.bar.y.saturating_sub(y));
+    let r = Rect { x, y, w, h };
+    fill(
+        pm,
+        x + dp(s, 3.0),
+        y + dp(s, 3.0),
+        w,
+        h,
+        mix(look.bg, Color::rgb(0, 0, 0), 0.35),
+    );
+    fill(pm, x, y, w, h, look.bg);
+    outline(pm, x, y, w, h, dp(s, 1.0).max(1), mix(look.bg, look.fg, 0.25));
+    geo.sugg_box = Some(r);
+    let icon_px = dp(s, 16.0);
+    let muted = mix(look.fg, look.bg, 0.45);
+    let mut iy = y + dp(s, 3.0);
+    for i in e.top..(e.top + shown).min(e.sugg.len()) {
+        let row = Rect {
+            x: x + dp(s, 3.0),
+            y: iy,
+            w: w.saturating_sub(dp(s, 6.0)),
+            h: item_h,
+        };
+        if iy + item_h > y + h {
+            break;
+        }
+        let picked = e.sel == Some(i);
+        let fg = if picked {
+            fill(pm, row.x, row.y, row.w, row.h, look.accent);
+            on(look.accent)
+        } else {
+            look.fg
+        };
+        if let Some(icon) = icons.named("folder", icon_px) {
+            pm.draw_pixmap(
+                (x + pad) as i32,
+                (iy + item_h.saturating_sub(icon.height()) / 2) as i32,
+                icon.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        // The folder above in a dimmer colour, the name as it is.
+        let full = e.sugg[i].trim_end_matches('/');
+        let (head, name) = full.rsplit_once('/').map_or(("", full), |(h, n)| (h, n));
+        let ty = (iy + item_h.saturating_sub(lay.lh) / 2) as i32;
+        let tx = (x + pad + icon_px + dp(s, 8.0)) as i32;
+        let st = style(look, lay.px, fg);
+        let label = text.ellipsize(name, &st, w.saturating_sub(pad * 2 + icon_px + dp(s, 8.0)));
+        text.draw(pm, &label, &st, tx, ty, r);
+        let nw = text.measure(&label, &st).0 as i32;
+        if !head.is_empty() {
+            let hs = style(
+                look,
+                lay.px * 0.86,
+                if picked { mix(fg, look.accent, 0.3) } else { muted },
+            );
+            let hy = (iy + item_h.saturating_sub(line_height(lay.px * 0.86)) / 2) as i32;
+            let hint = format!("{head}/");
+            let room = (x + w).saturating_sub(pad) as i32 - (tx + nw + dp(s, 12.0) as i32);
+            if room > dp(s, 40.0) as i32 {
+                let hint = text.ellipsize(&hint, &hs, room as u32);
+                let hw = text.measure(&hint, &hs).0 as i32;
+                text.draw(pm, &hint, &hs, (x + w - pad) as i32 - hw, hy, r);
+            }
+        }
+        geo.sugg.push((row, i));
+        iy += item_h;
     }
 }
 
@@ -1522,7 +1752,7 @@ mod tests {
 
     #[test]
     fn hits() {
-        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false);
+        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5);
         assert_eq!(lay.panels.len(), 2);
         let p1 = lay.panels[1];
         assert_eq!(
@@ -1533,13 +1763,23 @@ mod tests {
             lay.hit(5, (lay.panels[0].rows_y + lay.row_h * 2 + 1) as i32),
             Hit::Row { panel: 0, row: 2 }
         );
-        assert_eq!(lay.hit(5, lay.menu.h as i32 + 2), Hit::Panel(0));
+        assert_eq!(lay.hit(5, lay.menu.h as i32 + 2), Hit::Path(0));
+        assert_eq!(lay.hit(5, lay.panels[0].head_y as i32 + 2), Hit::Panel(0));
+        assert_eq!(lay.hit(lay.panels[0].w as i32, 300), Hit::Divider);
         assert_eq!(lay.hit(1, lay.bar.y as i32 + 2), Hit::Key(Cmd::Keys));
         assert_eq!(lay.hit(5, 3), Hit::Menu);
         assert_eq!(lay.hit(999, lay.bar.y as i32 + 2), Hit::Key(Cmd::Quit));
-        let one = Layout::new(1000, 600, 1.0, 14.0, &[1], true);
+        let wide = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.7);
+        assert_eq!(
+            (wide.panels[0].w, wide.panels[1].x, wide.panels[1].w),
+            (699, 700, 300)
+        );
+        let narrow = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.01);
+        assert_eq!(narrow.panels[0].w, (999.0 * SPLIT_MIN).round() as u32);
+        let one = Layout::new(1000, 600, 1.0, 14.0, &[1], true, 0.7);
         assert_eq!(one.panels[0].w, 1000);
-        assert_eq!(one.hit(900, one.menu.h as i32 + 2), Hit::Panel(1));
+        assert!(one.divider.is_none());
+        assert_eq!(one.hit(900, one.panels[0].head_y as i32 + 2), Hit::Panel(1));
         assert!(one.tab_h > 0 && one.panels[0].top_y == one.menu.h + one.tab_h);
     }
 }

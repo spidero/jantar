@@ -1,17 +1,30 @@
 //! The tabs and folders of the last session (`[amber] remember`), kept in
 //! `$XDG_STATE_HOME/jantar/amber-tabs`: one line per tab, `L` or `R` for the panel, `*`
 //! after it for the tab shown, a space and the folder; `active R` when the right panel had
-//! the focus.
+//! the focus; `split 0.620` when the left panel took more or less than half the width.
 
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Saved {
     /// The folders of the tabs of each panel.
     pub tabs: [Vec<PathBuf>; 2],
     /// The tab shown in each panel.
     pub shown: [usize; 2],
     pub active: usize,
+    /// The left panel's part of the width.
+    pub split: f32,
+}
+
+impl Default for Saved {
+    fn default() -> Self {
+        Self {
+            tabs: Default::default(),
+            shown: [0, 0],
+            active: 0,
+            split: 0.5,
+        }
+    }
 }
 
 fn path() -> Option<PathBuf> {
@@ -55,6 +68,9 @@ fn format(s: &Saved) -> String {
     if s.active == 1 {
         out.push_str("active R\n");
     }
+    if (s.split - 0.5).abs() > 0.001 {
+        out.push_str(&format!("split {:.3}\n", s.split));
+    }
     out
 }
 
@@ -63,6 +79,12 @@ fn parse(text: &str) -> Option<Saved> {
     for line in text.lines() {
         if line == "active R" {
             s.active = 1;
+            continue;
+        }
+        if let Some(v) = line.strip_prefix("split ").and_then(|v| v.parse::<f32>().ok()) {
+            if v.is_finite() {
+                s.split = v.clamp(0.0, 1.0);
+            }
             continue;
         }
         let Some((head, dir)) = line.split_once(' ') else {
@@ -98,8 +120,12 @@ mod tests {
             ],
             shown: [1, 0],
             active: 1,
+            split: 0.625,
         };
-        assert_eq!(format(&s), "L /home/a\nL* /tmp/with space\nR* /\nactive R\n");
+        assert_eq!(
+            format(&s),
+            "L /home/a\nL* /tmp/with space\nR* /\nactive R\nsplit 0.625\n"
+        );
         assert_eq!(parse(&format(&s)), Some(s));
     }
 

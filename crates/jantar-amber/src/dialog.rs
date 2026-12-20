@@ -13,8 +13,6 @@ pub enum Action {
     Trash(Vec<PathBuf>),
     /// Give this entry the typed name.
     Rename(PathBuf),
-    /// Show the typed folder in the active panel.
-    Goto,
     /// Out of the Trash for good.
     Delete(Vec<PathBuf>),
     EmptyTrash,
@@ -325,7 +323,7 @@ mod tests {
             id: format!("{n}.desktop"),
             note: String::new(),
         };
-        let mut d = Dialog::input("Open with".into(), String::new(), Action::Goto);
+        let mut d = Dialog::input("Open with".into(), String::new(), Action::NewFolder);
         d.choices = Some(Choices::new((0..12).map(|i| row(&i.to_string())).collect()));
         d.key(Key::Up);
         let c = d.choices.as_ref().expect("list");
