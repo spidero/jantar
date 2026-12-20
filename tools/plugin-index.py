@@ -61,6 +61,11 @@ def plugin(d):
     places = m.get("places", ["panel"])
     if not isinstance(places, list) or not places or not set(places) <= PLACES:
         fail(f"{name}: places must be \"panel\" and/or \"desktop\"")
+    multiple = m.get("multiple", False)
+    if not isinstance(multiple, bool):
+        fail(f"{name}: multiple is true or false")
+    if multiple and "desktop" not in places:
+        fail(f"{name}: multiple needs \"desktop\" in places")
     requires = m.get("requires", [])
     if not isinstance(requires, list) or not all(isinstance(r, str) and FILE.match(r) for r in requires):
         fail(f"{name}: requires is a list of program names")
@@ -90,6 +95,8 @@ def plugin(d):
         "requires": requires,
         "files": files,
     }
+    if multiple:
+        entry["multiple"] = True
     if isinstance(m.get("icon"), str):
         entry["icon"] = m["icon"]
     return entry

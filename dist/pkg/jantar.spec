@@ -12,6 +12,7 @@ Summary:        Lightweight graphical shell for Wayland (on labwc)
 License:        GPL-3.0-or-later
 URL:            https://github.com/spidero/jantar
 Packager:       Piotr Skwarna <piotr@skwarna.eu>
+Requires:       jantar-amber = %{version}-%{release}
 Requires:       labwc
 # The plugin catalog: downloads and its signature (jantar-shell plugin, settings).
 Requires:       curl
@@ -41,6 +42,15 @@ Jantar is a lightweight graphical shell for Wayland written in Rust: wallpaper, 
 desktop icons and a settings application, running on the labwc compositor. Choose the
 "Jantar" session on the login screen.
 
+%package -n jantar-amber
+Summary:        Two-panel file manager of the Jantar shell
+Recommends:     xdg-utils
+
+%description -n jantar-amber
+Amber is a simple two-panel file manager driven by the keyboard (F5 copy, F6 move,
+F7 new folder, F8 to the Trash), part of the Jantar shell. In the Jantar session it opens
+folders and the Trash.
+
 %install
 cp -a %{staging}/. %{buildroot}/
 
@@ -59,3 +69,9 @@ cp -a %{staging}/. %{buildroot}/
 /usr/share/wayland-sessions/jantar.desktop
 /usr/share/sddm/themes/jantar/
 /usr/share/xdg-desktop-portal/jantar-portals.conf
+
+%files -n jantar-amber
+%license /usr/share/licenses/jantar-amber/LICENSE
+/usr/bin/jantar-amber
+/usr/share/applications/jantar-amber.desktop
+/usr/share/applications/jantar-mimeapps.list

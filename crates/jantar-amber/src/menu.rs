@@ -1,0 +1,344 @@
+//! The commands of amber and the menu bar that lists them (File, Mark, Commands, View,
+//! Help), each with its key. The function key bar and the keys reach the same commands.
+
+use crate::tr::Msg;
+
+/// Everything amber can be told to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cmd {
+    Open,
+    OpenWith,
+    View,
+    Edit,
+    Properties,
+    Perms,
+    Rename,
+    MultiRename,
+    Copy,
+    Move,
+    NewFolder,
+    Trash,
+    Pack,
+    Unpack,
+    WriteImage,
+    Quit,
+    MarkToggle,
+    MarkAll,
+    UnmarkAll,
+    InvertMarks,
+    MarkMask,
+    UnmarkMask,
+    Compare,
+    Sync,
+    ClipCopy,
+    ClipCut,
+    Paste,
+    Goto,
+    Places,
+    Search,
+    Favourites,
+    AddFavourite,
+    RemoveFavourite,
+    NewTab,
+    CloseTab,
+    NextTab,
+    Back,
+    Forward,
+    Home,
+    Reload,
+    Swap,
+    Restore,
+    Delete,
+    EmptyTrash,
+    SortName,
+    SortExt,
+    SortDate,
+    SortSize,
+    Hidden,
+    Panels,
+    Menu,
+    Keys,
+    About,
+    Settings,
+}
+
+/// One line of a menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Item {
+    pub msg: Msg,
+    /// Its key, as shown ("" without one).
+    pub key: &'static str,
+    pub cmd: Cmd,
+}
+
+const fn item(msg: Msg, key: &'static str, cmd: Cmd) -> Option<Item> {
+    Some(Item { msg, key, cmd })
+}
+
+/// `None` is a separator.
+pub type Menu = (Msg, &'static [Option<Item>]);
+
+pub const MENUS: [Menu; 5] = [
+    (
+        Msg::MenuFile,
+        &[
+            item(Msg::Open, "Enter", Cmd::Open),
+            item(Msg::OpenWith, "Shift+Enter", Cmd::OpenWith),
+            item(Msg::View, "F3", Cmd::View),
+            item(Msg::Edit, "F4", Cmd::Edit),
+            item(Msg::Rename, "F2", Cmd::Rename),
+            item(Msg::MultiRename, "Ctrl+M", Cmd::MultiRename),
+            item(Msg::Copy, "F5", Cmd::Copy),
+            item(Msg::Move, "F6", Cmd::Move),
+            item(Msg::NewFolder, "F7", Cmd::NewFolder),
+            item(Msg::ToTrash, "F8", Cmd::Trash),
+            item(Msg::Pack, "Alt+F5", Cmd::Pack),
+            item(Msg::Unpack, "Alt+F9", Cmd::Unpack),
+            item(Msg::WriteImage, "", Cmd::WriteImage),
+            item(Msg::Properties, "Alt+Enter", Cmd::Properties),
+            item(Msg::ChangePerms, "Alt+A", Cmd::Perms),
+            None,
+            item(Msg::Quit, "F10", Cmd::Quit),
+        ],
+    ),
+    (
+        Msg::MenuMark,
+        &[
+            item(Msg::MarkToggle, "Insert", Cmd::MarkToggle),
+            item(Msg::MarkAll, "Ctrl+A", Cmd::MarkAll),
+            item(Msg::UnmarkAll, "Ctrl+Shift+A", Cmd::UnmarkAll),
+            item(Msg::InvertMarks, "Num *", Cmd::InvertMarks),
+            None,
+            item(Msg::MarkMask, "Num +", Cmd::MarkMask),
+            item(Msg::UnmarkMask, "Num −", Cmd::UnmarkMask),
+            item(Msg::Compare, "Shift+F2", Cmd::Compare),
+            None,
+            item(Msg::ClipCopy, "Ctrl+C", Cmd::ClipCopy),
+            item(Msg::ClipCut, "Ctrl+X", Cmd::ClipCut),
+            item(Msg::Paste, "Ctrl+V", Cmd::Paste),
+        ],
+    ),
+    (
+        Msg::MenuCommands,
+        &[
+            item(Msg::Goto, "Ctrl+L", Cmd::Goto),
+            item(Msg::Places, "Alt+F1", Cmd::Places),
+            item(Msg::Search, "Alt+F7", Cmd::Search),
+            item(Msg::Sync, "", Cmd::Sync),
+            item(Msg::Favourites, "Ctrl+D", Cmd::Favourites),
+            item(Msg::Back, "Alt+←", Cmd::Back),
+            item(Msg::Forward, "Alt+→", Cmd::Forward),
+            item(Msg::HomeDir, "Alt+Home", Cmd::Home),
+            item(Msg::Swap, "Ctrl+U", Cmd::Swap),
+            item(Msg::Reload, "Ctrl+R", Cmd::Reload),
+            None,
+            item(Msg::NewTab, "Ctrl+T", Cmd::NewTab),
+            item(Msg::CloseTab, "Ctrl+W", Cmd::CloseTab),
+            item(Msg::NextTab, "Ctrl+Tab", Cmd::NextTab),
+            None,
+            item(Msg::Restore, "", Cmd::Restore),
+            item(Msg::DeleteForever, "", Cmd::Delete),
+            item(Msg::EmptyTrash, "", Cmd::EmptyTrash),
+        ],
+    ),
+    (
+        Msg::MenuView,
+        &[
+            item(Msg::SortName, "Ctrl+F3", Cmd::SortName),
+            item(Msg::SortExt, "Ctrl+F4", Cmd::SortExt),
+            item(Msg::SortDate, "Ctrl+F5", Cmd::SortDate),
+            item(Msg::SortSize, "Ctrl+F6", Cmd::SortSize),
+            None,
+            item(Msg::HiddenFiles, "Ctrl+H", Cmd::Hidden),
+            item(Msg::TwoPanels, "Ctrl+P", Cmd::Panels),
+            None,
+            item(Msg::Settings, "", Cmd::Settings),
+        ],
+    ),
+    (
+        Msg::MenuHelp,
+        &[
+            item(Msg::KeysHelp, "F1", Cmd::Keys),
+            item(Msg::About, "", Cmd::About),
+        ],
+    ),
+];
+
+/// How a command looks in its menu right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct State {
+    pub enabled: bool,
+    /// A tick (on/off) for settings; `None` for plain commands.
+    pub checked: Option<bool>,
+}
+
+/// The open menu and its highlighted item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Open {
+    pub menu: usize,
+    pub item: Option<usize>,
+}
+
+impl Open {
+    pub fn items(&self) -> &'static [Option<Item>] {
+        MENUS.get(self.menu).map_or(&[], |m| m.1)
+    }
+
+    /// Menu `menu` opened, its first usable item highlighted when `select`.
+    pub fn new(menu: usize, select: bool, enabled: impl Fn(Cmd) -> bool) -> Self {
+        let mut o = Self {
+            menu: menu % MENUS.len(),
+            item: None,
+        };
+        if select {
+            o.item = o.step(None, 1, &enabled);
+        }
+        o
+    }
+
+    /// The next usable item after `from` in direction `dir` (wrapping).
+    pub fn step(&self, from: Option<usize>, dir: isize, enabled: &impl Fn(Cmd) -> bool) -> Option<usize> {
+        let items = self.items();
+        let n = items.len() as isize;
+        let mut i = from.map_or(if dir > 0 { -1 } else { n }, |f| f as isize);
+        for _ in 0..n {
+            i = (i + dir).rem_euclid(n);
+            if let Some(Some(it)) = items.get(i as usize)
+                && enabled(it.cmd)
+            {
+                return Some(i as usize);
+            }
+        }
+        from
+    }
+
+    /// The highlighted command.
+    pub fn cmd(&self) -> Option<Cmd> {
+        self.item
+            .and_then(|i| self.items().get(i).copied().flatten())
+            .map(|it| it.cmd)
+    }
+}
+
+/// What a line of a [`Popup`] does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PopAct {
+    Cmd(Cmd),
+    /// Show this folder in the popup's panel.
+    Go(std::path::PathBuf),
+}
+
+/// One line of a [`Popup`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PopItem {
+    pub label: String,
+    /// Its key, or a note on the right ("" without one).
+    pub key: String,
+    /// An icon by its name.
+    pub icon: Option<&'static str>,
+    pub enabled: bool,
+    pub act: PopAct,
+}
+
+/// A small menu where it was asked for: the context menu of an entry, the list of
+/// drives and places. `None` lines are separators.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Popup {
+    /// Its top left corner, in buffer pixels.
+    pub at: (u32, u32),
+    /// The panel it is about.
+    pub panel: usize,
+    pub items: Vec<Option<PopItem>>,
+    pub sel: Option<usize>,
+}
+
+impl Popup {
+    pub fn new(at: (u32, u32), panel: usize, items: Vec<Option<PopItem>>) -> Self {
+        let mut p = Self {
+            at,
+            panel,
+            items,
+            sel: None,
+        };
+        p.sel = p.step(1);
+        p
+    }
+
+    /// The next usable line in direction `dir` (wrapping).
+    pub fn step(&self, dir: isize) -> Option<usize> {
+        let n = self.items.len() as isize;
+        let mut i = self.sel.map_or(if dir > 0 { -1 } else { n }, |f| f as isize);
+        for _ in 0..n {
+            i = (i + dir).rem_euclid(n);
+            if let Some(Some(it)) = self.items.get(i as usize)
+                && it.enabled
+            {
+                return Some(i as usize);
+            }
+        }
+        self.sel
+    }
+
+    /// What line `i` does, when it can be used.
+    pub fn act(&self, i: usize) -> Option<PopAct> {
+        self.items
+            .get(i)
+            .and_then(Option::as_ref)
+            .filter(|it| it.enabled)
+            .map(|it| it.act.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moving_through_a_menu_skips_separators_and_disabled_items() {
+        let all = |_: Cmd| true;
+        let mut o = Open::new(0, true, all);
+        assert_eq!(o.cmd(), Some(Cmd::Open));
+        o.item = o.step(o.item, -1, &all);
+        assert_eq!(o.cmd(), Some(Cmd::Quit));
+        o.item = o.step(o.item, -1, &all);
+        assert_eq!(o.cmd(), Some(Cmd::Perms));
+        // In the commands menu without the Trash items.
+        let no_trash = |c: Cmd| !matches!(c, Cmd::Restore | Cmd::Delete | Cmd::EmptyTrash);
+        let mut o = Open::new(2, true, no_trash);
+        o.item = o.step(o.item, -1, &no_trash);
+        assert_eq!(o.cmd(), Some(Cmd::NextTab));
+        o.item = o.step(o.item, 1, &no_trash);
+        assert_eq!(o.cmd(), Some(Cmd::Goto));
+        assert_eq!(Open::new(7, false, all).menu, 2);
+    }
+
+    #[test]
+    fn popup_skips_separators_and_disabled_lines() {
+        let line = |cmd, enabled| {
+            Some(PopItem {
+                label: String::new(),
+                key: String::new(),
+                icon: None,
+                enabled,
+                act: PopAct::Cmd(cmd),
+            })
+        };
+        let mut p = Popup::new(
+            (0, 0),
+            0,
+            vec![
+                line(Cmd::Open, false),
+                line(Cmd::View, true),
+                None,
+                line(Cmd::Edit, true),
+            ],
+        );
+        assert_eq!(p.sel, Some(1));
+        p.sel = p.step(1);
+        assert_eq!(p.sel, Some(3));
+        p.sel = p.step(1);
+        assert_eq!(p.sel, Some(1));
+        assert_eq!(p.act(0), None);
+        assert_eq!(p.act(3), Some(PopAct::Cmd(Cmd::Edit)));
+    }
+}

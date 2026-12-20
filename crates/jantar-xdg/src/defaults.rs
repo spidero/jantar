@@ -76,6 +76,27 @@ pub fn default_in(texts: &[String], mime: &str, installed: impl Fn(&str) -> bool
     })
 }
 
+/// The program that opens `mime` when nothing is chosen for it: the default of the
+/// lists, else the first installed one `mimeinfo.cache` names for it (as `xdg-mime` and
+/// GLib do).
+pub fn opener_for(mime: &str, installed: impl Fn(&str) -> bool) -> Option<String> {
+    default_for(mime, &installed).or_else(|| {
+        crate::apps::dirs()
+            .iter()
+            .filter_map(|d| std::fs::read_to_string(d.join("mimeinfo.cache")).ok())
+            .find_map(|text| cached(&text, mime, &installed))
+    })
+}
+
+/// The first installed program a `mimeinfo.cache` text names for `mime`.
+pub fn cached(text: &str, mime: &str, installed: impl Fn(&str) -> bool) -> Option<String> {
+    let ids = KeyFile::parse(text).group("MIME Cache")?.get(mime)?.to_string();
+    ids.split(';')
+        .map(str::trim)
+        .find(|id| !id.is_empty() && installed(id))
+        .map(str::to_string)
+}
+
 /// Make `id` the default for every type in `mimes` in the user's list (other lines and
 /// groups stay as they are).
 pub fn set_default(mimes: &[&str], id: &str) -> std::io::Result<()> {
@@ -180,5 +201,13 @@ mod tests {
             with_default("[Added Associations]\na/b=c.desktop;\n", &["a/b"], "d.desktop"),
             "[Added Associations]\na/b=c.desktop;\n\n[Default Applications]\na/b=d.desktop;\n"
         );
+    }
+
+    #[test]
+    fn from_the_cache() {
+        let text = "[MIME Cache]\nimage/png=gone.desktop;eog.desktop;gimp.desktop;\n";
+        let have = |id: &str| id != "gone.desktop";
+        assert_eq!(cached(text, "image/png", have).as_deref(), Some("eog.desktop"));
+        assert_eq!(cached(text, "image/gif", have), None);
     }
 }

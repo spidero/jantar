@@ -95,6 +95,29 @@ level bar (`value`) beside it, up to 8 `lines` under it, and a chart (`graph`) a
 tile's bottom edge. With `lines` the chart is drawn faint, behind them. When the text is
 too wide for the bar beside it, the bar goes under the text.
 
+### Notes and other tiles you can add many times
+
+A plugin with `multiple = true` in its `plugin.toml` can stand on the desktop many
+times, each tile with its own content: the tile menu gets "Add another". Each such tile
+has an `id` in `jantar.toml`, and the plugin gets it as the last argument of every call
+for that tile: `view("desktop", id)`, `click(button, id)`, `edited(text, id)`,
+`menu(key, id)` and `removed(id)` (the panel and a tile without an id get `nil`).
+
+A tile's view can also have:
+
+- `body`: longer text (at most 4000 characters), wrapped to the tile's width;
+- `editable = true`: a left click lets you edit `body` right on the tile. Escape or a
+  click elsewhere ends the editing, and the plugin gets `edited(text, id)`. While you
+  write, `lines` are hidden, so they can hold a hint for an empty tile;
+- `title = false`: a tile without its heading, only its content (a note);
+- `background`: the tile's color, such as `"#f6e27a"`; the text then becomes dark or
+  light, whichever reads better;
+- `menu`: extra entries in the tile's right-click menu, `{ { "key", "Label" }, … }`
+  (at most 12); picking one calls `menu(key, id)`.
+
+`removed(id)` comes when you remove the tile through its menu, so the plugin can forget
+that tile's data. Editing `jantar.toml` by hand never calls it.
+
 ## A command's output, without Lua
 
 A `[plugins.<name>]` section with a `command` key works as a plugin, even without a
@@ -184,11 +207,19 @@ return p
 | `jantar.fetch(url, fn)` | downloads an `https://` address (curl, at most 256 KiB, 15 s), then calls `fn(body)` or `fn(nil, error)`; counts as a running command |
 | `jantar.json(text)` | the JSON text as Lua tables (`null` is `nil`), or `nil, error` |
 | `jantar.list(dir)` | the sorted names in a directory (at most 1024), or `nil, error` |
+| `jantar.save(name, text)` | writes the plugin's own data file (at most 64 KiB) atomically; `true`, or `nil, error` |
+| `jantar.load(name)` | the text of the plugin's data file; `nil` when there is none, or `nil, error` |
+| `jantar.delete(name)` | removes the plugin's data file; `true` when there was one |
 | `jantar.lang()` | the interface language: `"pl"`, `"en"`, `"de"`, `"es"`, `"lt"`, `"lv"`, `"et"`, `"nb"` or `"fr"` |
 
 Besides `text`, `icon` and `dim`, a view table can have `value` (a level from 0 to 1,
 drawn as a small bar) and `graph` (recent values from 0 to 1, oldest first, at most 120,
 drawn as a small chart). The bundled `cpu` plugin shows one with `graph = true`.
+
+Data files live in `~/.local/share/jantar/plugin-data/<plugin>/`, outside `jantar.toml`:
+they are what the user wrote or collected, not settings. A name has 1 to 64 letters,
+digits, `.`, `-` or `_` and does not start with a dot; a plugin can keep at most 1000
+files.
 
 Lua's `string`, `table`, `math` and `utf8` libraries are available. From `os`, only
 `os.date`, `os.time`, `os.clock` and `os.difftime` are.
@@ -200,7 +231,8 @@ plugin that hangs stops only itself. Jantar also enforces these rules:
 
 - **No direct system access.** There is no `io`, `require`, `load`, `debug`, or
   `os.execute`. Files are read only through `jantar.read`, and programs start only
-  through `jantar.run` and `jantar.spawn`. A command never blocks the panel.
+  through `jantar.run` and `jantar.spawn`. A plugin writes only its own data files,
+  through `jantar.save`. A command never blocks the panel.
 - **Time:** each call into a plugin gets about 5 million Lua instructions, a few
   milliseconds of work. An endless loop is stopped there, and `pcall` cannot catch that
   error. One call to a string function with a pathological pattern is not counted in

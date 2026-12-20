@@ -2,9 +2,9 @@
 //! from Monday in Polish, from Sunday in English), arrows and the scroll wheel to change
 //! the month, a click on the month's name to come back to today.
 
-use chrono::{Datelike, Local, NaiveDate};
 use jantar_config::{Color, Theme};
 use jantar_ui::{Rect, Style, Text, line_height};
+use jiff::civil::Date;
 use tiny_skia::{Paint, Pixmap, Transform};
 
 use crate::tr::Lang;
@@ -27,9 +27,9 @@ pub enum Spot {
 
 pub struct Calendar {
     lang: Lang,
-    today: NaiveDate,
+    today: Date,
     /// The month shown (its first day).
-    month: NaiveDate,
+    month: Date,
     hovered: Option<Spot>,
     /// Left edge of the grid (logical): centred when the date line is wider.
     left: u32,
@@ -40,7 +40,7 @@ pub struct Calendar {
 
 impl Calendar {
     pub fn new(lang: Lang) -> Self {
-        let today = Local::now().date_naive();
+        let today = jantar_config::time::today();
         Self {
             lang,
             today,
@@ -105,7 +105,7 @@ impl Calendar {
 
     /// The month shown, as "2026-12" (for the log).
     pub fn shown(&self) -> String {
-        self.month.format("%Y-%m").to_string()
+        jantar_config::time::format_date("%Y-%m", self.month)
     }
 
     /// Hover feedback; true when it changed.
@@ -131,8 +131,9 @@ impl Calendar {
 
     /// Show the month `by` months later (earlier when negative); true when it changed.
     pub fn shift(&mut self, by: i32) -> bool {
-        let n = self.month.year() * 12 + self.month.month0() as i32 + by;
-        match NaiveDate::from_ymd_opt(n.div_euclid(12), n.rem_euclid(12) as u32 + 1, 1) {
+        let n = i32::from(self.month.year()) * 12 + i32::from(self.month.month() - 1) + by;
+        let year = i16::try_from(n.div_euclid(12)).ok();
+        match year.and_then(|y| Date::new(y, n.rem_euclid(12) as i8 + 1, 1).ok()) {
             Some(m) if m != self.month => {
                 self.month = m;
                 true
@@ -231,7 +232,7 @@ impl Calendar {
         }
         let title = format!(
             "{} {}",
-            month_name(self.lang, self.month.month0()),
+            month_name(self.lang, (self.month.month() - 1) as u32),
             self.month.year()
         );
         center(text, pm, &title, &head, left + CELL_W, CELL_W * 5, hy, HEADER);
@@ -255,10 +256,12 @@ impl Calendar {
         }
 
         // Days: six rows starting on the week of the 1st.
-        let offset = (self.month.weekday().num_days_from_monday() + 7 - first) % 7;
-        let start = self.month - chrono::Days::new(u64::from(offset));
+        let offset = (self.month.weekday().to_monday_zero_offset() as u32 + 7 - first) % 7;
+        let start = self
+            .month
+            .saturating_sub(jiff::Span::new().days(i64::from(offset)));
         for i in 0..42u32 {
-            let day = start + chrono::Days::new(u64::from(i));
+            let day = start.saturating_add(jiff::Span::new().days(i64::from(i)));
             let (col, row) = (i % 7, i / 7);
             let (x, y) = (left + CELL_W * col, wy + dh * (row + 1));
             let in_month = day.month() == self.month.month();
@@ -295,8 +298,8 @@ impl Calendar {
     }
 }
 
-fn first_of(d: NaiveDate) -> NaiveDate {
-    d.with_day(1).unwrap_or(d)
+fn first_of(d: Date) -> Date {
+    d.first_of_month()
 }
 
 /// First column of the week, counted from Monday = 0.
@@ -338,11 +341,11 @@ mod tests {
     #[test]
     fn months_change_across_years() {
         let mut c = Calendar::new(Lang::Pl);
-        c.month = NaiveDate::from_ymd_opt(2026, 12, 1).expect("date");
+        c.month = jiff::civil::date(2026, 12, 1);
         assert!(c.shift(1));
-        assert_eq!(c.month, NaiveDate::from_ymd_opt(2027, 1, 1).expect("date"));
+        assert_eq!(c.month, jiff::civil::date(2027, 1, 1));
         assert!(c.shift(-2));
-        assert_eq!(c.month, NaiveDate::from_ymd_opt(2026, 11, 1).expect("date"));
+        assert_eq!(c.month, jiff::civil::date(2026, 11, 1));
         assert!(c.click(Spot::Month));
         assert_eq!(c.month, first_of(c.today));
     }

@@ -95,8 +95,8 @@ pub struct Shot {
 /// Where the next screenshot goes: `<dir>/Screenshot_<date>_<time>.png` (a number is
 /// added when that name is taken). The file is created empty here, so two screenshots
 /// in the same second never get the same name.
-fn reserve(dir: &Path, now: chrono::NaiveDateTime) -> std::io::Result<PathBuf> {
-    let stem = format!("Screenshot_{}", now.format("%Y-%m-%d_%H-%M-%S"));
+fn reserve(dir: &Path, now: jiff::civil::DateTime) -> std::io::Result<PathBuf> {
+    let stem = format!("Screenshot_{}", now.strftime("%Y-%m-%d_%H-%M-%S"));
     let mut path = dir.join(format!("{stem}.png"));
     let mut n = 2;
     loop {
@@ -168,8 +168,8 @@ fn output_within(cmd: &mut Command, limit: Duration) -> std::io::Result<std::pro
 
 fn capture(dir: &Path) -> Result<Shot, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let path =
-        &reserve(dir, chrono::Local::now().naive_local()).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = &reserve(dir, jantar_config::time::now().datetime())
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
     log::info!("screenshot: all monitors to {}", path.display());
     let shot = grim(path);
     if shot.is_err() {
@@ -538,7 +538,7 @@ fn store(pm: &Pixmap, action: Action, dir: &Path) -> Result<Shot, String> {
     let mut path = None;
     if action != Action::Copy {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let p = reserve(dir, chrono::Local::now().naive_local())
+        let p = reserve(dir, jantar_config::time::now().datetime())
             .map_err(|e| format!("{}: {e}", dir.display()))?;
         if let Err(e) = std::fs::write(&p, &png) {
             let _ = std::fs::remove_file(&p);
@@ -1919,9 +1919,7 @@ mod tests {
     fn names_do_not_clash() {
         let dir = std::env::temp_dir().join(format!("jantar-shots-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
-        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 13)
-            .and_then(|d| d.and_hms_opt(1, 2, 3))
-            .expect("a date");
+        let now = jiff::civil::date(2026, 12, 13).at(1, 2, 3, 0);
         let first = reserve(&dir, now).expect("reserved");
         assert_eq!(
             first.file_name().and_then(|n| n.to_str()),

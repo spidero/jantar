@@ -54,6 +54,8 @@ impl fmt::Display for Choice {
 pub enum Message {
     Autostart(bool),
     TabBarAlways(bool),
+    CopyOnSelect(bool),
+    ConfirmPaste(bool),
     Colors(Choice),
     /// A copy of the chosen scheme as the user's own, chosen at once.
     NewScheme,
@@ -140,6 +142,8 @@ impl TermPage {
         match message {
             Message::Autostart(on) => Some(Write::Bool(&["term", "autostart"], on)),
             Message::TabBarAlways(on) => Some(Write::Bool(&["term", "tab_bar_always"], on)),
+            Message::CopyOnSelect(on) => Some(Write::Bool(&["term", "copy_on_select"], on)),
+            Message::ConfirmPaste(on) => Some(Write::Bool(&["term", "confirm_multiline_paste"], on)),
             Message::Colors(c) => {
                 self.typed.clear();
                 self.typed_name = None;
@@ -364,6 +368,12 @@ impl TermPage {
             checkbox(term.tab_bar_always)
                 .label(t(Msg::TermTabBarAlways))
                 .on_toggle(Message::TabBarAlways),
+            checkbox(term.copy_on_select)
+                .label(t(Msg::TermCopyOnSelect))
+                .on_toggle(Message::CopyOnSelect),
+            checkbox(term.confirm_multiline_paste)
+                .label(t(Msg::TermConfirmPaste))
+                .on_toggle(Message::ConfirmPaste),
             labeled(
                 t(Msg::TermColumns),
                 with_value(

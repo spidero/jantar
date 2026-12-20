@@ -2,12 +2,19 @@
 //! "Open" (mount it, then open it in the file manager) and "Eject" (unmount all its
 //! file systems, then power the drive off so it can be pulled out).
 //!
-//! A thread watches UDisks2's object manager: it reads the objects again whenever
-//! interfaces come or go (no polling) and reports the file systems that appeared or
-//! disappeared since the last reading. The disks present when the shell starts are not
-//! announced. Without UDisks2 the thread ends quietly.
+//! A thread watches UDisks2's object manager and the file systems' mount points: it reads
+//! the objects again whenever interfaces come or go or a file system is mounted or
+//! unmounted (no polling), reports the file systems that appeared or disappeared since
+//! the last reading, and the whole list for the panel's disks widget. The disks present
+//! when the shell starts are not announced. Without UDisks2 the thread ends quietly.
+//!
+//! "Write image" unmounts the drive's file systems, has UDisks2 open the whole device
+//! (it asks for the password through polkit) and copies the image in a thread of its own
+//! ([`crate::flash`]), so the list keeps following the drive meanwhile.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures_util::future::{Either, select};
@@ -20,6 +27,7 @@ const UDISKS_PATH: &str = "/org/freedesktop/UDisks2";
 const BLOCK: &str = "org.freedesktop.UDisks2.Block";
 const FILESYSTEM: &str = "org.freedesktop.UDisks2.Filesystem";
 const DRIVE: &str = "org.freedesktop.UDisks2.Drive";
+const PARTITION: &str = "org.freedesktop.UDisks2.Partition";
 
 /// A file system on a removable drive.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,8 +39,12 @@ pub struct Disk {
     /// What the user sees: the file system's label, else the drive's vendor and model.
     pub name: String,
     pub size: u64,
+    /// The whole drive's size (what an image may fill).
+    pub drive_size: u64,
     /// Where it is mounted, if it is.
     pub mounted: Option<String>,
+    /// Free bytes, when it is mounted (read when the list is read).
+    pub free: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,17 +57,36 @@ pub enum Event {
     Opened(String),
     /// "Eject" finished: the drive can be pulled out (name), or an error.
     Ejected(Result<String, String>),
-    /// "Open" failed.
+    /// "Open" or "Unmount" failed.
     Failed(String),
+    /// All removable file systems now (after every change, and on `Refresh`).
+    List(Vec<Disk>),
+    /// How far writing an image got.
+    Flash(crate::flash::Progress),
+    /// Writing the image ended.
+    Flashed(Result<crate::flash::Outcome, String>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Cmd {
+    /// Mount the block device (unless it is) and open it.
     Open(String),
+    /// Unmount the block device's file system.
+    Unmount(String),
+    /// Unmount all file systems of the drive, then power it off.
     Eject(String),
+    /// Read the list again (free space changes without a signal).
+    Refresh,
+    /// Write the image to the whole drive (everything on it is lost).
+    Write {
+        drive: String,
+        image: PathBuf,
+        flags: Arc<crate::flash::Flags>,
+    },
 }
 
 /// Sends commands to the thread.
+#[derive(Clone)]
 pub struct Control(UnboundedSender<Cmd>);
 
 impl Control {
@@ -94,31 +125,59 @@ async fn run(tx: &Sender<Event>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Result
         .interface("org.freedesktop.DBus.ObjectManager")
         .build()?;
     let mut changes = MessageStream::for_match_rule(rule, &conn, None).await?;
+    // Mounts and unmounts, also those made elsewhere (a file manager, an automounter).
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender(UDISKS)
+        .interface("org.freedesktop.DBus.Properties")
+        .member("PropertiesChanged")
+        .arg(0, FILESYSTEM)
+        .build()?;
+    let mut mounts = MessageStream::for_match_rule(rule, &conn, None).await?;
     let mut disks = read(&conn).await?;
     log::info!("disks: UDisks2 has {} removable file system(s)", disks.len());
+    if tx.send(Event::List(disks.clone())).is_err() {
+        return Ok(());
+    }
     loop {
-        match select(rx.next(), changes.next()).await {
-            Either::Left((None, _)) | Either::Right((None, _)) => return Ok(()),
+        let signals = select(changes.next(), mounts.next());
+        let mut refresh = false;
+        match select(rx.next(), signals).await {
+            Either::Left((None, _))
+            | Either::Right((Either::Left((None, _)) | Either::Right((None, _)), _)) => {
+                return Ok(());
+            }
             Either::Left((Some(cmd), _)) => {
-                // Only ObjectManager signals are watched, so mounts made elsewhere (a file
-                // manager) are not known yet: read the state afresh before acting on it.
+                // Read the state afresh before acting on it (a signal may still be on its way).
                 if let Ok(now) = read(&conn).await {
                     disks = now;
                 }
                 let event = match cmd {
                     Cmd::Open(block) => match mount(&conn, &block, &disks).await {
-                        Ok(path) => Event::Opened(path),
-                        Err(e) => Event::Failed(e.to_string()),
+                        Ok(path) => Some(Event::Opened(path)),
+                        Err(e) => Some(Event::Failed(e.to_string())),
                     },
-                    Cmd::Eject(drive) => Event::Ejected(eject(&conn, &drive, &disks).await),
+                    Cmd::Unmount(block) => unmount(&conn, &block, &disks).await.err().map(Event::Failed),
+                    Cmd::Eject(drive) => Some(Event::Ejected(eject(&conn, &drive, &disks).await)),
+                    Cmd::Refresh => {
+                        refresh = true;
+                        None
+                    }
+                    Cmd::Write { drive, image, flags } => match open_device(&conn, &drive, &disks).await {
+                        Ok(dev) => flash(tx.clone(), dev, image, flags),
+                        Err(e) => Some(Event::Flashed(Err(e))),
+                    },
                 };
-                if tx.send(event).is_err() {
+                if let Some(event) = event
+                    && tx.send(event).is_err()
+                {
                     return Ok(());
                 }
             }
-            Either::Right((Some(_), _)) => {
+            Either::Right(_) => {
                 // A burst of signals: read once.
                 while let Some(Some(_)) = changes.next().now_or_never() {}
+                while let Some(Some(_)) = mounts.next().now_or_never() {}
             }
         }
         let now = match read(&conn).await {
@@ -133,6 +192,9 @@ async fn run(tx: &Sender<Event>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Result
             if tx.send(event).is_err() {
                 return Ok(());
             }
+        }
+        if (refresh || now != disks) && tx.send(Event::List(now.clone())).is_err() {
+            return Ok(());
         }
         disks = now;
     }
@@ -209,12 +271,16 @@ fn disks(objects: &Objects) -> Vec<Disk> {
             let mounted = prop::<Vec<Vec<u8>>>(Some(fs), "MountPoints")
                 .and_then(|m| m.into_iter().next())
                 .map(bytes_to_string);
+            let free = mounted.as_deref().and_then(free_space);
+            let drive_size = prop(objects.get(&drive).and_then(|i| i.get(DRIVE)), "Size").unwrap_or(0);
             Some(Disk {
                 block: path.to_string(),
                 drive: drive.to_string(),
                 name,
                 size: prop(block, "Size").unwrap_or(0),
+                drive_size,
                 mounted,
+                free,
             })
         })
         .collect();
@@ -240,11 +306,28 @@ async fn mount(conn: &Connection, block: &str, disks: &[Disk]) -> zbus::Result<S
     Ok(at)
 }
 
-/// Unmount every file system of the drive, then power it off (or eject the medium).
-async fn eject(conn: &Connection, drive: &str, disks: &[Disk]) -> Result<String, String> {
-    let mine: Vec<&Disk> = disks.iter().filter(|d| d.drive == drive).collect();
-    let name = mine.first().map(|d| d.name.clone()).unwrap_or_default();
-    for d in mine.iter().filter(|d| d.mounted.is_some()) {
+/// Free bytes of the file system mounted at `at`.
+fn free_space(at: &str) -> Option<u64> {
+    let st = rustix::fs::statvfs(at).ok()?;
+    Some(st.f_bavail.saturating_mul(st.f_frsize))
+}
+
+/// Unmount the file system on `block` (if it is mounted).
+async fn unmount(conn: &Connection, block: &str, disks: &[Disk]) -> Result<(), String> {
+    let Some(d) = disks.iter().find(|d| d.block == block && d.mounted.is_some()) else {
+        return Ok(());
+    };
+    let options: HashMap<&str, OwnedVariant> = HashMap::new();
+    conn.call_method(Some(UDISKS), block, Some(FILESYSTEM), "Unmount", &(options,))
+        .await
+        .map_err(|e| busy_or(e, &d.name))?;
+    log::info!("disks: {block} unmounted");
+    Ok(())
+}
+
+/// Unmount every file system of the drive.
+async fn unmount_all(conn: &Connection, drive: &str, disks: &[Disk]) -> Result<(), String> {
+    for d in disks.iter().filter(|d| d.drive == drive && d.mounted.is_some()) {
         let options: HashMap<&str, OwnedVariant> = HashMap::new();
         conn.call_method(
             Some(UDISKS),
@@ -257,6 +340,17 @@ async fn eject(conn: &Connection, drive: &str, disks: &[Disk]) -> Result<String,
         .map_err(|e| busy_or(e, &d.name))?;
         log::info!("disks: {} unmounted", d.block);
     }
+    Ok(())
+}
+
+/// Unmount every file system of the drive, then power it off (or eject the medium).
+async fn eject(conn: &Connection, drive: &str, disks: &[Disk]) -> Result<String, String> {
+    let name = disks
+        .iter()
+        .find(|d| d.drive == drive)
+        .map(|d| d.name.clone())
+        .unwrap_or_default();
+    unmount_all(conn, drive, disks).await?;
     let props = conn
         .call_method(
             Some(UDISKS),
@@ -286,6 +380,100 @@ async fn eject(conn: &Connection, drive: &str, disks: &[Disk]) -> Result<String,
     }
     log::info!("disks: {drive} ejected");
     Ok(name)
+}
+
+/// The drive's whole device (the block object on it that is no partition), opened for
+/// writing by UDisks2 after its file systems are unmounted. Only drives of the list (the
+/// removable ones, never the system's) are written to.
+async fn open_device(conn: &Connection, drive: &str, disks: &[Disk]) -> Result<std::fs::File, String> {
+    if !disks.iter().any(|d| d.drive == drive) {
+        return Err("the drive is gone".into());
+    }
+    unmount_all(conn, drive, disks).await?;
+    let reply = conn
+        .call_method(
+            Some(UDISKS),
+            UDISKS_PATH,
+            Some("org.freedesktop.DBus.ObjectManager"),
+            "GetManagedObjects",
+            &(),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    let objects: Objects = reply.body().deserialize().map_err(|e| e.to_string())?;
+    let whole = objects
+        .iter()
+        .find(|(_, ifaces)| {
+            !ifaces.contains_key(PARTITION)
+                && prop::<OwnedObjectPath>(ifaces.get(BLOCK), "Drive").is_some_and(|d| d.as_str() == drive)
+        })
+        .map(|(path, _)| path.clone())
+        .ok_or("the drive has no device to write to")?;
+    let mut options: HashMap<&str, zbus::Variant> = HashMap::new();
+    // Nobody else may have it open (a file system mounted meanwhile, say).
+    options.insert(
+        "flags",
+        zbus::Variant::from(rustix::fs::OFlags::EXCL.bits() as i32),
+    );
+    let reply = conn
+        .call_method(
+            Some(UDISKS),
+            whole.as_str(),
+            Some(BLOCK),
+            "OpenDevice",
+            &("rw", options),
+        )
+        .await
+        .map_err(|e| match &e {
+            zbus::Error::MethodError(n, msg, _) if n.as_str().ends_with("NotAuthorizedDismissed") => {
+                msg.clone().unwrap_or_else(|| "not authorized".into())
+            }
+            _ => e.to_string(),
+        })?;
+    let fd: zbus::OwnedFd = reply.body().deserialize().map_err(|e| e.to_string())?;
+    log::info!("disks: {whole} opened for writing");
+    Ok(std::fs::File::from(std::os::fd::OwnedFd::from(fd)))
+}
+
+/// Copy the image in a thread; its progress and end go to `tx`.
+fn flash(
+    tx: Sender<Event>,
+    mut dev: std::fs::File,
+    image: PathBuf,
+    flags: Arc<crate::flash::Flags>,
+) -> Option<Event> {
+    let failed = |e: String| Some(Event::Flashed(Err(e)));
+    let mut img = match std::fs::File::open(&image) {
+        Ok(f) => f,
+        Err(e) => return failed(format!("{}: {e}", image.display())),
+    };
+    let total = match img.metadata() {
+        Ok(m) => m.len(),
+        Err(e) => return failed(e.to_string()),
+    };
+    let spawned = std::thread::Builder::new()
+        .name("jantar-flash".into())
+        .spawn(move || {
+            let mut last = None::<(std::time::Instant, crate::flash::Stage, u8)>;
+            let result = crate::flash::write(&mut img, &mut dev, total, &flags, |p| {
+                // A few updates a second, and every stage's start.
+                let now = std::time::Instant::now();
+                let fresh = last.is_none_or(|(t, stage, pct)| {
+                    stage != p.stage
+                        || (pct != p.percent() && now - t >= std::time::Duration::from_millis(250))
+                });
+                if fresh {
+                    last = Some((now, p.stage, p.percent()));
+                    let _ = tx.send(Event::Flash(p));
+                }
+            });
+            log::info!("disks: writing {} ended: {result:?}", image.display());
+            let _ = tx.send(Event::Flashed(result.map_err(|e| e.to_string())));
+        });
+    match spawned {
+        Ok(_) => None,
+        Err(e) => failed(e.to_string()),
+    }
 }
 
 fn busy_or(e: zbus::Error, name: &str) -> String {
@@ -323,7 +511,9 @@ mod tests {
             drive: "/d".into(),
             name: block.into(),
             size: 0,
+            drive_size: 0,
             mounted: None,
+            free: None,
         }
     }
 

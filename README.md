@@ -46,6 +46,7 @@ Jantar runs on the [labwc](https://labwc.github.io/) compositor and is made of:
 - **jantar-settings:** the settings application.
 - **jantar-term:** a terminal with tabs, a drop-down mode and color schemes ([more](docs/terminal.md)).
 - **jantar-lock:** the screen locker; a matching login screen for SDDM.
+- **amber:** a two-panel file manager in the spirit of Total Commander (package `jantar-amber`).
 
 It is under active development; a compositor of our own (**jantar-wm**, on Smithay) is planned.
 
@@ -53,7 +54,7 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
 <summary><b>Everything it does, in detail</b></summary>
 
 - **Desktop:** a single wallpaper, a slideshow or a gradient drawn from colors of your choice (ready-made ones
-  to start from, linear or from the middle), or a picture of its own on any monitor, desktop icons (Computer, Trash, the Desktop folder):
+  to start from, linear or from the middle), and each monitor can have its own (a picture, a slideshow or a gradient), desktop icons (Computer, Trash, the Desktop folder):
   select several with a rectangle and drag them together, drop files on the Trash or a folder, rename in
   place, "New folder" and "Move to the trash…" from the right-click menu (the trash always asks first).
   Files drag both ways between the desktop and other programs (file managers, browsers, editors):
@@ -70,22 +71,35 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   picture keeps the sharpest one. Settings → Keyboard shortcuts (or `[screenshot] editor`) choose what Shift+Print
   opens: this editor, only the area (saved and copied at once) or another program, such as `flameshot gui`.
 - **Removable disks:** a notification when a USB stick or card is plugged in, with Open (mounts it and opens
-  the file manager) and Eject (unmounts it and powers it off, then says it is safe to remove).
+  the file manager) and Eject (unmounts it and powers it off, then says it is safe to remove). The panel's disks
+  widget writes an .iso or .img image to a stick to start a computer from (also "Write to USB stick…" in the file
+  manager): a question before anything is overwritten, a progress bar, then the stick is read back and compared
+  (can be skipped); images that would not start anything from a stick (Windows ISOs, for one) are refused.
+- **Amber, the file manager:** two panels side by side with Total Commander's keys (F3 view, F4 edit, F5 copy,
+  F6 move, F7 new folder, F8 to the Trash), tabs, places and drives (Alt+F1), favourite folders (Ctrl+D), finding
+  files by name and text (Alt+F7), renaming many at once (Ctrl+M), permissions (Alt+A), the clipboard shared with
+  other programs and dragging both ways. **Archives built in**: zip and tar open like folders (7z and RAR through
+  the system's programs), files are taken out, added and deleted, and folders packed and unpacked. **Synchronize
+  folders** compares the two panels and copies what you choose, never deleting anything. The path line can be
+  typed in, with folders and recent places offered, and its folders are links. Open with… picks the program
+  for a file. Its settings are on the Amber page.
+- **Clipboard history:** a panel widget keeps the last 10 copied texts (in memory only, never written to disk;
+  password managers' copies are skipped); a click on one puts it on the clipboard again.
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,
   let it hide until the pointer reaches the screen edge, size the application menu's logo (it rises above the
   panel), magnify icons under the pointer. Widgets can also be [Lua plugins](docs/plugins.md).
 - **Plugins and tiles:** plugins on the panel and as tiles on the desktop (a big number, a level bar, lines
-  and a chart); a signed catalog (memory, CPU temperature, wireless device batteries, weather) and a Plugins
+  and a chart; a plugin may add many, such as sticky notes, through "Add a tile…" in the desktop menu); a signed catalog (memory, CPU temperature, sensors, wireless device batteries, weather, notes) and a Plugins
   page in the settings to install, update, configure and write your own.
 - **Virtual desktops:** four by default, with names of your own; Ctrl+F1…F4 switch (Super+1… or none
-  instead), Ctrl+Shift+F1… take the window along, the wheel over the wallpaper switches too. A switcher
+  instead), Ctrl+Shift+F1… take the window along, the wheel over the wallpaper switches too (round and round, or stopping at the first and the last). A switcher
   on the panel marks the desktops with windows, and the window list shows the current desktop's windows.
 - **Notifications** in the top right corner, and a bell on the panel with the list of recent ones and **Do not disturb**
   (urgent ones still show; the list is kept in memory only).
 - **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
   wallpaper. Window title bars, borders, labwc's menus and the window switcher take the same colors
   (or an installed labwc/Openbox theme), with rounded corners and shadows.
-- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart and plugins.
+- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins and the file manager.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.
 - **Screensaver:** instead of a black screen, the wallpaper blurred and dimmed with the time and the date,

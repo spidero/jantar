@@ -117,12 +117,12 @@ fn schemes() {
 fn time_formats() {
     let l = ok("[panel.widget.clock]\nformat = \"%a %d.%m  %H:%M:%-S\"\n");
     assert_eq!(l.config.panel.widget.clock.format.as_str(), "%a %d.%m  %H:%M:%-S");
-    for bad in ["\"%Q\"", "\"\"", "\"%H:%\""] {
+    for bad in ["\"%E\"", "\"\"", "\"%H:%\""] {
         let e = err(&format!("[panel.widget.clock]\nformat = {bad}\n"));
         assert_eq!(e.line, Some(2), "{bad}");
         assert!(e.message.contains("time format"), "{bad}: {}", e.message);
     }
-    err("[panel.widget.clock]\ntooltip = \"%Q\"\n");
+    err("[panel.widget.clock]\ntooltip = \"%E\"\n");
 }
 
 #[test]
@@ -497,12 +497,44 @@ fn a_monitor_with_its_own_wallpaper() {
                 [wallpaper.monitors.DP-3]\nfit = \"tile\"\n",
     );
     let w = &l.config.wallpaper;
-    assert_eq!(w.own("HDMI-A-1"), Some(("~/a.jpg", Fit::Fill)));
-    assert_eq!(w.own("DP-2"), Some(("~/b.png", Fit::Center)));
-    // Without a picture it follows the others, as does a monitor not named.
+    let pick = |name| w.own(name).map(|o| (o.mode, o.image, o.fit));
+    assert_eq!(
+        pick("HDMI-A-1"),
+        Some((WallpaperMode::Single, "~/a.jpg".into(), Fit::Fill))
+    );
+    assert_eq!(
+        pick("DP-2"),
+        Some((WallpaperMode::Single, "~/b.png".into(), Fit::Center))
+    );
+    // Without a picture or mode it follows the others, as does a monitor not named.
     assert_eq!(w.own("DP-3"), None);
     assert_eq!(w.own("eDP-1"), None);
+    assert_eq!(*w.for_output("eDP-1"), *w);
     err("[wallpaper.monitors.DP-1]\npicture = \"x.jpg\"\n");
+}
+
+#[test]
+fn a_monitor_with_its_own_mode() {
+    let l = ok(
+        "[wallpaper]\nmode = \"single\"\nimage = \"~/a.jpg\"\ncolor = \"#112233\"\n\n\
+                [wallpaper.slideshow]\ninterval = \"5m\"\n\n\
+                [wallpaper.monitors.DP-1]\nmode = \"slideshow\"\n\n\
+                [wallpaper.monitors.DP-1.slideshow]\nset = \"bieszczady\"\n\n\
+                [wallpaper.monitors.DP-2]\nmode = \"gradient\"\ncolor = \"#445566\"\n",
+    );
+    let w = &l.config.wallpaper;
+    let dp1 = w.own("DP-1").expect("own slideshow");
+    assert_eq!(dp1.mode, WallpaperMode::Slideshow);
+    assert_eq!(dp1.color, w.color);
+    // Its own slideshow table replaces the common one as a whole.
+    assert_eq!(dp1.slideshow.set, "bieszczady");
+    assert_eq!(dp1.slideshow.interval, Slideshow::default().interval);
+    let dp2 = w.own("DP-2").expect("own gradient");
+    assert_eq!(dp2.mode, WallpaperMode::Gradient);
+    assert_eq!(dp2.color.to_string(), "#445566");
+    assert_eq!(dp2.gradient, w.gradient);
+    assert!(dp2.monitors.is_empty());
+    err("[wallpaper.monitors.DP-1]\nmode = \"video\"\n");
 }
 
 #[test]
@@ -669,4 +701,60 @@ fn custom_keys_are_written_and_removed() {
     assert!(c.keys.custom.is_empty());
     assert!(!doc.text().contains("custom"));
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn new_tile_ids_are_unique() {
+    let mut tiles = Vec::new();
+    for _ in 0..50 {
+        let id = new_tile_id(&tiles);
+        assert!(
+            !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+            "{id}"
+        );
+        assert!(tiles.iter().all(|t: &Tile| t.id.as_deref() != Some(id.as_str())));
+        tiles.push(Tile {
+            plugin: "notes".into(),
+            id: Some(id),
+            output: None,
+            x: 0,
+            y: 0,
+            size: TileSize::default(),
+        });
+    }
+    assert_eq!(base36(0), "0");
+    assert_eq!(base36(36 * 36 + 35), "10z");
+}
+
+#[test]
+fn amber_section() {
+    let c = ok("").config;
+    assert_eq!(c.amber, Amber::default());
+    assert!(c.amber.confirm_trash && c.amber.remember && !c.amber.single);
+    let c = ok("[amber]\nsingle = true\nhidden = true\nsort = \"date\"\nsort_reverse = true\nfont_size = 12\nconfirm_trash = false\nremember = false\nfavourites = [\"~/Dokumenty\", \"/mnt\"]\n").config;
+    assert_eq!(c.amber.favourites, ["~/Dokumenty", "/mnt"]);
+    assert!(c.amber.single && c.amber.hidden && c.amber.sort_reverse);
+    assert_eq!(c.amber.sort, AmberSort::Date);
+    assert_eq!(c.amber.font_size.get(), 12);
+    assert!(!c.amber.confirm_trash && !c.amber.remember);
+    err("[amber]\nsort = \"colour\"\n");
+    err("[amber]\nfont_size = 100\n");
+    err("[amber]\npanels = 1\n");
+}
+
+#[test]
+fn amber_archivers() {
+    let c = ok("").config;
+    assert_eq!(c.amber.archivers.sevenzip, "7z");
+    let c = ok("[amber.archivers]\nsevenzip = \"~/bin/7zz\"\nrar = \"\"\n").config;
+    assert_eq!(c.amber.archivers.sevenzip, "~/bin/7zz");
+    assert_eq!(c.amber.archivers.unrar, "unrar");
+    assert_eq!(c.amber.archivers.rar, "");
+    err("[amber.archivers]\nzip = \"zip\"\n");
+    // A path that is not there is not found; a missing program by name neither.
+    assert!(find_program("/nonexistent/7z", &["7z"]).is_none());
+    assert!(find_program("no-such-program-jantar", &["x"]).is_none());
+    // sh is everywhere: found by name and by path.
+    let sh = find_program("sh", &["sh"]).expect("sh in PATH");
+    assert_eq!(find_program(&sh.display().to_string(), &[]), Some(sh));
 }

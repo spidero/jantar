@@ -11,13 +11,12 @@ publish.workspace = true
 [dependencies]
 jantar-config = { path = "../jantar-config" }
 jantar-displays = { path = "../jantar-displays" }
-jantar-xdg = { path = "../jantar-xdg" }
+jantar-xdg = { path = "../jantar-xdg", features = ["portal"] }
 toml.workspace = true
 iced.workspace = true
 image.workspace = true
 zbus.workspace = true
-chrono.workspace = true
-futures-util = { version = "0.3.34", default-features = false }
+jiff.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 
 [lints]

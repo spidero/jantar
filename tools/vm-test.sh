@@ -309,9 +309,15 @@ run_test() {
             sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q jantar"
     else
         [[ -f $what ]] || die "no such package: $what"
+        # jantar depends on jantar-amber of the same version: built next to it.
+        local amber
+        amber=$(dirname "$what")/$(basename "$what" | sed 's/^jantar_/jantar-amber_/')
+        [[ -f $amber ]] || die "no $amber next to $what"
         scp -q -i "$KEY" -P "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             "$what" test@localhost:/tmp/jantar.deb
-        install="sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q /tmp/jantar.deb"
+        scp -q -i "$KEY" -P "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            "$amber" test@localhost:/tmp/jantar-amber.deb
+        install="sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q /tmp/jantar.deb /tmp/jantar-amber.deb"
     fi
     if vssh "$install" >"$OUT/install.log" 2>&1; then
         echo "PASS install ($(vssh "$version"))" >>"$report"

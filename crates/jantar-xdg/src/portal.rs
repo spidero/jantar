@@ -16,19 +16,18 @@ const DESTINATION: &str = "org.freedesktop.portal.Desktop";
 const DESKTOP_PATH: &str = "/org/freedesktop/portal/desktop";
 
 /// What to choose.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
-    Image,
+    /// A file with one of these endings (any case); `name` names them in the dialog.
+    Files {
+        name: String,
+        extensions: &'static [&'static str],
+    },
     Directory,
 }
 
 /// Show the dialog; Ok(None) when the user cancelled it.
-pub async fn choose(
-    kind: Kind,
-    title: String,
-    filter_name: String,
-    folder: Option<PathBuf>,
-) -> Result<Option<PathBuf>, String> {
+pub async fn choose(kind: Kind, title: String, folder: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
     let err = |e: zbus::Error| e.to_string();
     let conn = Connection::session().await.map_err(err)?;
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -66,13 +65,13 @@ pub async fn choose(
     options.insert("handle_token", Variant::from(token.as_str()));
     options.insert("modal", Variant::from(true));
     match kind {
-        Kind::Image => {
+        Kind::Files { name, extensions } => {
             // a(sa(us)): one filter with glob patterns (0 = glob, 1 = MIME type).
-            let patterns: Vec<(u32, String)> = jantar_config::IMAGE_EXTENSIONS
+            let patterns: Vec<(u32, String)> = extensions
                 .iter()
                 .flat_map(|e| [(0, format!("*.{e}")), (0, format!("*.{}", e.to_uppercase()))])
                 .collect();
-            options.insert("filters", Variant::from(vec![(filter_name, patterns)]));
+            options.insert("filters", Variant::from(vec![(name, patterns)]));
         }
         Kind::Directory => {
             options.insert("directory", Variant::from(true));

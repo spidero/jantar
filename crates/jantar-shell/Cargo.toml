@@ -12,11 +12,11 @@ publish.workspace = true
 jantar-config = { path = "../jantar-config", features = ["runtime"] }
 jantar-displays = { path = "../jantar-displays" }
 jantar-ui = { path = "../jantar-ui" }
-jantar-xdg = { path = "../jantar-xdg" }
+jantar-xdg = { path = "../jantar-xdg", features = ["portal"] }
 smithay-client-toolkit.workspace = true
 log.workspace = true
 tiny-skia.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 inotify.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "net", "process"] }
 image.workspace = true

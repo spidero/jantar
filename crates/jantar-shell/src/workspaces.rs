@@ -69,14 +69,13 @@ impl Workspaces {
         manager.commit();
     }
 
-    /// Switch `steps` desktops on (negative: back), wrapping around.
-    pub fn step(&self, steps: i32) {
-        let (Some(active), n) = (self.active, self.names.len()) else {
-            return;
-        };
-        if n > 1 {
-            let to = (active as i64 + i64::from(steps)).rem_euclid(n as i64);
-            self.activate(to as usize);
+    /// Switch `steps` desktops on (negative: back), wrapping around or stopping at either end.
+    pub fn step(&self, steps: i32, wrap: bool) {
+        if let Some(to) = self
+            .active
+            .and_then(|a| step_target(a, self.names.len(), steps, wrap))
+        {
+            self.activate(to);
         }
     }
 
@@ -196,5 +195,42 @@ impl Dispatch2<ExtWorkspaceHandleV1, Shell> for HandleData {
             }
             _ => {}
         }
+    }
+}
+
+/// The desktop `steps` on from `active` out of `n`: past either end it wraps around, or with
+/// `wrap` off stays at the end; `None` when that is where we already are.
+fn step_target(active: usize, n: usize, steps: i32, wrap: bool) -> Option<usize> {
+    let last = n.checked_sub(1)? as i64;
+    let to = active as i64 + i64::from(steps);
+    let to = if wrap {
+        to.rem_euclid(last + 1)
+    } else {
+        to.clamp(0, last)
+    } as usize;
+    (to != active).then_some(to)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::step_target;
+
+    #[test]
+    fn step_wraps_around() {
+        assert_eq!(step_target(0, 4, 1, true), Some(1));
+        assert_eq!(step_target(3, 4, 1, true), Some(0));
+        assert_eq!(step_target(0, 4, -1, true), Some(3));
+        assert_eq!(step_target(0, 1, 1, true), None);
+        assert_eq!(step_target(0, 0, 1, true), None);
+    }
+
+    #[test]
+    fn step_stops_at_the_ends() {
+        assert_eq!(step_target(0, 4, 1, false), Some(1));
+        assert_eq!(step_target(2, 4, -1, false), Some(1));
+        assert_eq!(step_target(3, 4, 1, false), None);
+        assert_eq!(step_target(0, 4, -1, false), None);
+        assert_eq!(step_target(1, 4, 5, false), Some(3));
+        assert_eq!(step_target(0, 0, 1, false), None);
     }
 }

@@ -125,6 +125,10 @@ pub enum Request {
     Volume,
     /// The Bluetooth popup (devices, switch) next to the widget.
     Bluetooth,
+    /// The removable disks popup (open, unmount, eject) next to the widget.
+    Disks,
+    /// The clipboard history popup next to the widget.
+    Clipboard,
     /// The notification history and "do not disturb" next to the widget.
     Notifications,
     /// The panel's own menu (edit mode, settings) at this position (logical px).

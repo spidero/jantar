@@ -13,8 +13,14 @@ resvg.workspace = true
 image.workspace = true
 tiny-skia.workspace = true
 log.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 rustix = { workspace = true, features = ["fs"] }
+zbus = { workspace = true, optional = true }
+futures-util = { version = "0.3.34", default-features = false, optional = true }
+
+[features]
+# The desktop's file dialog through xdg-desktop-portal (D-Bus).
+portal = ["dep:zbus", "dep:futures-util"]
 
 [lints]
 workspace = true

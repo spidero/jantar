@@ -1,0 +1,4320 @@
+//! The window: Wayland objects, keys, the pointer, and what they do to the panels.
+//!
+//! One window per process. It draws only when something changed, at most once per
+//! frame callback. File operations run in a thread (see `ops`) and report through a
+//! calloop channel.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use jantar_config::{Amber, AmberSort, Config, Lang};
+use jantar_ui::Text;
+use smithay_client_toolkit::{
+    compositor::{CompositorHandler, CompositorState, FrameCallbackData},
+    delegate_registry,
+    dispatch2::Dispatch2,
+    output::{OutputHandler, OutputState},
+    reexports::{
+        calloop::{
+            EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken, channel,
+            generic::Generic,
+            timer::{TimeoutAction, Timer},
+        },
+        calloop_wayland_source::WaylandSource,
+        client::{
+            Connection, Proxy, QueueHandle,
+            globals::registry_queue_init,
+            protocol::{
+                wl_keyboard::WlKeyboard, wl_output, wl_pointer::WlPointer, wl_seat::WlSeat, wl_shm,
+                wl_surface::WlSurface,
+            },
+        },
+        protocols::wp::{
+            cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+            fractional_scale::v1::client::{
+                wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+                wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+            },
+            viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
+        },
+    },
+    registry::{ProvidesRegistryState, RegistryState},
+    registry_handlers,
+    seat::{
+        Capability, SeatHandler, SeatState,
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers, RepeatInfo},
+        pointer::{
+            BTN_LEFT, BTN_RIGHT, PointerEvent, PointerEventKind, PointerHandler,
+            cursor_shape::CursorShapeManager,
+        },
+    },
+    shell::{
+        WaylandSurface,
+        xdg::{
+            XdgShell,
+            window::{Window, WindowConfigure, WindowDecorations, WindowHandler},
+        },
+    },
+    shm::{Shm, ShmHandler, slot::SlotPool},
+};
+use tiny_skia::Pixmap;
+
+use crate::archive::{self, Format, Pick};
+use crate::dialog::{Action, Choice, Choices, Dialog, Key, Outcome, Press};
+use crate::draw::{self, Geometry, Hit, IconCache, Layout, Look, Scene, Spot};
+use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
+use crate::ops::{self, Answer, Job, Kind, Meta, Report, Tally, Worker};
+use crate::panel::{self, Activate, Entry, Panel, Sort, SortKey};
+use crate::perms;
+use crate::rename;
+use crate::tr::{self, Msg, tr};
+use crate::viewer::{self, Body, Viewer};
+use crate::watch::Watch;
+
+/// The project's home page, for About.
+const HOMEPAGE: &str = "https://github.com/spidero/jantar";
+/// Changes in the shown folders settle this long before the panels are read again.
+const SETTLE: Duration = Duration::from_millis(200);
+
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// Rows a wheel notch scrolls.
+const WHEEL_ROWS: isize = 3;
+const DEFAULT_SIZE: (u32, u32) = (980, 620);
+/// Reading an archive shows a dialog (with Stop) only when it takes longer.
+const OPENING_SHOWN: Duration = Duration::from_millis(300);
+
+/// How the window starts.
+pub struct Start {
+    pub dirs: [PathBuf; 2],
+    /// The panel shows the Trash.
+    pub trash: [bool; 2],
+    pub single: bool,
+    /// Folders were named on the command line (else the last session's tabs may open).
+    pub given: bool,
+}
+
+pub struct App {
+    registry: RegistryState,
+    seat_state: SeatState,
+    output_state: OutputState,
+    _compositor: CompositorState,
+    shm: Shm,
+    pub(crate) qh: QueueHandle<App>,
+    pub(crate) handle: LoopHandle<'static, App>,
+    pub(crate) window: Window,
+    pool: Option<SlotPool>,
+    /// Logical size and the scale in 1/120 units.
+    size: (u32, u32),
+    scale120: u32,
+    fractional: Option<WpFractionalScaleV1>,
+    viewport: Option<WpViewport>,
+    configured: bool,
+    waiting_frame: bool,
+    dirty: bool,
+    title: String,
+
+    look: Look,
+    pub(crate) lang: Lang,
+    home: Option<PathBuf>,
+    text: Text,
+    icons: IconCache,
+    pub(crate) layout: Layout,
+    pub(crate) panels: [Panel; 2],
+    /// Each side's tabs; the shown one's slot holds a placeholder while the panel
+    /// itself is in `panels`.
+    tabs: [Vec<Panel>; 2],
+    tab: [usize; 2],
+    active: usize,
+    single: bool,
+    /// The left panel's part of the width; the line between the panels is dragged
+    /// (`resizing`), a double click on it (the last click's time) makes them equal.
+    split: f32,
+    resizing: bool,
+    last_divider: Option<Instant>,
+    /// The serial of the pointer's enter and the cursor shape set.
+    enter_serial: u32,
+    shape: Shape,
+    /// The path line of a panel being typed in.
+    path_edit: Option<crate::pathbar::PathEdit>,
+    /// The folders gone to from the path line, the latest first.
+    recent: Vec<PathBuf>,
+    /// The folder of a path line under the pointer (panel, folder).
+    crumb: Option<(usize, PathBuf)>,
+    free: [Option<u64>; 2],
+    pub(crate) dialog: Option<Dialog>,
+    pub(crate) job: Option<Job>,
+    reports: channel::Sender<Report>,
+    /// Where the menus, heads and buttons were drawn.
+    geo: Geometry,
+    menu: Option<menu::Open>,
+    /// The context menu or the list of places.
+    popup: Option<Popup>,
+    /// F3: a file over the whole window.
+    viewer: Option<Viewer>,
+    /// Stops the counting of a folder whose properties are shown.
+    counting: Option<Arc<AtomicBool>>,
+    pub(crate) dnd: crate::dnd::Dnd,
+    /// A left press on a row: panel, entry, where (logical) and its serial; moving
+    /// far enough from it starts a drag.
+    pressed: Option<(usize, usize, (f64, f64), u32)>,
+    /// The quick search typed in the active panel.
+    search: String,
+    /// Alt+F7 running.
+    searching: Option<Searching>,
+    /// Comparing the two folders to synchronize them: set to stop it.
+    comparing: Option<Arc<AtomicBool>>,
+    /// The names and the text looked for last.
+    last_search: (String, String),
+    watch: Option<Watch>,
+    /// `[amber]` of `jantar.toml`, followed while the window is open.
+    prefs: Amber,
+    /// Watches the folder of `jantar.toml`.
+    config_watch: Option<Watch>,
+    /// The programs for 7z and RAR (`[amber.archivers]`).
+    tools: archive::Tools,
+    /// An archive being read for Enter: its stop flag and file.
+    opening: Option<(Arc<AtomicBool>, PathBuf)>,
+    /// A file being taken out of an archive, viewed (true) or opened when it is out.
+    after: Option<(bool, PathBuf)>,
+    /// Numbers the folders files are taken out to.
+    taken: u32,
+    /// A reload waiting for changes to settle.
+    refresh: Option<RegistrationToken>,
+
+    keyboard: Option<WlKeyboard>,
+    pointer: Option<WlPointer>,
+    modifiers: Modifiers,
+    repeat_info: Option<(Duration, Duration)>,
+    repeating: Option<(u32, RegistrationToken)>,
+    shapes: Option<CursorShapeManager>,
+    shape_device: Option<WpCursorShapeDeviceV1>,
+    pointer_at: (f64, f64),
+    /// The last left click on an entry: panel, entry, when (for a double click).
+    last_click: Option<(usize, usize, Instant)>,
+    /// The last click on a line of the dialog's list (for a double click).
+    last_choice: Option<(usize, Instant)>,
+    /// The programs "Open with" lists, read when it opens.
+    apps: Vec<jantar_xdg::apps::App>,
+    exit: bool,
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The sorting `[amber]` asks for.
+fn sort_of(prefs: &Amber) -> Sort {
+    let key = match prefs.sort {
+        AmberSort::Name => SortKey::Name,
+        AmberSort::Ext => SortKey::Ext,
+        AmberSort::Size => SortKey::Size,
+        AmberSort::Date => SortKey::Date,
+    };
+    Sort {
+        key,
+        reverse: prefs.sort_reverse,
+    }
+}
+
+/// A panel on `dir` with nothing read yet, sorted and filtered as `[amber]` says.
+fn blank_panel(dir: &Path, trash_root: Option<PathBuf>, prefs: &Amber) -> Panel {
+    let mut p = Panel::empty(dir, trash_root);
+    p.show_hidden = prefs.hidden;
+    p.sort = sort_of(prefs);
+    p
+}
+
+/// A panel on `dir` (the Trash when `trash`), else on the home folder, else on `/`.
+fn open_panel(dir: &Path, trash: bool, prefs: &Amber) -> Panel {
+    // Every panel knows the Trash, to tell when it is in there.
+    let trash_root = jantar_xdg::trash::files_dir();
+    let mut tries = vec![dir.to_path_buf()];
+    if trash && let Some(root) = &trash_root {
+        let _ = std::fs::create_dir_all(root);
+        tries[0] = root.clone();
+    }
+    tries.extend(home());
+    tries.push(PathBuf::from("/"));
+    for d in tries {
+        let mut p = blank_panel(&d, trash_root.clone(), prefs);
+        match p.reload() {
+            Ok(()) => return p,
+            Err(e) => log::warn!("{}: {e}", d.display()),
+        }
+    }
+    // Not even "/" can be read: an empty panel.
+    blank_panel(Path::new("/"), trash_root, prefs)
+}
+
+/// The look of the window: the theme, the text size of `[amber]` if set.
+fn look_of(config: &Config) -> Look {
+    let theme = &config.theme;
+    let size = match config.amber.font_size.get() {
+        0 => theme.font_size.get(),
+        n => n.max(6),
+    };
+    Look {
+        bg: theme.background,
+        fg: theme.foreground,
+        accent: theme.accent,
+        font: theme.font.clone(),
+        font_px: size as f32,
+    }
+}
+
+/// The panels, their tabs, the tab shown and the active side of the last session.
+type Restored = ([Panel; 2], [Vec<Panel>; 2], [usize; 2], usize);
+
+/// The last session's tabs: only the shown ones are read now, the others when shown.
+fn restore(saved: crate::state::Saved, prefs: &Amber) -> Restored {
+    let trash_root = jantar_xdg::trash::files_dir();
+    let mut shown = [0, 0];
+    let mut tabs: [Vec<Panel>; 2] = [Vec::new(), Vec::new()];
+    let mut panels = [placeholder(), placeholder()];
+    for side in 0..2 {
+        let dirs = &saved.tabs[side];
+        shown[side] = saved.shown[side].min(dirs.len() - 1);
+        for (i, dir) in dirs.iter().enumerate() {
+            if i == shown[side] {
+                panels[side] = open_panel(dir, false, prefs);
+                tabs[side].push(placeholder());
+            } else {
+                tabs[side].push(blank_panel(dir, trash_root.clone(), prefs));
+            }
+        }
+    }
+    (panels, tabs, shown, saved.active.min(1))
+}
+
+/// Free bytes on the file system of `dir`.
+fn free_space(dir: &Path) -> Option<u64> {
+    rustix::fs::statvfs(dir)
+        .ok()
+        .map(|v| v.f_bavail.saturating_mul(v.f_frsize))
+}
+
+pub fn run(start: Start) -> Result<(), String> {
+    let conn =
+        Connection::connect_to_env().map_err(|e| format!("cannot connect to the Wayland compositor: {e}"))?;
+    let (globals, queue) = registry_queue_init::<App>(&conn).map_err(|e| format!("Wayland globals: {e}"))?;
+    let qh = queue.handle();
+    let mut event_loop: EventLoop<'static, App> =
+        EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?;
+    let handle = event_loop.handle();
+    WaylandSource::new(conn.clone(), queue)
+        .insert(handle.clone())
+        .map_err(|e| format!("event loop: {e}"))?;
+
+    let compositor = CompositorState::bind(&globals, &qh).map_err(|e| format!("wl_compositor: {e}"))?;
+    let xdg = XdgShell::bind(&globals, &qh).map_err(|e| format!("xdg_wm_base: {e}"))?;
+    let shm = Shm::bind(&globals, &qh).map_err(|e| format!("wl_shm: {e}"))?;
+    let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, Ignore).ok();
+    let fractions: Option<WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, Ignore).ok();
+
+    let config = match jantar_config::default_path().map(|p| jantar_config::load(&p)) {
+        Some(Ok(loaded)) => loaded.config,
+        Some(Err(e)) => {
+            log::warn!("{e}; default settings");
+            Config::default()
+        }
+        None => Config::default(),
+    };
+    let look = look_of(&config);
+    let prefs = config.amber.clone();
+    let tools = archive::Tools::find(&prefs.archivers);
+    clean_temp();
+
+    let (reports, receiver) = channel::channel::<Report>();
+    handle
+        .insert_source(receiver, |event, _, app| {
+            if let channel::Event::Msg(report) = event {
+                app.report(report);
+            }
+        })
+        .map_err(|e| format!("event loop: {e}"))?;
+
+    let watch = match Watch::new() {
+        Ok(w) => match w.fd() {
+            Ok(fd) => {
+                let source = Generic::new(fd, Interest::READ, Mode::Level);
+                let added = handle.insert_source(source, |_, _, app: &mut App| {
+                    if app.watch.as_mut().is_some_and(Watch::read) {
+                        app.settle();
+                    }
+                    Ok(PostAction::Continue)
+                });
+                added.ok().map(|_| w)
+            }
+            Err(e) => {
+                log::warn!("cannot watch folders: {e}");
+                None
+            }
+        },
+        Err(e) => {
+            log::warn!("cannot watch folders: {e}");
+            None
+        }
+    };
+
+    let surface = compositor.create_surface(&qh);
+    let window = xdg.create_window(surface, WindowDecorations::RequestServer, &qh);
+    window.set_title("Amber");
+    window.set_app_id("jantar-amber");
+    window.set_min_size(Some((360, 240)));
+    let (viewport, fractional) = match (&viewporter, &fractions) {
+        (Some(v), Some(f)) => (
+            Some(v.get_viewport(window.wl_surface(), &qh, Ignore)),
+            Some(f.get_fractional_scale(window.wl_surface(), &qh, FractionalScale)),
+        ),
+        _ => (None, None),
+    };
+    window.commit();
+
+    let loaded = prefs.remember.then(crate::state::load).flatten();
+    let split = loaded.as_ref().map_or(0.5, |s| s.split);
+    let saved = loaded.filter(|_| !start.given);
+    let (panels, tabs, tab, active) = match saved {
+        Some(saved) => restore(saved, &prefs),
+        None => (
+            [
+                open_panel(&start.dirs[0], start.trash[0], &prefs),
+                open_panel(&start.dirs[1], start.trash[1], &prefs),
+            ],
+            [vec![placeholder()], vec![placeholder()]],
+            [0, 0],
+            0,
+        ),
+    };
+    let config_watch = jantar_config::default_path()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .and_then(|dir| watch_config(&handle, &dir));
+    let free = [free_space(&panels[0].dir), free_space(&panels[1].dir)];
+    let mut app = App {
+        registry: RegistryState::new(&globals),
+        seat_state: SeatState::new(&globals, &qh),
+        output_state: OutputState::new(&globals, &qh),
+        _compositor: compositor,
+        shm,
+        qh: qh.clone(),
+        handle,
+        window,
+        pool: None,
+        size: (0, 0),
+        scale120: 120,
+        fractional,
+        viewport,
+        configured: false,
+        waiting_frame: false,
+        dirty: false,
+        title: String::new(),
+        look,
+        lang: Lang::detect(),
+        home: home(),
+        text: Text::new(),
+        icons: IconCache::new(),
+        layout: Layout::new(0, 0, 1.0, 14.0, &[0, 1], false, 0.5),
+        tabs,
+        tab,
+        panels,
+        active,
+        single: start.single || prefs.single,
+        split,
+        resizing: false,
+        last_divider: None,
+        enter_serial: 0,
+        shape: Shape::Default,
+        path_edit: None,
+        recent: if prefs.remember {
+            crate::state::load_recent()
+        } else {
+            Vec::new()
+        },
+        crumb: None,
+        free,
+        dialog: None,
+        job: None,
+        reports,
+        geo: Geometry::default(),
+        menu: None,
+        popup: None,
+        viewer: None,
+        counting: None,
+        search: String::new(),
+        searching: None,
+        comparing: None,
+        last_search: ("*".into(), String::new()),
+        watch,
+        prefs,
+        config_watch,
+        tools,
+        opening: None,
+        after: None,
+        taken: 0,
+        refresh: None,
+        keyboard: None,
+        pointer: None,
+        modifiers: Modifiers::default(),
+        repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
+        repeating: None,
+        shapes: CursorShapeManager::bind(&globals, &qh).ok(),
+        dnd: crate::dnd::Dnd::new(&globals, &qh),
+        pressed: None,
+        shape_device: None,
+        pointer_at: (0.0, 0.0),
+        last_click: None,
+        last_choice: None,
+        apps: Vec::new(),
+        exit: false,
+    };
+    // The xdg shell must live as long as its windows.
+    let _xdg = xdg;
+    while !app.exit {
+        event_loop
+            .dispatch(None, &mut app)
+            .map_err(|e| format!("event loop: {e}"))?;
+    }
+    if let Some(job) = &app.job {
+        job.stop();
+    }
+    let _ = std::fs::remove_dir_all(temp_dir(TEMP_VIEW, std::process::id()));
+    let saved = app.prefs.remember.then(|| app.saved());
+    crate::state::store(saved.as_ref());
+    Ok(())
+}
+
+/// Watch the folder of `jantar.toml` (the settings replace the file, so the file
+/// itself cannot be watched).
+fn watch_config(handle: &LoopHandle<'static, App>, dir: &Path) -> Option<Watch> {
+    let mut w = Watch::new().ok()?;
+    w.set(&[dir]);
+    let source = Generic::new(w.fd().ok()?, Interest::READ, Mode::Level);
+    let added = handle.insert_source(source, |_, _, app: &mut App| {
+        if app.config_watch.as_mut().is_some_and(Watch::read) {
+            app.reload_config();
+        }
+        Ok(PostAction::Continue)
+    });
+    if let Err(e) = added {
+        log::warn!("cannot watch the settings: {e}");
+        return None;
+    }
+    Some(w)
+}
+
+impl App {
+    /// The tabs to remember: the folder of each.
+    fn saved(&self) -> crate::state::Saved {
+        let dirs = |side: usize| -> Vec<PathBuf> {
+            (0..self.tabs[side].len())
+                .map(|i| {
+                    let p = if i == self.tab[side] {
+                        &self.panels[side]
+                    } else {
+                        &self.tabs[side][i]
+                    };
+                    p.dir.clone()
+                })
+                .collect()
+        };
+        crate::state::Saved {
+            tabs: [dirs(0), dirs(1)],
+            shown: self.tab,
+            active: self.active,
+            split: self.split,
+        }
+    }
+
+    /// `jantar.toml` changed: the theme and `[amber]` apply at once; a file with an
+    /// error changes nothing.
+    fn reload_config(&mut self) {
+        let Some(path) = jantar_config::default_path() else {
+            return;
+        };
+        let config = match jantar_config::load(&path) {
+            Ok(loaded) => loaded.config,
+            Err(e) => {
+                log::warn!("{e}");
+                return;
+            }
+        };
+        self.look = look_of(&config);
+        if config.amber != self.prefs {
+            log::debug!("[amber] changed: {:?}", config.amber);
+        }
+        let old = std::mem::replace(&mut self.prefs, config.amber);
+        self.tools = archive::Tools::find(&self.prefs.archivers);
+        let new = &self.prefs;
+        if new.single != old.single {
+            self.single = new.single;
+            if self.single {
+                self.active = 0;
+            }
+        }
+        let hidden = new.hidden != old.hidden;
+        let sort = (new.sort, new.sort_reverse) != (old.sort, old.sort_reverse);
+        if hidden || sort {
+            let (show, by) = (new.hidden, sort_of(new));
+            for p in self.panels.iter_mut().chain(self.tabs.iter_mut().flatten()) {
+                if hidden {
+                    p.show_hidden = show;
+                }
+                if sort {
+                    p.sort = by;
+                }
+            }
+            self.reload();
+        }
+        self.redraw();
+    }
+
+    fn scale_factor(&self) -> f64 {
+        if self.fractional.is_some() {
+            f64::from(self.scale120) / 120.0
+        } else {
+            f64::from((self.scale120 / 120).max(1))
+        }
+    }
+
+    fn visible(&self) -> Vec<usize> {
+        if self.single {
+            vec![self.active]
+        } else {
+            vec![0, 1]
+        }
+    }
+
+    fn panel(&mut self) -> &mut Panel {
+        &mut self.panels[self.active]
+    }
+
+    /// Something changed: draw now, or at the next frame callback.
+    pub(crate) fn redraw(&mut self) {
+        self.dirty = true;
+        if !self.waiting_frame {
+            self.draw();
+        }
+    }
+
+    fn draw(&mut self) {
+        if !self.configured {
+            return;
+        }
+        self.dirty = false;
+        let (lw, lh) = self.size;
+        let s = self.scale_factor();
+        let (w, h) = (
+            ((f64::from(lw) * s).round() as u32).max(1),
+            ((f64::from(lh) * s).round() as u32).max(1),
+        );
+        let tabs_shown = self.visible().iter().any(|&i| self.tabs[i].len() > 1);
+        self.layout = Layout::new(
+            w,
+            h,
+            s as f32,
+            self.look.font_px,
+            &self.visible(),
+            tabs_shown,
+            self.split,
+        );
+        let rows = self.layout.rows();
+        for p in &mut self.panels {
+            p.keep_visible(rows);
+        }
+        if let Some(watch) = &mut self.watch {
+            watch.set(&[&self.panels[0].dir, &self.panels[1].dir]);
+        }
+        let Some(mut pixmap) = Pixmap::new(w, h) else {
+            return;
+        };
+        if let Some(viewer) = &self.viewer {
+            viewer.draw(&mut pixmap, &mut self.text, &self.look, s as f32, self.lang);
+            self.geo = Geometry::default();
+        } else {
+            self.draw_scene(&mut pixmap);
+        }
+
+        let title = match &self.viewer {
+            Some(v) => format!("{} — Amber", v.path.display()),
+            None => format!(
+                "{} — Amber",
+                draw::shown_path(&self.panels[self.active], self.lang, self.home.as_deref())
+            ),
+        };
+        if title != self.title {
+            self.window.set_title(&title);
+            self.title = title;
+        }
+        self.present(&pixmap);
+    }
+
+    fn tab_labels(&self, side: usize) -> Vec<String> {
+        (0..self.tabs[side].len())
+            .map(|i| {
+                let p = if i == self.tab[side] {
+                    &self.panels[side]
+                } else {
+                    &self.tabs[side][i]
+                };
+                tab_label(p, self.lang)
+            })
+            .collect()
+    }
+
+    fn draw_scene(&mut self, pixmap: &mut Pixmap) {
+        let tabs = [self.tab_labels(0), self.tab_labels(1)];
+        let (panels, active, single, busy) = (&self.panels, self.active, self.single, self.job.is_some());
+        let tab_count = self.tabs[active].len();
+        let state = |cmd| state_of(panels, active, single, busy, tab_count, cmd);
+        let scene = Scene {
+            panels: [&self.panels[0], &self.panels[1]],
+            active: self.active,
+            free: self.free,
+            dialog: self.dialog.as_ref(),
+            job: self.job.as_ref(),
+            lang: self.lang,
+            home: self.home.as_deref(),
+            menu: self.menu,
+            state: &state,
+            search: (!self.search.is_empty()).then_some(self.search.as_str()),
+            tabs,
+            tab: self.tab,
+            popup: self.popup.as_ref(),
+            drop: self.drop_target(),
+            path_edit: self.path_edit.as_ref(),
+            crumb: self.crumb.as_ref().map(|(side, p)| (*side, p.as_path())),
+        };
+        self.geo = draw::draw(
+            pixmap,
+            &mut self.text,
+            &mut self.icons,
+            &self.look,
+            &self.layout,
+            &scene,
+        );
+    }
+
+    /// Put `pixmap` on the window.
+    fn present(&mut self, pixmap: &Pixmap) {
+        let (lw, lh) = self.size;
+        let (w, h) = (pixmap.width(), pixmap.height());
+        let len = (w * h * 4) as usize;
+        let pool = match &mut self.pool {
+            Some(pool) => pool,
+            None => match SlotPool::new(len * 2, &self.shm) {
+                Ok(pool) => self.pool.insert(pool),
+                Err(e) => {
+                    log::error!("cannot create shm pool: {e}");
+                    return;
+                }
+            },
+        };
+        let (buffer, canvas) =
+            match pool.create_buffer(w as i32, h as i32, w as i32 * 4, wl_shm::Format::Abgr8888) {
+                Ok(b) => b,
+                Err(e) => {
+                    log::error!("cannot create shm buffer {w}x{h}: {e}");
+                    return;
+                }
+            };
+        let Some(canvas) = canvas.get_mut(..len) else {
+            return;
+        };
+        // tiny-skia's premultiplied RGBA is ABGR8888 in little-endian words.
+        canvas.copy_from_slice(pixmap.data());
+        let surface = self.window.wl_surface();
+        match &self.viewport {
+            Some(viewport) => viewport.set_destination(lw as i32, lh as i32),
+            None => surface.set_buffer_scale((self.scale120 / 120).max(1) as i32),
+        }
+        surface.damage_buffer(0, 0, w as i32, h as i32);
+        surface.frame(&self.qh, FrameCallbackData(surface.clone()));
+        if let Err(e) = buffer.attach_to(surface) {
+            log::error!("cannot attach buffer: {e}");
+            return;
+        }
+        surface.commit();
+        self.waiting_frame = true;
+    }
+
+    fn set_scale(&mut self, scale120: u32) {
+        if scale120 != self.scale120 && scale120 > 0 {
+            self.scale120 = scale120;
+            self.redraw();
+        }
+    }
+
+    fn show_error(&mut self, prompt: String, lines: Vec<String>) {
+        let mut d = Dialog::message(prompt, lines);
+        d.icon = Some("dialog-warning");
+        self.dialog = Some(d);
+    }
+
+    /// Something changed in a shown folder: read the panels again once it settles.
+    fn settle(&mut self) {
+        if self.refresh.is_some() {
+            return;
+        }
+        let token = self
+            .handle
+            .insert_source(Timer::from_duration(SETTLE), |_, _, app| {
+                app.refresh = None;
+                app.reload();
+                app.redraw();
+                TimeoutAction::Drop
+            });
+        self.refresh = token.ok();
+    }
+
+    fn go(&mut self, dir: &Path) {
+        match self.panel().go(dir, None) {
+            Ok(()) => self.free[self.active] = free_space(dir),
+            Err(e) => self.show_error(format!("{}: {e}", dir.display()), Vec::new()),
+        }
+    }
+
+    fn sort(&mut self, panel: usize, key: SortKey) {
+        let sort = self.panels[panel].sort.by(key);
+        if let Err(e) = self.panels[panel].set_sort(sort) {
+            log::info!("{e}");
+        }
+    }
+
+    /// Names (for a question) of `items`.
+    fn names(items: &[PathBuf]) -> Vec<String> {
+        items
+            .iter()
+            .filter_map(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn ask(&mut self, prompt: String, action: Action, lines: Vec<String>) {
+        let lang = self.lang;
+        let mut d = Dialog::ask(prompt, action, tr(lang, Msg::Ok), tr(lang, Msg::Cancel));
+        d.lines = lines;
+        d.icon = Some("dialog-question");
+        self.dialog = Some(d);
+    }
+
+    fn about(&mut self) {
+        let lang = self.lang;
+        let mut d = Dialog::message(
+            "Amber".into(),
+            vec![
+                tr(lang, Msg::AboutText).into(),
+                String::new(),
+                format!("{}\t{}", tr(lang, Msg::Version), env!("CARGO_PKG_VERSION")),
+                format!("{}\tPiotr Skwarna", tr(lang, Msg::Author)),
+                format!("{}\tGPL-3.0-or-later", tr(lang, Msg::License)),
+                format!("www\t{HOMEPAGE}"),
+            ],
+        );
+        d.action = Action::About;
+        d.icon = Some("system-file-manager");
+        d.buttons = vec![
+            (tr(lang, Msg::Homepage).into(), Press::Accept),
+            (tr(lang, Msg::Close).into(), Press::Cancel),
+        ];
+        d.focus = 1;
+        self.dialog = Some(d);
+    }
+
+    fn keys_help(&mut self) {
+        let lang = self.lang;
+        let mut lines = vec![
+            format!("Tab\t{}", tr(lang, Msg::OtherPanel)),
+            format!("a…z\t{}", tr(lang, Msg::QuickSearch)),
+            format!("F9\t{}", tr(lang, Msg::Menu)),
+            tr(lang, Msg::HelpPath).into(),
+            tr(lang, Msg::HelpCrumb).into(),
+            tr(lang, Msg::HelpDivider).into(),
+        ];
+        // Pairs share a line, so the whole list fits.
+        let pair = |a: Cmd, b: Cmd| -> Option<(Cmd, Cmd)> {
+            [
+                (Cmd::MarkAll, Cmd::UnmarkAll),
+                (Cmd::MarkMask, Cmd::UnmarkMask),
+                (Cmd::Back, Cmd::Forward),
+            ]
+            .into_iter()
+            .find(|&(x, y)| x == a && y == b)
+        };
+        for (_, items) in &MENUS[..MENUS.len() - 1] {
+            let items: Vec<_> = items.iter().flatten().filter(|it| !it.key.is_empty()).collect();
+            let mut i = 0;
+            while i < items.len() {
+                let it = items[i];
+                match items.get(i + 1).filter(|next| pair(it.cmd, next.cmd).is_some()) {
+                    Some(next) => {
+                        lines.push(format!(
+                            "{} / {}\t{} / {}",
+                            it.key,
+                            next.key,
+                            tr(lang, it.msg),
+                            tr(lang, next.msg)
+                        ));
+                        i += 2;
+                    }
+                    None => {
+                        lines.push(format!("{}\t{}", it.key, tr(lang, it.msg)));
+                        i += 1;
+                    }
+                }
+            }
+        }
+        let mut d = Dialog::message(tr(lang, Msg::KeysHelp).into(), lines);
+        d.wide = true;
+        d.buttons = vec![(tr(lang, Msg::Close).into(), Press::Cancel)];
+        self.dialog = Some(d);
+    }
+
+    /// A name is taken while copying or moving: ask what to do.
+    /// "Exists: replace?" `metas` (size, time) stand for a side not on the disk (an
+    /// entry of an archive).
+    fn conflict(&mut self, source: &Path, target: &Path, metas: (Meta, Meta)) {
+        let lang = self.lang;
+        let about = |p: &Path, given: Option<(u64, i64)>| {
+            if let Some((size, mtime)) = given {
+                return format!("{} · {}", tr::size(lang, size), draw::date(mtime));
+            }
+            let Ok(meta) = std::fs::symlink_metadata(p) else {
+                return String::new();
+            };
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs() as i64);
+            if meta.is_dir() {
+                draw::date(mtime)
+            } else {
+                format!("{} · {}", tr::size(lang, meta.len()), draw::date(mtime))
+            }
+        };
+        let name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut d = Dialog::message(
+            format!("{} {name}", tr(lang, Msg::Exists)),
+            vec![
+                format!("{}\t{}", tr(lang, Msg::ConflictNew), about(source, metas.0)),
+                format!("{}\t{}", tr(lang, Msg::ConflictOld), about(target, metas.1)),
+            ],
+        );
+        d.action = Action::Conflict;
+        d.icon = Some("dialog-question");
+        d.buttons = vec![
+            (tr(lang, Msg::Replace).into(), Press::Choice(0)),
+            (tr(lang, Msg::Skip).into(), Press::Choice(1)),
+            (tr(lang, Msg::KeepBoth).into(), Press::Choice(2)),
+            (tr(lang, Msg::Cancel).into(), Press::Choice(3)),
+        ];
+        d.focus = 1;
+        d.check = Some((tr(lang, Msg::ForAll).into(), false));
+        self.dialog = Some(d);
+    }
+
+    /// What a key or a click did to the dialog.
+    fn outcome(&mut self, outcome: Outcome) {
+        if outcome == Outcome::Open {
+            return;
+        }
+        let Some(d) = self.dialog.take() else {
+            return;
+        };
+        if matches!(d.action, Action::Properties(_)) {
+            self.stop_counting();
+        }
+        if d.action == Action::Searching {
+            self.finish_search();
+            return;
+        }
+        if d.action == Action::Comparing {
+            if let Some(stop) = self.comparing.take() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
+        if d.action == Action::Opening {
+            if let Some((stop, _)) = self.opening.take() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
+        let all = d.check.as_ref().is_some_and(|c| c.1);
+        if let (Action::MultiRename(items), Outcome::Accept(line)) = (&d.action, &outcome) {
+            let (moves, problem) = rename::plan(items, line);
+            if problem.is_some() {
+                self.dialog = Some(d);
+            } else {
+                self.rename_many(&moves);
+            }
+            return;
+        }
+        if let (Action::OpenWith { path, mime }, Outcome::Accept(line)) = (&d.action, &outcome) {
+            let picked = d.choices.as_ref().and_then(Choices::picked).map(|c| c.id.clone());
+            if picked.is_none() && line.trim().is_empty() {
+                self.dialog = Some(d);
+                return;
+            }
+            let (path, mime, line) = (path.clone(), mime.clone(), line.clone());
+            self.run_open_with(&path, &mime, picked.as_deref(), &line, all);
+            return;
+        }
+        if let (Action::Perms(items), Outcome::Accept(line)) = (&d.action, &outcome) {
+            // Typed wrong: the dialog stays, its preview says so.
+            match perms::Change::parse(line) {
+                Some(how) => self.set_perms(items.clone(), &how, all),
+                None => self.dialog = Some(d),
+            }
+            return;
+        }
+        match (d.action, outcome) {
+            (Action::Conflict, outcome) => {
+                let answer = match outcome {
+                    Outcome::Choice(0) => Answer::Replace,
+                    Outcome::Choice(1) => Answer::Skip,
+                    Outcome::Choice(2) => Answer::Rename,
+                    _ => Answer::Cancel,
+                };
+                if let Some(job) = &self.job {
+                    job.answer(answer, all);
+                }
+            }
+            (Action::About, Outcome::Accept(_)) => open_uri(HOMEPAGE),
+            (Action::Properties(path), Outcome::Choice(0)) => self.open_with(path),
+            (action, Outcome::Accept(line)) => self.accept(action, line),
+            _ => {}
+        }
+    }
+
+    /// Enter on the cursor of the active panel.
+    fn enter(&mut self) {
+        match self.panel().activate() {
+            Ok(Activate::Entered) => self.free[self.active] = free_space(&self.panels[self.active].dir),
+            Ok(Activate::File(path)) => {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                match name.as_deref().and_then(archive::format_of) {
+                    Some(format) => self.read_archive(self.active, path, format, Some(String::new())),
+                    None => open(&path),
+                }
+            }
+            Ok(Activate::ArcFile(inner)) => self.take_out(inner, false),
+            Ok(Activate::Nothing) => {}
+            Err(e) => self.show_error(e.to_string(), Vec::new()),
+        }
+    }
+
+    fn up(&mut self) {
+        match self.panel().up() {
+            Ok(_) => self.free[self.active] = free_space(&self.panels[self.active].dir),
+            Err(e) => self.show_error(e.to_string(), Vec::new()),
+        }
+    }
+
+    fn reload(&mut self) {
+        for i in 0..2 {
+            if let Some(arc) = &self.panels[i].arc {
+                let (file, format, stamp) = (arc.file.clone(), arc.format, arc.stamp);
+                if !file.is_file() {
+                    // The archive went away: its folder.
+                    let dir = self.panels[i].dir.clone();
+                    let _ = self.panels[i].cd(&dir, None);
+                } else if panel::stamp(&file) != stamp {
+                    self.read_archive(i, file, format, None);
+                }
+            }
+            if let Err(e) = self.panels[i].reload() {
+                // The folder went away: up to the first that is still there.
+                log::info!("{}: {e}", self.panels[i].dir.display());
+                let mut dir = self.panels[i].dir.clone();
+                while !dir.is_dir() && dir.pop() {}
+                let _ = self.panels[i].cd(&dir, None);
+            }
+            self.free[i] = free_space(&self.panels[i].dir);
+        }
+    }
+
+    fn cmd(&mut self, cmd: Cmd) {
+        self.menu = None;
+        self.search.clear();
+        self.popup = None;
+        let tab_count = self.tabs[self.active].len();
+        if !state_of(
+            &self.panels,
+            self.active,
+            self.single,
+            self.job.is_some(),
+            tab_count,
+            cmd,
+        )
+        .enabled
+        {
+            return;
+        }
+        let lang = self.lang;
+        let a = self.active;
+        match cmd {
+            Cmd::Open => self.enter(),
+            Cmd::OpenWith => {
+                if let Some(path) = self.current_path().filter(|p| !p.is_dir()) {
+                    self.open_with(path);
+                }
+            }
+            Cmd::Perms => self.perms_dialog(),
+            Cmd::WriteImage => {
+                if let Some(path) = self.current_path().filter(|p| is_disk_image(p)) {
+                    write_image(&path);
+                }
+            }
+            Cmd::MultiRename => {
+                let items = self.panels[a].targets();
+                let n = items.len().to_string();
+                self.dialog = Some(Dialog::input(
+                    tr(lang, Msg::MultiRenameAsk).replace("{n}", &n),
+                    "[N].[E]".into(),
+                    Action::MultiRename(items),
+                ));
+                self.dialog_typed();
+            }
+            Cmd::Rename => {
+                let Some(entry) = self.panels[a].current() else {
+                    return;
+                };
+                let name = entry.name.clone();
+                let path = self.panels[a].dir.join(&name);
+                self.dialog = Some(Dialog::input(
+                    tr(lang, Msg::RenameAsk).into(),
+                    name,
+                    Action::Rename(path),
+                ));
+            }
+            Cmd::Copy if self.panels[a].arc.is_some() => self.extract_dialog(),
+            Cmd::Copy if self.panels[1 - a].arc.is_some() => self.zip_add_dialog(),
+            Cmd::Move if self.panels[a].arc.is_some() => {
+                self.show_error(tr(lang, Msg::NoMoveOut).into(), Vec::new());
+            }
+            Cmd::Pack => self.pack_dialog(),
+            Cmd::Unpack => self.unpack_dialog(),
+            Cmd::Copy | Cmd::Move => {
+                let items = self.panels[a].targets();
+                let dest = self.panels[1 - a].dir.display().to_string();
+                let n = items.len().to_string();
+                let (msg, action) = if cmd == Cmd::Copy {
+                    (Msg::CopyTo, Action::Copy(items))
+                } else {
+                    (Msg::MoveTo, Action::Move(items))
+                };
+                self.dialog = Some(Dialog::input(tr(lang, msg).replace("{n}", &n), dest, action));
+            }
+            Cmd::NewFolder => {
+                self.dialog = Some(Dialog::input(
+                    tr(lang, Msg::NewFolderAsk).into(),
+                    String::new(),
+                    Action::NewFolder,
+                ));
+            }
+            Cmd::Trash if self.panels[a].arc.is_some() => {
+                let panel = &self.panels[a];
+                let remove = panel.arc_targets();
+                let name = panel
+                    .arc
+                    .as_ref()
+                    .map(|arc| file_name(&arc.file))
+                    .unwrap_or_default();
+                let prompt = tr(lang, Msg::ArcDeleteAsk)
+                    .replace("{n}", &remove.len().to_string())
+                    .replace("{name}", &name);
+                let names = remove
+                    .iter()
+                    .map(|r| r.rsplit('/').next().unwrap_or(r).to_string())
+                    .collect();
+                self.ask(prompt, Action::ArcDelete(remove), names);
+            }
+            Cmd::Trash if self.panels[a].in_trash() => self.cmd(Cmd::Delete),
+            Cmd::Trash => {
+                let items = self.panels[a].targets();
+                let prompt = tr(lang, Msg::TrashAsk).replace("{n}", &items.len().to_string());
+                if self.prefs.confirm_trash {
+                    let names = Self::names(&items);
+                    self.ask(prompt, Action::Trash(items), names);
+                } else {
+                    self.start_job(Kind::Trash, items, None);
+                }
+            }
+            Cmd::Delete => {
+                let items = self.panels[a].targets();
+                let names = Self::names(&items);
+                self.ask(tr(lang, Msg::DeleteAsk).into(), Action::Delete(items), names);
+            }
+            Cmd::EmptyTrash => self.ask(tr(lang, Msg::EmptyAsk).into(), Action::EmptyTrash, Vec::new()),
+            Cmd::Restore => {
+                let mut errors = Vec::new();
+                for item in self.panels[a].targets() {
+                    let name = item.file_name().map(|n| n.to_string_lossy().into_owned());
+                    if let Some(name) = name
+                        && let Err(e) = jantar_xdg::trash::restore(&name)
+                    {
+                        errors.push(format!("{name}: {e}"));
+                    }
+                }
+                self.panels[a].marked.clear();
+                self.reload();
+                if !errors.is_empty() {
+                    self.show_error(tr(lang, Msg::Failed).into(), errors);
+                }
+            }
+            Cmd::MarkToggle => {
+                self.panel().toggle_mark();
+                self.panel().move_by(1);
+            }
+            Cmd::MarkAll | Cmd::UnmarkAll | Cmd::InvertMarks => {
+                let panel = self.panel();
+                let names = panel
+                    .entries
+                    .iter()
+                    .filter(|e| !e.is_parent())
+                    .map(|e| e.name.clone());
+                panel.marked = match cmd {
+                    Cmd::MarkAll => names.collect(),
+                    Cmd::InvertMarks => names.filter(|n| !panel.marked.contains(n)).collect(),
+                    _ => Default::default(),
+                };
+            }
+            Cmd::Goto => self.edit_path(a, true),
+            Cmd::Back | Cmd::Forward => {
+                if self.panel().history(cmd == Cmd::Forward) {
+                    self.free[a] = free_space(&self.panels[a].dir);
+                }
+            }
+            Cmd::Home => {
+                if let Some(home) = self.home.clone() {
+                    self.go(&home);
+                }
+            }
+            Cmd::Reload => self.reload(),
+            Cmd::Swap => {
+                self.panels.swap(0, 1);
+                self.free.swap(0, 1);
+                self.tabs.swap(0, 1);
+                self.tab.swap(0, 1);
+            }
+            Cmd::View => self.view(),
+            Cmd::Edit => {
+                if let Some(path) = self.current_path() {
+                    edit(&path, self.lang);
+                }
+            }
+            Cmd::Properties => {
+                if let Some(path) = self.current_path() {
+                    self.properties(path);
+                }
+            }
+            Cmd::MarkMask | Cmd::UnmarkMask => {
+                let on = cmd == Cmd::MarkMask;
+                let msg = if on { Msg::MaskAsk } else { Msg::UnmaskAsk };
+                self.dialog = Some(Dialog::input(tr(lang, msg).into(), "*".into(), Action::Mask(on)));
+            }
+            Cmd::Favourites => self.favourites_menu(a),
+            Cmd::AddFavourite => self.set_favourite(true),
+            Cmd::RemoveFavourite => self.set_favourite(false),
+            Cmd::Search => {
+                let shown = draw::shown_path(&self.panels[a], lang, self.home.as_deref());
+                self.dialog = Some(Dialog::input(
+                    tr(lang, Msg::SearchAsk).replace("{dir}", &shown),
+                    self.last_search.0.clone(),
+                    Action::Search,
+                ));
+            }
+            Cmd::Compare => {
+                let left = self.panels[0].differing(&self.panels[1]);
+                let right = self.panels[1].differing(&self.panels[0]);
+                self.panels[0].marked = left;
+                self.panels[1].marked = right;
+            }
+            Cmd::Sync => self.start_sync(),
+            Cmd::Places => self.places(a),
+            Cmd::NewTab => self.new_tab(a),
+            Cmd::CloseTab => self.close_tab(a),
+            Cmd::NextTab => {
+                let n = self.tabs[a].len();
+                self.switch_tab(a, (self.tab[a] + 1) % n);
+            }
+            Cmd::SortName => self.sort(a, SortKey::Name),
+            Cmd::SortExt => self.sort(a, SortKey::Ext),
+            Cmd::SortDate => self.sort(a, SortKey::Date),
+            Cmd::SortSize => self.sort(a, SortKey::Size),
+            Cmd::Hidden => {
+                let show = !self.panels[0].show_hidden;
+                for p in &mut self.panels {
+                    p.show_hidden = show;
+                }
+                self.reload();
+            }
+            Cmd::Panels => self.single = !self.single,
+            Cmd::Menu => {
+                let (panels, single, busy) = (&self.panels, self.single, self.job.is_some());
+                self.menu = Some(menu::Open::new(0, true, |c| {
+                    state_of(panels, a, single, busy, tab_count, c).enabled
+                }));
+            }
+            Cmd::Keys => self.keys_help(),
+            Cmd::About => self.about(),
+            Cmd::Settings => spawn_detached("jantar-settings", &["--page", "amber"]),
+            Cmd::ClipCopy | Cmd::ClipCut => {
+                let items = self.panels[a].targets();
+                self.clip_put(items, cmd == Cmd::ClipCut);
+            }
+            Cmd::Paste => {
+                let dir = self.panels[a].dir.clone();
+                self.clip_paste(dir);
+            }
+            Cmd::Quit => self.exit = true,
+        }
+    }
+
+    /// A dialog was accepted with the typed `line`.
+    fn accept(&mut self, action: Action, line: String) {
+        let dir = self.panels[self.active].dir.clone();
+        match action {
+            Action::NewFolder => {
+                let made = jantar_xdg::files::valid_name(&line)
+                    .map(str::to_string)
+                    .and_then(|name| std::fs::create_dir(dir.join(&name)).map(|()| name));
+                match made {
+                    Ok(name) => {
+                        let panel = self.panel();
+                        let _ = panel.reload();
+                        if let Some(i) = panel.entries.iter().position(|e| e.name == name) {
+                            panel.set_cursor(i);
+                        }
+                    }
+                    Err(e) => self.show_error(e.to_string(), Vec::new()),
+                }
+            }
+            Action::Copy(_) | Action::Move(_) | Action::Pack(_) | Action::Extract { .. }
+                if line.trim().is_empty() => {}
+            Action::Extract { file, format, pick } => {
+                let dest = self.resolve(&line);
+                if let Err(e) = std::fs::create_dir_all(&dest) {
+                    self.show_error(format!("{}: {e}", dest.display()), Vec::new());
+                    return;
+                }
+                let n = pick.wanted.len().max(1);
+                self.run_archive(Kind::Extract, n, move |w, tools| {
+                    archive::extract(w, &file, format, tools, &pick, &dest);
+                });
+            }
+            Action::Pack(items) => self.pack(items, &line),
+            Action::ZipAdd(items) => {
+                let Some(arc) = &self.panels[1 - self.active].arc else {
+                    return;
+                };
+                let (file, base) = (arc.file.clone(), arc.inner.clone());
+                self.run_archive(Kind::Update, items.len(), move |w, _| {
+                    archive::zip_update(w, &file, &[], &items, &base);
+                });
+            }
+            Action::ArcDelete(remove) => {
+                let Some(arc) = &self.panels[self.active].arc else {
+                    return;
+                };
+                let (file, base) = (arc.file.clone(), arc.inner.clone());
+                self.run_archive(Kind::Update, remove.len(), move |w, _| {
+                    archive::zip_update(w, &file, &remove, &[], &base);
+                });
+            }
+            Action::Copy(items) => self.start_job(Kind::Copy, items, Some(self.resolve(&line))),
+            Action::Move(items) => self.start_job(Kind::Move, items, Some(self.resolve(&line))),
+            Action::Trash(items) => self.start_job(Kind::Trash, items, None),
+            Action::Delete(items) => self.start_job(Kind::Delete, items, None),
+            Action::EmptyTrash => {
+                let items = jantar_xdg::trash::files_dir()
+                    .and_then(|d| std::fs::read_dir(d).ok())
+                    .map(|rd| rd.flatten().map(|e| e.path()).collect())
+                    .unwrap_or_default();
+                self.start_job(Kind::Delete, items, None);
+            }
+            Action::Rename(path) => match jantar_xdg::files::rename(&path, &line) {
+                Ok(new) => {
+                    let panel = self.panel();
+                    let _ = panel.reload();
+                    let name = new.file_name().map(|n| n.to_string_lossy().into_owned());
+                    if let Some(i) = panel.entries.iter().position(|e| Some(&e.name) == name.as_ref()) {
+                        panel.set_cursor(i);
+                    }
+                }
+                Err(e) => self.show_error(e.to_string(), Vec::new()),
+            },
+            Action::Search => {
+                self.last_search.0 = line.clone();
+                self.dialog = Some(Dialog::input(
+                    tr(self.lang, Msg::SearchTextAsk).into(),
+                    self.last_search.1.clone(),
+                    Action::SearchText(line),
+                ));
+            }
+            Action::SearchText(masks) => {
+                self.last_search.1 = line.clone();
+                self.start_search(masks, line);
+            }
+            Action::Mask(on) => {
+                self.panel().mark_mask(&line, on);
+            }
+            Action::Sync { left, right, diffs } => self.sync(&left, &right, &diffs),
+            Action::Conflict
+            | Action::About
+            | Action::Properties(_)
+            | Action::Perms(_)
+            | Action::MultiRename(_)
+            | Action::Searching
+            | Action::Opening
+            | Action::Comparing
+            | Action::OpenWith { .. }
+            | Action::Close => {}
+        }
+    }
+
+    /// The entry under the cursor of the active panel (not "..").
+    fn current_path(&self) -> Option<PathBuf> {
+        let p = &self.panels[self.active];
+        p.current()
+            .filter(|e| !e.is_parent())
+            .map(|e| p.dir.join(&e.name))
+    }
+
+    /// F3: a file in the viewer, a folder's properties (its size).
+    fn view(&mut self) {
+        let p = &self.panels[self.active];
+        if let Some(arc) = &p.arc {
+            // Taken out first, then viewed.
+            if let Some(e) = p.current().filter(|e| !e.is_parent() && !e.dir) {
+                let inner = archive::join(&arc.inner, &e.name);
+                self.take_out(inner, true);
+            }
+            return;
+        }
+        let Some(path) = self.current_path() else {
+            return;
+        };
+        if path.is_dir() {
+            self.properties(path);
+            return;
+        }
+        self.view_path(path);
+    }
+
+    fn view_path(&mut self, path: PathBuf) {
+        let v = Viewer::open(&path);
+        if matches!(v.body, Body::Loading) {
+            let tx = self.reports.clone();
+            let p = path.clone();
+            std::thread::spawn(move || {
+                let picture = viewer::decode(&p);
+                let _ = tx.send(Report::Picture { path: p, picture });
+            });
+        }
+        self.viewer = Some(v);
+    }
+
+    /// Keys while the viewer is open.
+    fn viewer_key(&mut self, sym: Keysym) {
+        let s = self.scale_factor() as f32;
+        let rows = Viewer::rows(self.layout.h, s, &self.look);
+        let Some(v) = &mut self.viewer else {
+            return;
+        };
+        let page = rows.saturating_sub(1).max(1) as isize;
+        match sym {
+            Keysym::Escape | Keysym::F3 | Keysym::F10 | Keysym::q | Keysym::Q => self.viewer = None,
+            Keysym::Up | Keysym::KP_Up => v.scroll(-1, rows),
+            Keysym::Down | Keysym::KP_Down | Keysym::Return => v.scroll(1, rows),
+            Keysym::Page_Up | Keysym::KP_Page_Up => v.scroll(-page, rows),
+            Keysym::Page_Down | Keysym::KP_Page_Down | Keysym::space => v.scroll(page, rows),
+            Keysym::Home | Keysym::KP_Home => v.top = 0,
+            Keysym::End | Keysym::KP_End => v.scroll(isize::MAX, rows),
+            _ => return,
+        }
+        self.redraw();
+    }
+
+    /// Change permissions: the mode typed as a number or as chmod's clauses, shown
+    /// before and after for the first entry while it is typed.
+    fn perms_dialog(&mut self) {
+        let items = self.panels[self.active].targets();
+        let Some(meta) = items.first().and_then(|p| std::fs::symlink_metadata(p).ok()) else {
+            return;
+        };
+        use std::os::unix::fs::MetadataExt;
+        let mut d = Dialog::input(
+            tr(self.lang, Msg::PermsAsk).replace("{n}", &items.len().to_string()),
+            perms::octal(meta.mode()),
+            Action::Perms(Vec::new()),
+        );
+        if items.iter().any(|p| p.is_dir()) {
+            d.check = Some((tr(self.lang, Msg::AlsoInside).into(), false));
+        }
+        d.icon = Some("emblem-readonly");
+        d.action = Action::Perms(items);
+        self.dialog = Some(d);
+        self.dialog_typed();
+    }
+
+    /// The open dialog's line changed: its preview follows.
+    fn dialog_typed(&mut self) {
+        let lang = self.lang;
+        let Some(d) = &mut self.dialog else {
+            return;
+        };
+        if let Action::MultiRename(items) = &d.action {
+            d.lines = rename_preview(lang, items, d.input.as_deref().unwrap_or_default());
+            return;
+        }
+        if let Action::OpenWith { path, mime } = &d.action {
+            let typed = d.input.clone().unwrap_or_default();
+            if d.choices.as_ref().is_some_and(|c| c.query == typed) {
+                return;
+            }
+            let default = default_app(&self.apps, mime);
+            let rows = open_choices(&self.apps, mime, default.as_deref(), &typed, lang);
+            let mut choices = Choices::new(rows);
+            d.lines = vec![open_with_hint(lang, path, &typed, &choices)];
+            choices.query = typed;
+            d.choices = Some(choices);
+            return;
+        }
+        let Action::Perms(items) = &d.action else {
+            return;
+        };
+        let Some(first) = items.first() else {
+            return;
+        };
+        let Ok(meta) = std::fs::symlink_metadata(first) else {
+            return;
+        };
+        use std::os::unix::fs::MetadataExt;
+        let mode = meta.mode();
+        let names: Vec<String> = items
+            .iter()
+            .take(20)
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        let after = match perms::Change::parse(d.input.as_deref().unwrap_or_default()) {
+            Some(how) => {
+                let new = how.apply(mode, meta.is_dir()) | (mode & !0o7777);
+                format!("{} ({})", perms::rwx(new), perms::octal(new))
+            }
+            None => tr(lang, Msg::BadPerms).into(),
+        };
+        d.lines = vec![
+            names.join(", "),
+            format!(
+                "{}\t{} ({})",
+                tr(lang, Msg::PermsNow),
+                perms::rwx(mode),
+                perms::octal(mode)
+            ),
+            format!("{}\t{after}", tr(lang, Msg::PermsAfter)),
+            tr(lang, Msg::PermsHint).into(),
+        ];
+    }
+
+    fn rename_many(&mut self, moves: &[(PathBuf, String)]) {
+        let errors = rename::apply(moves);
+        log::info!("{} entries renamed, {} failed", moves.len(), errors.len());
+        for p in &mut self.panels {
+            let _ = p.reload();
+        }
+        if !errors.is_empty() {
+            self.show_error(tr(self.lang, Msg::Failed).into(), errors);
+        }
+    }
+
+    fn set_perms(&mut self, items: Vec<PathBuf>, how: &perms::Change, inside: bool) {
+        let errors = perms::change(&items, how, inside);
+        log::info!(
+            "permissions of {} entries changed, {} failed",
+            items.len(),
+            errors.len()
+        );
+        for p in &mut self.panels {
+            let _ = p.reload();
+        }
+        if !errors.is_empty() {
+            self.show_error(tr(self.lang, Msg::Failed).into(), errors);
+        }
+    }
+
+    /// Alt+Enter: what an entry is, and for a folder how much it holds (counted in a
+    /// thread while the dialog is open).
+    fn properties(&mut self, path: PathBuf) {
+        let lang = self.lang;
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            return;
+        };
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let kind = if meta.is_dir() {
+            tr(lang, Msg::FolderKind).to_string()
+        } else {
+            self.icons
+                .mime_of(&name)
+                .unwrap_or("application/octet-stream")
+                .to_string()
+        };
+        let place = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs() as i64);
+        let mut lines = vec![
+            format!("{}\t{kind}", tr(lang, Msg::Type)),
+            format!("{}\t{place}", tr(lang, Msg::Location)),
+        ];
+        if meta.is_dir() {
+            lines.push(format!(
+                "{}\t{}",
+                tr(lang, Msg::Contents),
+                tr(lang, Msg::Counting)
+            ));
+        } else {
+            lines.push(format!("{}\t{}", tr(lang, Msg::Size), tr::size(lang, meta.len())));
+        }
+        lines.push(format!("{}\t{}", tr(lang, Msg::Modified), draw::date(mtime)));
+        use std::os::unix::fs::MetadataExt;
+        let mode = meta.mode();
+        lines.push(format!(
+            "{}\t{} ({})",
+            tr(lang, Msg::Permissions),
+            perms::rwx(mode),
+            perms::octal(mode)
+        ));
+        lines.push(format!(
+            "{}\t{}:{}",
+            tr(lang, Msg::Owner),
+            id_name("/etc/passwd", meta.uid()),
+            id_name("/etc/group", meta.gid())
+        ));
+        if meta.file_type().is_symlink()
+            && let Ok(to) = std::fs::read_link(&path)
+        {
+            lines.push(format!("{}\t{}", tr(lang, Msg::LinkTo), to.display()));
+        }
+        let file = meta.is_file();
+        if file {
+            let opener = opener_name(&kind, lang).unwrap_or_else(|| tr(lang, Msg::NoApp).into());
+            lines.insert(1, format!("{}\t{opener}", tr(lang, Msg::OpensWith)));
+        }
+        let mut d = Dialog::message(name, lines);
+        d.action = Action::Properties(path.clone());
+        d.icon = Some(if meta.is_dir() { "folder" } else { "text-x-generic" });
+        d.buttons = vec![(tr(lang, Msg::Close).into(), Press::Cancel)];
+        if file {
+            d.buttons
+                .insert(0, (tr(lang, Msg::ChangeApp).into(), Press::Choice(0)));
+            d.focus = 1;
+        }
+        self.dialog = Some(d);
+        if meta.is_dir() {
+            self.stop_counting();
+            let stop = Arc::new(AtomicBool::new(false));
+            self.counting = Some(stop.clone());
+            let tx = self.reports.clone();
+            ops::count(path.clone(), stop, move |tally, done| {
+                let _ = tx.send(Report::Size {
+                    path: path.clone(),
+                    tally,
+                    done,
+                });
+            });
+        }
+    }
+
+    /// Shift+Enter: the program to open a file with, picked from a list or typed, and
+    /// maybe made the default for files of its type.
+    fn open_with(&mut self, path: PathBuf) {
+        let lang = self.lang;
+        let name = file_name(&path);
+        let mime = self
+            .icons
+            .mime_of(&name)
+            .unwrap_or("application/octet-stream")
+            .to_string();
+        self.apps = jantar_xdg::apps::scan(lang.code());
+        // A default kept out of menus (a typed command made the default) is still listed.
+        let on_disk = |id: &str| jantar_xdg::apps::dirs().iter().any(|d| d.join(id).is_file());
+        if let Some(id) = jantar_xdg::defaults::opener_for(&mime, on_disk)
+            && !self.apps.iter().any(|a| a.id == id)
+            && let Some(app) = jantar_xdg::apps::by_id(&id, lang.code())
+        {
+            self.apps.push(app);
+        }
+        let kind = match name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => format!(".{}", ext.to_lowercase()),
+            _ => mime.clone(),
+        };
+        let mut d = Dialog::input(
+            tr(lang, Msg::OpenWithAsk).replace("{name}", &name),
+            String::new(),
+            Action::OpenWith { path, mime },
+        );
+        d.check = Some((tr(lang, Msg::AlwaysOpen).replace("{type}", &kind), false));
+        d.buttons = vec![
+            (tr(lang, Msg::Open).into(), Press::Accept),
+            (tr(lang, Msg::Cancel).into(), Press::Cancel),
+        ];
+        self.last_choice = None;
+        self.dialog = Some(d);
+        self.dialog_typed();
+    }
+
+    /// Open `path` with the program `picked` from the list, else with the typed `line`;
+    /// with `always` that becomes the default for `mime`.
+    fn run_open_with(&mut self, path: &Path, mime: &str, picked: Option<&str>, line: &str, always: bool) {
+        let lang = self.lang;
+        let chosen = match picked.and_then(|id| self.apps.iter().find(|a| a.id == id)) {
+            Some(app) => Some((app.entry.clone(), app.file.clone(), Some(app.id.clone()))),
+            None => typed_entry(line).map(|e| (e, PathBuf::new(), None)),
+        };
+        let command = chosen.as_ref().and_then(|(entry, desktop, _)| {
+            let cmd = entry.command_with(desktop, &[path])?;
+            jantar_xdg::terminal::command_for(cmd, entry.terminal)
+        });
+        let Some((entry_id, (program, args))) = chosen
+            .map(|c| c.2)
+            .zip(command.as_deref().and_then(|c| c.split_first()))
+        else {
+            self.show_error(tr(lang, Msg::Failed).into(), vec![line.trim().to_string()]);
+            return;
+        };
+        if let Err(e) = std::process::Command::new(program)
+            .args(args)
+            .current_dir(path.parent().unwrap_or(Path::new("/")))
+            .spawn()
+            .map(|mut child| std::thread::spawn(move || child.wait()))
+        {
+            self.show_error(tr(lang, Msg::Failed).into(), vec![format!("{program}: {e}")]);
+            return;
+        }
+        if always {
+            let made = match entry_id {
+                Some(id) => Ok(id),
+                None => own_entry(line, mime),
+            };
+            if let Err(e) = made.and_then(|id| jantar_xdg::defaults::set_default(&[mime], &id)) {
+                self.show_error(tr(lang, Msg::Failed).into(), vec![e.to_string()]);
+            }
+        }
+    }
+
+    /// Alt+F7 with these masks and text, from the active panel's folder.
+    fn start_search(&mut self, masks: String, text: String) {
+        let side = self.active;
+        let root = self.panels[side].dir.clone();
+        let mut what = if masks.trim().is_empty() {
+            "*".to_string()
+        } else {
+            masks.trim().to_string()
+        };
+        if !text.is_empty() {
+            what.push_str(&format!(" „{text}”"));
+        }
+        log::info!("search: {what} in {}", root.display());
+        let stop = Arc::new(AtomicBool::new(false));
+        let tx = self.reports.clone();
+        ops::search(
+            ops::Search {
+                root,
+                masks,
+                text,
+                hidden: self.panels[side].show_hidden,
+            },
+            stop.clone(),
+            move |entries, scanned, done| {
+                let _ = tx.send(Report::Found {
+                    entries,
+                    scanned,
+                    done,
+                });
+            },
+        );
+        self.searching = Some(Searching {
+            stop,
+            side,
+            what,
+            entries: Vec::new(),
+            scanned: 0,
+        });
+        let mut d = Dialog::message(tr(self.lang, Msg::Searching).into(), Vec::new());
+        d.action = Action::Searching;
+        d.icon = Some("system-search");
+        d.buttons = vec![(tr(self.lang, Msg::Stop).into(), Press::Cancel)];
+        self.dialog = Some(d);
+        self.searching_lines();
+    }
+
+    /// The counts in the search's dialog.
+    fn searching_lines(&mut self) {
+        let lang = self.lang;
+        let (Some(s), Some(d)) = (&self.searching, &mut self.dialog) else {
+            return;
+        };
+        if d.action == Action::Searching {
+            d.lines = vec![
+                format!("{}\t{}", tr(lang, Msg::FoundCount), s.entries.len()),
+                format!("{}\t{}", tr(lang, Msg::Scanned), s.scanned),
+            ];
+        }
+    }
+
+    /// Found so far by the search; at its end the results go into its panel.
+    fn found(&mut self, entries: Vec<Entry>, scanned: usize, done: bool) {
+        let Some(s) = &mut self.searching else {
+            return;
+        };
+        s.entries.extend(entries);
+        s.scanned = scanned;
+        if done {
+            if self
+                .dialog
+                .as_ref()
+                .is_some_and(|d| d.action == Action::Searching)
+            {
+                self.dialog = None;
+            }
+            self.finish_search();
+        } else {
+            self.searching_lines();
+        }
+    }
+
+    /// Synchronize: compare the two panels' folders in a thread, then list what differs.
+    fn start_sync(&mut self) {
+        if self.single || self.job.is_some() {
+            return;
+        }
+        let (left, right) = (self.panels[0].dir.clone(), self.panels[1].dir.clone());
+        let hidden = self.panels[0].show_hidden;
+        log::info!("sync: comparing {} and {}", left.display(), right.display());
+        let stop = Arc::new(AtomicBool::new(false));
+        self.comparing = Some(stop.clone());
+        let tx = self.reports.clone();
+        std::thread::spawn(move || {
+            let result = crate::sync::compare(&left, &right, hidden, &stop);
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let result = result.map_err(|e| e.to_string());
+            let _ = tx.send(Report::Compared { left, right, result });
+        });
+        let mut d = Dialog::message(tr(self.lang, Msg::Comparing).into(), Vec::new());
+        d.action = Action::Comparing;
+        d.icon = Some("view-dual");
+        d.buttons = vec![(tr(self.lang, Msg::Stop).into(), Press::Cancel)];
+        self.dialog = Some(d);
+    }
+
+    /// The comparison is over: the differences to choose from, or a word that there are
+    /// none.
+    fn compared(
+        &mut self,
+        left: PathBuf,
+        right: PathBuf,
+        result: Result<(Vec<crate::sync::Diff>, bool), String>,
+    ) {
+        if self.comparing.take().is_none() {
+            return;
+        }
+        if self
+            .dialog
+            .as_ref()
+            .is_some_and(|d| d.action == Action::Comparing)
+        {
+            self.dialog = None;
+        }
+        let lang = self.lang;
+        let (diffs, more) = match result {
+            Ok(r) => r,
+            Err(e) => {
+                self.show_error(e, Vec::new());
+                return;
+            }
+        };
+        log::info!("sync: {} difference(s)", diffs.len());
+        let shown = |p: &Path| draw::home_path(p, self.home.as_deref());
+        let (l, r) = (format!("◧  {}", shown(&left)), format!("◨  {}", shown(&right)));
+        if diffs.is_empty() {
+            let mut d = Dialog::message(tr(lang, Msg::SyncSame).into(), vec![l, r]);
+            d.icon = Some("view-dual");
+            self.dialog = Some(d);
+            return;
+        }
+        let rows = diffs.iter().map(|x| sync_row(lang, x)).collect();
+        let mut choices = Choices::new(rows);
+        choices.shown = diffs.len().clamp(4, SYNC_ROWS);
+        let mut lines = vec![l, r, tr(lang, Msg::SyncKeys).into()];
+        if more {
+            lines.push(tr(lang, Msg::SyncMore).replace("{n}", &crate::sync::MAX_DIFFS.to_string()));
+        }
+        let mut d = Dialog::ask(
+            String::new(),
+            Action::Sync { left, right, diffs },
+            tr(lang, Msg::Synchronize),
+            tr(lang, Msg::Cancel),
+        );
+        d.lines = lines;
+        d.icon = Some("view-dual");
+        d.wide = true;
+        d.choices = Some(choices);
+        sync_counts(&mut d, lang);
+        self.dialog = Some(d);
+    }
+
+    /// A way chosen for line `i` of the synchronizing list (`None`: the next one).
+    fn sync_way(&mut self, i: Option<usize>, way: Option<crate::sync::Way>) {
+        let lang = self.lang;
+        let Some(d) = &mut self.dialog else { return };
+        let Action::Sync { diffs, .. } = &mut d.action else {
+            return;
+        };
+        let Some(i) = i.or_else(|| d.choices.as_ref().and_then(|c| c.sel)) else {
+            return;
+        };
+        let Some(diff) = diffs.get_mut(i) else { return };
+        diff.way = way.unwrap_or_else(|| diff.way.next());
+        let row = sync_row(lang, diff);
+        if let Some(c) = d.choices.as_mut().and_then(|c| c.rows.get_mut(i)) {
+            *c = row;
+        }
+        sync_counts(d, lang);
+    }
+
+    /// Copy the differences each its chosen way.
+    fn sync(&mut self, left: &Path, right: &Path, diffs: &[crate::sync::Diff]) {
+        let pairs = crate::sync::pairs(left, right, diffs);
+        if pairs.is_empty() || self.job.is_some() {
+            return;
+        }
+        log::info!("sync: copying {} entries", pairs.len());
+        let n = pairs.len();
+        self.run_archive(Kind::Copy, n, move |w, _| w.sync(&pairs));
+    }
+
+    /// Stop the search (if still going) and show what it found.
+    fn finish_search(&mut self) {
+        let Some(s) = self.searching.take() else {
+            return;
+        };
+        s.stop.store(true, Ordering::Relaxed);
+        log::info!("search: {} found", s.entries.len());
+        if s.entries.is_empty() {
+            let mut d = Dialog::message(tr(self.lang, Msg::NothingFound).into(), vec![s.what]);
+            d.icon = Some("system-search");
+            self.dialog = Some(d);
+            return;
+        }
+        self.panels[s.side].show_found(s.what, s.entries);
+        self.active = s.side;
+    }
+
+    fn stop_counting(&mut self) {
+        if let Some(stop) = self.counting.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The counted size of `path`, into its properties if they are still shown.
+    fn counted(&mut self, path: &Path, tally: Tally, done: bool) {
+        let lang = self.lang;
+        let Some(d) = &mut self.dialog else {
+            return;
+        };
+        if d.action != Action::Properties(path.to_path_buf()) {
+            return;
+        }
+        let head = format!("{}\t", tr(lang, Msg::Contents));
+        // Mid-sentence here: in lower case where the word for files is (not in German).
+        let files = tr(lang, Msg::Files);
+        let folders = if files.starts_with(char::is_lowercase) {
+            tr(lang, Msg::Folders).to_lowercase()
+        } else {
+            tr(lang, Msg::Folders).to_string()
+        };
+        let text = format!(
+            "{head}{}{} · {}: {} · {}: {}",
+            tr::size(lang, tally.bytes),
+            if done { "" } else { "…" },
+            files,
+            tally.files,
+            folders,
+            tally.dirs
+        );
+        if let Some(line) = d.lines.iter_mut().find(|l| l.starts_with(&head)) {
+            *line = text;
+        }
+        if done {
+            self.counting = None;
+        }
+    }
+
+    /// Show tab `i` of `side`.
+    fn switch_tab(&mut self, side: usize, i: usize) {
+        let cur = self.tab[side];
+        if i == cur || i >= self.tabs[side].len() {
+            return;
+        }
+        std::mem::swap(&mut self.panels[side], &mut self.tabs[side][cur]);
+        std::mem::swap(&mut self.panels[side], &mut self.tabs[side][i]);
+        self.tab[side] = i;
+        self.active = side;
+        // Hidden files are one setting for all panels.
+        let hidden = self.panels[1 - side].show_hidden;
+        self.panels[side].show_hidden = hidden;
+        self.reload();
+    }
+
+    /// A new tab next to the shown one, on the same folder.
+    fn new_tab(&mut self, side: usize) {
+        let old = &self.panels[side];
+        let mut p = Panel::empty(&old.dir, old.trash_root.clone());
+        p.show_hidden = old.show_hidden;
+        p.sort = old.sort;
+        if let Err(e) = p.reload() {
+            log::info!("{e}");
+        }
+        let cur = self.tab[side];
+        std::mem::swap(&mut self.panels[side], &mut self.tabs[side][cur]);
+        self.tabs[side].insert(cur + 1, placeholder());
+        self.panels[side] = p;
+        self.tab[side] = cur + 1;
+    }
+
+    fn close_tab(&mut self, side: usize) {
+        let n = self.tabs[side].len();
+        if n < 2 {
+            return;
+        }
+        let cur = self.tab[side];
+        self.tabs[side].remove(cur);
+        let next = cur.min(n - 2);
+        self.panels[side] = std::mem::replace(&mut self.tabs[side][next], placeholder());
+        self.tab[side] = next;
+        self.reload();
+    }
+
+    /// Alt+F1: the home folder, the root, the Trash and the mounted drives,
+    /// under the panel's title.
+    fn places(&mut self, side: usize) {
+        self.active = side;
+        let lang = self.lang;
+        let mut items = Vec::new();
+        let mut place = |label: String, icon, dir: PathBuf| {
+            let key = free_space(&dir).map(|f| tr::size(lang, f)).unwrap_or_default();
+            items.push(Some(PopItem {
+                label,
+                key,
+                icon: Some(icon),
+                enabled: dir.is_dir(),
+                act: PopAct::Go(dir),
+            }));
+        };
+        if let Some(home) = self.home.clone() {
+            place(tr(lang, Msg::HomeDir).into(), "user-home", home);
+        }
+        place(tr(lang, Msg::RootFs).into(), "drive-harddisk", PathBuf::from("/"));
+        let drives = mounted_drives();
+        if let Some(trash) = jantar_xdg::trash::files_dir() {
+            let icon = if jantar_xdg::trash::is_empty() {
+                "user-trash"
+            } else {
+                "user-trash-full"
+            };
+            items.push(Some(PopItem {
+                label: tr(lang, Msg::Trash).into(),
+                key: String::new(),
+                icon: Some(icon),
+                enabled: true,
+                act: PopAct::Go(trash),
+            }));
+        }
+        let favourites = self.favourites();
+        if !favourites.is_empty() {
+            items.push(None);
+        }
+        for (label, dir) in favourites {
+            items.push(Some(PopItem {
+                label,
+                key: String::new(),
+                icon: Some("folder"),
+                enabled: dir.is_dir(),
+                act: PopAct::Go(dir),
+            }));
+        }
+        if !drives.is_empty() {
+            items.push(None);
+        }
+        for dir in drives {
+            let label = dir
+                .file_name()
+                .map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
+            let key = free_space(&dir).map(|f| tr::size(lang, f)).unwrap_or_default();
+            items.push(Some(PopItem {
+                label,
+                key,
+                icon: Some("drive-removable-media"),
+                enabled: true,
+                act: PopAct::Go(dir),
+            }));
+        }
+        self.popup = Some(Popup::new(self.under_head(side), side, items));
+    }
+
+    /// Where a popup of panel `side` opens: under its path.
+    fn under_head(&self, side: usize) -> (u32, u32) {
+        self.layout
+            .panels
+            .iter()
+            .find(|b| b.index == side)
+            .map_or((0, 0), |b| (b.x + (4.0 * self.layout.s) as u32, b.head_y))
+    }
+
+    /// The favourite folders of `[amber]`: as written there, and where they are.
+    fn favourites(&self) -> Vec<(String, PathBuf)> {
+        let base = jantar_config::config_dir().unwrap_or_default();
+        self.prefs
+            .favourites
+            .iter()
+            .filter_map(|f| jantar_config::resolve_path(f.trim(), &base).map(|p| (f.clone(), p)))
+            .collect()
+    }
+
+    /// Ctrl+D: the favourites of panel `side`, and adding or removing its folder.
+    fn favourites_menu(&mut self, side: usize) {
+        self.active = side;
+        let lang = self.lang;
+        let dir = self.panels[side].dir.clone();
+        let favourites = self.favourites();
+        let known = favourites.iter().any(|(_, p)| *p == dir);
+        let mut items: Vec<Option<PopItem>> = favourites
+            .into_iter()
+            .map(|(label, path)| {
+                Some(PopItem {
+                    label,
+                    key: String::new(),
+                    icon: Some("folder"),
+                    enabled: path.is_dir(),
+                    act: PopAct::Go(path),
+                })
+            })
+            .collect();
+        if !items.is_empty() {
+            items.push(None);
+        }
+        let (msg, cmd, icon) = if known {
+            (Msg::RemoveFavourite, Cmd::RemoveFavourite, "list-remove")
+        } else {
+            (Msg::AddFavourite, Cmd::AddFavourite, "list-add")
+        };
+        items.push(Some(PopItem {
+            label: tr(lang, msg).into(),
+            key: String::new(),
+            icon: Some(icon),
+            enabled: true,
+            act: PopAct::Cmd(cmd),
+        }));
+        self.popup = Some(Popup::new(self.under_head(side), side, items));
+    }
+
+    /// Add the active panel's folder to the favourites (at the end) or take it out,
+    /// in `jantar.toml`.
+    fn set_favourite(&mut self, add: bool) {
+        let dir = self.panels[self.active].dir.clone();
+        let mut list: Vec<String> = self
+            .favourites()
+            .into_iter()
+            .filter(|(_, p)| *p != dir)
+            .map(|(written, _)| written)
+            .collect();
+        if add {
+            // Under the home folder as "~/...", so the file works on another computer.
+            list.push(
+                match self.home.as_deref().and_then(|h| dir.strip_prefix(h).ok()) {
+                    Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+                    Some(rest) => format!("~/{}", rest.display()),
+                    None => dir.display().to_string(),
+                },
+            );
+        }
+        let Some(path) = jantar_config::default_path() else {
+            return;
+        };
+        match jantar_config::edit::ConfigDoc::load(&path)
+            .and_then(|mut doc| doc.change(|d| d.set_strings(&["amber", "favourites"], &list)))
+        {
+            Ok(config) => {
+                log::info!("favourites: {list:?}");
+                self.prefs.favourites = config.amber.favourites;
+            }
+            Err(e) => self.show_error(e, Vec::new()),
+        }
+    }
+
+    /// The right button at `at` (buffer pixels) on `panel`, over entry `index` or not.
+    fn context_menu(&mut self, at: (u32, u32), panel: usize, index: Option<usize>) {
+        self.active = panel;
+        let lang = self.lang;
+        let item = |cmd: Cmd, msg: Msg, key: &str, icon: &'static str, this: &Self| {
+            let tab_count = this.tabs[panel].len();
+            Some(PopItem {
+                label: tr(lang, msg).into(),
+                key: key.into(),
+                icon: Some(icon),
+                enabled: state_of(
+                    &this.panels,
+                    panel,
+                    this.single,
+                    this.job.is_some(),
+                    tab_count,
+                    cmd,
+                )
+                .enabled,
+                act: PopAct::Cmd(cmd),
+            })
+        };
+        let on_entry =
+            index.is_some_and(|i| self.panels[panel].entries.get(i).is_some_and(|e| !e.is_parent()));
+        let items = if on_entry {
+            if let Some(i) = index {
+                self.panels[panel].set_cursor(i);
+            }
+            let trash = self.panels[panel].in_trash();
+            let mut items = vec![
+                item(Cmd::Open, Msg::Open, "Enter", "document-open", self),
+                item(Cmd::OpenWith, Msg::OpenWith, "Shift+Enter", "system-run", self),
+                item(Cmd::View, Msg::View, "F3", "document-preview", self),
+                item(Cmd::Edit, Msg::Edit, "F4", "document-edit", self),
+                None,
+                item(Cmd::Copy, Msg::Copy, "F5", "edit-copy", self),
+                item(Cmd::Move, Msg::Move, "F6", "go-next", self),
+                item(Cmd::Rename, Msg::Rename, "F2", "edit-rename", self),
+                item(Cmd::MultiRename, Msg::MultiRename, "Ctrl+M", "edit-rename", self),
+                item(Cmd::Trash, Msg::ToTrash, "F8", "user-trash", self),
+                item(Cmd::Pack, Msg::Pack, "Alt+F5", "package-x-generic", self),
+                item(Cmd::Unpack, Msg::Unpack, "Alt+F9", "package-x-generic", self),
+                None,
+                item(Cmd::ClipCopy, Msg::ClipCopy, "Ctrl+C", "edit-copy", self),
+                item(Cmd::ClipCut, Msg::ClipCut, "Ctrl+X", "edit-cut", self),
+                None,
+                item(
+                    Cmd::Properties,
+                    Msg::Properties,
+                    "Alt+Enter",
+                    "document-properties",
+                    self,
+                ),
+                item(Cmd::Perms, Msg::ChangePerms, "Alt+A", "emblem-readonly", self),
+            ];
+            // Only for disk images (the File menu has it always, greyed out).
+            if self.panels[panel]
+                .current()
+                .is_some_and(|e| !e.dir && is_disk_image(Path::new(&e.name)))
+            {
+                let at = items.iter().position(|it| it.is_none()).unwrap_or(items.len());
+                let write = item(
+                    Cmd::WriteImage,
+                    Msg::WriteImage,
+                    "",
+                    "drive-removable-media",
+                    self,
+                );
+                items.insert(at, write);
+            }
+            if trash || self.panels[panel].arc.is_some() {
+                items.retain(|it| it.as_ref().is_none_or(|it| it.enabled));
+            }
+            items
+        } else {
+            vec![
+                item(Cmd::NewFolder, Msg::NewFolder, "F7", "folder-new", self),
+                item(Cmd::Reload, Msg::Reload, "Ctrl+R", "view-refresh", self),
+                item(Cmd::Paste, Msg::Paste, "Ctrl+V", "edit-paste", self),
+                None,
+                item(Cmd::NewTab, Msg::NewTab, "Ctrl+T", "tab-new", self),
+            ]
+        };
+        self.popup = Some(Popup::new(at, panel, items));
+    }
+
+    /// What line `i` of the popup does.
+    fn popup_act(&mut self, i: usize) {
+        let Some(popup) = self.popup.take() else {
+            return;
+        };
+        self.active = popup.panel;
+        match popup.act(i) {
+            Some(PopAct::Cmd(cmd)) => self.cmd(cmd),
+            Some(PopAct::Go(dir)) => self.go(&dir),
+            None => self.popup = Some(popup),
+        }
+    }
+
+    fn popup_key(&mut self, sym: Keysym) {
+        let Some(popup) = &mut self.popup else {
+            return;
+        };
+        match sym {
+            Keysym::Up | Keysym::KP_Up => popup.sel = popup.step(-1),
+            Keysym::Down | Keysym::KP_Down => popup.sel = popup.step(1),
+            Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                if let Some(i) = popup.sel {
+                    self.popup_act(i);
+                }
+            }
+            _ => self.popup = None,
+        }
+    }
+
+    /// A typed path: `~/…` in the home folder, a relative one in the active panel's folder.
+    fn resolve(&self, line: &str) -> PathBuf {
+        self.resolve_in(self.active, line)
+    }
+
+    /// `line` as a path: `~` is the home folder, a relative path is in panel `side`'s.
+    fn resolve_in(&self, side: usize, line: &str) -> PathBuf {
+        let line = line.trim();
+        if let (Some(rest), Some(home)) = (line.strip_prefix('~'), &self.home)
+            && (rest.is_empty() || rest.starts_with('/'))
+        {
+            return home.join(rest.trim_start_matches('/'));
+        }
+        self.panels[side].dir.join(line)
+    }
+
+    pub(crate) fn start_job(&mut self, kind: Kind, items: Vec<PathBuf>, dest: Option<PathBuf>) {
+        if self.job.is_some() || items.is_empty() {
+            return;
+        }
+        let tx = self.reports.clone();
+        self.job = Some(ops::start(kind, items, dest, move |r| {
+            let _ = tx.send(r);
+        }));
+    }
+
+    /// Read the archive `file` in a thread, to show it in panel `side` at `inner`
+    /// (Enter) or, with `None`, again where it is shown (it changed).
+    fn read_archive(&mut self, side: usize, file: PathBuf, format: Format, inner: Option<String>) {
+        if !self.tools.can_read(format) {
+            if inner.is_some() {
+                self.missing_program(if format == Format::Rar { "unrar" } else { "7z" });
+            }
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        if inner.is_some() {
+            if let Some((old, _)) = self.opening.take() {
+                old.store(true, Ordering::Relaxed);
+            }
+            self.opening = Some((stop.clone(), file.clone()));
+            let shown = file.clone();
+            let _ = self
+                .handle
+                .insert_source(Timer::from_duration(OPENING_SHOWN), move |_, _, app| {
+                    if app.dialog.is_none() && app.opening.as_ref().is_some_and(|(_, f)| *f == shown) {
+                        let prompt = tr(app.lang, Msg::Reading).replace("{name}", &file_name(&shown));
+                        let mut d = Dialog::message(prompt, Vec::new());
+                        d.action = Action::Opening;
+                        d.icon = Some("package-x-generic");
+                        d.buttons = vec![(tr(app.lang, Msg::Stop).into(), Press::Cancel)];
+                        app.dialog = Some(d);
+                        app.redraw();
+                    }
+                    TimeoutAction::Drop
+                });
+        }
+        let tx = self.reports.clone();
+        let tools = self.tools.clone();
+        std::thread::spawn(move || {
+            let items = archive::list(&file, format, &tools, &stop).map_err(|e| e.to_string());
+            if !stop.load(Ordering::Relaxed) {
+                let _ = tx.send(Report::Listed {
+                    side,
+                    file,
+                    format,
+                    inner,
+                    items,
+                });
+            }
+        });
+    }
+
+    fn listed(
+        &mut self,
+        side: usize,
+        file: PathBuf,
+        format: Format,
+        inner: Option<String>,
+        items: Result<Vec<archive::Item>, String>,
+    ) {
+        let Some(inner) = inner else {
+            // Read again: only if the panel still shows it.
+            if let Ok(items) = items
+                && self.panels[side].arc.as_ref().is_some_and(|a| a.file == file)
+            {
+                self.panels[side].relisted(items);
+            }
+            return;
+        };
+        if !self.opening.as_ref().is_some_and(|(_, f)| *f == file) {
+            return;
+        }
+        self.opening = None;
+        if self.dialog.as_ref().is_some_and(|d| d.action == Action::Opening) {
+            self.dialog = None;
+        }
+        match items {
+            Ok(items) => {
+                log::info!("archive: {} entries in {}", items.len(), file.display());
+                self.panels[side].open_archive(&file, format, items, &inner);
+                self.free[side] = free_space(&self.panels[side].dir);
+            }
+            Err(e) => self.show_error(tr(self.lang, Msg::CannotRead).into(), vec![e]),
+        }
+    }
+
+    fn missing_program(&mut self, program: &str) {
+        let lang = self.lang;
+        let mut d = Dialog::message(
+            tr(lang, Msg::NeedsProgram).replace("{p}", program),
+            vec![tr(lang, Msg::InstallHint).into()],
+        );
+        d.icon = Some("dialog-warning");
+        self.dialog = Some(d);
+    }
+
+    /// Archive work in a thread, with its progress in the bar.
+    pub(crate) fn run_archive(
+        &mut self,
+        kind: Kind,
+        items: usize,
+        work: impl FnOnce(&mut Worker, &archive::Tools) + Send + 'static,
+    ) {
+        if self.job.is_some() {
+            return;
+        }
+        let tx = self.reports.clone();
+        let tools = self.tools.clone();
+        self.job = Some(ops::start_task(
+            kind,
+            items,
+            move |r| {
+                let _ = tx.send(r);
+            },
+            move |w| work(w, &tools),
+        ));
+    }
+
+    /// Take the file `inner` of the shown archive out to a folder of its own, then
+    /// view it (F3) or open it with its program (Enter).
+    fn take_out(&mut self, inner: String, view: bool) {
+        let Some(arc) = &self.panels[self.active].arc else {
+            return;
+        };
+        if self.job.is_some() {
+            return;
+        }
+        let (file, format, base) = (arc.file.clone(), arc.format, arc.inner.clone());
+        self.taken += 1;
+        let which = if view { TEMP_VIEW } else { TEMP_OPEN };
+        let dest = match own_temp(which).and_then(|d| {
+            let dest = d.join(self.taken.to_string());
+            std::fs::create_dir_all(&dest).map(|()| dest)
+        }) {
+            Ok(dest) => dest,
+            Err(e) => {
+                self.show_error(
+                    format!("{}: {e}", temp_dir(which, std::process::id()).display()),
+                    Vec::new(),
+                );
+                return;
+            }
+        };
+        let name = inner.rsplit('/').next().unwrap_or(&inner).to_string();
+        self.after = Some((view, dest.join(name)));
+        let pick = Pick {
+            wanted: vec![inner],
+            base,
+        };
+        self.run_archive(Kind::Extract, 1, move |w, tools| {
+            archive::extract(w, &file, format, tools, &pick, &dest);
+        });
+    }
+
+    /// F5 in an archive: take out what is marked (or under the cursor).
+    fn extract_dialog(&mut self) {
+        let a = self.active;
+        let Some(arc) = &self.panels[a].arc else {
+            return;
+        };
+        let wanted = self.panels[a].arc_targets();
+        let n = wanted.len().to_string();
+        let action = Action::Extract {
+            file: arc.file.clone(),
+            format: arc.format,
+            pick: Pick {
+                wanted,
+                base: arc.inner.clone(),
+            },
+        };
+        let dest = self.panels[1 - a].dir.display().to_string();
+        let prompt = tr(self.lang, Msg::ExtractAsk).replace("{n}", &n);
+        self.dialog = Some(Dialog::input(prompt, dest, action));
+    }
+
+    /// F5 towards an archive: add to it, if it is a ZIP.
+    fn zip_add_dialog(&mut self) {
+        let a = self.active;
+        let Some(arc) = &self.panels[1 - a].arc else {
+            return;
+        };
+        let lang = self.lang;
+        if !arc.format.writable() {
+            self.show_error(tr(lang, Msg::ReadOnlyArchive).into(), Vec::new());
+            return;
+        }
+        let name = file_name(&arc.file);
+        let items = self.panels[a].targets();
+        let prompt = tr(lang, Msg::AddToArchive)
+            .replace("{n}", &items.len().to_string())
+            .replace("{name}", &name);
+        let names = Self::names(&items);
+        self.ask(prompt, Action::ZipAdd(items), names);
+    }
+
+    /// Alt+F5: the name of the new archive, its kind by the ending typed.
+    fn pack_dialog(&mut self) {
+        let a = self.active;
+        let items = self.panels[a].targets();
+        let stem = match items.as_slice() {
+            [one] if !one.is_dir() => one.file_stem(),
+            [one] => one.file_name(),
+            _ => self.panels[a].dir.file_name(),
+        }
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "archive".into());
+        let out = self.panels[1 - a].dir.join(format!("{stem}.zip"));
+        let lang = self.lang;
+        let prompt = tr(lang, Msg::PackAsk).replace("{n}", &items.len().to_string());
+        let mut d = Dialog::input(prompt, out.display().to_string(), Action::Pack(items));
+        let endings = archive::pack_endings(&self.tools).join("  ");
+        d.lines = vec![tr(lang, Msg::PackHint).replace("{list}", &endings)];
+        self.dialog = Some(d);
+    }
+
+    fn pack(&mut self, items: Vec<PathBuf>, line: &str) {
+        let out = self.resolve(line);
+        let lang = self.lang;
+        let name = file_name(&out);
+        let Some(format) = archive::format_of(&name) else {
+            self.show_error(tr(lang, Msg::UnknownArchive).into(), vec![name]);
+            return;
+        };
+        match format {
+            Format::SevenZip if self.tools.sevenzip.is_none() => return self.missing_program("7z"),
+            Format::Rar if self.tools.rar.is_none() => return self.missing_program("rar"),
+            _ => {}
+        }
+        if items.iter().any(|i| out.starts_with(i)) {
+            // Into itself: it would pack its own growing file.
+            self.show_error(tr(lang, Msg::Failed).into(), vec![out.display().to_string()]);
+            return;
+        }
+        if out.symlink_metadata().is_ok() {
+            if format == Format::Zip && out.is_file() {
+                self.run_archive(Kind::Update, items.len(), move |w, _| {
+                    archive::zip_update(w, &out, &[], &items, "");
+                });
+            } else {
+                self.show_error(tr(lang, Msg::Exists).into(), vec![name]);
+            }
+            return;
+        }
+        self.run_archive(Kind::Pack, items.len(), move |w, tools| {
+            archive::pack(w, &items, &out, format, tools);
+        });
+    }
+
+    /// Alt+F9: the whole archive under the cursor (or the one shown) out.
+    fn unpack_dialog(&mut self) {
+        let a = self.active;
+        let (file, format) = match &self.panels[a].arc {
+            Some(arc) => (arc.file.clone(), arc.format),
+            None => {
+                let Some(path) = self.current_path() else {
+                    return;
+                };
+                let Some(format) = archive::format_of(&file_name(&path)) else {
+                    return;
+                };
+                (path, format)
+            }
+        };
+        if !self.tools.can_read(format) {
+            self.missing_program(if format == Format::Rar { "unrar" } else { "7z" });
+            return;
+        }
+        let prompt = tr(self.lang, Msg::UnpackAsk).replace("{name}", &file_name(&file));
+        let dest = self.panels[1 - a].dir.display().to_string();
+        let action = Action::Extract {
+            file,
+            format,
+            pick: Pick::default(),
+        };
+        self.dialog = Some(Dialog::input(prompt, dest, action));
+    }
+
+    fn report(&mut self, report: Report) {
+        match report {
+            Report::Progress(progress) => {
+                if let Some(job) = &mut self.job {
+                    job.progress = progress;
+                }
+            }
+            Report::Conflict {
+                source,
+                target,
+                source_meta,
+                target_meta,
+            } => self.conflict(&source, &target, (source_meta, target_meta)),
+            Report::Size { path, tally, done } => self.counted(&path, tally, done),
+            Report::Found {
+                entries,
+                scanned,
+                done,
+            } => self.found(entries, scanned, done),
+            Report::Listed {
+                side,
+                file,
+                format,
+                inner,
+                items,
+            } => self.listed(side, file, format, inner, items),
+            Report::Compared { left, right, result } => self.compared(left, right, result),
+            Report::Picture { path, picture } => {
+                if let Some(v) = &mut self.viewer
+                    && v.path == path
+                {
+                    v.body = match picture {
+                        Ok(p) => Body::Picture(p),
+                        Err(e) => Body::Error(e),
+                    };
+                }
+            }
+            Report::Finished { errors } => {
+                self.job = None;
+                if self.dialog.as_ref().is_some_and(|d| d.action == Action::Conflict) {
+                    self.dialog = None;
+                }
+                let after = self.after.take();
+                let dragged = self.dnd_taken(errors.is_empty());
+                if after.is_none() && !dragged {
+                    self.panels[self.active].marked.clear();
+                }
+                self.reload();
+                if !errors.is_empty() {
+                    self.show_error(tr(self.lang, Msg::Failed).into(), errors);
+                } else if let Some((view, path)) = after
+                    && path.exists()
+                {
+                    if view {
+                        self.view_path(path);
+                    } else {
+                        open(&path);
+                    }
+                }
+            }
+        }
+        self.redraw();
+    }
+
+    fn key(&mut self, event: &KeyEvent) {
+        let sym = event.keysym;
+        let (ctrl, alt, shift) = (self.modifiers.ctrl, self.modifiers.alt, self.modifiers.shift);
+        if self.viewer.is_some() {
+            self.viewer_key(sym);
+            return;
+        }
+        if let Some(dialog) = &mut self.dialog {
+            // With a line to type, Space is text: Ctrl+Space toggles the check box.
+            if sym == Keysym::space && ctrl {
+                dialog.toggle_check();
+                self.redraw();
+                return;
+            }
+            if matches!(dialog.action, Action::Sync { .. }) {
+                use crate::sync::Way;
+                let way = match sym {
+                    Keysym::space => Some(None),
+                    Keysym::Left | Keysym::KP_Left => Some(Some(Way::Left)),
+                    Keysym::Right | Keysym::KP_Right => Some(Some(Way::Right)),
+                    Keysym::Delete | Keysym::KP_Delete => Some(Some(Way::Skip)),
+                    _ => None,
+                };
+                if let Some(way) = way {
+                    self.sync_way(None, way);
+                    self.redraw();
+                    return;
+                }
+            }
+            let key = match sym {
+                Keysym::Return | Keysym::KP_Enter => Key::Enter,
+                Keysym::Escape => Key::Escape,
+                Keysym::BackSpace => Key::Backspace,
+                Keysym::Left | Keysym::KP_Left => Key::Left,
+                Keysym::Right | Keysym::KP_Right => Key::Right,
+                Keysym::Tab | Keysym::ISO_Left_Tab => Key::Tab,
+                Keysym::Up | Keysym::KP_Up => Key::Up,
+                Keysym::Down | Keysym::KP_Down => Key::Down,
+                Keysym::Page_Up | Keysym::KP_Page_Up => Key::PageUp,
+                Keysym::Page_Down | Keysym::KP_Page_Down => Key::PageDown,
+                Keysym::u if ctrl => Key::Clear,
+                _ => match event.utf8.as_deref() {
+                    Some(t) if !ctrl && !t.is_empty() => Key::Text(t),
+                    _ => return,
+                },
+            };
+            let outcome = dialog.key(key);
+            self.outcome(outcome);
+            self.dialog_typed();
+            self.redraw();
+            return;
+        }
+        if self.menu.is_some() {
+            self.menu_key(sym);
+            self.redraw();
+            return;
+        }
+        if self.popup.is_some() {
+            self.popup_key(sym);
+            self.redraw();
+            return;
+        }
+        if self.path_edit.is_some() {
+            self.path_key(sym, event.utf8.as_deref(), ctrl);
+            self.redraw();
+            return;
+        }
+        let taken = match sym {
+            Keysym::KP_Add => Some(Cmd::MarkMask),
+            Keysym::KP_Subtract => Some(Cmd::UnmarkMask),
+            Keysym::Return | Keysym::KP_Enter if alt => Some(Cmd::Properties),
+            Keysym::Return | Keysym::KP_Enter if shift && !ctrl => Some(Cmd::OpenWith),
+            Keysym::F1 if alt => Some(Cmd::Places),
+            Keysym::F2 if alt => Some(Cmd::Places),
+            _ => None,
+        };
+        if let Some(cmd) = taken {
+            self.search.clear();
+            if cmd == Cmd::Places {
+                // Alt+F1 opens the active panel's list: the session takes Alt+F2 (run a
+                // command), so the Total Commander way (Alt+F1 left, Alt+F2 right) would
+                // leave the right panel without one. Alt+F2, when it gets here, is the right.
+                let side = match sym {
+                    Keysym::F2 if !self.single => 1,
+                    _ => self.active,
+                };
+                self.places(side);
+            } else {
+                self.cmd(cmd);
+            }
+            self.redraw();
+            return;
+        }
+        if self.quick_search(sym, event.utf8.as_deref(), ctrl || alt) {
+            self.redraw();
+            return;
+        }
+        let rows = self.layout.rows() as isize;
+        match sym {
+            Keysym::Escape => {
+                if let Some(job) = &self.job {
+                    job.stop();
+                }
+            }
+            Keysym::Left | Keysym::KP_Left if alt => self.cmd(Cmd::Back),
+            Keysym::Right | Keysym::KP_Right if alt => self.cmd(Cmd::Forward),
+            Keysym::Home | Keysym::KP_Home if alt => self.cmd(Cmd::Home),
+            Keysym::Up | Keysym::KP_Up => self.panel().move_by(-1),
+            Keysym::Down | Keysym::KP_Down => self.panel().move_by(1),
+            Keysym::Page_Up | Keysym::KP_Page_Up => self.panel().move_by(-(rows - 1).max(1)),
+            Keysym::Page_Down | Keysym::KP_Page_Down => self.panel().move_by((rows - 1).max(1)),
+            Keysym::Home | Keysym::KP_Home => self.panel().set_cursor(0),
+            Keysym::End | Keysym::KP_End => self.panel().set_cursor(usize::MAX),
+            Keysym::Tab if ctrl => self.cmd(Cmd::NextTab),
+            Keysym::ISO_Left_Tab if ctrl => {
+                let a = self.active;
+                let n = self.tabs[a].len();
+                self.switch_tab(a, (self.tab[a] + n - 1) % n);
+            }
+            Keysym::t | Keysym::T if ctrl => self.cmd(Cmd::NewTab),
+            Keysym::c | Keysym::C | Keysym::Insert | Keysym::KP_Insert if ctrl => self.cmd(Cmd::ClipCopy),
+            Keysym::x | Keysym::X if ctrl => self.cmd(Cmd::ClipCut),
+            Keysym::v | Keysym::V if ctrl => self.cmd(Cmd::Paste),
+            Keysym::Insert | Keysym::KP_Insert if shift => self.cmd(Cmd::Paste),
+            Keysym::w | Keysym::W if ctrl => self.cmd(Cmd::CloseTab),
+            Keysym::Tab | Keysym::ISO_Left_Tab => {
+                if !self.single {
+                    self.active = 1 - self.active;
+                }
+            }
+            Keysym::Return | Keysym::KP_Enter => self.enter(),
+            Keysym::BackSpace => self.up(),
+            Keysym::Insert | Keysym::KP_Insert => self.cmd(Cmd::MarkToggle),
+            Keysym::space => self.panel().toggle_mark(),
+            Keysym::KP_Multiply => self.cmd(Cmd::InvertMarks),
+            Keysym::F1 => self.cmd(Cmd::Keys),
+            Keysym::F2 if shift => self.cmd(Cmd::Compare),
+            Keysym::F2 => self.cmd(Cmd::Rename),
+            Keysym::F3 if ctrl => self.cmd(Cmd::SortName),
+            Keysym::F4 if ctrl => self.cmd(Cmd::SortExt),
+            Keysym::F3 => self.cmd(Cmd::View),
+            Keysym::F4 => self.cmd(Cmd::Edit),
+            Keysym::F5 if ctrl => self.cmd(Cmd::SortDate),
+            Keysym::F6 if ctrl => self.cmd(Cmd::SortSize),
+            Keysym::F5 if alt => self.cmd(Cmd::Pack),
+            Keysym::F9 if alt => self.cmd(Cmd::Unpack),
+            Keysym::F5 => self.cmd(Cmd::Copy),
+            Keysym::F6 => self.cmd(Cmd::Move),
+            Keysym::F7 if alt => self.cmd(Cmd::Search),
+            Keysym::F7 => self.cmd(Cmd::NewFolder),
+            Keysym::F8 | Keysym::Delete | Keysym::KP_Delete => self.cmd(Cmd::Trash),
+            Keysym::F9 => self.cmd(Cmd::Menu),
+            Keysym::F10 => self.cmd(Cmd::Quit),
+            Keysym::h | Keysym::H if ctrl => self.cmd(Cmd::Hidden),
+            Keysym::p | Keysym::P if ctrl => self.cmd(Cmd::Panels),
+            Keysym::q | Keysym::Q if ctrl => self.cmd(Cmd::Quit),
+            Keysym::r | Keysym::R if ctrl => self.cmd(Cmd::Reload),
+            Keysym::l | Keysym::L if ctrl => self.cmd(Cmd::Goto),
+            Keysym::d | Keysym::D if ctrl => self.cmd(Cmd::Favourites),
+            Keysym::m | Keysym::M if ctrl => self.cmd(Cmd::MultiRename),
+            Keysym::u | Keysym::U if ctrl => self.cmd(Cmd::Swap),
+            Keysym::a | Keysym::A if alt => self.cmd(Cmd::Perms),
+            Keysym::a | Keysym::A if ctrl && shift => self.cmd(Cmd::UnmarkAll),
+            Keysym::a | Keysym::A if ctrl => self.cmd(Cmd::MarkAll),
+            _ => return,
+        }
+        let rows = self.layout.rows();
+        self.panel().keep_visible(rows);
+        self.redraw();
+    }
+
+    /// Typed letters jump to the first name starting with them; a letter that matches
+    /// nothing is not taken. Whether the key was the search's.
+    fn quick_search(&mut self, sym: Keysym, utf8: Option<&str>, modified: bool) -> bool {
+        if !self.search.is_empty() {
+            match sym {
+                Keysym::Escape => {
+                    self.search.clear();
+                    return true;
+                }
+                Keysym::BackSpace => {
+                    self.search.pop();
+                    if let Some(i) = self.panels[self.active].find(&self.search.clone()) {
+                        self.panel().set_cursor(i);
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        let typed = utf8.filter(|t| {
+            !modified
+                && !t.is_empty()
+                && t.chars().all(|c| !c.is_control())
+                && (*t != " " || !self.search.is_empty())
+        });
+        let Some(typed) = typed else {
+            // Any other key ends the search (and does what it does).
+            self.search.clear();
+            return false;
+        };
+        let wanted = format!("{}{typed}", self.search);
+        if let Some(i) = self.panels[self.active].find(&wanted) {
+            self.search = wanted;
+            self.panel().set_cursor(i);
+            let rows = self.layout.rows();
+            self.panel().keep_visible(rows);
+        }
+        true
+    }
+
+    fn menu_key(&mut self, sym: Keysym) {
+        let Some(mut open) = self.menu else {
+            return;
+        };
+        let (panels, active, single, busy) = (&self.panels, self.active, self.single, self.job.is_some());
+        let tab_count = self.tabs[active].len();
+        let enabled = |c| state_of(panels, active, single, busy, tab_count, c).enabled;
+        match sym {
+            Keysym::Escape | Keysym::F9 | Keysym::F10 => self.menu = None,
+            Keysym::Left | Keysym::KP_Left => {
+                self.menu = Some(menu::Open::new(open.menu + MENUS.len() - 1, true, enabled));
+            }
+            Keysym::Right | Keysym::KP_Right => {
+                self.menu = Some(menu::Open::new(open.menu + 1, true, enabled));
+            }
+            Keysym::Up | Keysym::KP_Up => {
+                open.item = open.step(open.item, -1, &enabled);
+                self.menu = Some(open);
+            }
+            Keysym::Down | Keysym::KP_Down => {
+                open.item = open.step(open.item, 1, &enabled);
+                self.menu = Some(open);
+            }
+            Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                if let Some(cmd) = open.cmd() {
+                    self.cmd(cmd);
+                    let rows = self.layout.rows();
+                    self.panel().keep_visible(rows);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn stop_repeat(&mut self) {
+        if let Some((_, token)) = self.repeating.take() {
+            self.handle.remove(token);
+        }
+    }
+
+    fn drop_target(&self) -> Option<(usize, Option<usize>)> {
+        self.dnd.target()
+    }
+
+    /// Remember a left press on an entry: it may become a drag.
+    fn press_row(&mut self, serial: u32) {
+        self.pressed = None;
+        if self.dialog.is_some() || self.menu.is_some() || self.popup.is_some() || self.viewer.is_some() {
+            return;
+        }
+        let (x, y) = self.device(self.pointer_at);
+        if let Hit::Row { panel, row } = self.layout.hit(x, y) {
+            let index = self.panels[panel].top + row;
+            if self.panels[panel]
+                .entries
+                .get(index)
+                .is_some_and(|e| !e.is_parent())
+            {
+                self.pressed = Some((panel, index, self.pointer_at, serial));
+            }
+        }
+    }
+
+    /// Start dragging when the pointer went far enough with the button down.
+    fn drag_maybe(&mut self) {
+        let Some((panel, index, (x0, y0), serial)) = self.pressed else {
+            return;
+        };
+        let (x, y) = self.pointer_at;
+        if (x - x0).hypot(y - y0) < crate::dnd::DRAG_START {
+            return;
+        }
+        self.pressed = None;
+        let p = &self.panels[panel];
+        let Some(entry) = p.entries.get(index) else { return };
+        if let Some(arc) = &p.arc {
+            // Out of an archive: they are taken out to a folder of their own when a
+            // program asks for them (or straight into our other panel's folder).
+            let wanted = if p.marked.contains(&entry.name) {
+                p.arc_targets()
+            } else {
+                vec![archive::join(&arc.inner, &entry.name)]
+            };
+            self.taken += 1;
+            let dest = match own_temp(TEMP_OPEN) {
+                Ok(d) => d.join(format!("drag-{}", self.taken)),
+                Err(e) => {
+                    log::warn!("{}: {e}", temp_dir(TEMP_OPEN, std::process::id()).display());
+                    return;
+                }
+            };
+            let files = wanted
+                .iter()
+                .map(|w| dest.join(w.rsplit('/').next().unwrap_or(w)))
+                .collect();
+            let pick = Pick {
+                wanted,
+                base: arc.inner.clone(),
+            };
+            let drag = crate::dnd::ArcDrag::new(arc.file.clone(), arc.format, pick, dest);
+            self.dnd_start(files, serial, Some(drag));
+            return;
+        }
+        let files: Vec<PathBuf> = if p.marked.contains(&entry.name) {
+            p.targets()
+        } else {
+            vec![p.dir.join(&entry.name)]
+        };
+        // Files in the Trash are dragged as they are stored; a drop elsewhere moves
+        // them out of it without restoring.
+        self.dnd_start(files, serial, None);
+    }
+
+    pub(crate) fn device(&self, (x, y): (f64, f64)) -> (i32, i32) {
+        let s = self.scale_factor();
+        ((x * s) as i32, (y * s) as i32)
+    }
+
+    fn click(&mut self) {
+        let (x, y) = self.device(self.pointer_at);
+        let spot = self.geo.at(x, y);
+        if self.dialog.is_some() {
+            let outcome = match spot {
+                Spot::Button(i) => self.dialog.as_ref().map(|d| d.press(i)),
+                Spot::Check => {
+                    if let Some(d) = &mut self.dialog {
+                        d.toggle_check();
+                    }
+                    None
+                }
+                Spot::Choice(i)
+                    if self
+                        .dialog
+                        .as_ref()
+                        .is_some_and(|d| matches!(d.action, Action::Sync { .. })) =>
+                {
+                    // The arrow (or a double click) turns the line's way; it never accepts.
+                    let lead = self.layout.lh * 2 + (18.0 * self.layout.s) as u32;
+                    let on_arrow = self
+                        .geo
+                        .choices
+                        .iter()
+                        .find(|(_, j)| *j == i)
+                        .is_some_and(|(r, _)| i64::from(x) < i64::from(r.x + lead));
+                    let now = Instant::now();
+                    let double = self
+                        .last_choice
+                        .is_some_and(|(j, t)| j == i && now - t < DOUBLE_CLICK);
+                    self.last_choice = if double { None } else { Some((i, now)) };
+                    if let Some(c) = self.dialog.as_mut().and_then(|d| d.choices.as_mut()) {
+                        c.pick(i);
+                    }
+                    if on_arrow || double {
+                        self.sync_way(Some(i), None);
+                    }
+                    None
+                }
+                Spot::Choice(i) => {
+                    let now = Instant::now();
+                    let double = self
+                        .last_choice
+                        .is_some_and(|(j, t)| j == i && now - t < DOUBLE_CLICK);
+                    self.last_choice = if double { None } else { Some((i, now)) };
+                    self.dialog.as_mut().and_then(|d| {
+                        d.choices.as_mut()?.pick(i);
+                        double.then(|| Outcome::Accept(d.input.clone().unwrap_or_default()))
+                    })
+                }
+                _ => None,
+            };
+            if let Some(outcome) = outcome {
+                self.outcome(outcome);
+            }
+            self.redraw();
+            return;
+        }
+        if self.popup.is_some() {
+            match spot {
+                Spot::Pop(i) => self.popup_act(i),
+                Spot::PopBox => {}
+                // A click elsewhere only closes it.
+                _ => self.popup = None,
+            }
+            self.redraw();
+            return;
+        }
+        if let Some(open) = self.menu {
+            match spot {
+                Spot::Item(i) => {
+                    let cmd = open.items().get(i).copied().flatten().map(|it| it.cmd);
+                    if let Some(cmd) = cmd {
+                        self.cmd(cmd);
+                    }
+                }
+                Spot::Title(i) if i != open.menu => self.menu = Some(menu::Open::new(i, false, |_| true)),
+                Spot::Dropdown => {}
+                // A click elsewhere only closes the menu.
+                _ => self.menu = None,
+            }
+            self.redraw();
+            return;
+        }
+        if let Spot::Sugg(i) = spot {
+            if let Some(e) = &mut self.path_edit {
+                e.sel = Some(i);
+            }
+            self.path_go();
+            self.redraw();
+            return;
+        }
+        let on_line = self.layout.hit(x, y);
+        if let Some(e) = &self.path_edit
+            && on_line != Hit::Path(e.side)
+        {
+            // A click elsewhere leaves the line as it was.
+            self.path_edit = None;
+        }
+        match spot {
+            Spot::Title(i) => {
+                self.search.clear();
+                self.menu = Some(menu::Open::new(i, false, |_| true));
+                self.redraw();
+                return;
+            }
+            Spot::Head(panel, key) => {
+                self.active = panel;
+                self.sort(panel, key);
+                self.redraw();
+                return;
+            }
+            Spot::Tab(panel, i) => {
+                self.search.clear();
+                self.active = panel;
+                self.switch_tab(panel, i);
+                self.redraw();
+                return;
+            }
+            _ => {}
+        }
+        self.search.clear();
+        match self.layout.hit(x, y) {
+            Hit::Row { panel, row } => {
+                self.active = panel;
+                let index = self.panels[panel].top + row;
+                if index >= self.panels[panel].entries.len() {
+                    self.last_click = None;
+                } else {
+                    self.panels[panel].set_cursor(index);
+                    let now = Instant::now();
+                    let double = self
+                        .last_click
+                        .is_some_and(|(p, i, t)| p == panel && i == index && now - t < DOUBLE_CLICK);
+                    if double {
+                        self.last_click = None;
+                        self.enter();
+                    } else {
+                        self.last_click = Some((panel, index, now));
+                    }
+                }
+            }
+            Hit::Path(panel) => {
+                if self.path_edit.is_some() {
+                } else if let Some((side, dir)) = self.geo.crumb(x, y) {
+                    let dir = dir.to_path_buf();
+                    self.active = side;
+                    self.crumb = None;
+                    // The cursor on the folder that was left, as with "..".
+                    let from = self.panels[side].dir.clone();
+                    let select = from
+                        .strip_prefix(&dir)
+                        .ok()
+                        .and_then(|r| r.components().next())
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned());
+                    log::info!("path line: {} (from {})", dir.display(), from.display());
+                    match self.panels[side].go(&dir, select.as_deref()) {
+                        Ok(()) => self.free[side] = free_space(&dir),
+                        Err(e) => self.show_error(format!("{}: {e}", dir.display()), Vec::new()),
+                    }
+                } else {
+                    self.edit_path(panel, false);
+                }
+            }
+            Hit::Panel(panel) => self.active = panel,
+            Hit::Key(cmd) => self.cmd(cmd),
+            Hit::Divider => {
+                let now = Instant::now();
+                if self.last_divider.is_some_and(|t| now - t < DOUBLE_CLICK) {
+                    self.last_divider = None;
+                    self.split = 0.5;
+                } else {
+                    self.last_divider = Some(now);
+                    self.resizing = true;
+                }
+            }
+            Hit::Menu | Hit::Nothing => {}
+        }
+        self.redraw();
+    }
+
+    /// Turn the path line of panel `side` into a line to type in, all of it selected
+    /// when `all` (typing replaces it).
+    fn edit_path(&mut self, side: usize, all: bool) {
+        self.search.clear();
+        self.active = side;
+        let text = draw::edit_path(&self.panels[side], self.home.as_deref());
+        let home = self.home.as_deref();
+        let recent = self
+            .recent
+            .iter()
+            .filter(|p| p.is_dir())
+            .map(|p| format!("{}/", draw::home_path(p, home).trim_end_matches('/')))
+            .collect();
+        self.path_edit = Some(crate::pathbar::PathEdit::new(side, text, all, recent));
+    }
+
+    /// A key for the path line being typed in.
+    fn path_key(&mut self, sym: Keysym, utf8: Option<&str>, ctrl: bool) {
+        use crate::pathbar::Key as K;
+        let key = match sym {
+            Keysym::Escape => {
+                self.path_edit = None;
+                return;
+            }
+            Keysym::Return | Keysym::KP_Enter => {
+                self.path_go();
+                return;
+            }
+            Keysym::l | Keysym::L if ctrl => {
+                if let Some(e) = &mut self.path_edit {
+                    e.all = true;
+                }
+                return;
+            }
+            Keysym::BackSpace if ctrl => K::DeleteWord,
+            Keysym::w if ctrl => K::DeleteWord,
+            Keysym::u if ctrl => K::Clear,
+            Keysym::BackSpace => K::Backspace,
+            Keysym::Delete | Keysym::KP_Delete => K::Delete,
+            Keysym::Left | Keysym::KP_Left => K::Left,
+            Keysym::Right | Keysym::KP_Right => K::Right,
+            Keysym::Home | Keysym::KP_Home => K::Home,
+            Keysym::End | Keysym::KP_End => K::End,
+            Keysym::Up | Keysym::KP_Up => K::Up,
+            Keysym::Down | Keysym::KP_Down => K::Down,
+            Keysym::Tab => K::Tab,
+            _ => match utf8 {
+                Some(t) if !ctrl && !t.is_empty() => K::Text(t),
+                _ => return,
+            },
+        };
+        let Some(mut e) = self.path_edit.take() else {
+            return;
+        };
+        if e.key(key) {
+            let side = e.side;
+            let hidden = self.panels[side].show_hidden;
+            e.suggest(|t| self.resolve_in(side, t), hidden);
+        }
+        self.path_edit = Some(e);
+    }
+
+    /// Enter on the path line: show the folder typed (or picked); a file's folder with
+    /// the file under the cursor. What is not there is drawn as an error.
+    fn path_go(&mut self) {
+        let Some(e) = &self.path_edit else { return };
+        let (side, target) = (e.side, e.target().to_string());
+        let path = tidy(&self.resolve_in(side, &target));
+        self.active = side;
+        let result = if path.is_dir() {
+            Some(self.panels[side].go(&path, None).map(|()| path.clone()))
+        } else if path.is_file()
+            && let (Some(dir), Some(name)) = (path.parent(), path.file_name())
+        {
+            let name = name.to_string_lossy().into_owned();
+            Some(self.panels[side].go(dir, Some(&name)).map(|()| dir.to_path_buf()))
+        } else {
+            None
+        };
+        match result {
+            Some(Ok(dir)) => {
+                self.free[side] = free_space(&dir);
+                self.path_edit = None;
+                self.remember_path(dir);
+            }
+            Some(Err(err)) => {
+                self.path_edit = None;
+                self.show_error(format!("{}: {err}", path.display()), Vec::new());
+            }
+            None => {
+                if let Some(e) = &mut self.path_edit {
+                    e.bad = true;
+                    e.sel = None;
+                }
+            }
+        }
+    }
+
+    /// Keep `dir`, gone to from the path line, first among the recent folders.
+    fn remember_path(&mut self, dir: PathBuf) {
+        self.recent.retain(|p| *p != dir);
+        self.recent.insert(0, dir);
+        self.recent.truncate(crate::pathbar::RECENT);
+        if self.prefs.remember {
+            crate::state::store_recent(&self.recent);
+        }
+    }
+
+    /// The pointer moved with the line between the panels held.
+    fn resize(&mut self) {
+        let (x, _) = self.device(self.pointer_at);
+        let w = self.layout.w.max(1) as f32;
+        let split = (x as f32 / w).clamp(draw::SPLIT_MIN, 1.0 - draw::SPLIT_MIN);
+        if (split - self.split).abs() > f32::EPSILON {
+            self.split = split;
+            self.redraw();
+        }
+    }
+
+    /// The cursor: arrows over the line between the panels, a text cursor over a path line.
+    fn update_shape(&mut self) {
+        let (x, y) = self.device(self.pointer_at);
+        let over = || {
+            if self.dialog.is_some() || self.menu.is_some() || self.popup.is_some() || self.viewer.is_some() {
+                return Shape::Default;
+            }
+            match self.layout.hit(x, y) {
+                Hit::Divider => Shape::ColResize,
+                Hit::Path(_) if self.geo.crumb(x, y).is_some() => Shape::Pointer,
+                Hit::Path(_) => Shape::Text,
+                _ => Shape::Default,
+            }
+        };
+        let shape = if self.resizing { Shape::ColResize } else { over() };
+        if shape != self.shape
+            && let Some(device) = &self.shape_device
+        {
+            device.set_shape(self.enter_serial, shape);
+            self.shape = shape;
+        }
+    }
+
+    /// The pointer moved: an open menu follows it.
+    fn hover(&mut self) {
+        let (x, y) = self.device(self.pointer_at);
+        let crumb = if self.dialog.is_none() && self.menu.is_none() && self.popup.is_none() {
+            self.geo.crumb(x, y).map(|(side, p)| (side, p.to_path_buf()))
+        } else {
+            None
+        };
+        if crumb != self.crumb {
+            self.crumb = crumb;
+            self.redraw();
+        }
+        if let Some(e) = &mut self.path_edit
+            && let Spot::Sugg(i) = self.geo.at(x, y)
+            && e.sel != Some(i)
+        {
+            e.sel = Some(i);
+            self.redraw();
+            return;
+        }
+        if let Some(popup) = &mut self.popup {
+            if let Spot::Pop(i) = self.geo.at(x, y)
+                && popup.sel != Some(i)
+            {
+                popup.sel = Some(i);
+                self.redraw();
+            }
+            return;
+        }
+        let Some(open) = self.menu else {
+            return;
+        };
+        let next = match self.geo.at(x, y) {
+            Spot::Item(i) => menu::Open {
+                item: Some(i),
+                ..open
+            },
+            Spot::Title(i) if i != open.menu => menu::Open::new(i, false, |_| true),
+            _ => open,
+        };
+        if next != open {
+            self.menu = Some(next);
+            self.redraw();
+        }
+    }
+
+    /// The right button: the context menu of the entry under the pointer.
+    fn right_click(&mut self) {
+        if self.dialog.is_some() || self.viewer.is_some() {
+            return;
+        }
+        self.menu = None;
+        self.search.clear();
+        let (x, y) = self.device(self.pointer_at);
+        let at = (x.max(0) as u32, y.max(0) as u32);
+        match self.layout.hit(x, y) {
+            Hit::Row { panel, row } => {
+                let index = self.panels[panel].top + row;
+                self.context_menu(at, panel, Some(index));
+            }
+            Hit::Panel(panel) => self.context_menu(at, panel, None),
+            _ => self.popup = None,
+        }
+        self.redraw();
+    }
+
+    fn wheel(&mut self, steps: isize) {
+        if self.viewer.is_some() {
+            let s = self.scale_factor() as f32;
+            let rows = Viewer::rows(self.layout.h, s, &self.look);
+            if let Some(v) = &mut self.viewer {
+                v.scroll(steps * WHEEL_ROWS, rows);
+            }
+            self.redraw();
+            return;
+        }
+        let (x, y) = self.device(self.pointer_at);
+        let panel = match self.layout.hit(x, y) {
+            Hit::Row { panel, .. } | Hit::Panel(panel) => panel,
+            _ => return,
+        };
+        let rows = self.layout.rows();
+        self.panels[panel].scroll(steps * WHEEL_ROWS, rows);
+        self.redraw();
+    }
+}
+
+/// Open a file with its program (xdg-open), without waiting for it.
+fn open(path: &Path) {
+    open_uri(path.as_os_str());
+}
+
+/// A disk image the shell can write to a USB stick (.iso, .img).
+fn is_disk_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("iso") || e.eq_ignore_ascii_case("img"))
+}
+
+/// Hand `path` to the shell, which asks which stick and whether to overwrite it
+/// (`jantar-shell msg write-image PATH`).
+fn write_image(path: &Path) {
+    // Next to amber first (a build tree), else from PATH.
+    let shell = std::env::current_exe()
+        .ok()
+        .and_then(|e| Some(e.parent()?.join("jantar-shell")))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("jantar-shell"));
+    match std::process::Command::new(&shell)
+        .args(["msg", "write-image"])
+        .arg(path)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => log::warn!("{}: {e}", shell.display()),
+    }
+}
+
+/// Start `program` and leave it running (reaped in a thread).
+fn spawn_detached(program: &str, args: &[&str]) {
+    match std::process::Command::new(program).args(args).spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => log::warn!("{program}: {e}"),
+    }
+}
+
+fn open_uri(what: impl AsRef<std::ffi::OsStr>) {
+    let what = what.as_ref();
+    match std::process::Command::new("xdg-open").arg(what).spawn() {
+        // Reaped in a thread: xdg-open ends soon, the program it starts lives on.
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => log::warn!("xdg-open {}: {e}", what.to_string_lossy()),
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Files taken out of archives to view; removed when amber ends.
+const TEMP_VIEW: &str = "amber-view-";
+/// Files taken out to open with other programs, which may still read them after
+/// amber ends: removed at a later start, once the amber that made them is gone.
+const TEMP_OPEN: &str = "amber-open-";
+
+fn temp_dir(which: &str, pid: u32) -> PathBuf {
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|d| !d.is_empty())
+        .map_or_else(std::env::temp_dir, PathBuf::from);
+    base.join(format!("{which}{pid}"))
+}
+
+/// The folder `which` of this amber, made for the user alone. One that is there already
+/// is used only when it is ours, a folder (not a link) and closed to others: in a shared
+/// `/tmp` (no `XDG_RUNTIME_DIR`) another user could have made it first.
+fn own_temp(which: &str) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let dir = temp_dir(which, std::process::id());
+    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => return Ok(dir),
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => {}
+    }
+    let me = std::fs::metadata("/proc/self")?.uid();
+    let m = std::fs::symlink_metadata(&dir)?;
+    if m.is_dir() && m.uid() == me && m.mode() & 0o077 == 0 {
+        Ok(dir)
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "a folder of the same name belongs to someone else",
+        ))
+    }
+}
+
+/// Remove what ended ambers left (only ours: our folders, not links).
+fn clean_temp() {
+    use std::os::unix::fs::MetadataExt;
+    let Some(base) = temp_dir("", 0).parent().map(Path::to_path_buf) else {
+        return;
+    };
+    let Ok(me) = std::fs::metadata("/proc/self").map(|m| m.uid()) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&base) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let pid = [TEMP_VIEW, TEMP_OPEN]
+            .iter()
+            .find_map(|w| name.strip_prefix(w))
+            .and_then(|p| p.parse::<u32>().ok());
+        let Some(pid) = pid else { continue };
+        let ours = entry.metadata().is_ok_and(|m| m.is_dir() && m.uid() == me);
+        if ours && !Path::new(&format!("/proc/{pid}")).exists() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// The slot of a shown tab (its panel is in `App::panels`).
+/// Lines of the synchronizing list shown at once.
+const SYNC_ROWS: usize = 12;
+
+/// One line of the synchronizing list: the way as an arrow, the path, why it differs.
+fn sync_row(lang: Lang, d: &crate::sync::Diff) -> Choice {
+    use crate::sync::Why;
+    let why = match d.why {
+        Why::OnlyLeft => Msg::OnlyLeft,
+        Why::OnlyRight => Msg::OnlyRight,
+        Why::LeftNewer => Msg::LeftNewer,
+        Why::RightNewer => Msg::RightNewer,
+        Why::Differ => Msg::Differ,
+    };
+    Choice {
+        name: if d.dir {
+            format!("{}/", d.rel)
+        } else {
+            d.rel.clone()
+        },
+        icon: String::new(),
+        id: String::new(),
+        note: tr(lang, why).into(),
+        lead: d.way.arrow().into(),
+    }
+}
+
+/// The synchronizing dialog's question: how much goes each way.
+fn sync_counts(d: &mut Dialog, lang: Lang) {
+    if let Action::Sync { diffs, .. } = &d.action {
+        let (r, l) = crate::sync::counts(diffs);
+        d.prompt = tr(lang, Msg::SyncAsk)
+            .replace("{r}", &r.to_string())
+            .replace("{l}", &l.to_string());
+    }
+}
+
+fn placeholder() -> Panel {
+    Panel::empty(Path::new("/"), None)
+}
+
+fn tab_label(p: &Panel, lang: Lang) -> String {
+    if p.found.is_some() {
+        return tr(lang, Msg::Results).into();
+    }
+    if p.in_trash() && p.trash_root.as_deref() == Some(p.dir.as_path()) {
+        return tr(lang, Msg::Trash).into();
+    }
+    p.dir
+        .file_name()
+        .map_or_else(|| "/".into(), |n| n.to_string_lossy().into_owned())
+}
+
+/// The desktop file ID of the program that opens `mime` now, among `apps`.
+fn default_app(apps: &[jantar_xdg::apps::App], mime: &str) -> Option<String> {
+    jantar_xdg::defaults::opener_for(mime, |id| apps.iter().any(|a| a.id == id))
+}
+
+/// The name of the program that opens `mime` now (shown in the properties).
+fn opener_name(mime: &str, lang: Lang) -> Option<String> {
+    let dirs = jantar_xdg::apps::dirs();
+    let find = |id: &str| dirs.iter().map(|d| d.join(id)).find(|p| p.is_file());
+    let id = jantar_xdg::defaults::opener_for(mime, |id| find(id).is_some())?;
+    jantar_xdg::entry::DesktopEntry::load(&find(&id)?, lang.code()).map(|e| e.name)
+}
+
+/// The programs "Open with" lists. Nothing typed: those that open `mime` (all, when none
+/// does), the default first; typed: every program matching it, best first.
+fn open_choices(
+    apps: &[jantar_xdg::apps::App],
+    mime: &str,
+    default: Option<&str>,
+    typed: &str,
+    lang: Lang,
+) -> Vec<Choice> {
+    let row = |a: &jantar_xdg::apps::App| Choice {
+        name: a.entry.name.clone(),
+        icon: a.entry.icon.clone(),
+        id: a.id.clone(),
+        note: if default == Some(a.id.as_str()) {
+            tr(lang, Msg::DefaultApp).into()
+        } else {
+            String::new()
+        },
+        lead: String::new(),
+    };
+    if !typed.trim().is_empty() {
+        return jantar_xdg::apps::search(apps, typed)
+            .into_iter()
+            .map(row)
+            .collect();
+    }
+    let major = mime.split('/').next().unwrap_or_default();
+    let opens = |a: &jantar_xdg::apps::App| {
+        default == Some(a.id.as_str())
+            || a.entry.mime_types.iter().any(|m| {
+                m == mime || m.strip_suffix("/*") == Some(major) || (major == "text" && m == "text/plain")
+            })
+    };
+    let mut rows: Vec<&jantar_xdg::apps::App> = apps.iter().filter(|a| opens(a)).collect();
+    if rows.is_empty() {
+        rows = apps.iter().collect();
+    }
+    // Stable: the rest stay in name order.
+    rows.sort_by_key(|a| default != Some(a.id.as_str()));
+    rows.into_iter().map(row).collect()
+}
+
+/// The line over the list: how to use it, or the command the typed line runs.
+fn open_with_hint(lang: Lang, path: &Path, typed: &str, choices: &Choices) -> String {
+    if typed.trim().is_empty() || !choices.rows.is_empty() {
+        return tr(lang, Msg::OpenWithHint).into();
+    }
+    let shown = typed_entry(typed)
+        .and_then(|e| e.command_with(Path::new(""), &[path]))
+        .map_or_else(|| typed.trim().to_string(), |c| c.join(" "));
+    format!("{}\t{shown}", tr(lang, Msg::RunCommand))
+}
+
+/// A typed command as a desktop entry (`%f` and the others work in it).
+fn typed_entry(line: &str) -> Option<jantar_xdg::entry::DesktopEntry> {
+    let line = line.trim();
+    let program = jantar_xdg::entry::split_args(line)?.into_iter().next()?;
+    let name = program.rsplit('/').next().unwrap_or(&program).to_string();
+    jantar_xdg::entry::DesktopEntry::parse(
+        &format!("[Desktop Entry]\nType=Application\nName={name}\nExec={line}\n"),
+        "",
+    )
+}
+
+/// A typed command made the default: a hidden desktop file of the user's for it
+/// (`amber-<program>.desktop`), as other file managers do; its ID.
+fn own_entry(line: &str, mime: &str) -> std::io::Result<String> {
+    let entry = typed_entry(line).ok_or_else(|| std::io::Error::other("bad command"))?;
+    let slug: String = entry
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let id = format!("amber-{slug}.desktop");
+    let dir = jantar_xdg::dirs::data_home()
+        .ok_or_else(|| std::io::Error::other("no home directory"))?
+        .join("applications");
+    std::fs::create_dir_all(&dir)?;
+    let line = line.trim();
+    let takes_file = jantar_xdg::entry::split_args(line)
+        .is_some_and(|a| a.iter().any(|a| matches!(a.as_str(), "%f" | "%F" | "%u" | "%U")));
+    let exec = if takes_file {
+        line.to_string()
+    } else {
+        format!("{line} %f")
+    };
+    let text = format!(
+        "[Desktop Entry]\nType=Application\nName={}\nIcon=application-x-executable\nExec={exec}\nMimeType={mime};\nNoDisplay=true\n",
+        entry.name
+    );
+    std::fs::write(dir.join(&id), text)?;
+    Ok(id)
+}
+
+/// F4: the file in the default text editor, else in its own program.
+fn edit(path: &Path, lang: Lang) {
+    let desktop = jantar_xdg::defaults::default_for("text/plain", |id| {
+        jantar_xdg::apps::dirs().iter().any(|d| d.join(id).is_file())
+    })
+    .and_then(|id| {
+        jantar_xdg::apps::dirs()
+            .into_iter()
+            .map(|d| d.join(&id))
+            .find(|p| p.is_file())
+    });
+    let command = desktop.as_deref().and_then(|d| {
+        let entry = jantar_xdg::entry::DesktopEntry::load(d, lang.code())?;
+        let mut cmd = entry.command(d)?;
+        cmd.push(path.to_string_lossy().into_owned());
+        Some(cmd)
+    });
+    let Some((program, args)) = command.as_deref().and_then(|c| c.split_first()) else {
+        open(path);
+        return;
+    };
+    match std::process::Command::new(program).args(args).spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => {
+            log::warn!("{program}: {e}");
+            open(path);
+        }
+    }
+}
+
+/// Removable and other mounted drives: what is mounted under /media, /run/media and /mnt.
+fn mounted_drives() -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = text
+        .lines()
+        .filter_map(|l| l.split(' ').nth(4))
+        .map(unescape_mount)
+        .filter(|m| {
+            ["/media/", "/run/media/", "/mnt/"]
+                .iter()
+                .any(|p| m.starts_with(p))
+        })
+        .map(PathBuf::from)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Mount points in mountinfo have spaces and such as octal escapes (`\040`).
+fn unescape_mount(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\'
+            && let Some(oct) = s.get(i + 1..i + 4)
+            && let Ok(v) = u8::from_str_radix(oct, 8)
+        {
+            out.push(v);
+            i += 4;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The name of user or group `id` from `/etc/passwd` or `/etc/group`, else the number.
+fn id_name(file: &str, id: u32) -> String {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| {
+            t.lines().find_map(|l| {
+                let mut f = l.split(':');
+                let name = f.next()?;
+                (f.nth(1)?.parse::<u32>().ok()? == id).then(|| name.to_string())
+            })
+        })
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// The lines of the Ctrl+M dialog: what is wrong, the first renames, the tokens.
+fn rename_preview(lang: Lang, items: &[PathBuf], pattern: &str) -> Vec<String> {
+    const SHOWN: usize = 8;
+    let (moves, problem) = rename::plan(items, pattern);
+    let mut lines = Vec::new();
+    if let Some(p) = problem {
+        let (msg, name) = match p {
+            rename::Problem::Invalid(n) => (Msg::BadName, n),
+            rename::Problem::Twice(n) => (Msg::NameTwice, n),
+            rename::Problem::Taken(n) => (Msg::NameTaken, n),
+        };
+        lines.push(format!("⚠\t{}", tr(lang, msg).replace("{name}", &name)));
+    }
+    for (path, new) in moves.iter().take(SHOWN) {
+        let old = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        lines.push(format!("{old}  →  {new}"));
+    }
+    if moves.len() > SHOWN {
+        lines.push(tr(lang, Msg::AndMore).replace("{n}", &(moves.len() - SHOWN).to_string()));
+    }
+    lines.push(tr(lang, Msg::RenameHint).into());
+    lines
+}
+
+/// A search (Alt+F7) running: what it found so far, for panel `side`.
+struct Searching {
+    stop: Arc<AtomicBool>,
+    side: usize,
+    what: String,
+    entries: Vec<Entry>,
+    scanned: usize,
+}
+
+/// Whether `cmd` can be used now, and its tick in the menu.
+fn state_of(
+    panels: &[Panel; 2],
+    active: usize,
+    single: bool,
+    busy: bool,
+    tabs: usize,
+    cmd: Cmd,
+) -> menu::State {
+    let p = &panels[active];
+    let other = &panels[1 - active];
+    if p.arc.is_some()
+        && let Some(enabled) = arc_state(p, other, busy, cmd)
+    {
+        return menu::State {
+            enabled,
+            checked: None,
+        };
+    }
+    let in_trash = p.in_trash();
+    // Search results: no new folders or pasting there, renaming in their own folders.
+    let results = p.found.is_some();
+    let at_trash_root = in_trash && p.trash_root.as_deref() == Some(p.dir.as_path());
+    let has_targets = !p.targets().is_empty();
+    let on_entry = p.current().is_some_and(|e| !e.is_parent());
+    let on_file = p.current().is_some_and(|e| !e.is_parent() && !e.dir);
+    let sorted = |k: SortKey| Some(p.sort.key == k);
+    let (enabled, checked) = match cmd {
+        Cmd::Rename => (on_entry && !in_trash && !results, None),
+        Cmd::View | Cmd::Properties => (on_entry, None),
+        Cmd::Perms => (has_targets && !in_trash, None),
+        Cmd::MultiRename => (has_targets && !in_trash, None),
+        Cmd::Edit | Cmd::OpenWith => (on_file && !in_trash, None),
+        Cmd::WriteImage => (
+            on_file && !in_trash && p.current().is_some_and(|e| is_disk_image(Path::new(&e.name))),
+            None,
+        ),
+        Cmd::Compare => (!single, None),
+        // Two folders on the disk (not archives, search results or the Trash).
+        Cmd::Sync => (
+            !single
+                && !busy
+                && panels
+                    .iter()
+                    .all(|q| q.arc.is_none() && q.found.is_none() && !q.in_trash()),
+            None,
+        ),
+        Cmd::CloseTab | Cmd::NextTab => (tabs > 1, None),
+        Cmd::Copy => (has_targets && !busy, None),
+        // Into an archive only by copying (to a ZIP).
+        Cmd::Move => (has_targets && !busy && other.arc.is_none(), None),
+        Cmd::Trash => (has_targets && !busy, None),
+        Cmd::Pack => (has_targets && !busy && !in_trash, None),
+        Cmd::Unpack => (
+            on_file && !busy && p.current().is_some_and(|e| archive::format_of(&e.name).is_some()),
+            None,
+        ),
+        Cmd::ClipCopy => (has_targets, None),
+        Cmd::ClipCut => (has_targets && !in_trash, None),
+        Cmd::Search => (!busy, None),
+        Cmd::NewFolder | Cmd::Paste => (!in_trash && !results, None),
+        Cmd::Back => (!p.back.is_empty(), None),
+        Cmd::Forward => (!p.forward.is_empty(), None),
+        Cmd::Restore => (at_trash_root && has_targets, None),
+        Cmd::Delete => (in_trash && has_targets && !busy, None),
+        Cmd::EmptyTrash => (!busy && !jantar_xdg::trash::is_empty(), None),
+        Cmd::SortName => (true, sorted(SortKey::Name)),
+        Cmd::SortExt => (true, sorted(SortKey::Ext)),
+        Cmd::SortDate => (true, sorted(SortKey::Date)),
+        Cmd::SortSize => (true, sorted(SortKey::Size)),
+        Cmd::Hidden => (true, Some(p.show_hidden)),
+        Cmd::Panels => (true, Some(!single)),
+        _ => (true, None),
+    };
+    menu::State { enabled, checked }
+}
+
+/// What a panel showing an archive changes: `None` for what works as anywhere
+/// (moving about, marking, sorting, tabs).
+fn arc_state(p: &Panel, other: &Panel, busy: bool, cmd: Cmd) -> Option<bool> {
+    let writable = p.arc.as_ref().is_some_and(|a| a.format.writable());
+    let has_targets = !p.arc_targets().is_empty();
+    let on_file = p.current().is_some_and(|e| !e.is_parent() && !e.dir);
+    Some(match cmd {
+        Cmd::View => on_file && !busy,
+        Cmd::Copy => has_targets && !busy && other.arc.is_none(),
+        // Says why not (F6 is only copying out of an archive).
+        Cmd::Move => has_targets,
+        Cmd::Trash => has_targets && writable && !busy,
+        Cmd::Unpack => !busy,
+        Cmd::Edit
+        | Cmd::OpenWith
+        | Cmd::WriteImage
+        | Cmd::Properties
+        | Cmd::Perms
+        | Cmd::Rename
+        | Cmd::MultiRename
+        | Cmd::NewFolder
+        | Cmd::Pack
+        | Cmd::ClipCopy
+        | Cmd::ClipCut
+        | Cmd::Paste
+        | Cmd::Search
+        | Cmd::AddFavourite
+        | Cmd::Restore
+        | Cmd::Delete => false,
+        _ => return None,
+    })
+}
+
+impl CompositorHandler for App {
+    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, factor: i32) {
+        if self.fractional.is_none() {
+            self.set_scale(factor.max(1) as u32 * 120);
+        }
+    }
+
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlSurface,
+        _: wl_output::Transform,
+    ) {
+    }
+
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: u32) {
+        self.waiting_frame = false;
+        if self.dirty {
+            self.draw();
+        }
+    }
+
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+}
+
+impl OutputHandler for App {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.output_state
+    }
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+}
+
+impl WindowHandler for App {
+    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &Window) {
+        self.exit = true;
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &Window,
+        configure: WindowConfigure,
+        _: u32,
+    ) {
+        self.size = match configure.new_size {
+            (Some(w), Some(h)) => (w.get(), h.get()),
+            _ if self.size.0 == 0 => DEFAULT_SIZE,
+            _ => self.size,
+        };
+        self.configured = true;
+        // A configure always gets a new buffer (also while waiting for a frame).
+        self.waiting_frame = false;
+        self.draw();
+    }
+}
+
+impl SeatHandler for App {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seat_state
+    }
+
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
+
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            match self.seat_state.get_keyboard(qh, &seat, None) {
+                Ok(k) => self.keyboard = Some(k),
+                Err(e) => log::warn!("keyboard: {e}"),
+            }
+        }
+        if capability == Capability::Pointer {
+            self.dnd.add_seat(qh, &seat);
+        }
+        if capability == Capability::Pointer && self.pointer.is_none() {
+            match self.seat_state.get_pointer(qh, &seat) {
+                Ok(p) => self.pointer = Some(p),
+                Err(e) => log::warn!("pointer: {e}"),
+            }
+        }
+    }
+
+    fn remove_capability(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Keyboard
+            && let Some(k) = self.keyboard.take()
+        {
+            self.stop_repeat();
+            k.release();
+        }
+        if capability == Capability::Pointer
+            && let Some(p) = self.pointer.take()
+        {
+            if let Some(device) = self.shape_device.take() {
+                device.destroy();
+            }
+            p.release();
+        }
+    }
+
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
+}
+
+impl KeyboardHandler for App {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        _: &WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+    }
+
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: &WlSurface, _: u32) {
+        self.stop_repeat();
+    }
+
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        serial: u32,
+        event: KeyEvent,
+    ) {
+        self.dnd.serial = serial;
+        self.stop_repeat();
+        self.key(&event);
+        if let Some((delay, interval)) = self.repeat_info
+            && is_repeating(event.keysym)
+        {
+            let code = event.raw_code;
+            let token = self
+                .handle
+                .insert_source(Timer::from_duration(delay), move |_, _, app| {
+                    app.key(&event);
+                    TimeoutAction::ToDuration(interval)
+                });
+            if let Ok(token) = token {
+                self.repeating = Some((code, token));
+            }
+        }
+    }
+
+    fn update_repeat_info(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        info: RepeatInfo,
+    ) {
+        self.repeat_info = match info {
+            RepeatInfo::Repeat { rate, delay } => Some((
+                Duration::from_millis(u64::from(delay)),
+                Duration::from_micros(1_000_000 / u64::from(rate.get())),
+            )),
+            RepeatInfo::Disable => None,
+        };
+    }
+
+    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, event: KeyEvent) {
+        self.key(&event);
+    }
+
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        if self
+            .repeating
+            .as_ref()
+            .is_some_and(|(code, _)| *code == event.raw_code)
+        {
+            self.stop_repeat();
+        }
+    }
+
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        _: u32,
+        modifiers: Modifiers,
+        _: RawModifiers,
+        _: u32,
+    ) {
+        self.modifiers = modifiers;
+    }
+}
+
+/// Keys that repeat when held: moving and typing, not commands (F8 held would ask
+/// again and again).
+fn is_repeating(sym: Keysym) -> bool {
+    matches!(
+        sym,
+        Keysym::Up
+            | Keysym::Down
+            | Keysym::Page_Up
+            | Keysym::Page_Down
+            | Keysym::KP_Up
+            | Keysym::KP_Down
+            | Keysym::Insert
+            | Keysym::BackSpace
+    ) || sym.key_char().is_some_and(|c| !c.is_control())
+}
+
+impl PointerHandler for App {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        pointer: &WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for event in events {
+            self.pointer_at = event.position;
+            match &event.kind {
+                PointerEventKind::Enter { serial } => {
+                    if self.shape_device.is_none()
+                        && let Some(shapes) = &self.shapes
+                    {
+                        self.shape_device = Some(shapes.get_shape_device(pointer, &self.qh));
+                    }
+                    self.enter_serial = *serial;
+                    self.shape = Shape::Default;
+                    if let Some(device) = &self.shape_device {
+                        device.set_shape(*serial, Shape::Default);
+                    }
+                    self.update_shape();
+                }
+                PointerEventKind::Press { button, serial, .. } if *button == BTN_LEFT => {
+                    self.dnd.serial = *serial;
+                    self.click();
+                    if !self.resizing {
+                        self.press_row(*serial);
+                    }
+                }
+                PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
+                    self.pressed = None;
+                    self.resizing = false;
+                    self.update_shape();
+                }
+                PointerEventKind::Press { button, .. } if *button == BTN_RIGHT => self.right_click(),
+                PointerEventKind::Motion { .. } => {
+                    if self.resizing {
+                        self.resize();
+                    } else {
+                        self.drag_maybe();
+                        self.hover();
+                    }
+                    self.update_shape();
+                }
+                PointerEventKind::Leave { .. } => {
+                    self.pressed = None;
+                    self.resizing = false;
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let steps = if vertical.discrete != 0 {
+                        vertical.discrete as isize
+                    } else {
+                        (vertical.absolute / 10.0) as isize
+                    };
+                    if steps != 0 {
+                        self.wheel(steps);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl ShmHandler for App {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+delegate_registry!(App);
+
+impl ProvidesRegistryState for App {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry
+    }
+    registry_handlers![OutputState, SeatState];
+}
+
+smithay_client_toolkit::delegate_dispatch2!(App);
+
+/// User data for objects whose events we do not need.
+pub struct Ignore;
+
+impl<I: Proxy> Dispatch2<I, App> for Ignore {
+    fn event(&self, _: &mut App, _: &I, _: I::Event, _: &Connection, _: &QueueHandle<App>) {}
+}
+
+/// User data for wp_fractional_scale_v1: the window's preferred scale.
+pub struct FractionalScale;
+
+impl Dispatch2<WpFractionalScaleV1, App> for FractionalScale {
+    fn event(
+        &self,
+        app: &mut App,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            app.set_scale(scale);
+        }
+    }
+}
+
+/// `path` written out plainly: no trailing slash, no "." and ".." taken off with the
+/// folder before it (by the text, not following links), as a typed path should show.
+fn tidy(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !out.pop() && !out.has_root() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_paths_tidied() {
+        assert_eq!(tidy(Path::new("/a/b/")), PathBuf::from("/a/b"));
+        assert_eq!(tidy(Path::new("/a/./b/../c")), PathBuf::from("/a/c"));
+        assert_eq!(tidy(Path::new("/")), PathBuf::from("/"));
+        assert_eq!(tidy(Path::new("/..")), PathBuf::from("/"));
+    }
+
+    #[test]
+    fn open_with_list() {
+        let dir = std::env::temp_dir().join(format!("amber-open-with-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let app = |id: &str, name: &str, mime: &str| {
+            let text =
+                format!("[Desktop Entry]\nType=Application\nName={name}\nExec={id} %f\nMimeType={mime}\n");
+            std::fs::write(dir.join(format!("{id}.desktop")), text).expect("write");
+        };
+        app("view", "Viewer", "image/png;");
+        app("paint", "Paint", "image/*;");
+        app("edit", "Editor", "text/plain;");
+        app("web", "Browser", "text/html;");
+        let apps = jantar_xdg::apps::scan_dirs(std::slice::from_ref(&dir), "", &[]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let ids = |rows: Vec<Choice>| rows.into_iter().map(|c| c.id).collect::<Vec<_>>();
+        let lang = Lang::detect();
+        let png = open_choices(&apps, "image/png", Some("view.desktop"), "", lang);
+        assert!(!png[0].note.is_empty());
+        assert_eq!(ids(png), ["view.desktop", "paint.desktop"]);
+        assert_eq!(
+            ids(open_choices(&apps, "text/x-csrc", None, "", lang)),
+            ["edit.desktop"]
+        );
+        assert_eq!(ids(open_choices(&apps, "audio/ogg", None, "", lang)).len(), 4);
+        assert_eq!(
+            ids(open_choices(&apps, "image/png", None, "brow", lang)),
+            ["web.desktop"]
+        );
+        let none = Choices::new(open_choices(&apps, "image/png", None, "mytool %f", lang));
+        let hint = open_with_hint(lang, Path::new("/t/a.png"), "mytool -x %f", &none);
+        assert!(hint.ends_with("\tmytool -x /t/a.png"), "{hint}");
+    }
+}

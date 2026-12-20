@@ -8,6 +8,7 @@
 
 mod about_page;
 mod accent;
+mod amber_page;
 mod app;
 mod autostart_page;
 mod datetime_page;
@@ -23,7 +24,6 @@ mod night_page;
 mod notes_page;
 mod panel_page;
 mod plugins_page;
-mod portal;
 mod power_page;
 mod term_page;
 mod thumbcache;
@@ -61,6 +61,7 @@ fn main() -> ExitCode {
                 Some("mouse") => page = Page::Mouse,
                 Some("keys") => page = Page::Keys,
                 Some("autostart") => page = Page::Autostart,
+                Some("amber") => page = Page::Amber,
                 Some("plugins") => page = Page::Plugins,
                 Some("about") => page = Page::About,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
@@ -72,7 +73,7 @@ fn main() -> ExitCode {
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|plugins|about] [--monitor OUTPUT] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|amber|plugins|about] [--monitor OUTPUT] [--version]"
                 );
                 return ExitCode::from(2);
             }

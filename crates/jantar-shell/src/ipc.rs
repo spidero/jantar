@@ -10,10 +10,10 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Longest accepted command line; anything longer is rejected.
-pub const MAX_LINE: usize = 256;
+/// Longest accepted command line; anything longer is rejected (room for a path).
+pub const MAX_LINE: usize = 4352;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// Re-read `jantar.toml` now.
     Reload,
@@ -55,10 +55,12 @@ pub enum Command {
     NightLightToggle,
     /// "Do not disturb": on, off, or switched (saved in jantar.toml).
     Quiet(Option<bool>),
+    /// Write a disk image to a USB stick (asks which stick and whether to overwrite it).
+    WriteImage(PathBuf),
 }
 
 impl Command {
-    pub const ALL: [&str; 29] = [
+    pub const ALL: [&str; 30] = [
         "reload",
         "run",
         "plugins",
@@ -88,9 +90,20 @@ impl Command {
         "do-not-disturb-on",
         "do-not-disturb-off",
         "do-not-disturb-toggle",
+        "write-image PATH",
     ];
 
     pub fn parse(line: &str) -> Result<Self, String> {
+        // The path may have spaces; only the line's end is trimmed from it.
+        let line = line.trim_start().trim_end_matches(['\n', '\r']);
+        if let Some(path) = line.strip_prefix("write-image ") {
+            let path = PathBuf::from(path);
+            return if path.is_absolute() {
+                Ok(Self::WriteImage(path))
+            } else {
+                Err("write-image needs an absolute path".into())
+            };
+        }
         match line.trim() {
             "reload" => Ok(Self::Reload),
             "quit" => Ok(Self::Quit),
@@ -235,6 +248,11 @@ mod tests {
         assert_eq!(Command::parse("  quit "), Ok(Command::Quit));
         assert_eq!(Command::parse("edit-panel"), Ok(Command::EditPanel));
         assert!(Command::parse("").is_err());
+        assert_eq!(
+            Command::parse("write-image /home/a/My image.iso\n"),
+            Ok(Command::WriteImage(PathBuf::from("/home/a/My image.iso")))
+        );
+        assert!(Command::parse("write-image image.iso").is_err());
         assert!(
             Command::parse("reboot")
                 .expect_err("unknown")

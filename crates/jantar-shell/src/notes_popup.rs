@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use chrono::{DateTime, Local};
+use jantar_config::time::ZonedDateTime;
 use jantar_config::{Color, Theme};
 use jantar_ui::{Rect, Style, Text, line_height};
 use tiny_skia::{LineCap, PathBuilder, Pixmap, Stroke, Transform};
@@ -35,7 +35,7 @@ pub struct Entry {
     pub app: String,
     pub summary: String,
     pub body: String,
-    pub when: DateTime<Local>,
+    pub when: ZonedDateTime,
 }
 
 /// The history and "do not disturb", shared by the bell widgets and the popup.
@@ -62,7 +62,7 @@ impl NoteLog {
             app: note.app.clone(),
             summary: note.summary.clone(),
             body: note.body.clone(),
-            when: Local::now(),
+            when: jantar_config::time::now(),
         };
         if let Some(e) = self.entries.iter_mut().find(|e| e.id == note.id) {
             *e = entry;
@@ -291,7 +291,7 @@ impl NotesPopup {
             w: pm.width(),
             h: (s(ROW) * ROWS as f32) as u32,
         };
-        let today = Local::now().date_naive();
+        let today = jantar_config::time::today();
         for (row, e) in log.entries.iter().enumerate().skip(self.top).take(ROWS) {
             let y0 = top + (row - self.top) as u32 * ROW;
             let hovered = matches!(self.hovered, Some(Spot::Row(i) | Spot::Remove(i)) if i == row);
@@ -315,10 +315,10 @@ impl NotesPopup {
             let x = PAD + 8;
             let right = WIDTH - PAD - 8 - if hovered { CROSS + 6 } else { 0 };
             let max_w = s(right - x) as u32;
-            let when = if e.when.date_naive() == today {
-                e.when.format("%H:%M").to_string()
+            let when = if e.when.date() == today {
+                e.when.strftime("%H:%M").to_string()
             } else {
-                e.when.format("%d.%m. %H:%M").to_string()
+                e.when.strftime("%d.%m. %H:%M").to_string()
             };
             let head = if e.app.is_empty() {
                 when
@@ -428,6 +428,7 @@ mod tests {
             timeout: None,
             critical: false,
             transient,
+            progress: None,
         }
     }
 

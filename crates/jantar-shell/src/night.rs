@@ -9,8 +9,10 @@
 use std::io::{Seek, Write};
 use std::time::Duration;
 
-use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use jantar_config::{NightLight, NightSchedule};
+use jiff::ZonedDateTime;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use smithay_client_toolkit::{
     dispatch2::Dispatch2,
     reexports::{
@@ -34,18 +36,19 @@ const FADE_STEP: Duration = Duration::from_secs(60);
 // ---------------------------------------------------------------- the schedule
 
 /// The temperature for `now` and how long it stays so (until the next check).
-pub fn temperature(cfg: &NightLight, place: Option<(f64, f64)>, now: DateTime<Local>) -> (u32, Duration) {
+pub fn temperature(cfg: &NightLight, place: Option<(f64, f64)>, now: &ZonedDateTime) -> (u32, Duration) {
     let night = cfg.temperature.get();
     if !cfg.enabled || night >= NEUTRAL {
         return (NEUTRAL, MAX_WAIT);
     }
-    let t = now.timestamp();
+    let t = now.timestamp().as_second();
     let fade = i64::from(cfg.fade.get()) * 60;
     let nights = match cfg.schedule {
         NightSchedule::Always => return (night, MAX_WAIT),
         NightSchedule::Times => times_nights(cfg, now),
         NightSchedule::Sunset => match place {
-            Some((lat, lon)) => match sun_nights(lat, lon, now.with_timezone(&Utc).date_naive()) {
+            Some((lat, lon)) => match sun_nights(lat, lon, TimeZone::UTC.to_datetime(now.timestamp()).date())
+            {
                 Some(n) => n,
                 None => return (night, MAX_WAIT),
             },
@@ -91,44 +94,41 @@ fn warmth(t: i64, s: i64, e: i64, fade: i64) -> f64 {
 
 /// The nights by the configured times that may include `now`: the one that started
 /// yesterday and the one starting today (in Unix seconds).
-fn times_nights(cfg: &NightLight, now: DateTime<Local>) -> Vec<(i64, i64)> {
+fn times_nights(cfg: &NightLight, now: &ZonedDateTime) -> Vec<(i64, i64)> {
     let (from, to) = (cfg.from.minutes(), cfg.to.minutes());
     if from == to {
         return Vec::new();
     }
-    let today = now.date_naive();
-    [today.pred_opt(), Some(today)]
+    let today = now.date();
+    [today.yesterday().ok(), Some(today)]
         .into_iter()
         .flatten()
         .filter_map(|day| {
-            let start = at(day, from)?;
-            let end_day = if to > from { day } else { day.succ_opt()? };
-            Some((start, at(end_day, to)?))
+            let start = at(now.time_zone(), day, from)?;
+            let end_day = if to > from { day } else { day.tomorrow().ok()? };
+            Some((start, at(now.time_zone(), end_day, to)?))
         })
         .collect()
 }
 
 /// `minutes` after midnight of `day`, local time, in Unix seconds (a time skipped by a
 /// clock change counts as the hour after).
-fn at(day: NaiveDate, minutes: u16) -> Option<i64> {
-    let naive = day.and_hms_opt(u32::from(minutes / 60), u32::from(minutes % 60), 0)?;
-    Local
-        .from_local_datetime(&naive)
-        .earliest()
-        .or_else(|| {
-            Local
-                .from_local_datetime(&(naive + chrono::Duration::hours(1)))
-                .earliest()
-        })
-        .map(|d| d.timestamp())
+fn at(tz: &TimeZone, day: Date, minutes: u16) -> Option<i64> {
+    let time = jiff::civil::Time::new((minutes / 60) as i8, (minutes % 60) as i8, 0, 0).ok()?;
+    // `compatible`: a skipped time moves forward by the gap, a repeated one is the earlier.
+    let t = tz
+        .to_ambiguous_timestamp(day.to_datetime(time))
+        .compatible()
+        .ok()?;
+    Some(t.as_second())
 }
 
 /// The nights (sunset to the next sunrise) around `day`; None in a polar night (always
 /// night). A polar day gives no nights.
-fn sun_nights(lat: f64, lon: f64, day: NaiveDate) -> Option<Vec<(i64, i64)>> {
+fn sun_nights(lat: f64, lon: f64, day: Date) -> Option<Vec<(i64, i64)>> {
     let mut nights = Vec::new();
-    for d in [day.pred_opt(), Some(day)].into_iter().flatten() {
-        let next = d.succ_opt()?;
+    for d in [day.yesterday().ok(), Some(day)].into_iter().flatten() {
+        let next = d.tomorrow().ok()?;
         match (sun(lat, lon, d), sun(lat, lon, next)) {
             (Sun::Night, _) | (_, Sun::Night) => return None,
             (Sun::RiseSet(_, set), Sun::RiseSet(rise, _)) => nights.push((set, rise)),
@@ -150,8 +150,10 @@ enum Sun {
 
 /// Sunrise and sunset on `day` (UTC) at a place (the sunrise equation; within a minute
 /// or two, enough here).
-fn sun(lat: f64, lon: f64, day: NaiveDate) -> Sun {
-    let noon = day.and_hms_opt(12, 0, 0).map_or(0, |d| d.and_utc().timestamp());
+fn sun(lat: f64, lon: f64, day: Date) -> Sun {
+    let noon = TimeZone::UTC
+        .to_timestamp(day.at(12, 0, 0, 0))
+        .map_or(0, |t| t.as_second());
     let n = ((noon as f64 / 86400.0 + 2440587.5) - 2451545.0 + 0.0008).round();
     let j = n - lon / 360.0;
     let m = (357.5291 + 0.98560028 * j).rem_euclid(360.0).to_radians();
@@ -431,10 +433,10 @@ mod tests {
     use super::*;
     use jantar_config::Bounded;
 
-    fn local(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Local> {
-        Local
-            .with_ymd_and_hms(y, mo, d, h, mi, 0)
-            .earliest()
+    fn local(y: i16, mo: i8, d: i8, h: i8, mi: i8) -> ZonedDateTime {
+        jiff::civil::date(y, mo, d)
+            .at(h, mi, 0, 0)
+            .to_zoned_datetime(TimeZone::system())
             .expect("a valid time")
     }
 
@@ -465,30 +467,30 @@ mod tests {
     fn times() {
         let c = cfg(NightSchedule::Times);
         // 21:00-07:00, fading for 30 minutes.
-        assert_eq!(temperature(&c, None, local(2026, 3, 10, 12, 0)).0, NEUTRAL);
-        let (k, wait) = temperature(&c, None, local(2026, 3, 10, 20, 0));
+        assert_eq!(temperature(&c, None, &local(2026, 3, 10, 12, 0)).0, NEUTRAL);
+        let (k, wait) = temperature(&c, None, &local(2026, 3, 10, 20, 0));
         assert_eq!((k, wait), (NEUTRAL, Duration::from_secs(3600)));
         // The first second of each fade is a fading one too.
-        let (k, wait) = temperature(&c, None, local(2026, 3, 10, 21, 0));
+        let (k, wait) = temperature(&c, None, &local(2026, 3, 10, 21, 0));
         assert_eq!((k, wait), (NEUTRAL, FADE_STEP));
-        let (k, wait) = temperature(&c, None, local(2026, 3, 11, 6, 30));
+        let (k, wait) = temperature(&c, None, &local(2026, 3, 11, 6, 30));
         assert_eq!((k, wait), (4000, FADE_STEP));
-        let (k, wait) = temperature(&c, None, local(2026, 3, 10, 21, 15));
+        let (k, wait) = temperature(&c, None, &local(2026, 3, 10, 21, 15));
         assert_eq!((k, wait), (5250, FADE_STEP));
-        assert_eq!(temperature(&c, None, local(2026, 3, 10, 23, 0)).0, 4000);
-        assert_eq!(temperature(&c, None, local(2026, 3, 11, 2, 0)).0, 4000);
-        let (k, wait) = temperature(&c, None, local(2026, 3, 11, 2, 0));
+        assert_eq!(temperature(&c, None, &local(2026, 3, 10, 23, 0)).0, 4000);
+        assert_eq!(temperature(&c, None, &local(2026, 3, 11, 2, 0)).0, 4000);
+        let (k, wait) = temperature(&c, None, &local(2026, 3, 11, 2, 0));
         assert_eq!((k, wait), (4000, MAX_WAIT));
-        assert_eq!(temperature(&c, None, local(2026, 3, 11, 6, 45)).0, 5250);
-        assert_eq!(temperature(&c, None, local(2026, 3, 11, 7, 0)).0, NEUTRAL);
+        assert_eq!(temperature(&c, None, &local(2026, 3, 11, 6, 45)).0, 5250);
+        assert_eq!(temperature(&c, None, &local(2026, 3, 11, 7, 0)).0, NEUTRAL);
         // Off, or always on.
         let off = NightLight {
             enabled: false,
             ..c.clone()
         };
-        assert_eq!(temperature(&off, None, local(2026, 3, 10, 23, 0)).0, NEUTRAL);
+        assert_eq!(temperature(&off, None, &local(2026, 3, 10, 23, 0)).0, NEUTRAL);
         let always = cfg(NightSchedule::Always);
-        assert_eq!(temperature(&always, None, local(2026, 3, 10, 12, 0)).0, 4000);
+        assert_eq!(temperature(&always, None, &local(2026, 3, 10, 12, 0)).0, 4000);
         // Within the same day, without fading.
         let day = NightLight {
             from: "13:00".to_string().try_into().expect("a time"),
@@ -496,28 +498,29 @@ mod tests {
             fade: Bounded::new(0),
             ..c
         };
-        assert_eq!(temperature(&day, None, local(2026, 3, 10, 13, 30)).0, 4000);
-        assert_eq!(temperature(&day, None, local(2026, 3, 10, 14, 30)).0, NEUTRAL);
+        assert_eq!(temperature(&day, None, &local(2026, 3, 10, 13, 30)).0, 4000);
+        assert_eq!(temperature(&day, None, &local(2026, 3, 10, 14, 30)).0, NEUTRAL);
     }
 
     #[test]
     fn the_sun() {
         // Warsaw, 21 June 2026: sunrise ~02:14 UTC, sunset ~19:01 UTC.
-        let day = NaiveDate::from_ymd_opt(2026, 6, 21).expect("a date");
+        let day = jiff::civil::date(2026, 6, 21);
         let Sun::RiseSet(rise, set) = sun(52.23, 21.01, day) else {
             panic!("the sun rises in Warsaw");
         };
         let utc = |t: i64| {
-            DateTime::from_timestamp(t, 0)
+            jiff::Timestamp::from_second(t)
                 .expect("a time")
-                .format("%H:%M")
+                .to_zoned_datetime(TimeZone::UTC)
+                .strftime("%H:%M")
                 .to_string()
         };
         assert!(("02:10".."02:20").contains(&utc(rise).as_str()), "{}", utc(rise));
         assert!(("18:55".."19:05").contains(&utc(set).as_str()), "{}", utc(set));
         // Tromsø: midnight sun in June, polar night in December.
         assert_eq!(sun(69.65, 18.96, day), Sun::Day);
-        let winter = NaiveDate::from_ymd_opt(2026, 12, 21).expect("a date");
+        let winter = jiff::civil::date(2026, 12, 21);
         assert_eq!(sun(69.65, 18.96, winter), Sun::Night);
         assert_eq!(sun_nights(69.65, 18.96, winter), None);
     }

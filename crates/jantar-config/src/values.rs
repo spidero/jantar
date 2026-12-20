@@ -70,7 +70,7 @@ impl TryFrom<String> for Color {
     }
 }
 
-/// A strftime format (chrono syntax), e.g. `"%H:%M"`; checked when the file is read.
+/// A strftime format (jiff syntax, see [`crate::time`]), e.g. `"%H:%M"`; checked when the file is read.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub struct TimeFormat(String);
@@ -93,11 +93,12 @@ impl TryFrom<String> for TimeFormat {
         if s.is_empty() {
             return Err("empty time format".into());
         }
-        match chrono::format::StrftimeItems::new(&s).parse() {
-            Ok(_) => Ok(Self(s)),
-            Err(_) => Err(format!(
+        if crate::time::format_is_valid(&s) {
+            Ok(Self(s))
+        } else {
+            Err(format!(
                 "invalid time format \"{s}\" (strftime, e.g. \"%H:%M\" or \"%a %d.%m %H:%M\")"
-            )),
+            ))
         }
     }
 }

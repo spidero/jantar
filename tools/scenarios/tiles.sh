@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Plugin tiles on the desktop in headless labwc: a tile shows the plugin's desktop view,
 # takes clicks, is dragged to a new place (saved), gets a new size and is removed through
-# its menu, and the wallpaper menu adds a tile of another plugin.
+# its menu, and the wallpaper menu's "Add a tile…" opens the plugins page of the settings
+# (no list of plugins in the menu).
 #
 #   tools/scenarios/tiles.sh [--no-build]
 #
@@ -45,7 +46,7 @@ LUA
     printf 'title = "Other"\nplaces = ["panel", "desktop"]\n' >"$P/other/plugin.toml"
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     if [[ ${1:-} != --no-build ]]; then
-        cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput || exit 1
+        cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-testinput || exit 1
     fi
     # Only our plugins: no system data dirs with installed ones.
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=$SCRATCH/none \
@@ -86,10 +87,18 @@ $TI move 800 250 sleep 200 click right sleep 400 move 840 "$(row 250 4)" sleep 2
     >>"$D/ti.log" 2>&1
 check "the menu makes the tile large" "grep -q 'size = \"large\"' '$CONF'"
 
-# Wallpaper menu: new folder, "Add a tile", other, desktop settings.
-$TI move 300 400 sleep 200 click right sleep 400 move 340 "$(row 400 2)" sleep 200 click left sleep 1000 \
-    >>"$D/ti.log" 2>&1
-check "the wallpaper menu adds a tile" "grep -q 'plugin = \"other\"' '$CONF'"
+# Wallpaper menu: new folder, "Add a tile…", desktop settings — no plugins listed.
+$TI move 300 400 sleep 200 click right sleep 400 >>"$D/ti.log" 2>&1
+shot "$D/tiles-menu.png"
+$TI move 340 "$(row 400 1)" sleep 200 click left sleep 1500 >>"$D/ti.log" 2>&1
+SETTINGS_PID=$(pgrep -f -- 'jantar-settings --page plugins' | head -1)
+check "\"Add a tile…\" opens the plugins page" "[[ -n '$SETTINGS_PID' ]]"
+[[ -n $SETTINGS_PID ]] && kill "$SETTINGS_PID"
+check "the wallpaper menu adds no tile by itself" "! grep -q 'plugin = \"other\"' '$CONF'"
+
+# A second tile, as the plugins page adds it.
+printf '[[desktop.tiles]]\nplugin = "other"\nx = 200\ny = 300\n' >>"$CONF"
+sleep 1.5
 check "the new tile's plugin is loaded" "grep -q 'plugin other loaded' '$LOG'"
 check "two tiles shown" "grep -q 'desktop: 2 tiles' '$LOG'"
 shot "$D/tiles-2.png"

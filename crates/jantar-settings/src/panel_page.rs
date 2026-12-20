@@ -70,20 +70,30 @@ pub enum Write {
 
 impl Write {
     pub fn apply(self, d: &mut jantar_config::edit::ConfigDoc) {
+        self.apply_at(d, &|k| k.iter().map(|s| (*s).to_string()).collect());
+    }
+
+    /// Apply with every key path changed by `at` first (e.g. a wallpaper setting moved
+    /// under one monitor's table).
+    pub fn apply_at(self, d: &mut jantar_config::edit::ConfigDoc, at: &dyn Fn(&[&str]) -> Vec<String>) {
+        let keys = |k: &[&str]| at(k);
+        fn refs(k: &[String]) -> Vec<&str> {
+            k.iter().map(String::as_str).collect()
+        }
         match self {
-            Write::Str(k, v) => d.set(k, v),
-            Write::Int(k, v) => d.set(k, v),
-            Write::Float(k, v) => d.set(k, v),
-            Write::Bool(k, v) => d.set(k, v),
-            Write::List(k, v) => d.set_strings(k, &v),
+            Write::Str(k, v) => d.set(&refs(&keys(k)), v),
+            Write::Int(k, v) => d.set(&refs(&keys(k)), v),
+            Write::Float(k, v) => d.set(&refs(&keys(k)), v),
+            Write::Bool(k, v) => d.set(&refs(&keys(k)), v),
+            Write::List(k, v) => d.set_strings(&refs(&keys(k)), &v),
             Write::Batch(list) => {
                 for w in list {
-                    w.apply(d);
+                    w.apply_at(d, at);
                 }
             }
             Write::Strs(list) => {
                 for (k, v) in list {
-                    d.set(k, v);
+                    d.set(&refs(&keys(k)), v);
                 }
             }
             Write::SaverPanels(edit) => {
@@ -471,6 +481,8 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
         "desktops" => Msg::WDesktops,
         "volume" => Msg::WVolume,
         "bluetooth" => Msg::WBluetooth,
+        "clipboard" => Msg::WClipboard,
+        "disks" => Msg::WDisks,
         "notifications" => Msg::Notifications,
         "tray" => Msg::WTray,
         "clock" => Msg::Clock,

@@ -8,7 +8,6 @@
 
 use std::time::Duration;
 
-use chrono::Local;
 use jantar_config::Config;
 use jantar_ui::Text;
 use smithay_client_toolkit::{
@@ -224,8 +223,7 @@ pub fn run(config: Config, picture: Option<Picture>, user: String) -> Result<(),
 }
 
 fn until_next_minute() -> Duration {
-    let now = Local::now();
-    let secs = 60 - u64::from(chrono::Timelike::second(&now));
+    let secs = 60 - jantar_config::time::unix_seconds().rem_euclid(60) as u64;
     Duration::from_secs(secs.max(1))
 }
 
@@ -287,9 +285,9 @@ impl Lock {
         let Some(mut pm) = screen.backdrop.clone() else {
             return;
         };
-        let now = Local::now();
-        let time = now.format("%H:%M").to_string();
-        let date = jantar_config::full_date(self.lang, now.date_naive());
+        let now = jantar_config::time::now();
+        let time = now.strftime("%H:%M").to_string();
+        let date = jantar_config::full_date(self.lang, now.date());
         let view = View {
             theme: &self.config.theme,
             lang: self.lang,

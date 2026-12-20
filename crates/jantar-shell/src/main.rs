@@ -9,10 +9,14 @@ mod bt_popup;
 mod bubbles;
 mod bus;
 mod calendar;
+mod clip_popup;
+mod clipboard;
 mod desktop;
 mod disks;
+mod disks_popup;
 mod displays;
 mod fit;
+mod flash;
 mod heap;
 mod idle;
 mod ipc;
@@ -124,14 +128,29 @@ pub fn read_config(path: &Path) -> Result<jantar_config::Config, String> {
 
 /// Send a command to the running jantar-shell and print the reply.
 fn msg(args: &[String]) -> ExitCode {
-    let [command] = args else {
-        eprintln!(
-            "usage: jantar-shell msg COMMAND\ncommands: {}",
-            ipc::Command::ALL.join(", ")
-        );
-        return ExitCode::from(2);
+    let command = match args {
+        [command] => command.clone(),
+        // A relative path is the caller's: made absolute here.
+        [write, path] if write == "write-image" => match std::path::absolute(path) {
+            Ok(p) => format!("write-image {}", p.display()),
+            Err(e) => {
+                eprintln!("{path}: {e}");
+                return ExitCode::from(2);
+            }
+        },
+        _ => {
+            eprintln!(
+                "usage: jantar-shell msg COMMAND\ncommands: {}",
+                ipc::Command::ALL.join(", ")
+            );
+            return ExitCode::from(2);
+        }
     };
-    match ipc::send(command) {
+    if command.contains('\n') {
+        eprintln!("a command is one line");
+        return ExitCode::from(2);
+    }
+    match ipc::send(&command) {
         Ok(reply) => {
             println!("{reply}");
             if reply.starts_with("ok") {

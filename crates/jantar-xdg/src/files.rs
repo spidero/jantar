@@ -111,7 +111,7 @@ pub fn to_uri(path: &Path) -> String {
 }
 
 /// `%XX` escapes to bytes (None: a broken escape).
-fn percent_decode(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn percent_decode(s: &str) -> Option<Vec<u8>> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

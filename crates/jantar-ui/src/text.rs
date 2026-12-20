@@ -193,8 +193,10 @@ impl Text {
         let y1 = (y0 + clip.h as i32).min(pixmap.height() as i32);
         let pixels = pixmap.pixels_mut();
         let fg = TColor::rgba(color.r, color.g, color.b, color.a);
+        // cosmic-text hands over the glyph's coverage as alpha, without the colour's own.
+        let color_a = u32::from(color.a);
         buf.draw(&mut self.fonts, &mut self.cache, fg, |gx, gy, gw, gh, c| {
-            let a = u32::from(c.a());
+            let a = u32::from(c.a()) * color_a / 255;
             if a == 0 {
                 return;
             }

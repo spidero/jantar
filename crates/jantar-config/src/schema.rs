@@ -32,6 +32,8 @@ pub struct Config {
     pub input: Input,
     pub desktops: Desktops,
     pub windows: Windows,
+    /// `[amber]`: the file manager.
+    pub amber: Amber,
     /// `[keys]`: the keyboard shortcuts of the session (written into labwc's configuration).
     pub keys: Keys,
     /// `[[display]]`: saved monitor layout, restored by the shell when no profile fits
@@ -275,6 +277,7 @@ impl Default for Config {
             input: Input::default(),
             desktops: Desktops::default(),
             windows: Windows::default(),
+            amber: Amber::default(),
             keys: Keys::default(),
             displays: Vec::new(),
             profiles: Vec::new(),
@@ -536,22 +539,54 @@ pub struct Wallpaper {
     pub monitors: std::collections::BTreeMap<String, MonitorWallpaper>,
 }
 
-/// One monitor's own wallpaper.
+/// One monitor's own wallpaper: what it sets replaces the common `[wallpaper]` value,
+/// what it leaves out is taken from there.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MonitorWallpaper {
-    /// Image path; empty = the same wallpaper as the other monitors.
+    /// None = a single image when `image` is set, else the same wallpaper as the other
+    /// monitors (files from before 0.13 had only `image` and `fit`).
+    pub mode: Option<WallpaperMode>,
+    /// Image path for the single mode.
     pub image: String,
     /// How the picture fits; None = `wallpaper.fit`.
     pub fit: Option<Fit>,
+    pub color: Option<Color>,
+    pub slideshow: Option<Slideshow>,
+    pub gradient: Option<crate::Gradient>,
+}
+
+impl MonitorWallpaper {
+    /// The mode this monitor shows; None when it follows the other monitors.
+    pub fn mode(&self) -> Option<WallpaperMode> {
+        self.mode
+            .or_else(|| (!self.image.trim().is_empty()).then_some(WallpaperMode::Single))
+    }
 }
 
 impl Wallpaper {
-    /// The monitor's own picture and fit, when it has one.
-    pub fn own(&self, output: &str) -> Option<(&str, Fit)> {
+    /// The monitor's own wallpaper, its missing values taken from the common one; None
+    /// when it shows the same wallpaper as the others.
+    pub fn own(&self, output: &str) -> Option<Self> {
         let m = self.monitors.get(output)?;
-        let image = m.image.trim();
-        (!image.is_empty()).then(|| (image, m.fit.unwrap_or(self.fit)))
+        let mode = m.mode()?;
+        Some(Self {
+            mode,
+            color: m.color.unwrap_or(self.color),
+            image: m.image.trim().to_string(),
+            fit: m.fit.unwrap_or(self.fit),
+            slideshow: m.slideshow.clone().unwrap_or_else(|| self.slideshow.clone()),
+            gradient: m.gradient.clone().unwrap_or_else(|| self.gradient.clone()),
+            monitors: Default::default(),
+        })
+    }
+
+    /// The wallpaper `output` shows: its own, else the common one.
+    pub fn for_output(&self, output: &str) -> std::borrow::Cow<'_, Self> {
+        match self.own(output) {
+            Some(own) => std::borrow::Cow::Owned(own),
+            None => std::borrow::Cow::Borrowed(self),
+        }
     }
 }
 
@@ -711,6 +746,11 @@ impl TileSize {
 #[serde(deny_unknown_fields)]
 pub struct Tile {
     pub plugin: String,
+    /// Tells apart several tiles of one plugin (a plugin with `multiple = true`, e.g.
+    /// notes); passed to the plugin with each call for this tile. None: the plugin's
+    /// only tile.
+    #[serde(default)]
+    pub id: Option<String>,
     /// The monitor (connector name, e.g. "HDMI-A-1") the tile stands on; none or one
     /// not connected: the main monitor.
     #[serde(default)]
@@ -1117,6 +1157,142 @@ impl TitleAlign {
     }
 }
 
+// ---------------------------------------------------------------- amber (file manager)
+
+/// The column amber's panels are sorted by when they open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AmberSort {
+    #[default]
+    Name,
+    /// The extension (then the name).
+    Ext,
+    Size,
+    /// The modification time.
+    Date,
+}
+
+impl AmberSort {
+    pub const ALL: [AmberSort; 4] = [AmberSort::Name, AmberSort::Ext, AmberSort::Size, AmberSort::Date];
+
+    /// The name in `jantar.toml`.
+    pub fn name(self) -> &'static str {
+        match self {
+            AmberSort::Name => "name",
+            AmberSort::Ext => "ext",
+            AmberSort::Size => "size",
+            AmberSort::Date => "date",
+        }
+    }
+}
+
+/// `[amber]`: the file manager (`jantar-amber`); it follows changes of the file while open.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Amber {
+    /// One panel instead of two when it starts (Ctrl+P switches).
+    pub single: bool,
+    /// Show hidden files (names starting with a dot; Ctrl+H switches).
+    pub hidden: bool,
+    pub sort: AmberSort,
+    /// Sort from the largest/newest/last name down.
+    pub sort_reverse: bool,
+    /// The size of the text in points; 0 = the theme's `font_size`.
+    pub font_size: Bounded<0, 72>,
+    /// Ask before moving files to the Trash (F8, Delete).
+    pub confirm_trash: bool,
+    /// Open the tabs and folders of the last session (kept in `~/.local/state/jantar/`).
+    pub remember: bool,
+    /// Favourite folders (Ctrl+D), in order: `~/...` or absolute paths.
+    pub favourites: Vec<String>,
+    /// The programs for 7z and RAR archives (ZIP and tar need none).
+    pub archivers: AmberArchivers,
+}
+
+/// `[amber.archivers]`: a program name looked up in PATH, or a path (`~/...` allowed).
+/// Empty = the usual names.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AmberArchivers {
+    /// 7-Zip: reads and makes .7z, also reads .rar without unrar.
+    pub sevenzip: String,
+    /// Reads .rar.
+    pub unrar: String,
+    /// Makes .rar.
+    pub rar: String,
+}
+
+impl Default for AmberArchivers {
+    fn default() -> Self {
+        Self {
+            sevenzip: "7z".into(),
+            unrar: "unrar".into(),
+            rar: "rar".into(),
+        }
+    }
+}
+
+impl AmberArchivers {
+    /// 7-Zip as set, else the first of its usual names found.
+    pub fn sevenzip_path(&self) -> Option<std::path::PathBuf> {
+        find_program(&self.sevenzip, &["7z", "7zz", "7za"])
+    }
+
+    pub fn unrar_path(&self) -> Option<std::path::PathBuf> {
+        find_program(&self.unrar, &["unrar"])
+    }
+
+    pub fn rar_path(&self) -> Option<std::path::PathBuf> {
+        find_program(&self.rar, &["rar"])
+    }
+}
+
+/// A program: `setting` as a path (`~/` allowed) or a name looked up in PATH. An empty
+/// setting, or the first usual name, tries all of `names` in turn.
+pub fn find_program(setting: &str, names: &[&str]) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    let setting = setting.trim();
+    let runnable = |p: &Path| {
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if setting.contains('/') {
+        let path = match setting.strip_prefix("~/") {
+            Some(rest) => std::env::var_os("HOME").map(PathBuf::from)?.join(rest),
+            None => PathBuf::from(setting),
+        };
+        return runnable(&path).then_some(path);
+    }
+    let path = std::env::var_os("PATH")?;
+    let tried: Vec<&str> = if setting.is_empty() || names.first() == Some(&setting) {
+        names.to_vec()
+    } else {
+        vec![setting]
+    };
+    tried.iter().find_map(|name| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(name))
+            .find(|p| runnable(p))
+    })
+}
+
+impl Default for Amber {
+    fn default() -> Self {
+        Self {
+            single: false,
+            hidden: false,
+            sort: AmberSort::Name,
+            sort_reverse: false,
+            font_size: Bounded::new(0),
+            confirm_trash: true,
+            remember: true,
+            favourites: Vec::new(),
+            archivers: AmberArchivers::default(),
+        }
+    }
+}
+
 // ---------------------------------------------------------------- virtual desktops
 
 /// `[desktops]`: the virtual desktops (workspaces) of the compositor (labwc).
@@ -1133,6 +1309,9 @@ pub struct Desktops {
     pub keys: DesktopKeys,
     /// Scrolling over the wallpaper switches to the previous / next desktop.
     pub wheel: bool,
+    /// The wheel (over the wallpaper or the desktops widget) goes from the last desktop to the
+    /// first and back; off, it stops at either end.
+    pub wheel_wrap: bool,
 }
 
 impl Default for Desktops {
@@ -1143,6 +1322,7 @@ impl Default for Desktops {
             popup: true,
             keys: DesktopKeys::Ctrl,
             wheel: true,
+            wheel_wrap: true,
         }
     }
 }
@@ -1330,6 +1510,12 @@ pub struct Term {
     /// A window shows its tab bar (with "+") with one tab too; false = from two tabs on.
     /// The quake terminal always shows it.
     pub tab_bar_always: bool,
+    /// What is selected with the mouse also goes to the clipboard (not only to the
+    /// primary selection pasted with the middle button).
+    pub copy_on_select: bool,
+    /// Ask before pasting text of several lines into a program that would run each line
+    /// at once (one without bracketed paste).
+    pub confirm_multiline_paste: bool,
     /// Size of a new window, in characters.
     pub columns: Bounded<20, 500>,
     pub rows: Bounded<5, 200>,
@@ -1382,6 +1568,8 @@ impl Default for Term {
             visual_bell: true,
             autostart: true,
             tab_bar_always: true,
+            copy_on_select: false,
+            confirm_multiline_paste: true,
             columns: Bounded::new(90),
             rows: Bounded::new(26),
             quake: Quake::default(),
@@ -1518,6 +1706,8 @@ impl Default for Panel {
                 "spacer",
                 "desktops",
                 "tray",
+                "clipboard",
+                "disks",
                 "volume",
                 "bluetooth",
                 "network",
