@@ -4,6 +4,7 @@ mod basic;
 mod battery;
 pub(crate) mod bluetooth;
 pub(crate) mod chart;
+mod clipboard;
 mod clock;
 mod desktops;
 pub(crate) mod disks;
@@ -110,6 +111,7 @@ pub fn build(
             "volume" => out.push(Box::new(volume::Volume::new(shared.volume.clone()))),
             "bluetooth" => out.push(Box::new(bluetooth::Bluetooth::new(shared.bluetooth.clone()))),
             "disks" => out.push(Box::new(disks::Disks::new(shared.disks.clone()))),
+            "clipboard" => out.push(Box::<clipboard::Clipboard>::default()),
             "notifications" => out.push(Box::new(notifications::Bell::new(shared.notes.clone()))),
             "desktops" => out.push(Box::new(desktops::Desktops::new(shared.desks.clone()))),
             // Kept as an empty place, so the widgets stay at their indices in the list

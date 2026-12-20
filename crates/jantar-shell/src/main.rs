@@ -9,6 +9,8 @@ mod bt_popup;
 mod bubbles;
 mod bus;
 mod calendar;
+mod clip_popup;
+mod clipboard;
 mod desktop;
 mod disks;
 mod disks_popup;

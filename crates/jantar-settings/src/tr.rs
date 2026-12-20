@@ -196,6 +196,7 @@ pub enum Msg {
     WDesktops,
     WVolume,
     WBluetooth,
+    WClipboard,
     WDisks,
     WTray,
     WUnknown,
@@ -690,6 +691,7 @@ pub fn tr(lang: Lang, msg: Msg) -> &'static str {
         WDesktops => ["Pulpity", "Desktops", "Arbeitsflächen", "Escritorios", "Darbalaukiai", "Darbvirsmas", "Töölauad", "Skrivebord", "Bureaux"],
         WBattery => ["Bateria", "Battery", "Akku", "Batería", "Baterija", "Akumulators", "Aku", "Batteri", "Batterie"],
         WBluetooth => ["Bluetooth"; 9],
+        WClipboard => ["Schowek", "Clipboard", "Zwischenablage", "Portapapeles", "Iškarpinė", "Starpliktuve", "Lõikelaud", "Utklippstavle", "Presse-papiers"],
         WDisks => [
             "Dyski wymienne",
             "Removable disks",

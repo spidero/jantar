@@ -1706,6 +1706,7 @@ impl Default for Panel {
                 "spacer",
                 "desktops",
                 "tray",
+                "clipboard",
                 "disks",
                 "volume",
                 "bluetooth",

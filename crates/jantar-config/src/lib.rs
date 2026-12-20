@@ -56,6 +56,7 @@ pub const BUILTIN_WIDGETS: &[&str] = &[
     "spacer",
     "desktops",
     "tray",
+    "clipboard",
     "disks",
     "network",
     "volume",

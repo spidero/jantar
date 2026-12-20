@@ -291,6 +291,8 @@ pub struct Shell {
     /// Removable disks: the UDisks2 thread, and the disk the notification is about.
     disks: Option<crate::disks::Control>,
     disk_note: Option<crate::disks::Disk>,
+    /// The clipboard history (in memory only) and the data-control device that fills it.
+    clipboard: crate::clipboard::Clipboard,
     config_path: Option<PathBuf>,
     watcher: Option<ConfigWatcher>,
     /// A reload is scheduled (editors write in several steps; wait for them to finish).
@@ -551,6 +553,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         .map_err(|e| StartError(format!("cannot watch the disks: {e}")))?;
     let disks = crate::disks::start(disk_tx);
 
+    let (clip_tx, clip_rx) = channel::channel::<crate::clipboard::Copied>();
+    event_loop
+        .handle()
+        .insert_source(clip_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(crate::clipboard::Copied(text)) = event {
+                shell.clipboard_read(text);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the clipboard: {e}")))?;
+
     let (bt_tx, bt_rx) = channel::channel::<crate::bluetooth::BtState>();
     event_loop
         .handle()
@@ -628,6 +640,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         keyboard: None,
         toplevels: toplevels::Toplevels::bind(&globals, &qh),
         night: crate::night::Night::bind(&globals, &qh),
+        clipboard: crate::clipboard::Clipboard::bind(&globals, &qh, clip_tx),
         night_place,
         night_override: None,
         night_timer: None,
@@ -1882,6 +1895,7 @@ impl Shell {
             jantar_ui::Request::Volume => self.open_volume(output, r.widget),
             jantar_ui::Request::Bluetooth => self.open_bluetooth(output, r.widget),
             jantar_ui::Request::Disks => self.open_disks(output, r.widget),
+            jantar_ui::Request::Clipboard => self.open_clipboard(output, r.widget),
             jantar_ui::Request::Notifications => self.open_notes(output, r.widget),
             jantar_ui::Request::PanelMenu { x, y } => {
                 self.open_panel_menu(output, (f64::from(x), f64::from(y)))
@@ -1940,6 +1954,52 @@ impl Shell {
 
     pub fn night_mut(&mut self) -> &mut crate::night::Night {
         &mut self.night
+    }
+
+    pub fn clipboard_mut(&mut self) -> &mut crate::clipboard::Clipboard {
+        &mut self.clipboard
+    }
+
+    /// Text copied by some program: first in the history, and in an open popup.
+    fn clipboard_read(&mut self, text: String) {
+        if self.clipboard.add(text) {
+            self.clipboard_changed();
+        }
+    }
+
+    /// The clipboard history changed: an open popup shows it as it is now.
+    fn clipboard_changed(&mut self) {
+        log::debug!("clipboard: {} in the history", self.clipboard.history.len());
+        if let Some(menu) = self.menu.as_mut().filter(|m| m.is_clip()) {
+            let history = &self.clipboard.history;
+            menu.clip_set(&self.globals, &mut self.text, &self.config.theme, history);
+        }
+    }
+
+    /// The clipboard history popup beside the widget of the panel on `output`.
+    fn open_clipboard(&mut self, output: u32, widget: (f64, f64, f64, f64)) {
+        let Some(seat) = self.seat.clone() else { return };
+        self.close_app_menu();
+        self.menu = None;
+        let Some(entry) = self.outputs.get(&output) else {
+            return;
+        };
+        let Some(panel) = &entry.panel else { return };
+        let place = Placement {
+            parent: Parent::Layer(&panel.layer),
+            output,
+            at: (widget.0, widget.1),
+            seat: &seat,
+            serial: self.last_press,
+            scale120: entry.wallpaper.scale120(),
+        };
+        let popup = crate::clip_popup::ClipPopup::new(self.lang, &self.clipboard.history);
+        let beside = (widget, self.config.panel.edge);
+        self.menu = ContextMenu::open_clip(&self.globals, &self.qh, place, beside, popup);
+        if let Some(m) = self.menu.as_mut() {
+            m.opener = Some(Opener::Clipboard);
+            log::debug!("clipboard popup opened beside {widget:?}");
+        }
     }
 
     /// Set the night light's colours for now and arm the timer of the next change.
@@ -5049,6 +5109,25 @@ impl Shell {
                     self.menu = None;
                 }
             }
+            PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_clip() => {
+                use crate::clip_popup::Press;
+                match menu.clip_press(ev.position) {
+                    Some(Press::Use(i)) => {
+                        self.menu = None;
+                        self.clipboard.use_entry(i, &self.qh);
+                    }
+                    Some(Press::Remove(i)) => {
+                        self.clipboard.remove(i);
+                        self.clipboard_changed();
+                    }
+                    Some(Press::Clear) => {
+                        self.menu = None;
+                        self.clipboard.clear();
+                        self.clipboard_changed();
+                    }
+                    None => {}
+                }
+            }
             PointerEventKind::Axis { vertical, .. } if menu.is_disks() => {
                 let steps = scroll_steps(&mut self.scroll_rest, &vertical);
                 if steps != 0 {
@@ -5643,6 +5722,7 @@ impl SeatHandler for Shell {
         if cap == Capability::Pointer {
             self.dnd.add_seat(qh, &seat);
         }
+        self.clipboard.attach(&seat, qh);
         if cap == Capability::Pointer && self.pointer.is_none() {
             match self.seat_state.get_pointer(qh, &seat) {
                 Ok(p) => {
@@ -6081,6 +6161,7 @@ fn opener_of(id: u32, request: &jantar_ui::Request) -> Option<(u32, Opener)> {
         jantar_ui::Request::Volume => Some((id, Opener::Volume)),
         jantar_ui::Request::Bluetooth => Some((id, Opener::Bluetooth)),
         jantar_ui::Request::Disks => Some((id, Opener::Disks)),
+        jantar_ui::Request::Clipboard => Some((id, Opener::Clipboard)),
         jantar_ui::Request::Notifications => Some((id, Opener::Notifications)),
         jantar_ui::Request::NetworkMenu { .. } | jantar_ui::Request::Wifi { .. } => {
             Some((id, Opener::Network))
@@ -6140,6 +6221,7 @@ impl PopupHandler for Shell {
                 || menu.is_bluetooth()
                 || menu.is_notes()
                 || menu.is_disks()
+                || menu.is_clip()
             {
                 let panel = self.outputs.get(&menu.output).and_then(|e| e.panel.as_ref());
                 log::debug!(
@@ -6152,6 +6234,8 @@ impl PopupHandler for Shell {
                         "notifications"
                     } else if menu.is_disks() {
                         "disks"
+                    } else if menu.is_clip() {
+                        "clipboard"
                     } else {
                         "volume"
                     },

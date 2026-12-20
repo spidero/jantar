@@ -27,6 +27,7 @@ use tiny_skia::Pixmap;
 
 use crate::bt_popup::{self, BtPopup};
 use crate::calendar::Calendar;
+use crate::clip_popup::{self, ClipPopup};
 use crate::disks_popup::{self, DisksPopup};
 use crate::notes_popup::{self, NotesPopup};
 use crate::render::{self};
@@ -102,6 +103,7 @@ pub enum Opener {
     Clock,
     Bluetooth,
     Disks,
+    Clipboard,
     Notifications,
 }
 
@@ -117,6 +119,7 @@ enum Body {
     Wifi(WifiPopup),
     Bluetooth(BtPopup),
     Disks(DisksPopup),
+    Clip(ClipPopup),
     Notes(NotesPopup),
 }
 
@@ -225,6 +228,18 @@ impl ContextMenu {
     ) -> Option<Self> {
         let size = popup.size();
         Self::create(globals, qh, place, Some(beside), Body::Disks(popup), size)
+    }
+
+    /// The clipboard history popup, placed like the calendar.
+    pub fn open_clip(
+        globals: &Globals,
+        qh: &QueueHandle<Shell>,
+        place: Placement,
+        beside: ((f64, f64, f64, f64), Edge),
+        popup: ClipPopup,
+    ) -> Option<Self> {
+        let size = popup.size();
+        Self::create(globals, qh, place, Some(beside), Body::Clip(popup), size)
     }
 
     /// The notification history, placed like the calendar.
@@ -365,6 +380,10 @@ impl ContextMenu {
             Body::Disks(d) => {
                 let spot = pos.and_then(|(x, y)| d.spot_at(x, y));
                 d.hover(spot)
+            }
+            Body::Clip(c) => {
+                let spot = pos.and_then(|(x, y)| c.spot_at(x, y));
+                c.hover(spot)
             }
             Body::Notes(n) => {
                 let spot = pos.and_then(|(x, y)| n.spot_at(x, y));
@@ -604,6 +623,24 @@ impl ContextMenu {
             .flatten()
     }
 
+    pub fn is_clip(&self) -> bool {
+        matches!(self.body, Body::Clip(_))
+    }
+
+    /// The clipboard history changed to `history`: a clipboard popup shows it.
+    pub fn clip_set(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, history: &[String]) {
+        let Body::Clip(c) = &mut self.body else { return };
+        if c.set(history) && self.configured {
+            self.draw(globals, text, theme);
+        }
+    }
+
+    /// A press on the clipboard popup at `pos`.
+    pub fn clip_press(&self, pos: (f64, f64)) -> Option<clip_popup::Press> {
+        let Body::Clip(c) = &self.body else { return None };
+        c.press(pos.0, pos.1)
+    }
+
     /// A press on the calendar at `pos` (arrows, the month's name).
     pub fn calendar_click(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, pos: (f64, f64)) {
         let Body::Calendar(c) = &mut self.body else { return };
@@ -637,6 +674,7 @@ impl ContextMenu {
             Body::Wifi(w) => w.draw(text, theme, &mut pm, scale),
             Body::Bluetooth(b) => b.draw(text, theme, &mut pm, scale),
             Body::Disks(d) => d.draw(text, theme, &mut pm, scale),
+            Body::Clip(c) => c.draw(text, theme, &mut pm, scale),
             Body::Notes(n) => n.draw(text, theme, &mut pm, scale),
         }
 

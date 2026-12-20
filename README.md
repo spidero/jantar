@@ -71,6 +71,8 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   opens: this editor, only the area (saved and copied at once) or another program, such as `flameshot gui`.
 - **Removable disks:** a notification when a USB stick or card is plugged in, with Open (mounts it and opens
   the file manager) and Eject (unmounts it and powers it off, then says it is safe to remove).
+- **Clipboard history:** a panel widget keeps the last 10 copied texts (in memory only, never written to disk;
+  password managers' copies are skipped); a click on one puts it on the clipboard again.
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,
   let it hide until the pointer reaches the screen edge, size the application menu's logo (it rises above the
   panel), magnify icons under the pointer. Widgets can also be [Lua plugins](docs/plugins.md).
