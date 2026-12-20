@@ -1510,6 +1510,12 @@ pub struct Term {
     /// A window shows its tab bar (with "+") with one tab too; false = from two tabs on.
     /// The quake terminal always shows it.
     pub tab_bar_always: bool,
+    /// What is selected with the mouse also goes to the clipboard (not only to the
+    /// primary selection pasted with the middle button).
+    pub copy_on_select: bool,
+    /// Ask before pasting text of several lines into a program that would run each line
+    /// at once (one without bracketed paste).
+    pub confirm_multiline_paste: bool,
     /// Size of a new window, in characters.
     pub columns: Bounded<20, 500>,
     pub rows: Bounded<5, 200>,
@@ -1562,6 +1568,8 @@ impl Default for Term {
             visual_bell: true,
             autostart: true,
             tab_bar_always: true,
+            copy_on_select: false,
+            confirm_multiline_paste: true,
             columns: Bounded::new(90),
             rows: Bounded::new(26),
             quake: Quake::default(),

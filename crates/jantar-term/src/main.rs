@@ -9,12 +9,14 @@ mod boxdraw;
 mod clipboard;
 mod font;
 mod keys;
+mod menu;
 mod mouse;
 mod palette;
 mod render;
 mod server;
 mod tab;
 mod tabbar;
+mod tr;
 
 use std::process::ExitCode;
 

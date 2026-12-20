@@ -18,7 +18,8 @@ use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::NamedColor;
-use jantar_config::Config;
+use jantar_config::{Config, Lang};
+use jantar_ui::Item;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData},
     delegate_registry,
@@ -66,6 +67,7 @@ use smithay_client_toolkit::{
         },
         xdg::{
             XdgShell,
+            popup::{Popup, PopupConfigure, PopupHandler},
             window::{Window, WindowConfigure, WindowDecorations, WindowHandler},
         },
     },
@@ -75,12 +77,14 @@ use smithay_client_toolkit::{
 use crate::clipboard::Clipboard;
 use crate::font::{Font, Shaper};
 use crate::keys;
+use crate::menu::{self, Act, TermMenu};
 use crate::mouse::{self, Action, Button};
 use crate::palette::Palette;
 use crate::render::{self, Frame, Look};
 use crate::server::{self, Kind, Request};
 use crate::tab::{Input, Tab};
 use crate::tabbar::{self, Hit};
+use crate::tr::{Msg, tr};
 use jantar_config::watch::ConfigWatcher;
 
 /// PTY reads per wake-up before drawing (keeps the window responsive under `cat`).
@@ -100,6 +104,11 @@ const MAX_TITLE: usize = 1024;
 const TOGGLE_DEBOUNCE: Duration = Duration::from_millis(250);
 /// Frame time of the quake slide.
 const SLIDE_STEP: Duration = Duration::from_millis(8);
+/// While a selection is dragged above or below the text, the history scrolls this often.
+const EDGE_SCROLL: Duration = Duration::from_millis(50);
+/// Lines of a multi-line paste shown in the question, and their longest shown length.
+const PASTE_PREVIEW_LINES: usize = 3;
+const PASTE_PREVIEW_CHARS: usize = 48;
 
 /// The Wayland role of a window's surface.
 enum Shell {
@@ -381,6 +390,14 @@ pub struct App {
     /// Our own timer: sctk's repeat breaks when the keyboard goes away during dispatch.
     repeat_info: Option<(Duration, Duration)>,
     repeating: Option<(u32, RegistrationToken)>,
+    seat: Option<WlSeat>,
+    lang: Lang,
+    /// The open popup menu (right click, or the question before a multi-line paste).
+    menu: Option<TermMenu>,
+    /// Text for the menus, made when the first one opens.
+    text: Option<jantar_ui::Text>,
+    /// Scrolls the history while a selection is dragged past the top or bottom edge.
+    edge_timer: Option<RegistrationToken>,
 }
 
 pub fn run(
@@ -457,6 +474,11 @@ pub fn run(
         serial: 0,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeating: None,
+        seat: None,
+        lang: Lang::detect(),
+        menu: None,
+        text: None,
+        edge_timer: None,
     };
     if first.kind == Kind::Toggle {
         app.toggle_quake();
@@ -1519,6 +1541,9 @@ impl App {
     }
 
     fn key(&mut self, event: &KeyEvent) {
+        if self.menu.is_some() {
+            return self.menu_key(event.keysym);
+        }
         let Some(wi) = self.kbd() else {
             return;
         };
@@ -1594,16 +1619,12 @@ impl App {
                     self.move_tab(wi, active.saturating_sub(1));
                     true
                 }
-                (true, Keysym::C | Keysym::c) => {
-                    if let Some(text) = self.wins[wi]
-                        .tab()
-                        .term
-                        .selection_to_string()
-                        .filter(|t| !t.is_empty())
-                    {
-                        let qh = self.qh.clone();
-                        self.clip.copy(&qh, text, self.serial);
-                    }
+                (true, Keysym::C | Keysym::c) | (false, Keysym::Insert | Keysym::KP_Insert) => {
+                    self.copy_selection(wi);
+                    true
+                }
+                (true, Keysym::A | Keysym::a) => {
+                    self.select_all(wi);
                     true
                 }
                 (true, Keysym::V | Keysym::v) => {
@@ -1766,6 +1787,21 @@ impl App {
         if text.is_empty() {
             return;
         }
+        // Without bracketed paste every line runs at once: ask first.
+        let bracketed = self.wins[wi].tabs[ti]
+            .term
+            .mode()
+            .contains(TermMode::BRACKETED_PASTE);
+        if self.config.term.confirm_multiline_paste
+            && !bracketed
+            && text.trim_end_matches(['\n', '\r']).contains(['\n', '\r'])
+        {
+            return self.ask_paste(wi, ti, text);
+        }
+        self.paste_now(wi, ti, text);
+    }
+
+    fn paste_now(&mut self, wi: usize, ti: usize, text: &str) {
         let win = &mut self.wins[wi];
         let bytes = mouse::paste(text, *win.tabs[ti].term.mode());
         if win.tabs[ti].term.grid().display_offset() != 0 {
@@ -1886,6 +1922,18 @@ impl App {
             return;
         }
         match (button, pressed) {
+            (Button::Right, true) => self.open_menu(wi),
+            // Shift+click stretches the selection there.
+            (Button::Left, true) if self.modifiers.shift && self.wins[wi].tab().term.selection.is_some() => {
+                let win = &mut self.wins[wi];
+                let (col, row, side) = win.cell_at(self.pointer_at.0, self.pointer_at.1);
+                let point = win.point(col, row);
+                if let Some(selection) = &mut win.tab_mut().term.selection {
+                    selection.update(point, side);
+                }
+                win.touch();
+                self.selecting = true;
+            }
             (Button::Left, true) => {
                 let win = &self.wins[wi];
                 let (col, row, side) = win.cell_at(self.pointer_at.0, self.pointer_at.1);
@@ -1908,11 +1956,17 @@ impl App {
             }
             (Button::Left, false) => {
                 self.selecting = false;
+                if let Some(token) = self.edge_timer.take() {
+                    self.handle.remove(token);
+                }
                 let win = &mut self.wins[wi];
                 let text = win.tab().term.selection_to_string().filter(|t| !t.is_empty());
                 match text {
                     Some(text) => {
                         let qh = self.qh.clone();
+                        if self.config.term.copy_on_select {
+                            self.clip.copy(&qh, text.clone(), self.serial);
+                        }
                         self.clip.copy_primary(&qh, text, self.serial);
                     }
                     // A plain click: no selection left on screen.
@@ -1941,6 +1995,7 @@ impl App {
                 selection.update(point, side);
                 win.touch();
             }
+            self.edge_scroll(wi);
         }
     }
 
@@ -1993,6 +2048,347 @@ impl App {
         win.touch();
         if report {
             self.write(wi, if focused { b"\x1b[I" } else { b"\x1b[O" });
+        }
+    }
+
+    /// Open a popup menu on window `wi` with its corner at `at` (logical px). Closes
+    /// any menu already open.
+    fn open_popup(
+        &mut self,
+        wi: usize,
+        at: (i32, i32),
+        entries: Vec<(Item, Option<Act>)>,
+    ) -> Option<TermMenu> {
+        self.menu = None;
+        let seat = self.seat.as_ref()?;
+        let win = &self.wins[wi];
+        let parent = match win.shell.as_ref()? {
+            Shell::Window(w) => menu::Parent::Window(w),
+            Shell::Layer(l) => menu::Parent::Layer(l),
+        };
+        let text = self.text.get_or_insert_with(jantar_ui::Text::new);
+        TermMenu::open(
+            menu::Globals {
+                compositor: &self.compositor,
+                xdg: &self.xdg,
+                viewporter: self.viewporter.as_ref(),
+                seat,
+                serial: self.serial,
+            },
+            &self.qh,
+            parent,
+            win.id,
+            at,
+            win.scale120,
+            text,
+            &self.config.theme,
+            entries,
+        )
+    }
+
+    /// The right-click menu at the pointer.
+    fn open_menu(&mut self, wi: usize) {
+        let lang = self.lang;
+        let tab = self.wins[wi].tab();
+        let selected = tab.term.selection_to_string().is_some_and(|t| !t.is_empty());
+        let alt_screen = tab.term.mode().contains(TermMode::ALT_SCREEN);
+        let item = |msg: Msg, on: bool| {
+            if on {
+                Item::action(tr(lang, msg))
+            } else {
+                Item::disabled(tr(lang, msg))
+            }
+        };
+        let entries = vec![
+            (
+                item(Msg::Copy, selected).with_key("Ctrl+Shift+C"),
+                Some(Act::Copy),
+            ),
+            (item(Msg::Paste, true).with_key("Ctrl+Shift+V"), Some(Act::Paste)),
+            (item(Msg::PasteSelection, true), Some(Act::PasteSelection)),
+            (Item::Separator, None),
+            (
+                item(Msg::SelectAll, true).with_key("Ctrl+Shift+A"),
+                Some(Act::SelectAll),
+            ),
+            (item(Msg::ClearHistory, !alt_screen), Some(Act::Clear)),
+            (Item::Separator, None),
+            (
+                item(Msg::NewTab, true).with_key("Ctrl+Shift+T"),
+                Some(Act::NewTab),
+            ),
+            (
+                item(Msg::NewWindow, true).with_key("Ctrl+Shift+N"),
+                Some(Act::NewWindow),
+            ),
+            (Item::Separator, None),
+            (item(Msg::Settings, true), Some(Act::Settings)),
+        ];
+        let at = (self.pointer_at.0 as i32, self.pointer_at.1 as i32);
+        self.menu = self.open_popup(wi, at, entries);
+    }
+
+    /// Ask before pasting `text` (several lines) into tab `ti` of window `wi`.
+    fn ask_paste(&mut self, wi: usize, ti: usize, text: &str) {
+        let lang = self.lang;
+        let lines: Vec<&str> = text.trim_end_matches(['\n', '\r']).lines().collect();
+        let mut entries = vec![(
+            Item::disabled(tr(lang, Msg::PasteAsk).replace("{}", &lines.len().to_string())),
+            None,
+        )];
+        for line in lines.iter().take(PASTE_PREVIEW_LINES) {
+            let line = line.trim_end();
+            let shown: String = if line.chars().count() > PASTE_PREVIEW_CHARS {
+                line.chars().take(PASTE_PREVIEW_CHARS - 1).chain(['…']).collect()
+            } else {
+                line.to_string()
+            };
+            entries.push((Item::disabled(format!("  {shown}")), None));
+        }
+        if lines.len() > PASTE_PREVIEW_LINES {
+            entries.push((Item::disabled("  …"), None));
+        }
+        entries.push((Item::Separator, None));
+        entries.push((Item::action(tr(lang, Msg::PasteDo)), Some(Act::PasteConfirmed)));
+        entries.push((Item::action(tr(lang, Msg::Cancel)), Some(Act::Cancel)));
+        // At the pointer when it is over the window, else below the cursor.
+        let win = &self.wins[wi];
+        let at = if self.ptr_win == Some(win.id) {
+            (self.pointer_at.0 as i32, self.pointer_at.1 as i32)
+        } else {
+            let scale = win.scale_factor();
+            let point = win.tabs[ti].term.grid().cursor.point;
+            let col = point.column.0 as f64;
+            let row = (point.line.0.max(0) + 1) as f64;
+            (
+                ((f64::from(win.pad) + col * f64::from(win.font.cell_w)) / scale) as i32,
+                ((f64::from(win.top + win.pad) + row * f64::from(win.font.cell_h)) / scale) as i32,
+            )
+        };
+        let id = win.tabs[ti].id;
+        match self.open_popup(wi, at, entries) {
+            Some(mut asked) => {
+                asked.pending = Some((id, text.to_string()));
+                self.menu = Some(asked);
+            }
+            None => {
+                log::warn!("cannot ask before pasting several lines; pasting");
+                self.paste_now(wi, ti, text);
+            }
+        }
+    }
+
+    /// Keys while a menu is open: arrows move, Enter chooses, Escape closes.
+    fn menu_key(&mut self, sym: Keysym) {
+        let Some(open) = self.menu.as_mut() else {
+            return;
+        };
+        let text = self.text.get_or_insert_with(jantar_ui::Text::new);
+        let theme = &self.config.theme;
+        match sym {
+            Keysym::Up | Keysym::KP_Up | Keysym::ISO_Left_Tab => open.step(&self.shm, text, theme, -1),
+            Keysym::Down | Keysym::KP_Down | Keysym::Tab => open.step(&self.shm, text, theme, 1),
+            Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                if let Some(act) = open.chosen() {
+                    self.menu_act(act);
+                }
+            }
+            Keysym::Escape => self.menu_act(Act::Cancel),
+            _ => {}
+        }
+    }
+
+    /// Pointer events on the menu's surface.
+    fn menu_pointer(&mut self, event: &PointerEvent) {
+        let Some(open) = self.menu.as_mut() else {
+            return;
+        };
+        let text = self.text.get_or_insert_with(jantar_ui::Text::new);
+        let theme = &self.config.theme;
+        let (x, y) = event.position;
+        match &event.kind {
+            PointerEventKind::Enter { serial } => {
+                self.enter_serial = *serial;
+                self.shape = None;
+                open.hover(&self.shm, text, theme, Some((x, y)));
+                self.set_shape(Shape::Default);
+            }
+            PointerEventKind::Motion { .. } => open.hover(&self.shm, text, theme, Some((x, y))),
+            PointerEventKind::Leave { .. } => open.hover(&self.shm, text, theme, None),
+            PointerEventKind::Press { button, serial, .. } => {
+                self.serial = *serial;
+                if *button == BTN_LEFT
+                    && let Some(act) = open.act_at(theme, x, y)
+                {
+                    self.menu_act(act);
+                }
+            }
+            // Holding the right button, moving to an item and letting go chooses it.
+            PointerEventKind::Release { button, .. } => {
+                if *button == BTN_RIGHT
+                    && let Some(act) = open.act_at(theme, x, y)
+                {
+                    self.menu_act(act);
+                }
+            }
+            PointerEventKind::Axis { .. } => {}
+        }
+    }
+
+    /// Do what a menu line says, closing the menu.
+    fn menu_act(&mut self, act: Act) {
+        let Some(mut open) = self.menu.take() else {
+            return;
+        };
+        let pending = open.pending.take();
+        let win_id = open.win;
+        drop(open);
+        let Some(wi) = self.win_index(win_id) else {
+            return;
+        };
+        match act {
+            Act::Copy => self.copy_selection(wi),
+            Act::Paste | Act::PasteSelection => {
+                self.paste_to = Some(self.wins[wi].tab().id);
+                self.paste_from(act == Act::PasteSelection);
+            }
+            Act::SelectAll => self.select_all(wi),
+            Act::Clear => {
+                let win = &mut self.wins[wi];
+                let term = &mut win.tab_mut().term;
+                term.grid_mut().clear_history();
+                term.selection = None;
+                term.scroll_display(Scroll::Bottom);
+                win.touch();
+                // Ctrl+L: the shell clears the screen and draws its prompt again.
+                self.write(wi, b"\x0c");
+            }
+            Act::NewTab => {
+                if let Err(e) = self.new_tab(wi, &[], None) {
+                    log::error!("{e}");
+                }
+            }
+            Act::NewWindow => {
+                let cwd = self.wins[wi].tab().cwd();
+                if let Err(e) = self.new_window(&[], cwd) {
+                    log::error!("{e}");
+                }
+            }
+            Act::Settings => match std::process::Command::new("jantar-settings")
+                .args(["--page", "terminal"])
+                .spawn()
+            {
+                Ok(mut child) => {
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                }
+                Err(e) => log::error!("cannot start jantar-settings: {e}"),
+            },
+            Act::PasteConfirmed => {
+                if let Some((id, text)) = pending
+                    && let Some((wi, ti)) = self.find_tab(id)
+                {
+                    self.paste_now(wi, ti, &text);
+                }
+            }
+            Act::Cancel => {}
+        }
+    }
+
+    /// Copy the selection of window `wi` to the clipboard.
+    fn copy_selection(&mut self, wi: usize) {
+        if let Some(text) = self.wins[wi]
+            .tab()
+            .term
+            .selection_to_string()
+            .filter(|t| !t.is_empty())
+        {
+            let qh = self.qh.clone();
+            self.clip.copy(&qh, text, self.serial);
+        }
+    }
+
+    /// Select the whole history and screen, up to the cursor's line.
+    fn select_all(&mut self, wi: usize) {
+        let win = &mut self.wins[wi];
+        let term = &mut win.tab_mut().term;
+        let top = Point::new(Line(-(term.grid().history_size() as i32)), Column(0));
+        let last = term.grid().cursor.point.line;
+        let bottom = Point::new(last, Column(term.columns().saturating_sub(1)));
+        let mut selection = Selection::new(SelectionType::Simple, top, Side::Left);
+        selection.update(bottom, Side::Right);
+        term.selection = Some(selection);
+        win.touch();
+        if let Some(text) = win.tab().term.selection_to_string().filter(|t| !t.is_empty()) {
+            let qh = self.qh.clone();
+            self.clip.copy_primary(&qh, text, self.serial);
+        }
+    }
+
+    /// While selecting with the pointer above or below the grid, scroll the history
+    /// that way every `EDGE_SCROLL` and stretch the selection with it.
+    fn edge_scroll(&mut self, wi: usize) {
+        let win = &self.wins[wi];
+        let (_, y) = win.to_device(self.pointer_at);
+        let grid_top = (win.top + win.pad) as i32;
+        let grid_bottom = grid_top + (win.tab().term.screen_lines() as u32 * win.font.cell_h) as i32;
+        let outside = y < grid_top || y >= grid_bottom;
+        if !outside || !self.selecting {
+            if let Some(token) = self.edge_timer.take() {
+                self.handle.remove(token);
+            }
+            return;
+        }
+        if self.edge_timer.is_some() {
+            return;
+        }
+        let id = win.id;
+        let token = self
+            .handle
+            .insert_source(Timer::from_duration(EDGE_SCROLL), move |_, _, app| {
+                let Some(wi) = app.win_index(id).filter(|_| app.selecting) else {
+                    app.edge_timer = None;
+                    return TimeoutAction::Drop;
+                };
+                let win = &app.wins[wi];
+                let (_, y) = win.to_device(app.pointer_at);
+                let grid_top = (win.top + win.pad) as i32;
+                let lines = win.tab().term.screen_lines() as u32;
+                let grid_bottom = grid_top + (lines * win.font.cell_h) as i32;
+                let step = if y < grid_top {
+                    1
+                } else if y >= grid_bottom {
+                    -1
+                } else {
+                    app.edge_timer = None;
+                    return TimeoutAction::Drop;
+                };
+                let win = &mut app.wins[wi];
+                win.tab_mut().term.scroll_display(Scroll::Delta(step));
+                let (col, row, side) = win.cell_at(app.pointer_at.0, app.pointer_at.1);
+                let point = win.point(col, row);
+                if let Some(selection) = &mut win.tab_mut().term.selection {
+                    selection.update(point, side);
+                }
+                win.touch();
+                TimeoutAction::ToDuration(EDGE_SCROLL)
+            });
+        self.edge_timer = token.ok();
+    }
+}
+
+impl PopupHandler for App {
+    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup, config: PopupConfigure) {
+        if let Some(open) = self.menu.as_mut().filter(|m| m.is(popup)) {
+            let text = self.text.get_or_insert_with(jantar_ui::Text::new);
+            open.configure(&self.shm, text, &self.config.theme, (config.width, config.height));
+        }
+    }
+
+    fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+        if self.menu.as_ref().is_some_and(|m| m.is(popup)) {
+            self.menu = None;
         }
     }
 }
@@ -2167,6 +2563,9 @@ impl SeatHandler for App {
         capability: Capability,
     ) {
         self.clip.add_seat(qh, &seat);
+        if self.seat.is_none() {
+            self.seat = Some(seat.clone());
+        }
         if capability == Capability::Keyboard && self.keyboard.is_none() {
             match self.seat_state.get_keyboard(qh, &seat, None) {
                 Ok(k) => self.keyboard = Some(k),
@@ -2226,6 +2625,10 @@ impl KeyboardHandler for App {
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, surface: &WlSurface, _: u32) {
         self.stop_repeat();
         if let Some(wi) = self.win_of(surface) {
+            // The window's own menu took the keyboard: still ours.
+            if self.menu.as_ref().is_some_and(|m| m.win == self.wins[wi].id) {
+                return;
+            }
             if self.kbd_win == Some(self.wins[wi].id) {
                 self.kbd_win = None;
             }
@@ -2324,6 +2727,10 @@ impl PointerHandler for App {
         events: &[PointerEvent],
     ) {
         for event in events {
+            if self.menu.as_ref().is_some_and(|m| m.surface() == &event.surface) {
+                self.menu_pointer(event);
+                continue;
+            }
             let Some(wi) = self.win_of(&event.surface) else {
                 continue;
             };

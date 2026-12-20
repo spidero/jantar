@@ -20,6 +20,8 @@ pub enum Item {
         depth: u8,
         /// A check mark (`Some(true)`), an empty check column (`Some(false)`), or none.
         check: Option<bool>,
+        /// A key that does the same, shown dimmed at the right edge ("" = none).
+        key: String,
     },
     Separator,
 }
@@ -31,6 +33,7 @@ impl Item {
             enabled: true,
             depth: 0,
             check: None,
+            key: String::new(),
         }
     }
 
@@ -40,7 +43,16 @@ impl Item {
             enabled: false,
             depth: 0,
             check: None,
+            key: String::new(),
         }
+    }
+
+    /// The same item with `hint` (its key, e.g. "Ctrl+Shift+C") at the right edge.
+    pub fn with_key(mut self, hint: impl Into<String>) -> Self {
+        if let Item::Action { key, .. } = &mut self {
+            *key = hint.into();
+        }
+        self
     }
 
     /// The same item indented `level` steps and with the check state `check`.
@@ -79,6 +91,8 @@ const ROW_PAD: u32 = 5;
 /// Height of a separator row; the line is drawn in its middle.
 const SEPARATOR: u32 = 9;
 const MIN_WIDTH: u32 = 160;
+/// Space between a label and its key (logical px).
+const KEY_GAP: u32 = 32;
 const BORDER: f32 = 1.0;
 
 #[derive(Debug, Clone)]
@@ -141,7 +155,14 @@ impl Menu {
             .items
             .iter()
             .filter_map(|i| match i {
-                Item::Action { label, .. } => Some(i.label_x(checks) - PAD_X + text.measure(label, &style).0),
+                Item::Action { label, key, .. } => {
+                    let key_w = if key.is_empty() {
+                        0
+                    } else {
+                        KEY_GAP + text.measure(key, &style).0
+                    };
+                    Some(i.label_x(checks) - PAD_X + text.measure(label, &style).0 + key_w)
+                }
                 Item::Separator => None,
             })
             .max()
@@ -195,6 +216,7 @@ impl Menu {
                     label,
                     enabled,
                     check,
+                    key,
                     ..
                 } => {
                     let hovered = self.hovered == Some(i);
@@ -231,6 +253,15 @@ impl Menu {
                         text.draw(pixmap, "✓", &style, x - px(CHECK_W) as i32, ty, clip);
                     }
                     text.draw(pixmap, label, &style, x, ty, clip);
+                    if !key.is_empty() {
+                        let dim = Style {
+                            color: with_alpha(color, if hovered { 200 } else { 130 }),
+                            ..style
+                        };
+                        let kw = text.measure(key, &dim).0 as i32;
+                        let kx = pw as i32 - px(PAD_X) as i32 - kw;
+                        text.draw(pixmap, key, &dim, kx, ty, clip);
+                    }
                 }
             }
         }
