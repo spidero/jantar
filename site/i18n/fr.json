@@ -347,5 +347,22 @@
  "fc96cc48": "Des clés amorçables en un clic",
  "f7bc284e": "Les disques amovibles du panneau peuvent écrire une image Linux (.iso ou .img) sur une clé USB : choisissez l’image, choisissez la clé, confirmez. Une barre de progression montre l’avancement et, à la fin, chaque octet est relu et vérifié.",
  "ecb31ee4": "Les images avec lesquelles un ordinateur ne démarrerait pas depuis une clé, comme les ISO de Windows, sont refusées avant que quoi que ce soit ne soit écrasé. Amber sait le faire aussi : « Écrire sur une clé USB… » sur une image.",
- "2db88841": "<a href=\"features.html\">Ce qui rend Jantar différent</a>"
+ "2db88841": "<a href=\"features.html\">Ce qui rend Jantar différent</a>",
+ "7deb3de0": "0.13.0 <time datetime=\"2026-12-20\">20 décembre 2026</time>",
+ "b367d489": "Amber, un gestionnaire de fichiers",
+ "0da4745d": "<strong>Amber</strong> : deux dossiers côte à côte et les touches que vous connaissez peut-être de Total Commander : F5 copie, F6 déplace, F7 crée un dossier, F8 met à la corbeille. Onglets, emplacements et disques, dossiers favoris, recherche de fichiers, renommage de plusieurs fichiers à la fois et changement des droits. C'est désormais le gestionnaire de fichiers de Jantar.",
+ "b9253f09": "<strong>Archives intégrées</strong> : zip et tar s'ouvrent comme des dossiers ; extrayez des fichiers, ajoutez-en et supprimez-en, compressez et décompressez. 7z et RAR passent par les programmes installés sur le système.",
+ "ba0b5177": "<strong>Synchroniser des dossiers</strong> : comparez les deux panneaux, voyez ce qui diffère et copiez ce que vous choisissez. Rien n'est jamais supprimé.",
+ "2c3fcb13": "Tapez un chemin dans la ligne de chemin, avec les dossiers et les emplacements récents proposés ; ses dossiers sont des liens. Faites glisser la ligne entre les panneaux. Ouvrir avec… choisit le programme pour un fichier.",
+ "3f8cbbbb": "Ses réglages sont sur la nouvelle page Amber.",
+ "df66dc9c": "Barre et bureau",
+ "39d385ba": "<strong>Historique du presse-papiers</strong> dans la barre : les 10 derniers textes copiés, un clic en recopie un.",
+ "4221c99f": "<strong>Disques amovibles</strong> dans la barre : clés USB et cartes avec leur espace libre, à ouvrir et éjecter. Il écrit aussi une image Linux sur une clé USB.",
+ "94715763": "Chaque écran peut avoir son propre fond : une image, un diaporama ou un dégradé.",
+ "d781ffa6": "<strong>Notes</strong> et capteurs dans le catalogue de plugins ; un plugin peut poser plusieurs tuiles sur le bureau. Le menu du bureau a une seule entrée : Ajouter une tuile….",
+ "a05c77df": "La molette au-dessus du fond peut s'arrêter au premier et au dernier bureau.",
+ "b6a650d7": "Les pages des réglages sont regroupées par thème.",
+ "527bc47d": "Terminal et corrections",
+ "6c9dc326": "Un clic droit dans le terminal ouvre un menu : copier, coller, tout sélectionner, effacer, nouvel onglet ou nouvelle fenêtre.",
+ "db6df3db": "Le partage d'écran dans les navigateurs fonctionne de nouveau après une connexion depuis un autre bureau comme Xfce."
 }

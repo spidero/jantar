@@ -347,5 +347,22 @@
  "fc96cc48": "Memorias de arranque con un clic",
  "f7bc284e": "Los discos extraíbles del panel pueden grabar una imagen de Linux (.iso o .img) en una memoria USB: elija la imagen, elija la memoria, confirme. Una barra de progreso muestra el avance y, al final, cada byte se vuelve a leer y se comprueba.",
  "ecb31ee4": "Las imágenes con las que un ordenador no arrancaría desde una memoria, como las ISO de Windows, se rechazan antes de sobrescribir nada. Amber también puede hacerlo: «Grabar en memoria USB…» sobre una imagen.",
- "2db88841": "<a href=\"features.html\">Lo que hace diferente a Jantar</a>"
+ "2db88841": "<a href=\"features.html\">Lo que hace diferente a Jantar</a>",
+ "7deb3de0": "0.13.0 <time datetime=\"2026-12-20\">20 de diciembre de 2026</time>",
+ "b367d489": "Amber, un gestor de archivos",
+ "0da4745d": "<strong>Amber</strong>: dos carpetas lado a lado y las teclas que quizá conozcas de Total Commander: F5 copia, F6 mueve, F7 crea una carpeta, F8 envía a la papelera. Pestañas, lugares y unidades, carpetas favoritas, búsqueda de archivos, renombrar varios a la vez y cambiar permisos. Ahora es el gestor de archivos de Jantar.",
+ "b9253f09": "<strong>Archivos comprimidos integrados</strong>: zip y tar se abren como carpetas; extrae archivos, añade y borra, comprime y descomprime. 7z y RAR funcionan con los programas instalados en el sistema.",
+ "ba0b5177": "<strong>Sincronizar carpetas</strong>: compara los dos paneles, mira qué cambia y copia lo que elijas. Nunca se borra nada.",
+ "2c3fcb13": "Escribe una ruta en la línea de ruta, con carpetas y lugares recientes sugeridos; sus carpetas son enlaces. Arrastra la línea entre los paneles. Abrir con… elige el programa para un archivo.",
+ "3f8cbbbb": "Sus ajustes están en la nueva página Amber.",
+ "df66dc9c": "Panel y escritorio",
+ "39d385ba": "<strong>Historial del portapapeles</strong> en el panel: los 10 últimos textos copiados, un clic vuelve a copiar uno.",
+ "4221c99f": "<strong>Discos extraíbles</strong> en el panel: memorias USB y tarjetas con su espacio libre, para abrir y expulsar. También graba una imagen de Linux en una memoria USB.",
+ "94715763": "Cada monitor puede tener su propio fondo: una imagen, una presentación o un degradado.",
+ "d781ffa6": "<strong>Notas adhesivas</strong> y sensores en el catálogo de plugins; un plugin puede poner muchas fichas en el escritorio. El menú del escritorio tiene una entrada: Añadir una ficha….",
+ "a05c77df": "La rueda sobre el fondo puede detenerse en el primer y el último escritorio.",
+ "b6a650d7": "Las páginas de ajustes están agrupadas por tema.",
+ "527bc47d": "Terminal y correcciones",
+ "6c9dc326": "Un clic derecho en el terminal abre un menú: copiar, pegar, seleccionar todo, limpiar, nueva pestaña o ventana.",
+ "db6df3db": "Compartir pantalla en los navegadores vuelve a funcionar tras iniciar sesión desde otro escritorio como Xfce."
 }

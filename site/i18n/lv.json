@@ -347,5 +347,22 @@
  "fc96cc48": "Sāknējamas zibatmiņas ar vienu klikšķi",
  "f7bc284e": "Noņemamie diski panelī var ierakstīt Linux attēlu (.iso vai .img) USB zibatmiņā: izvēlieties attēlu, izvēlieties zibatmiņu, apstipriniet. Progresa josla rāda, cik paveikts, un beigās katrs baits tiek nolasīts un pārbaudīts.",
  "ecb31ee4": "Attēli, no kuriem dators nesāknētos no zibatmiņas, piemēram, Windows ISO, tiek noraidīti, pirms kaut kas tiek pārrakstīts. Arī Amber to prot: „Ierakstīt USB zibatmiņā…“ uz attēla.",
- "2db88841": "<a href=\"features.html\">Ar ko Jantar ir citāds</a>"
+ "2db88841": "<a href=\"features.html\">Ar ko Jantar ir citāds</a>",
+ "7deb3de0": "0.13.0 <time datetime=\"2026-12-20\">2026. gada 20. decembris</time>",
+ "b367d489": "Amber, failu pārvaldnieks",
+ "0da4745d": "<strong>Amber</strong>: divas mapes blakus un taustiņi, kurus varbūt zini no Total Commander: F5 kopē, F6 pārvieto, F7 izveido mapi, F8 pārvieto uz miskasti. Cilnes, vietas un diski, iecienītās mapes, failu meklēšana, vairāku failu pārdēvēšana uzreiz un atļauju maiņa. Tagad tas ir Jantar failu pārvaldnieks.",
+ "b9253f09": "<strong>Iebūvēti arhīvi</strong>: zip un tar atveras kā mapes; izņem failus, pievieno un dzēs, arhivē un atarhivē. 7z un RAR darbojas ar sistēmā instalētajām programmām.",
+ "ba0b5177": "<strong>Mapju sinhronizēšana</strong>: salīdzini abus paneļus, redzi, kas atšķiras, un kopē, ko izvēlies. Nekas nekad netiek dzēsts.",
+ "2c3fcb13": "Ieraksti ceļu ceļa rindā ar ieteiktajām mapēm un nesen apmeklētajām vietām; tās mapes ir saites. Velc līniju starp paneļiem. Atvērt ar… izvēlas programmu failam.",
+ "3f8cbbbb": "Tā iestatījumi ir jaunajā lapā Amber.",
+ "df66dc9c": "Panelis un darbvirsma",
+ "39d385ba": "<strong>Starpliktuves vēsture</strong> panelī: pēdējie 10 nokopētie teksti, klikšķis vienu nokopē vēlreiz.",
+ "4221c99f": "<strong>Noņemamie diski</strong> panelī: USB zibatmiņas un kartes ar brīvo vietu, ko atvērt un izgrūst. Tas arī ieraksta Linux attēlu USB zibatmiņā.",
+ "94715763": "Katram monitoram var būt savs fons: attēls, slaidrāde vai krāsu pāreja.",
+ "d781ffa6": "<strong>Līmlapiņas</strong> un sensori spraudņu katalogā; spraudnis var likt uz darbvirsmas daudzas flīzes. Darbvirsmas izvēlnē ir viens punkts: Pievienot flīzi….",
+ "a05c77df": "Ritenis virs fona var apstāties pie pirmās un pēdējās darbvirsmas.",
+ "b6a650d7": "Iestatījumu lapas ir sagrupētas pa tēmām.",
+ "527bc47d": "Terminālis un labojumi",
+ "6c9dc326": "Labais klikšķis terminālī atver izvēlni: kopēt, ielīmēt, atlasīt visu, notīrīt, jauna cilne vai logs.",
+ "db6df3db": "Ekrāna kopīgošana pārlūkos atkal darbojas pēc pieteikšanās no citas darbvirsmas, piemēram, Xfce."
 }

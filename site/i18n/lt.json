@@ -347,5 +347,22 @@
  "fc96cc48": "Paleidžiamos atmintinės vienu spustelėjimu",
  "f7bc284e": "Keičiamieji diskai juostoje gali įrašyti Linux atvaizdą (.iso arba .img) į USB atmintinę: pasirinkite atvaizdą, pasirinkite atmintinę, patvirtinkite. Eigos juosta rodo, kiek atlikta, o pabaigoje kiekvienas baitas perskaitomas ir patikrinamas.",
  "ecb31ee4": "Atvaizdai, iš kurių kompiuteris nepasileistų iš atmintinės, pvz., Windows ISO, atmetami prieš ką nors perrašant. Amber taip pat tai moka: „Įrašyti į USB atmintinę…“ ant atvaizdo.",
- "2db88841": "<a href=\"features.html\">Kuo Jantar kitoks</a>"
+ "2db88841": "<a href=\"features.html\">Kuo Jantar kitoks</a>",
+ "7deb3de0": "0.13.0 <time datetime=\"2026-12-20\">2026 m. gruodžio 20 d.</time>",
+ "b367d489": "Amber, failų tvarkyklė",
+ "0da4745d": "<strong>Amber</strong>: du aplankai greta ir klavišai, kuriuos galbūt žinai iš Total Commander: F5 kopijuoja, F6 perkelia, F7 sukuria aplanką, F8 perkelia į šiukšlinę. Kortelės, vietos ir diskai, mėgstami aplankai, failų paieška, kelių failų pervadinimas iš karto ir teisių keitimas. Dabar tai Jantar failų tvarkyklė.",
+ "b9253f09": "<strong>Įtaisyti archyvai</strong>: zip ir tar atsidaro kaip aplankai; išimk failus, pridėk ir ištrink, suarchyvuok ir išskleisk. 7z ir RAR veikia per sistemoje įdiegtas programas.",
+ "ba0b5177": "<strong>Aplankų sinchronizavimas</strong>: palygink abu skydelius, pamatyk, kas skiriasi, ir nukopijuok, ką pasirinksi. Niekas niekada netrinama.",
+ "2c3fcb13": "Įrašyk kelią kelio eilutėje, siūlomi aplankai ir neseniai lankytos vietos; jos aplankai yra nuorodos. Tempk liniją tarp skydelių. Atverti su… parenka programą failui.",
+ "3f8cbbbb": "Jos nustatymai yra naujame Amber puslapyje.",
+ "df66dc9c": "Skydelis ir darbalaukis",
+ "39d385ba": "<strong>Iškarpinės istorija</strong> skydelyje: 10 paskutinių nukopijuotų tekstų, spustelėjus vienas nukopijuojamas vėl.",
+ "4221c99f": "<strong>Keičiamieji diskai</strong> skydelyje: USB atmintukai ir kortelės su laisva vieta, atverti ir išstumti. Taip pat įrašo Linux atvaizdą į USB atmintuką.",
+ "94715763": "Kiekvienas monitorius gali turėti savo foną: paveikslą, skaidrių peržiūrą ar gradientą.",
+ "d781ffa6": "<strong>Lipnūs lapeliai</strong> ir jutikliai įskiepių kataloge; įskiepis gali padėti darbalaukyje daug plytelių. Darbalaukio meniu turi vieną punktą: Pridėti plytelę….",
+ "a05c77df": "Ratukas virš fono gali sustoti ties pirmuoju ir paskutiniu darbalaukiu.",
+ "b6a650d7": "Nustatymų puslapiai sugrupuoti pagal temas.",
+ "527bc47d": "Terminalas ir pataisymai",
+ "6c9dc326": "Dešinysis spustelėjimas terminale atveria meniu: kopijuoti, įdėti, žymėti viską, išvalyti, nauja kortelė ar langas.",
+ "db6df3db": "Ekrano bendrinimas naršyklėse vėl veikia prisijungus iš kitos darbo aplinkos, pvz., Xfce."
 }

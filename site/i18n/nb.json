@@ -347,5 +347,22 @@
  "fc96cc48": "Oppstartbare minnepinner med ett klikk",
  "f7bc284e": "De flyttbare diskene på panelet kan skrive et Linux-bilde (.iso eller .img) til en minnepinne: velg bildet, velg pinnen, bekreft. En fremdriftslinje viser hvor langt det har kommet, og til slutt leses hver byte tilbake og kontrolleres.",
  "ecb31ee4": "Bilder som en datamaskin ikke ville startet fra en minnepinne, som Windows-ISO-er, avvises før noe overskrives. Amber kan også gjøre det: «Skriv til minnepinne…» på et bilde.",
- "2db88841": "<a href=\"features.html\">Det som gjør Jantar annerledes</a>"
+ "2db88841": "<a href=\"features.html\">Det som gjør Jantar annerledes</a>",
+ "7deb3de0": "0.13.0 <time datetime=\"2026-12-20\">20. desember 2026</time>",
+ "b367d489": "Amber, en filbehandler",
+ "0da4745d": "<strong>Amber</strong>: to mapper side om side og tastene du kanskje kjenner fra Total Commander: F5 kopierer, F6 flytter, F7 lager en mappe, F8 flytter til papirkurven. Faner, steder og disker, favorittmapper, filsøk, endre navn på mange samtidig og endre rettigheter. Den er nå Jantars filbehandler.",
+ "b9253f09": "<strong>Innebygde arkiver</strong>: zip og tar åpnes som mapper; ta ut filer, legg til og slett, pakk og pakk ut. 7z og RAR virker gjennom programmene som er installert på systemet.",
+ "ba0b5177": "<strong>Synkroniser mapper</strong>: sammenlign de to panelene, se hva som er forskjellig, og kopier det du velger. Ingenting blir noen gang slettet.",
+ "2c3fcb13": "Skriv en sti i stilinjen, med mapper og nylige steder foreslått; mappene i den er lenker. Dra linjen mellom panelene. Åpne med… velger programmet for en fil.",
+ "3f8cbbbb": "Innstillingene er på den nye siden Amber.",
+ "df66dc9c": "Panel og skrivebord",
+ "39d385ba": "<strong>Utklippshistorikk</strong> på panelet: de 10 siste kopierte tekstene, et klikk kopierer en igjen.",
+ "4221c99f": "<strong>Flyttbare disker</strong> på panelet: minnepinner og kort med ledig plass, til å åpne og løse ut. Den skriver også et Linux-bilde til en minnepinne.",
+ "94715763": "Hver skjerm kan ha sin egen bakgrunn: et bilde, en lysbildefremvisning eller en fargeovergang.",
+ "d781ffa6": "<strong>Huskelapper</strong> og sensorer i tilleggskatalogen; et tillegg kan legge mange fliser på skrivebordet. Skrivebordsmenyen har én oppføring: Legg til en flis….",
+ "a05c77df": "Hjulet over bakgrunnen kan stoppe ved første og siste skrivebord.",
+ "b6a650d7": "Innstillingssidene er gruppert etter emne.",
+ "527bc47d": "Terminal og rettelser",
+ "6c9dc326": "Et høyreklikk i terminalen åpner en meny: kopier, lim inn, merk alt, tøm, ny fane eller nytt vindu.",
+ "db6df3db": "Skjermdeling i nettlesere virker igjen etter innlogging fra et annet skrivebord som Xfce."
 }

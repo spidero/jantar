@@ -347,5 +347,22 @@
  "fc96cc48": "Bootowalny pendrive jednym kliknięciem",
  "f7bc284e": "Dyski wymienne na pasku potrafią zapisać obraz Linuksa (.iso albo .img) na pendrive: wybierz obraz, wybierz pendrive, potwierdź. Pasek postępu pokazuje, ile już zrobiono, a na końcu każdy bajt jest odczytany i sprawdzony.",
  "ecb31ee4": "Obrazy, z których komputer nie uruchomi się z pendrive’a, jak ISO Windowsa, są odrzucane, zanim cokolwiek zostanie nadpisane. Amber też to potrafi: „Zapisz na pendrive…” na obrazie.",
- "2db88841": "<a href=\"features.html\">Czym Jantar się wyróżnia</a>"
+ "2db88841": "<a href=\"features.html\">Czym Jantar się wyróżnia</a>",
+ "7deb3de0": "0.13.0 <time datetime=\"2026-12-20\">20 grudnia 2026</time>",
+ "b367d489": "Amber, menedżer plików",
+ "0da4745d": "<strong>Amber</strong>: dwa foldery obok siebie i klawisze znane z Total Commandera: F5 kopiuje, F6 przenosi, F7 tworzy folder, F8 przenosi do Kosza. Karty, miejsca i dyski, ulubione foldery, szukanie plików, zmiana nazw wielu naraz i uprawnień. To teraz menedżer plików Jantara.",
+ "b9253f09": "<strong>Archiwa wbudowane</strong>: zip i tar otwierają się jak foldery; wyjmuj z nich pliki, dodawaj i usuwaj, pakuj i rozpakowuj. 7z i RAR działają przez programy zainstalowane w systemie.",
+ "ba0b5177": "<strong>Synchronizacja folderów</strong>: porównaj oba panele, zobacz, co się różni, i skopiuj to, co wybierzesz. Nic nie jest usuwane.",
+ "2c3fcb13": "Wpisz ścieżkę w linii ścieżki, z podpowiedziami folderów i ostatnio odwiedzonych miejsc; jej foldery są odnośnikami. Przeciągnij linię między panelami. „Otwórz za pomocą…” wybiera program dla pliku.",
+ "3f8cbbbb": "Ustawienia są na nowej stronie Amber.",
+ "df66dc9c": "Pasek i pulpit",
+ "39d385ba": "<strong>Historia schowka</strong> na pasku: 10 ostatnio skopiowanych tekstów, kliknięcie kopiuje jeden ponownie.",
+ "4221c99f": "<strong>Dyski wymienne</strong> na pasku: pendrive'y i karty z wolnym miejscem, do otwarcia i wysunięcia. Nagrywa też obraz Linuksa na pendrive'a.",
+ "94715763": "Każdy monitor może mieć własną tapetę: obraz, pokaz slajdów albo gradient.",
+ "d781ffa6": "<strong>Karteczki</strong> i czujniki w katalogu pluginów; plugin może postawić na pulpicie wiele kafelków. Menu pulpitu ma jedną pozycję: Dodaj kafelek….",
+ "a05c77df": "Kółko nad tapetą może zatrzymywać się na pierwszym i ostatnim pulpicie.",
+ "b6a650d7": "Strony ustawień są pogrupowane tematycznie.",
+ "527bc47d": "Terminal i poprawki",
+ "6c9dc326": "Prawy przycisk w terminalu otwiera menu: kopiuj, wklej, zaznacz wszystko, wyczyść, nowa karta albo okno.",
+ "db6df3db": "Udostępnianie ekranu w przeglądarkach znowu działa po zalogowaniu się z innego pulpitu, np. Xfce."
 }

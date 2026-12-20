@@ -347,5 +347,22 @@
  "fc96cc48": "Buuditavad pulgad ühe klõpsuga",
  "f7bc284e": "Paneeli eemaldatavad kettad oskavad kirjutada Linuxi tõmmise (.iso või .img) USB-pulgale: vali tõmmis, vali pulk, kinnita. Edenemisriba näitab, kui kaugel see on, ja lõpus loetakse iga bait tagasi ja kontrollitakse.",
  "ecb31ee4": "Tõmmised, millega arvuti pulgalt ei käivituks, näiteks Windowsi ISO-d, lükatakse tagasi enne, kui midagi üle kirjutatakse. Amber oskab seda samuti: „Kirjuta USB-mälupulgale…“ tõmmise peal.",
- "2db88841": "<a href=\"features.html\">Mis teeb Jantari teistsuguseks</a>"
+ "2db88841": "<a href=\"features.html\">Mis teeb Jantari teistsuguseks</a>",
+ "7deb3de0": "0.13.0 <time datetime=\"2026-12-20\">20. detsember 2026</time>",
+ "b367d489": "Amber, failihaldur",
+ "0da4745d": "<strong>Amber</strong>: kaks kausta kõrvuti ja klahvid, mida võid tunda Total Commanderist: F5 kopeerib, F6 teisaldab, F7 loob kausta, F8 viib prügikasti. Kaardid, kohad ja kettad, lemmikkaustad, failide otsing, mitme faili korraga ümbernimetamine ja õiguste muutmine. Nüüd on see Jantari failihaldur.",
+ "b9253f09": "<strong>Sisseehitatud arhiivid</strong>: zip ja tar avanevad nagu kaustad; võta faile välja, lisa ja kustuta, paki ja paki lahti. 7z ja RAR töötavad süsteemi paigaldatud programmidega.",
+ "ba0b5177": "<strong>Kaustade sünkroonimine</strong>: võrdle kahte paneeli, vaata erinevusi ja kopeeri, mida valid. Midagi ei kustutata kunagi.",
+ "2c3fcb13": "Kirjuta tee aadressireale, pakutakse kaustu ja hiljutisi kohti; selle kaustad on lingid. Lohista paneelide vahelist joont. Ava rakendusega… valib failile programmi.",
+ "3f8cbbbb": "Selle seaded on uuel lehel Amber.",
+ "df66dc9c": "Paneel ja töölaud",
+ "39d385ba": "<strong>Lõikelaua ajalugu</strong> paneelil: 10 viimati kopeeritud teksti, klõps kopeerib ühe uuesti.",
+ "4221c99f": "<strong>Eemaldatavad kettad</strong> paneelil: USB-pulgad ja kaardid koos vaba ruumiga, avamiseks ja väljutamiseks. See kirjutab ka Linuxi tõmmise USB-pulgale.",
+ "94715763": "Igal monitoril võib olla oma taust: pilt, slaidiseanss või üleminek.",
+ "d781ffa6": "<strong>Märkmelehed</strong> ja andurid pluginakataloogis; plugin võib panna töölauale palju paane. Töölaua menüüs on üks kirje: Lisa paan….",
+ "a05c77df": "Ratas tausta kohal võib peatuda esimesel ja viimasel töölaual.",
+ "b6a650d7": "Seadete lehed on teemade kaupa rühmitatud.",
+ "527bc47d": "Terminal ja parandused",
+ "6c9dc326": "Paremklõps terminalis avab menüü: kopeeri, kleebi, vali kõik, puhasta, uus kaart või aken.",
+ "db6df3db": "Ekraani jagamine brauserites töötab taas pärast sisselogimist teisest töökeskkonnast, näiteks Xfce-st."
 }

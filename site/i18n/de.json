@@ -347,5 +347,22 @@
  "fc96cc48": "Bootfähige Sticks mit einem Klick",
  "f7bc284e": "Die Wechseldatenträger in der Leiste schreiben ein Linux-Abbild (.iso oder .img) auf einen USB-Stick: Abbild wählen, Stick wählen, bestätigen. Ein Fortschrittsbalken zeigt den Stand, und am Ende wird jedes Byte zurückgelesen und geprüft.",
  "ecb31ee4": "Abbilder, von denen ein Rechner über einen Stick nicht starten würde, etwa Windows-ISOs, werden abgelehnt, bevor etwas überschrieben wird. Amber kann es auch: „Auf USB-Stick schreiben…“ auf einem Abbild.",
- "2db88841": "<a href=\"features.html\">Was Jantar anders macht</a>"
+ "2db88841": "<a href=\"features.html\">Was Jantar anders macht</a>",
+ "7deb3de0": "0.13.0 <time datetime=\"2026-12-20\">20. Dezember 2026</time>",
+ "b367d489": "Amber, ein Dateimanager",
+ "0da4745d": "<strong>Amber</strong>: zwei Ordner nebeneinander und die Tasten, die du vielleicht vom Total Commander kennst: F5 kopiert, F6 verschiebt, F7 legt einen Ordner an, F8 verschiebt in den Papierkorb. Tabs, Orte und Laufwerke, Lieblingsordner, Dateisuche, mehrere auf einmal umbenennen und Rechte ändern. Er ist jetzt der Dateimanager von Jantar.",
+ "b9253f09": "<strong>Archive eingebaut</strong>: zip und tar öffnen sich wie Ordner; Dateien herausholen, hinzufügen und löschen, packen und entpacken. 7z und RAR gehen über die im System installierten Programme.",
+ "ba0b5177": "<strong>Ordner synchronisieren</strong>: beide Seiten vergleichen, sehen, was sich unterscheidet, und kopieren, was du auswählst. Es wird nie etwas gelöscht.",
+ "2c3fcb13": "Einen Pfad in die Pfadzeile tippen, mit vorgeschlagenen Ordnern und zuletzt besuchten Orten; ihre Ordner sind Links. Die Linie zwischen den Seiten ziehen. Öffnen mit… wählt das Programm für eine Datei.",
+ "3f8cbbbb": "Seine Einstellungen stehen auf der neuen Seite Amber.",
+ "df66dc9c": "Leiste und Schreibtisch",
+ "39d385ba": "<strong>Zwischenablage-Verlauf</strong> in der Leiste: die letzten 10 kopierten Texte, ein Klick kopiert einen erneut.",
+ "4221c99f": "<strong>Wechseldatenträger</strong> in der Leiste: USB-Sticks und Karten mit ihrem freien Platz, zum Öffnen und Auswerfen. Er schreibt auch ein Linux-Abbild auf einen USB-Stick.",
+ "94715763": "Jeder Bildschirm kann seinen eigenen Hintergrund haben: ein Bild, eine Diashow oder einen Verlauf.",
+ "d781ffa6": "<strong>Haftnotizen</strong> und Sensoren im Plugin-Katalog; ein Plugin kann viele Kacheln auf den Schreibtisch legen. Das Schreibtischmenü hat einen Eintrag: Kachel hinzufügen….",
+ "a05c77df": "Das Mausrad über dem Hintergrund kann am ersten und letzten Schreibtisch anhalten.",
+ "b6a650d7": "Die Einstellungsseiten sind nach Themen gruppiert.",
+ "527bc47d": "Terminal und Korrekturen",
+ "6c9dc326": "Ein Rechtsklick im Terminal öffnet ein Menü: kopieren, einfügen, alles auswählen, leeren, neuer Tab oder neues Fenster.",
+ "db6df3db": "Bildschirmfreigabe in Browsern geht wieder nach einer Anmeldung aus einer anderen Arbeitsumgebung wie Xfce."
 }
