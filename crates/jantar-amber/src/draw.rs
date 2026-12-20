@@ -502,10 +502,15 @@ pub fn edit_path(panel: &Panel, home: Option<&Path>) -> String {
 }
 
 fn disk_path(panel: &Panel, home: Option<&Path>) -> String {
-    match home.and_then(|h| panel.dir.strip_prefix(h).ok()) {
+    home_path(&panel.dir, home)
+}
+
+/// A path as it is shown: the home folder as `~`.
+pub fn home_path(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|h| path.strip_prefix(h).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~/{}", rest.display()),
-        None => panel.dir.display().to_string(),
+        None => path.display().to_string(),
     }
 }
 
@@ -1458,7 +1463,7 @@ fn draw_dialog(
     let btn_h = lay.lh + dp(s, 12.0);
     let row_h = lay.lh + dp(s, 10.0);
     let list_h = if d.choices.is_some() {
-        dp(s, 8.0) + row_h * crate::dialog::CHOICE_ROWS as u32 + 2
+        dp(s, 8.0) + row_h * d.choices.as_ref().map_or(0, |c| c.shown) as u32 + 2
     } else {
         0
     };
@@ -1689,7 +1694,7 @@ fn draw_choices(
         .iter()
         .enumerate()
         .skip(choices.top)
-        .take(crate::dialog::CHOICE_ROWS);
+        .take(choices.shown);
     for (n, (i, c)) in shown.enumerate() {
         let r = Rect {
             x: x + 1,
@@ -1705,7 +1710,13 @@ fn draw_choices(
             look.fg
         };
         let mut tx = r.x + dp(s, 8.0);
-        if !c.icon.is_empty()
+        if !c.lead.is_empty() {
+            let ls = style(look, lay.px * 1.1, if picked { fg } else { look.accent });
+            let lw = text.measure(&c.lead, &ls).0;
+            let ly = (r.y + (row_h.saturating_sub(line_height(lay.px * 1.1))) / 2) as i32;
+            let lx = tx + icon_px.saturating_sub(lw) / 2;
+            text.draw(pm, &c.lead, &ls, lx as i32, ly, clip);
+        } else if !c.icon.is_empty()
             && let Some(icon) = icons.named(&c.icon, icon_px)
         {
             pm.draw_pixmap(

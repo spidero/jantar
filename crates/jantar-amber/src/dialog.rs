@@ -53,6 +53,15 @@ pub enum Action {
         path: PathBuf,
         mime: String,
     },
+    /// The two folders being compared (synchronizing): any button stops it.
+    Comparing,
+    /// Copy the differences between the two folders, each its chosen way; the list's
+    /// lines are the differences, in the same order.
+    Sync {
+        left: PathBuf,
+        right: PathBuf,
+        diffs: Vec<crate::sync::Diff>,
+    },
     /// Only to read (errors, the keys).
     Close,
 }
@@ -97,9 +106,11 @@ pub struct Choice {
     pub id: String,
     /// Shown dimmed after the name (the default one says so).
     pub note: String,
+    /// Text in the place of the icon (a sync's arrow), in the accent colour.
+    pub lead: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choices {
     pub rows: Vec<Choice>,
     /// The picked line; None when nothing matches (the typed command runs).
@@ -108,6 +119,8 @@ pub struct Choices {
     pub top: usize,
     /// What was typed when the list was made.
     pub query: String,
+    /// Lines shown at once.
+    pub shown: usize,
 }
 
 /// Lines of a list shown at once.
@@ -121,6 +134,7 @@ impl Choices {
             sel,
             top: 0,
             query: String::new(),
+            shown: CHOICE_ROWS,
         }
     }
 
@@ -140,8 +154,8 @@ impl Choices {
         self.sel = Some(i);
         if i < self.top {
             self.top = i;
-        } else if i >= self.top + CHOICE_ROWS {
-            self.top = i + 1 - CHOICE_ROWS;
+        } else if i >= self.top + self.shown {
+            self.top = i + 1 - self.shown;
         }
     }
 
@@ -236,7 +250,7 @@ impl Dialog {
             }
             Key::PageUp | Key::PageDown => {
                 if let Some(c) = &mut self.choices {
-                    let page = CHOICE_ROWS as isize;
+                    let page = c.shown as isize;
                     c.step(if key == Key::PageUp { -page } else { page });
                 }
                 Outcome::Open
@@ -322,6 +336,7 @@ mod tests {
             icon: String::new(),
             id: format!("{n}.desktop"),
             note: String::new(),
+            lead: String::new(),
         };
         let mut d = Dialog::input("Open with".into(), String::new(), Action::NewFolder);
         d.choices = Some(Choices::new((0..12).map(|i| row(&i.to_string())).collect()));

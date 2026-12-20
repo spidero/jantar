@@ -159,6 +159,8 @@ pub struct App {
     search: String,
     /// Alt+F7 running.
     searching: Option<Searching>,
+    /// Comparing the two folders to synchronize them: set to stop it.
+    comparing: Option<Arc<AtomicBool>>,
     /// The names and the text looked for last.
     last_search: (String, String),
     watch: Option<Watch>,
@@ -433,6 +435,7 @@ pub fn run(start: Start) -> Result<(), String> {
         counting: None,
         search: String::new(),
         searching: None,
+        comparing: None,
         last_search: ("*".into(), String::new()),
         watch,
         prefs,
@@ -919,6 +922,12 @@ impl App {
             self.finish_search();
             return;
         }
+        if d.action == Action::Comparing {
+            if let Some(stop) = self.comparing.take() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
         if d.action == Action::Opening {
             if let Some((stop, _)) = self.opening.take() {
                 stop.store(true, Ordering::Relaxed);
@@ -1216,6 +1225,7 @@ impl App {
                 self.panels[0].marked = left;
                 self.panels[1].marked = right;
             }
+            Cmd::Sync => self.start_sync(),
             Cmd::Places => self.places(a),
             Cmd::NewTab => self.new_tab(a),
             Cmd::CloseTab => self.close_tab(a),
@@ -1344,6 +1354,7 @@ impl App {
             Action::Mask(on) => {
                 self.panel().mark_mask(&line, on);
             }
+            Action::Sync { left, right, diffs } => self.sync(&left, &right, &diffs),
             Action::Conflict
             | Action::About
             | Action::Properties(_)
@@ -1351,6 +1362,7 @@ impl App {
             | Action::MultiRename(_)
             | Action::Searching
             | Action::Opening
+            | Action::Comparing
             | Action::OpenWith { .. }
             | Action::Close => {}
         }
@@ -1770,6 +1782,118 @@ impl App {
         } else {
             self.searching_lines();
         }
+    }
+
+    /// Synchronize: compare the two panels' folders in a thread, then list what differs.
+    fn start_sync(&mut self) {
+        if self.single || self.job.is_some() {
+            return;
+        }
+        let (left, right) = (self.panels[0].dir.clone(), self.panels[1].dir.clone());
+        let hidden = self.panels[0].show_hidden;
+        log::info!("sync: comparing {} and {}", left.display(), right.display());
+        let stop = Arc::new(AtomicBool::new(false));
+        self.comparing = Some(stop.clone());
+        let tx = self.reports.clone();
+        std::thread::spawn(move || {
+            let result = crate::sync::compare(&left, &right, hidden, &stop);
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let result = result.map_err(|e| e.to_string());
+            let _ = tx.send(Report::Compared { left, right, result });
+        });
+        let mut d = Dialog::message(tr(self.lang, Msg::Comparing).into(), Vec::new());
+        d.action = Action::Comparing;
+        d.icon = Some("view-dual");
+        d.buttons = vec![(tr(self.lang, Msg::Stop).into(), Press::Cancel)];
+        self.dialog = Some(d);
+    }
+
+    /// The comparison is over: the differences to choose from, or a word that there are
+    /// none.
+    fn compared(
+        &mut self,
+        left: PathBuf,
+        right: PathBuf,
+        result: Result<(Vec<crate::sync::Diff>, bool), String>,
+    ) {
+        if self.comparing.take().is_none() {
+            return;
+        }
+        if self
+            .dialog
+            .as_ref()
+            .is_some_and(|d| d.action == Action::Comparing)
+        {
+            self.dialog = None;
+        }
+        let lang = self.lang;
+        let (diffs, more) = match result {
+            Ok(r) => r,
+            Err(e) => {
+                self.show_error(e, Vec::new());
+                return;
+            }
+        };
+        log::info!("sync: {} difference(s)", diffs.len());
+        let shown = |p: &Path| draw::home_path(p, self.home.as_deref());
+        let (l, r) = (format!("◧  {}", shown(&left)), format!("◨  {}", shown(&right)));
+        if diffs.is_empty() {
+            let mut d = Dialog::message(tr(lang, Msg::SyncSame).into(), vec![l, r]);
+            d.icon = Some("view-dual");
+            self.dialog = Some(d);
+            return;
+        }
+        let rows = diffs.iter().map(|x| sync_row(lang, x)).collect();
+        let mut choices = Choices::new(rows);
+        choices.shown = diffs.len().clamp(4, SYNC_ROWS);
+        let mut lines = vec![l, r, tr(lang, Msg::SyncKeys).into()];
+        if more {
+            lines.push(tr(lang, Msg::SyncMore).replace("{n}", &crate::sync::MAX_DIFFS.to_string()));
+        }
+        let mut d = Dialog::ask(
+            String::new(),
+            Action::Sync { left, right, diffs },
+            tr(lang, Msg::Synchronize),
+            tr(lang, Msg::Cancel),
+        );
+        d.lines = lines;
+        d.icon = Some("view-dual");
+        d.wide = true;
+        d.choices = Some(choices);
+        sync_counts(&mut d, lang);
+        self.dialog = Some(d);
+    }
+
+    /// A way chosen for line `i` of the synchronizing list (`None`: the next one).
+    fn sync_way(&mut self, i: Option<usize>, way: Option<crate::sync::Way>) {
+        let lang = self.lang;
+        let Some(d) = &mut self.dialog else { return };
+        let Action::Sync { diffs, .. } = &mut d.action else {
+            return;
+        };
+        let Some(i) = i.or_else(|| d.choices.as_ref().and_then(|c| c.sel)) else {
+            return;
+        };
+        let Some(diff) = diffs.get_mut(i) else { return };
+        diff.way = way.unwrap_or_else(|| diff.way.next());
+        let row = sync_row(lang, diff);
+        if let Some(c) = d.choices.as_mut().and_then(|c| c.rows.get_mut(i)) {
+            *c = row;
+        }
+        sync_counts(d, lang);
+    }
+
+    /// Copy the differences each its chosen way.
+    fn sync(&mut self, left: &Path, right: &Path, diffs: &[crate::sync::Diff]) {
+        let pairs = crate::sync::pairs(left, right, diffs);
+        if pairs.is_empty() || self.job.is_some() {
+            return;
+        }
+        log::info!("sync: copying {} entries", pairs.len());
+        let n = pairs.len();
+        self.run_archive(Kind::Copy, n, move |w, _| w.sync(&pairs));
     }
 
     /// Stop the search (if still going) and show what it found.
@@ -2462,6 +2586,7 @@ impl App {
                 inner,
                 items,
             } => self.listed(side, file, format, inner, items),
+            Report::Compared { left, right, result } => self.compared(left, right, result),
             Report::Picture { path, picture } => {
                 if let Some(v) = &mut self.viewer
                     && v.path == path
@@ -2512,6 +2637,21 @@ impl App {
                 dialog.toggle_check();
                 self.redraw();
                 return;
+            }
+            if matches!(dialog.action, Action::Sync { .. }) {
+                use crate::sync::Way;
+                let way = match sym {
+                    Keysym::space => Some(None),
+                    Keysym::Left | Keysym::KP_Left => Some(Some(Way::Left)),
+                    Keysym::Right | Keysym::KP_Right => Some(Some(Way::Right)),
+                    Keysym::Delete | Keysym::KP_Delete => Some(Some(Way::Skip)),
+                    _ => None,
+                };
+                if let Some(way) = way {
+                    self.sync_way(None, way);
+                    self.redraw();
+                    return;
+                }
             }
             let key = match sym {
                 Keysym::Return | Keysym::KP_Enter => Key::Enter,
@@ -2816,6 +2956,33 @@ impl App {
                 Spot::Check => {
                     if let Some(d) = &mut self.dialog {
                         d.toggle_check();
+                    }
+                    None
+                }
+                Spot::Choice(i)
+                    if self
+                        .dialog
+                        .as_ref()
+                        .is_some_and(|d| matches!(d.action, Action::Sync { .. })) =>
+                {
+                    // The arrow (or a double click) turns the line's way; it never accepts.
+                    let lead = self.layout.lh * 2 + (18.0 * self.layout.s) as u32;
+                    let on_arrow = self
+                        .geo
+                        .choices
+                        .iter()
+                        .find(|(_, j)| *j == i)
+                        .is_some_and(|(r, _)| i64::from(x) < i64::from(r.x + lead));
+                    let now = Instant::now();
+                    let double = self
+                        .last_choice
+                        .is_some_and(|(j, t)| j == i && now - t < DOUBLE_CLICK);
+                    self.last_choice = if double { None } else { Some((i, now)) };
+                    if let Some(c) = self.dialog.as_mut().and_then(|d| d.choices.as_mut()) {
+                        c.pick(i);
+                    }
+                    if on_arrow || double {
+                        self.sync_way(Some(i), None);
                     }
                     None
                 }
@@ -3246,6 +3413,42 @@ fn clean_temp() {
 }
 
 /// The slot of a shown tab (its panel is in `App::panels`).
+/// Lines of the synchronizing list shown at once.
+const SYNC_ROWS: usize = 12;
+
+/// One line of the synchronizing list: the way as an arrow, the path, why it differs.
+fn sync_row(lang: Lang, d: &crate::sync::Diff) -> Choice {
+    use crate::sync::Why;
+    let why = match d.why {
+        Why::OnlyLeft => Msg::OnlyLeft,
+        Why::OnlyRight => Msg::OnlyRight,
+        Why::LeftNewer => Msg::LeftNewer,
+        Why::RightNewer => Msg::RightNewer,
+        Why::Differ => Msg::Differ,
+    };
+    Choice {
+        name: if d.dir {
+            format!("{}/", d.rel)
+        } else {
+            d.rel.clone()
+        },
+        icon: String::new(),
+        id: String::new(),
+        note: tr(lang, why).into(),
+        lead: d.way.arrow().into(),
+    }
+}
+
+/// The synchronizing dialog's question: how much goes each way.
+fn sync_counts(d: &mut Dialog, lang: Lang) {
+    if let Action::Sync { diffs, .. } = &d.action {
+        let (r, l) = crate::sync::counts(diffs);
+        d.prompt = tr(lang, Msg::SyncAsk)
+            .replace("{r}", &r.to_string())
+            .replace("{l}", &l.to_string());
+    }
+}
+
 fn placeholder() -> Panel {
     Panel::empty(Path::new("/"), None)
 }
@@ -3293,6 +3496,7 @@ fn open_choices(
         } else {
             String::new()
         },
+        lead: String::new(),
     };
     if !typed.trim().is_empty() {
         return jantar_xdg::apps::search(apps, typed)
@@ -3532,6 +3736,15 @@ fn state_of(
             None,
         ),
         Cmd::Compare => (!single, None),
+        // Two folders on the disk (not archives, search results or the Trash).
+        Cmd::Sync => (
+            !single
+                && !busy
+                && panels
+                    .iter()
+                    .all(|q| q.arc.is_none() && q.found.is_none() && !q.in_trash()),
+            None,
+        ),
         Cmd::CloseTab | Cmd::NextTab => (tabs > 1, None),
         Cmd::Copy => (has_targets && !busy, None),
         // Into an archive only by copying (to a ZIP).

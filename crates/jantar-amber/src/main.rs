@@ -16,6 +16,7 @@ mod pathbar;
 mod perms;
 mod rename;
 mod state;
+mod sync;
 mod tr;
 mod viewer;
 mod watch;

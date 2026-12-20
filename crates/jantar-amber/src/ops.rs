@@ -102,6 +102,13 @@ pub enum Report {
         inner: Option<String>,
         items: Result<Vec<crate::archive::Item>, String>,
     },
+    /// The two folders compared (synchronizing): the differences, and whether there
+    /// were more than listed.
+    Compared {
+        left: PathBuf,
+        right: PathBuf,
+        result: Result<(Vec<crate::sync::Diff>, bool), String>,
+    },
     /// The picture for the viewer, decoded in a thread.
     Picture {
         path: PathBuf,
@@ -491,6 +498,40 @@ impl Worker<'_> {
             }
         }
         self.progress.items_done = items.len();
+        self.tick(true);
+    }
+
+    /// Copy each `from` to its `to` (synchronizing two folders): what is at `to` is
+    /// replaced without asking (the user chose it from the list of differences), the
+    /// folders on the way are made. Times are kept, so the copies compare the same.
+    pub(crate) fn sync(&mut self, pairs: &[(PathBuf, PathBuf)]) {
+        self.always = Some(Answer::Replace);
+        let mut total = 0;
+        for (from, _) in pairs {
+            if self.cancelled() {
+                return;
+            }
+            total += tree_size(from, self.cancel);
+        }
+        self.progress.bytes_total = total;
+        for (i, (from, to)) in pairs.iter().enumerate() {
+            if self.cancelled() {
+                break;
+            }
+            self.progress.items_done = i;
+            self.progress.name = from
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.tick(true);
+            let made = to.parent().map_or(Ok(()), std::fs::create_dir_all);
+            match made.and_then(|()| self.copy_item(from, to)) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => break,
+                Err(e) => self.error(from, &e),
+                Ok(()) => {}
+            }
+        }
+        self.progress.items_done = pairs.len();
         self.tick(true);
     }
 
