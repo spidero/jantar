@@ -2264,7 +2264,7 @@ impl App {
     }
 
     /// Archive work in a thread, with its progress in the bar.
-    fn run_archive(
+    pub(crate) fn run_archive(
         &mut self,
         kind: Kind,
         items: usize,
@@ -2478,7 +2478,8 @@ impl App {
                     self.dialog = None;
                 }
                 let after = self.after.take();
-                if after.is_none() {
+                let dragged = self.dnd_taken(errors.is_empty());
+                if after.is_none() && !dragged {
                     self.panels[self.active].marked.clear();
                 }
                 self.reload();
@@ -2769,6 +2770,28 @@ impl App {
         self.pressed = None;
         let p = &self.panels[panel];
         let Some(entry) = p.entries.get(index) else { return };
+        if let Some(arc) = &p.arc {
+            // Out of an archive: they are taken out to a folder of their own when a
+            // program asks for them (or straight into our other panel's folder).
+            let wanted = if p.marked.contains(&entry.name) {
+                p.arc_targets()
+            } else {
+                vec![archive::join(&arc.inner, &entry.name)]
+            };
+            self.taken += 1;
+            let dest = temp_dir(TEMP_OPEN, std::process::id()).join(format!("drag-{}", self.taken));
+            let files = wanted
+                .iter()
+                .map(|w| dest.join(w.rsplit('/').next().unwrap_or(w)))
+                .collect();
+            let pick = Pick {
+                wanted,
+                base: arc.inner.clone(),
+            };
+            let drag = crate::dnd::ArcDrag::new(arc.file.clone(), arc.format, pick, dest);
+            self.dnd_start(files, serial, Some(drag));
+            return;
+        }
         let files: Vec<PathBuf> = if p.marked.contains(&entry.name) {
             p.targets()
         } else {
@@ -2776,7 +2799,7 @@ impl App {
         };
         // Files in the Trash are dragged as they are stored; a drop elsewhere moves
         // them out of it without restoring.
-        self.dnd_start(files, serial);
+        self.dnd_start(files, serial, None);
     }
 
     pub(crate) fn device(&self, (x, y): (f64, f64)) -> (i32, i32) {

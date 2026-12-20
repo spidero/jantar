@@ -7,6 +7,11 @@
 //! progress and questions as F5 and F6. On one file system files are moved, between file
 //! systems copied, unless the program they come from offers only one of the two.
 //!
+//! Out of an archive: files dragged to another program are taken out to a folder of
+//! their own first, when the program asks for them (the list is sent once they are
+//! there, with the progress in the window meanwhile); let go on the other panel they
+//! are taken out straight into its folder, as F5 does. Only copied, never moved.
+//!
 //! The clipboard uses the same device: Ctrl+C and Ctrl+X offer the files as
 //! `x-special/gnome-copied-files` (with "copy" or "cut", as GTK file managers read it),
 //! `text/uri-list` and plain paths; Ctrl+V reads them from any program into the panel.
@@ -36,6 +41,7 @@ use smithay_client_toolkit::{
 };
 
 use crate::app::App;
+use crate::archive::{Format, Pick};
 use crate::draw::Hit;
 use crate::ops::Kind;
 
@@ -62,6 +68,8 @@ pub struct Dnd {
     clip: Option<Clip>,
     /// The serial of the last key or button press (the clipboard needs one).
     pub serial: u32,
+    /// Programs waiting for the list of files being taken out of an archive.
+    waiting: Vec<(String, WritePipe)>,
 }
 
 struct Clip {
@@ -73,6 +81,38 @@ struct Clip {
 struct Outgoing {
     source: DragSource,
     files: Vec<PathBuf>,
+    /// Dragged out of an archive: `files` are where they will be taken out to.
+    arc: Option<ArcDrag>,
+}
+
+/// What a drag out of an archive takes out, and how far it got.
+pub struct ArcDrag {
+    pub file: PathBuf,
+    pub format: Format,
+    pub pick: Pick,
+    /// The folder they are taken out to for other programs.
+    pub dest: PathBuf,
+    state: Taken,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    No,
+    Going,
+    Done,
+    Failed,
+}
+
+impl ArcDrag {
+    pub fn new(file: PathBuf, format: Format, pick: Pick, dest: PathBuf) -> Self {
+        Self {
+            file,
+            format,
+            pick,
+            dest,
+            state: Taken::No,
+        }
+    }
 }
 
 /// A drag over the window (from another program or from our own panels).
@@ -84,6 +124,8 @@ struct Incoming {
     /// Where a drop would go: panel and the folder row (None: the panel's folder).
     target: Option<(usize, Option<usize>)>,
     dropped: bool,
+    /// Our own drag out of an archive: taken out straight to the drop's folder.
+    own_arc: bool,
 }
 
 impl Dnd {
@@ -99,6 +141,7 @@ impl Dnd {
             outgoing: None,
             clip: None,
             serial: 0,
+            waiting: Vec::new(),
         }
     }
 
@@ -131,8 +174,9 @@ fn preferred(files: &[PathBuf], dir: &Path) -> DndAction {
 }
 
 impl App {
-    /// Start dragging `files` out, from the press with `serial`.
-    pub(crate) fn dnd_start(&mut self, files: Vec<PathBuf>, serial: u32) {
+    /// Start dragging `files` out, from the press with `serial`; out of an archive
+    /// with `arc` (only copied then).
+    pub(crate) fn dnd_start(&mut self, files: Vec<PathBuf>, serial: u32, arc: Option<ArcDrag>) {
         let (Some(manager), Some(device)) = (&self.dnd.manager, &self.dnd.device) else {
             return;
         };
@@ -142,11 +186,80 @@ impl App {
         let source = manager.create_drag_and_drop_source(
             &self.qh,
             [URI_LIST, TEXT],
-            DndAction::Copy | DndAction::Move,
+            if arc.is_some() {
+                DndAction::Copy
+            } else {
+                DndAction::Copy | DndAction::Move
+            },
         );
         source.start_drag(device, self.window.wl_surface(), None, serial);
         log::debug!("drag and drop: dragging {} file(s)", files.len());
-        self.dnd.outgoing = Some(Outgoing { source, files });
+        // A drag left before is over: nobody waits for its files any more.
+        self.dnd.waiting.clear();
+        self.dnd.outgoing = Some(Outgoing { source, files, arc });
+    }
+
+    /// A program asked for the files of a drag out of an archive: send their list once
+    /// they are taken out (start that now, if not yet).
+    fn dnd_arc_send(&mut self, mime: String, pipe: WritePipe) {
+        let Some(out) = self.dnd.outgoing.as_mut() else {
+            return;
+        };
+        let Some(arc) = out.arc.as_mut() else { return };
+        match arc.state {
+            Taken::Done => {
+                let data = offered(&out.files, false, &mime);
+                send(pipe, data);
+            }
+            // Nothing to give: the program gets an empty list.
+            Taken::Failed => {}
+            Taken::Going => self.dnd.waiting.push((mime, pipe)),
+            Taken::No => {
+                if self.job.is_some() {
+                    return;
+                }
+                if let Err(e) = std::fs::create_dir_all(&arc.dest) {
+                    log::warn!("drag and drop: {}: {e}", arc.dest.display());
+                    arc.state = Taken::Failed;
+                    return;
+                }
+                arc.state = Taken::Going;
+                let (file, format, pick, dest) =
+                    (arc.file.clone(), arc.format, arc.pick.clone(), arc.dest.clone());
+                let n = pick.wanted.len().max(1);
+                self.dnd.waiting.push((mime, pipe));
+                self.run_archive(Kind::Extract, n, move |w, tools| {
+                    crate::archive::extract(w, &file, format, tools, &pick, &dest);
+                });
+            }
+        }
+    }
+
+    /// The job ended: when it took out the files of a drag, send their list to the
+    /// programs waiting (or nothing, when it failed). Whether it was such a job.
+    pub(crate) fn dnd_taken(&mut self, ok: bool) -> bool {
+        let Some(arc) = self
+            .dnd
+            .outgoing
+            .as_mut()
+            .and_then(|o| o.arc.as_mut())
+            .filter(|a| a.state == Taken::Going)
+        else {
+            return false;
+        };
+        arc.state = if ok { Taken::Done } else { Taken::Failed };
+        let files = self
+            .dnd
+            .outgoing
+            .as_ref()
+            .map(|o| o.files.clone())
+            .unwrap_or_default();
+        for (mime, pipe) in std::mem::take(&mut self.dnd.waiting) {
+            if ok {
+                send(pipe, offered(&files, false, &mime));
+            }
+        }
+        true
     }
 
     /// The folder a drop on `target` goes into.
@@ -185,6 +298,7 @@ impl App {
         let action = match (&inc.files, dir) {
             _ if self.job.is_some() => None,
             (_, None) => None,
+            _ if inc.own_arc => Some(DndAction::Copy),
             (Some(files), _) if files.is_empty() => None,
             (Some(files), Some(dir)) => Some(preferred(files, &dir)),
             // Not read yet: copy is always safe.
@@ -308,6 +422,22 @@ impl App {
             return;
         }
         inc.offer.finish();
+        if inc.own_arc {
+            let Some(arc) = self.dnd.outgoing.as_ref().and_then(|o| o.arc.as_ref()) else {
+                return;
+            };
+            let (file, format, pick) = (arc.file.clone(), arc.format, arc.pick.clone());
+            log::info!(
+                "drag and drop: taking {} out to {}",
+                file.display(),
+                dir.display()
+            );
+            let n = pick.wanted.len().max(1);
+            self.run_archive(Kind::Extract, n, move |w, tools| {
+                crate::archive::extract(w, &file, format, tools, &pick, &dir);
+            });
+            return;
+        }
         // Already there (dragged within one folder), or a folder into itself: nothing to do.
         let files: Vec<PathBuf> = files
             .into_iter()
@@ -444,14 +574,20 @@ impl DataDeviceHandler for App {
         }
         self.dnd.generation += 1;
         let generation = self.dnd.generation;
+        // Our own drag out of an archive: asking for its list would take the files out
+        // to the side folder just for crossing our window.
+        let own_arc = self.dnd.outgoing.as_ref().is_some_and(|o| o.arc.is_some());
         self.dnd.incoming = Some(Incoming {
             generation,
             offer: offer.clone(),
-            files: None,
+            files: own_arc.then(Vec::new),
             target: None,
             dropped: false,
+            own_arc,
         });
-        self.dnd_read_list(&offer, generation);
+        if !own_arc {
+            self.dnd_read_list(&offer, generation);
+        }
         self.dnd_moved(x, y);
         self.dnd_offer_actions();
     }
@@ -500,8 +636,17 @@ impl DataSourceHandler for App {
         _: &QueueHandle<Self>,
         source: &WlDataSource,
         mime: String,
-        mut pipe: WritePipe,
+        pipe: WritePipe,
     ) {
+        if self
+            .dnd
+            .outgoing
+            .as_ref()
+            .is_some_and(|o| o.source.inner() == source && o.arc.is_some())
+        {
+            self.dnd_arc_send(mime, pipe);
+            return;
+        }
         let (files, cut) =
             if let Some(out) = self.dnd.outgoing.as_ref().filter(|o| o.source.inner() == source) {
                 (&out.files, false)
@@ -511,17 +656,7 @@ impl DataSourceHandler for App {
                 return;
             };
         let data = offered(files, cut, &mime);
-        // A program slow to read must not stop the window (nor our own panels reading it).
-        let spawned = std::thread::Builder::new()
-            .name("amber-dnd-send".into())
-            .spawn(move || {
-                if let Err(e) = io::Write::write_all(&mut pipe, data.as_bytes()) {
-                    log::debug!("drag and drop: sending the files: {e}");
-                }
-            });
-        if let Err(e) = spawned {
-            log::warn!("drag and drop: {e}");
-        }
+        send(pipe, data);
     }
 
     fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
@@ -554,6 +689,21 @@ impl DataSourceHandler for App {
     }
 
     fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: DndAction) {}
+}
+
+/// Write `data` to a program; one slow to read must not stop the window (nor our own
+/// panels reading it).
+fn send(mut pipe: WritePipe, data: String) {
+    let spawned = std::thread::Builder::new()
+        .name("amber-dnd-send".into())
+        .spawn(move || {
+            if let Err(e) = io::Write::write_all(&mut pipe, data.as_bytes()) {
+                log::debug!("drag and drop: sending the files: {e}");
+            }
+        });
+    if let Err(e) = spawned {
+        log::warn!("drag and drop: {e}");
+    }
 }
 
 /// `files` as the program asked for them in `mime`.

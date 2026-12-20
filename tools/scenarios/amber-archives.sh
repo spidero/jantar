@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # amber's archives: a ZIP opened as a folder (Enter, Backspace), copying out of it (F5),
-# adding to it (F5 into it) and deleting in it (F8), packing (Alt+F5: ZIP, tar.gz, 7z when
+# adding to it (F5 into it) and deleting in it (F8), dragging out of it (onto the other
+# panel and into another program), packing (Alt+F5: ZIP, tar.gz, 7z when
 # 7z is installed) and unpacking (Alt+F9). Works only in a scratch folder.
 #
 #   tools/scenarios/amber-archives.sh [--no-build]
@@ -110,6 +111,28 @@ shot "$D/amber-arc-5-add.png"
 keys key Return sleep 1200
 check "F5 into the ZIP adds" 'zipnames "$H/paczka.zip" | grep -qx dokumenty/nowy.txt'
 keys key Tab sleep 200
+
+# Dragged out of the ZIP onto the other panel: taken out straight into its folder.
+# (Rows: ".." at y 138, stare 164, a.txt 190, nowy.txt 216; the other panel from x 820.)
+rm -f "$K/a.txt"
+$TI move 300 190 press left sleep 100 move 330 196 sleep 100 move 900 300 sleep 200 move 905 300 \
+    sleep 300 release left sleep 1200 >>"$D/ti.log" 2>&1
+check "dragged out of the ZIP onto the other panel" '[[ $(cat "$K/a.txt" 2>/dev/null) == pierwszy ]]'
+# Into another program: taken out to a folder of its own, then the list sent. The window
+# that takes it opens once the drag has begun (a press in amber would raise amber over it).
+$TI move 300 216 press left sleep 100 move 330 222 sleep 1500 move 600 380 sleep 200 move 620 380 \
+    sleep 1500 release left sleep 1500 >>"$D/ti.log" 2>&1 &
+ti=$!
+sleep 0.6
+"$REL/jantar-testinput" window target >"$D/arc-dnd-target.out" 2>>"$D/ti.log" &
+win=$!
+sleep 2
+shot "$D/amber-arc-drag-out.png"
+wait "$ti"
+kill "$win" 2>/dev/null
+wait "$win" 2>/dev/null
+got=$(sed -n 's/^DROPPED copy file:\/\///p' "$D/arc-dnd-target.out")
+check "dragged out of the ZIP into a program" '[[ $got == */amber-open-$A/drag-*/nowy.txt && -f $got ]]'
 
 # Backspace twice: out of the archive, the cursor on it.
 keys key BackSpace sleep 300 key BackSpace sleep 400
