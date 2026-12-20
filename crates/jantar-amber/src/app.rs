@@ -2433,11 +2433,19 @@ impl App {
         let (file, format, base) = (arc.file.clone(), arc.format, arc.inner.clone());
         self.taken += 1;
         let which = if view { TEMP_VIEW } else { TEMP_OPEN };
-        let dest = temp_dir(which, std::process::id()).join(self.taken.to_string());
-        if let Err(e) = std::fs::create_dir_all(&dest) {
-            self.show_error(format!("{}: {e}", dest.display()), Vec::new());
-            return;
-        }
+        let dest = match own_temp(which).and_then(|d| {
+            let dest = d.join(self.taken.to_string());
+            std::fs::create_dir_all(&dest).map(|()| dest)
+        }) {
+            Ok(dest) => dest,
+            Err(e) => {
+                self.show_error(
+                    format!("{}: {e}", temp_dir(which, std::process::id()).display()),
+                    Vec::new(),
+                );
+                return;
+            }
+        };
         let name = inner.rsplit('/').next().unwrap_or(&inner).to_string();
         self.after = Some((view, dest.join(name)));
         let pick = Pick {
@@ -2931,7 +2939,13 @@ impl App {
                 vec![archive::join(&arc.inner, &entry.name)]
             };
             self.taken += 1;
-            let dest = temp_dir(TEMP_OPEN, std::process::id()).join(format!("drag-{}", self.taken));
+            let dest = match own_temp(TEMP_OPEN) {
+                Ok(d) => d.join(format!("drag-{}", self.taken)),
+                Err(e) => {
+                    log::warn!("{}: {e}", temp_dir(TEMP_OPEN, std::process::id()).display());
+                    return;
+                }
+            };
             let files = wanted
                 .iter()
                 .map(|w| dest.join(w.rsplit('/').next().unwrap_or(w)))
@@ -3441,6 +3455,29 @@ fn temp_dir(which: &str, pid: u32) -> PathBuf {
         .filter(|d| !d.is_empty())
         .map_or_else(std::env::temp_dir, PathBuf::from);
     base.join(format!("{which}{pid}"))
+}
+
+/// The folder `which` of this amber, made for the user alone. One that is there already
+/// is used only when it is ours, a folder (not a link) and closed to others: in a shared
+/// `/tmp` (no `XDG_RUNTIME_DIR`) another user could have made it first.
+fn own_temp(which: &str) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let dir = temp_dir(which, std::process::id());
+    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => return Ok(dir),
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => {}
+    }
+    let me = std::fs::metadata("/proc/self")?.uid();
+    let m = std::fs::symlink_metadata(&dir)?;
+    if m.is_dir() && m.uid() == me && m.mode() & 0o077 == 0 {
+        Ok(dir)
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "a folder of the same name belongs to someone else",
+        ))
+    }
 }
 
 /// Remove what ended ambers left (only ours: our folders, not links).

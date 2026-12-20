@@ -311,7 +311,7 @@ pub fn target(item: &Path, dest: &Path, single: bool) -> Option<PathBuf> {
     if dest.is_dir() || !single {
         let name = item.file_name()?;
         if item.parent() == Some(dest) {
-            // A copy into its own folder: "name (2)".
+            // A copy into its own folder: "name (2)" (a move there is left out before).
             return jantar_xdg::files::free_name(dest, name).ok();
         }
         Some(dest.join(name))
@@ -477,6 +477,8 @@ impl Worker<'_> {
                 .unwrap_or_default();
             self.tick(true);
             let done = match (self.kind, dest) {
+                // Moved where it already is: nothing to do (a copy there gets "name (2)").
+                (Kind::Move, Some(dest)) if item.parent() == Some(dest) && dest.is_dir() => Ok(()),
                 (Kind::Copy | Kind::Move, Some(dest)) => match target(item, dest, single) {
                     Some(to) => self.transfer(item, &to),
                     None => Err(io::Error::new(io::ErrorKind::InvalidInput, "no target")),
@@ -663,8 +665,12 @@ impl Worker<'_> {
         }
         let kind = meta.file_type();
         if kind.is_dir() {
-            if replace {
-                std::fs::remove_file(&to)?;
+            // The file in its place may be gone already (removed before the rename failed).
+            if replace
+                && let Err(e) = std::fs::remove_file(&to)
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                return Err(e);
             }
             std::fs::create_dir(&to)?;
             self.copy_children(from, &to)?;

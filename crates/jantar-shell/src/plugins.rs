@@ -382,11 +382,15 @@ impl Runtime {
 
     /// A changed view goes to the shell.
     fn set_view(&mut self, place: Place, tile: &str, view: View) {
-        let current = match place {
-            Place::Panel => &mut self.view,
-            Place::Desktop => self.tiles.entry(tile.to_owned()).or_default(),
+        // A tile's first view is always sent: the shell shows it waiting until then.
+        let (current, new) = match place {
+            Place::Panel => (&mut self.view, false),
+            Place::Desktop => {
+                let new = !self.tiles.contains_key(tile);
+                (self.tiles.entry(tile.to_owned()).or_default(), new)
+            }
         };
-        if view == *current {
+        if !new && view == *current {
             return;
         }
         *current = view.clone();

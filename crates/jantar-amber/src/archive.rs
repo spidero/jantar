@@ -1070,12 +1070,18 @@ fn zip_rewrite(
                 return Err(interrupted());
             }
             let mut inner = join(base, &name);
-            if let Some((from, to)) = renamed.iter().find(|(from, _)| under(&inner, from)) {
-                inner = format!("{to}{}", &inner[from.len()..]);
-            }
-            let skipped = renamed.iter().any(|(_, to)| to.is_empty() && under(&inner, ""));
+            // What a skipped item holds is skipped too (only that: `under` takes "" for all).
+            let skipped = renamed
+                .iter()
+                .any(|(from, to)| to.is_empty() && under(&inner, from));
             if skipped {
                 continue;
+            }
+            if let Some((from, to)) = renamed
+                .iter()
+                .find(|(from, to)| !to.is_empty() && under(&inner, from))
+            {
+                inner = format!("{to}{}", &inner[from.len()..]);
             }
             let taken = |p: &str, have: &[(Option<String>, bool, (u64, i64))]| {
                 have.iter().any(|(q, keep, _)| *keep && q.as_deref() == Some(p))
