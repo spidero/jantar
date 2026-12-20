@@ -815,6 +815,8 @@ impl App {
             format!("Tab\t{}", tr(lang, Msg::OtherPanel)),
             format!("a…z\t{}", tr(lang, Msg::QuickSearch)),
             format!("F9\t{}", tr(lang, Msg::Menu)),
+            tr(lang, Msg::HelpPath).into(),
+            tr(lang, Msg::HelpDivider).into(),
         ];
         // Pairs share a line, so the whole list fits.
         let pair = |a: Cmd, b: Cmd| -> Option<(Cmd, Cmd)> {
@@ -2082,7 +2084,7 @@ impl App {
                     "document-properties",
                     self,
                 ),
-                item(Cmd::Perms, Msg::ChangePerms, "", "emblem-readonly", self),
+                item(Cmd::Perms, Msg::ChangePerms, "Alt+A", "emblem-readonly", self),
             ];
             // Only for disk images (the File menu has it always, greyed out).
             if self.panels[panel]
@@ -2642,6 +2644,7 @@ impl App {
             Keysym::d | Keysym::D if ctrl => self.cmd(Cmd::Favourites),
             Keysym::m | Keysym::M if ctrl => self.cmd(Cmd::MultiRename),
             Keysym::u | Keysym::U if ctrl => self.cmd(Cmd::Swap),
+            Keysym::a | Keysym::A if alt => self.cmd(Cmd::Perms),
             Keysym::a | Keysym::A if ctrl && shift => self.cmd(Cmd::UnmarkAll),
             Keysym::a | Keysym::A if ctrl => self.cmd(Cmd::MarkAll),
             _ => return,

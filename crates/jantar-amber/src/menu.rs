@@ -95,7 +95,7 @@ pub const MENUS: [Menu; 5] = [
             item(Msg::Unpack, "Alt+F9", Cmd::Unpack),
             item(Msg::WriteImage, "", Cmd::WriteImage),
             item(Msg::Properties, "Alt+Enter", Cmd::Properties),
-            item(Msg::ChangePerms, "", Cmd::Perms),
+            item(Msg::ChangePerms, "Alt+A", Cmd::Perms),
             None,
             item(Msg::Quit, "F10", Cmd::Quit),
         ],

@@ -2,7 +2,8 @@
 # amber's path line and the line between the panels: the line dragged with the mouse
 # (kept in the session file), a click on the path line to type a folder with the folders
 # offered under it (Tab completes, Down picks, Enter goes), a file's path showing its
-# folder with the file under the cursor, a folder that is not there said under the line.
+# folder with the file under the cursor, a folder that is not there said under the line;
+# the keys help (F1) and Alt+A for the permissions.
 # Works only in a scratch home.
 #
 #   tools/scenarios/amber-pathbar.sh [--no-build]
@@ -100,6 +101,19 @@ keys key ctrl+l type "/nie/ma/takiego" key Return sleep 400 &
 K=$!
 sleep 1.3
 shot "$D/amber-path-6-bad.png"
+wait $K
+keys key Escape sleep 200
+
+# The keys help names the mouse on the path and the line; Alt+A changes permissions.
+keys key F1 sleep 500 &
+K=$!
+sleep 1
+shot "$D/amber-path-7-help.png"
+wait $K
+keys key Escape sleep 200 key alt+a sleep 500 &
+K=$!
+sleep 1.2
+shot "$D/amber-path-8-perms.png"
 wait $K
 keys key Escape sleep 200
 
