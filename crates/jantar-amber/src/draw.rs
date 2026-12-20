@@ -1338,7 +1338,10 @@ fn draw_suggestions(
         } else {
             look.fg
         };
-        if let Some(icon) = icons.named("folder", icon_px) {
+        // A folder gone to before has a clock instead of the folder.
+        let recent = i < e.from_recent && icons.named("document-open-recent", icon_px).is_some();
+        let icon = icons.named(if recent { "document-open-recent" } else { "folder" }, icon_px);
+        if let Some(icon) = icon {
             pm.draw_pixmap(
                 (x + pad) as i32,
                 (iy + item_h.saturating_sub(icon.height()) / 2) as i32,

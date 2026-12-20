@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub const ROWS: usize = 8;
 /// Suggestions kept at most.
 const MAX: usize = 200;
+/// Folders gone to from the line, kept at most.
+pub const RECENT: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathEdit {
@@ -19,6 +21,11 @@ pub struct PathEdit {
     pub all: bool,
     /// The folders matching the text, as they would be typed.
     pub sugg: Vec<String>,
+    /// How many of the suggestions, at the start, are folders gone to before.
+    pub from_recent: usize,
+    /// The folders gone to from the line before, the latest first, as they would be
+    /// typed (with a "/" at the end).
+    recent: Vec<String>,
     /// The picked suggestion (Up/Down), and the first one shown.
     pub sel: Option<usize>,
     pub top: usize,
@@ -47,13 +54,19 @@ pub enum Key<'a> {
 }
 
 impl PathEdit {
-    pub fn new(side: usize, text: String, all: bool) -> Self {
+    /// A line showing `text`; `recent` are the folders gone to from it before, offered
+    /// at once (all but the one shown).
+    pub fn new(side: usize, text: String, all: bool, recent: Vec<String>) -> Self {
+        let shown = format!("{}/", text.trim_end_matches('/'));
+        let sugg: Vec<String> = recent.iter().filter(|r| **r != shown).cloned().collect();
         Self {
             side,
             caret: text.len(),
             text,
             all,
-            sugg: Vec::new(),
+            from_recent: sugg.len(),
+            sugg,
+            recent,
             sel: None,
             top: 0,
             bad: false,
@@ -181,10 +194,22 @@ impl PathEdit {
     pub fn suggest(&mut self, resolve: impl Fn(&str) -> PathBuf, hidden: bool) {
         self.sel = None;
         self.top = 0;
+        // The folders gone to before whose path starts with the text come first.
+        let typed = self.text.to_lowercase();
+        let recent: Vec<String> = self
+            .recent
+            .iter()
+            .filter(|r| **r != self.text && r.to_lowercase().starts_with(&typed))
+            .cloned()
+            .collect();
+        self.from_recent = recent.len();
         let (head, part) = match self.text.rfind('/') {
             Some(i) => self.text.split_at(i + 1),
             None if self.text == "~" => {
-                self.sugg = vec!["~/".into()];
+                self.sugg = recent;
+                if !self.sugg.iter().any(|s| s == "~/") {
+                    self.sugg.push("~/".into());
+                }
                 return;
             }
             None => ("", self.text.as_str()),
@@ -203,9 +228,10 @@ impl PathEdit {
             .take(MAX)
             .map(|n| format!("{head}{n}/"))
             .collect();
-        // What was typed in full is no suggestion.
-        sugg.retain(|s| *s != self.text);
-        self.sugg = sugg;
+        // What was typed in full is no suggestion, nor what is already offered as recent.
+        sugg.retain(|s| *s != self.text && !recent.contains(s));
+        self.sugg = recent;
+        self.sugg.append(&mut sugg);
     }
 
     /// Where Enter goes: the picked suggestion, else the text.
@@ -247,7 +273,7 @@ mod tests {
 
     #[test]
     fn editing() {
-        let mut e = PathEdit::new(0, "~/Doc".into(), false);
+        let mut e = PathEdit::new(0, "~/Doc".into(), false, Vec::new());
         e.key(Key::Left);
         e.key(Key::Text("ł"));
         assert_eq!((e.text.as_str(), e.caret), ("~/Dołc", 6));
@@ -262,10 +288,10 @@ mod tests {
         e.key(Key::Home);
         e.key(Key::Delete);
         assert_eq!((e.text.as_str(), e.caret), ("/", 0));
-        let mut a = PathEdit::new(0, "/usr/share".into(), true);
+        let mut a = PathEdit::new(0, "/usr/share".into(), true, Vec::new());
         a.key(Key::Text("/"));
         assert_eq!(a.text, "/");
-        let mut b = PathEdit::new(0, "/usr".into(), true);
+        let mut b = PathEdit::new(0, "/usr".into(), true, Vec::new());
         b.key(Key::End);
         b.key(Key::Text("/"));
         assert_eq!(b.text, "/usr/");
@@ -279,7 +305,7 @@ mod tests {
         }
         std::fs::write(root.join("dfile"), "").expect("file");
         let resolve = |t: &str| root.join(t);
-        let mut e = PathEdit::new(0, "d".into(), false);
+        let mut e = PathEdit::new(0, "d".into(), false, Vec::new());
         e.suggest(resolve, false);
         assert_eq!(e.sugg, ["Desktop/", "Docs/", "downloads/"]);
         assert!(!e.key(Key::Tab));
@@ -303,5 +329,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(common_prefix("abć", "abd"), 2);
         assert_eq!(common_prefix("ab", "abc"), 2);
+    }
+
+    #[test]
+    fn recent_folders() {
+        let recent = vec!["~/Docs/".to_string(), "/usr/share/".into(), "~/".into()];
+        let e = PathEdit::new(0, "~/Docs".into(), true, recent.clone());
+        assert_eq!(e.sugg, ["/usr/share/", "~/"]);
+        assert_eq!(e.from_recent, 2);
+        let root = std::env::temp_dir().join(format!("amber-recent-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("usr/share")).expect("dir");
+        std::fs::create_dir_all(root.join("usr/sbin")).expect("dir");
+        let resolve = |t: &str| root.join(t.trim_start_matches('/'));
+        let mut e = PathEdit::new(0, String::new(), false, recent);
+        e.text = "/usr/s".into();
+        e.suggest(resolve, false);
+        assert_eq!(e.sugg, ["/usr/share/", "/usr/sbin/"]);
+        assert_eq!(e.from_recent, 1);
+        e.text = "~".into();
+        e.suggest(resolve, false);
+        assert_eq!(e.sugg, ["~/Docs/", "~/"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

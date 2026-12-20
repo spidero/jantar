@@ -53,6 +53,39 @@ pub fn store(saved: Option<&Saved>) {
     }
 }
 
+fn recent_path() -> Option<PathBuf> {
+    Some(jantar_xdg::dirs::state_home()?.join("jantar/amber-paths"))
+}
+
+/// The folders last gone to from the path line (`$XDG_STATE_HOME/jantar/amber-paths`, one
+/// per line, the latest first).
+pub fn load_recent() -> Vec<PathBuf> {
+    let Some(text) = recent_path().and_then(|p| std::fs::read_to_string(p).ok()) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter(|l| l.starts_with('/'))
+        .take(crate::pathbar::RECENT)
+        .map(PathBuf::from)
+        .collect()
+}
+
+pub fn store_recent(recent: &[PathBuf]) {
+    let Some(file) = recent_path() else { return };
+    let text: String = recent
+        .iter()
+        .filter_map(|p| p.to_str().filter(|d| !d.contains('\n')))
+        .map(|d| format!("{d}\n"))
+        .collect();
+    let result = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&file, text));
+    if let Err(e) = result {
+        log::warn!("{}: {e}", file.display());
+    }
+}
+
 fn format(s: &Saved) -> String {
     let mut out = String::new();
     for (side, tabs) in s.tabs.iter().enumerate() {

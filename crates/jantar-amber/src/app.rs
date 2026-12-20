@@ -138,6 +138,8 @@ pub struct App {
     shape: Shape,
     /// The path line of a panel being typed in.
     path_edit: Option<crate::pathbar::PathEdit>,
+    /// The folders gone to from the path line, the latest first.
+    recent: Vec<PathBuf>,
     /// The folder of a path line under the pointer (panel, folder).
     crumb: Option<(usize, PathBuf)>,
     free: [Option<u64>; 2],
@@ -426,6 +428,11 @@ pub fn run(start: Start) -> Result<(), String> {
         enter_serial: 0,
         shape: Shape::Default,
         path_edit: None,
+        recent: if prefs.remember {
+            crate::state::load_recent()
+        } else {
+            Vec::new()
+        },
         crumb: None,
         free,
         dialog: None,
@@ -3139,7 +3146,14 @@ impl App {
         self.search.clear();
         self.active = side;
         let text = draw::edit_path(&self.panels[side], self.home.as_deref());
-        self.path_edit = Some(crate::pathbar::PathEdit::new(side, text, all));
+        let home = self.home.as_deref();
+        let recent = self
+            .recent
+            .iter()
+            .filter(|p| p.is_dir())
+            .map(|p| format!("{}/", draw::home_path(p, home).trim_end_matches('/')))
+            .collect();
+        self.path_edit = Some(crate::pathbar::PathEdit::new(side, text, all, recent));
     }
 
     /// A key for the path line being typed in.
@@ -3209,6 +3223,7 @@ impl App {
             Some(Ok(dir)) => {
                 self.free[side] = free_space(&dir);
                 self.path_edit = None;
+                self.remember_path(dir);
             }
             Some(Err(err)) => {
                 self.path_edit = None;
@@ -3220,6 +3235,16 @@ impl App {
                     e.sel = None;
                 }
             }
+        }
+    }
+
+    /// Keep `dir`, gone to from the path line, first among the recent folders.
+    fn remember_path(&mut self, dir: PathBuf) {
+        self.recent.retain(|p| *p != dir);
+        self.recent.insert(0, dir);
+        self.recent.truncate(crate::pathbar::RECENT);
+        if self.prefs.remember {
+            crate::state::store_recent(&self.recent);
         }
     }
 

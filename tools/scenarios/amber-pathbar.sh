@@ -3,7 +3,8 @@
 # (kept in the session file), a click on the path line to type a folder with the folders
 # offered under it (Tab completes, Down picks, Enter goes), a file's path showing its
 # folder with the file under the cursor, a folder that is not there said under the line;
-# the keys help (F1) and Alt+A for the permissions; a folder of the path line clicked.
+# the keys help (F1) and Alt+A for the permissions; a folder of the path line clicked;
+# the folders gone to from the line offered first when it is typed in again.
 # Works only in a scratch home.
 #
 #   tools/scenarios/amber-pathbar.sh [--no-build]
@@ -125,6 +126,22 @@ shot "$D/amber-path-9-crumb.png"
 ptr click left sleep 400
 check "a folder of the path line goes there" \
     'grep -q "path line: $H/Dokumenty (from $H/Dokumenty/Faktury)" "$D/amber.log"'
+
+# The folders gone to from the line (Umowy, then Faktury) offered at once by Ctrl+L,
+# and first among what matches the text typed; kept in their own file.
+keys key ctrl+l sleep 400 &
+K=$!
+sleep 1
+shot "$D/amber-path-10-recent.png"
+wait $K
+keys key ctrl+u type "~/Dokumenty/F" sleep 400 &
+K=$!
+sleep 1.2
+shot "$D/amber-path-11-recent-typed.png"
+wait $K
+keys key Escape sleep 200
+check "the folders gone to are kept, the latest first" \
+    '[[ $(cat "$XDG_STATE_HOME/jantar/amber-paths" 2>/dev/null) == "$H/Dokumenty/Umowy"$'"'"'\n'"'"'"$H/Dokumenty/Faktury" ]]'
 
 # F10 quits; the session file keeps the folders and where the line was.
 keys key F10 sleep 800
