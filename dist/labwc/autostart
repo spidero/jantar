@@ -4,6 +4,16 @@
 state=${XDG_STATE_HOME:-$HOME/.local/state}/jantar
 mkdir -p "$state"
 
+# xdg-desktop-portal picks its backends once, when it starts, from XDG_CURRENT_DESKTOP. One left
+# running from another desktop (the user's systemd outlives a logout, or that session is still
+# open on another VT) would send screen sharing nowhere: browsers then list no screens.
+# try-restart touches only portals already running; the rest start later, D-Bus activated,
+# with the environment labwc has just exported.
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user try-restart xdg-desktop-portal.service xdg-desktop-portal-wlr.service \
+        >/dev/null 2>&1 &
+fi
+
 # jantar-shell, restarted after a crash (at most 5 times in a row); `jantar-shell msg quit`
 # exits cleanly and is not restarted. The log of the previous session is kept as
 # jantar-shell.log.old; restarts within one session append to the same log.
