@@ -61,11 +61,12 @@ use smithay_client_toolkit::{
 };
 use tiny_skia::Pixmap;
 
+use crate::archive::{self, Format, Pick};
 use crate::dialog::{Action, Dialog, Key, Outcome, Press};
 use crate::draw::{self, Geometry, Hit, IconCache, Layout, Look, Scene, Spot};
 use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
-use crate::ops::{self, Answer, Job, Kind, Report, Tally};
-use crate::panel::{Activate, Entry, Panel, Sort, SortKey};
+use crate::ops::{self, Answer, Job, Kind, Meta, Report, Tally, Worker};
+use crate::panel::{self, Activate, Entry, Panel, Sort, SortKey};
 use crate::perms;
 use crate::rename;
 use crate::tr::{self, Msg, tr};
@@ -81,6 +82,8 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Rows a wheel notch scrolls.
 const WHEEL_ROWS: isize = 3;
 const DEFAULT_SIZE: (u32, u32) = (980, 620);
+/// Reading an archive shows a dialog (with Stop) only when it takes longer.
+const OPENING_SHOWN: Duration = Duration::from_millis(300);
 
 /// How the window starts.
 pub struct Start {
@@ -153,6 +156,14 @@ pub struct App {
     prefs: Amber,
     /// Watches the folder of `jantar.toml`.
     config_watch: Option<Watch>,
+    /// The programs for 7z and RAR (`[amber.archivers]`).
+    tools: archive::Tools,
+    /// An archive being read for Enter: its stop flag and file.
+    opening: Option<(Arc<AtomicBool>, PathBuf)>,
+    /// A file being taken out of an archive, viewed (true) or opened when it is out.
+    after: Option<(bool, PathBuf)>,
+    /// Numbers the folders files are taken out to.
+    taken: u32,
     /// A reload waiting for changes to settle.
     refresh: Option<RegistrationToken>,
 
@@ -294,6 +305,8 @@ pub fn run(start: Start) -> Result<(), String> {
     };
     let look = look_of(&config);
     let prefs = config.amber.clone();
+    let tools = archive::Tools::find(&prefs.archivers);
+    clean_temp();
 
     let (reports, receiver) = channel::channel::<Report>();
     handle
@@ -404,6 +417,10 @@ pub fn run(start: Start) -> Result<(), String> {
         watch,
         prefs,
         config_watch,
+        tools,
+        opening: None,
+        after: None,
+        taken: 0,
         refresh: None,
         keyboard: None,
         pointer: None,
@@ -428,6 +445,7 @@ pub fn run(start: Start) -> Result<(), String> {
     if let Some(job) = &app.job {
         job.stop();
     }
+    let _ = std::fs::remove_dir_all(temp_dir(TEMP_VIEW, std::process::id()));
     let saved = app.prefs.remember.then(|| app.saved());
     crate::state::store(saved.as_ref());
     Ok(())
@@ -492,6 +510,7 @@ impl App {
             log::debug!("[amber] changed: {:?}", config.amber);
         }
         let old = std::mem::replace(&mut self.prefs, config.amber);
+        self.tools = archive::Tools::find(&self.prefs.archivers);
         let new = &self.prefs;
         if new.single != old.single {
             self.single = new.single;
@@ -805,9 +824,14 @@ impl App {
     }
 
     /// A name is taken while copying or moving: ask what to do.
-    fn conflict(&mut self, source: &Path, target: &Path) {
+    /// "Exists: replace?" `metas` (size, time) stand for a side not on the disk (an
+    /// entry of an archive).
+    fn conflict(&mut self, source: &Path, target: &Path, metas: (Meta, Meta)) {
         let lang = self.lang;
-        let about = |p: &Path| {
+        let about = |p: &Path, given: Option<(u64, i64)>| {
+            if let Some((size, mtime)) = given {
+                return format!("{} · {}", tr::size(lang, size), draw::date(mtime));
+            }
             let Ok(meta) = std::fs::symlink_metadata(p) else {
                 return String::new();
             };
@@ -829,8 +853,8 @@ impl App {
         let mut d = Dialog::message(
             format!("{} {name}", tr(lang, Msg::Exists)),
             vec![
-                format!("{}\t{}", tr(lang, Msg::ConflictNew), about(source)),
-                format!("{}\t{}", tr(lang, Msg::ConflictOld), about(target)),
+                format!("{}\t{}", tr(lang, Msg::ConflictNew), about(source, metas.0)),
+                format!("{}\t{}", tr(lang, Msg::ConflictOld), about(target, metas.1)),
             ],
         );
         d.action = Action::Conflict;
@@ -859,6 +883,12 @@ impl App {
         }
         if d.action == Action::Searching {
             self.finish_search();
+            return;
+        }
+        if d.action == Action::Opening {
+            if let Some((stop, _)) = self.opening.take() {
+                stop.store(true, Ordering::Relaxed);
+            }
             return;
         }
         let all = d.check.as_ref().is_some_and(|c| c.1);
@@ -901,7 +931,14 @@ impl App {
     fn enter(&mut self) {
         match self.panel().activate() {
             Ok(Activate::Entered) => self.free[self.active] = free_space(&self.panels[self.active].dir),
-            Ok(Activate::File(path)) => open(&path),
+            Ok(Activate::File(path)) => {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                match name.as_deref().and_then(archive::format_of) {
+                    Some(format) => self.read_archive(self.active, path, format, Some(String::new())),
+                    None => open(&path),
+                }
+            }
+            Ok(Activate::ArcFile(inner)) => self.take_out(inner, false),
             Ok(Activate::Nothing) => {}
             Err(e) => self.show_error(e.to_string(), Vec::new()),
         }
@@ -916,6 +953,16 @@ impl App {
 
     fn reload(&mut self) {
         for i in 0..2 {
+            if let Some(arc) = &self.panels[i].arc {
+                let (file, format, stamp) = (arc.file.clone(), arc.format, arc.stamp);
+                if !file.is_file() {
+                    // The archive went away: its folder.
+                    let dir = self.panels[i].dir.clone();
+                    let _ = self.panels[i].cd(&dir, None);
+                } else if panel::stamp(&file) != stamp {
+                    self.read_archive(i, file, format, None);
+                }
+            }
             if let Err(e) = self.panels[i].reload() {
                 // The folder went away: up to the first that is still there.
                 log::info!("{}: {e}", self.panels[i].dir.display());
@@ -971,6 +1018,13 @@ impl App {
                     Action::Rename(path),
                 ));
             }
+            Cmd::Copy if self.panels[a].arc.is_some() => self.extract_dialog(),
+            Cmd::Copy if self.panels[1 - a].arc.is_some() => self.zip_add_dialog(),
+            Cmd::Move if self.panels[a].arc.is_some() => {
+                self.show_error(tr(lang, Msg::NoMoveOut).into(), Vec::new());
+            }
+            Cmd::Pack => self.pack_dialog(),
+            Cmd::Unpack => self.unpack_dialog(),
             Cmd::Copy | Cmd::Move => {
                 let items = self.panels[a].targets();
                 let dest = self.panels[1 - a].dir.display().to_string();
@@ -988,6 +1042,23 @@ impl App {
                     String::new(),
                     Action::NewFolder,
                 ));
+            }
+            Cmd::Trash if self.panels[a].arc.is_some() => {
+                let panel = &self.panels[a];
+                let remove = panel.arc_targets();
+                let name = panel
+                    .arc
+                    .as_ref()
+                    .map(|arc| file_name(&arc.file))
+                    .unwrap_or_default();
+                let prompt = tr(lang, Msg::ArcDeleteAsk)
+                    .replace("{n}", &remove.len().to_string())
+                    .replace("{name}", &name);
+                let names = remove
+                    .iter()
+                    .map(|r| r.rsplit('/').next().unwrap_or(r).to_string())
+                    .collect();
+                self.ask(prompt, Action::ArcDelete(remove), names);
             }
             Cmd::Trash if self.panels[a].in_trash() => self.cmd(Cmd::Delete),
             Cmd::Trash => {
@@ -1152,7 +1223,38 @@ impl App {
                     Err(e) => self.show_error(e.to_string(), Vec::new()),
                 }
             }
-            Action::Copy(_) | Action::Move(_) | Action::Goto if line.trim().is_empty() => {}
+            Action::Copy(_) | Action::Move(_) | Action::Goto | Action::Pack(_) | Action::Extract { .. }
+                if line.trim().is_empty() => {}
+            Action::Extract { file, format, pick } => {
+                let dest = self.resolve(&line);
+                if let Err(e) = std::fs::create_dir_all(&dest) {
+                    self.show_error(format!("{}: {e}", dest.display()), Vec::new());
+                    return;
+                }
+                let n = pick.wanted.len().max(1);
+                self.run_archive(Kind::Extract, n, move |w, tools| {
+                    archive::extract(w, &file, format, tools, &pick, &dest);
+                });
+            }
+            Action::Pack(items) => self.pack(items, &line),
+            Action::ZipAdd(items) => {
+                let Some(arc) = &self.panels[1 - self.active].arc else {
+                    return;
+                };
+                let (file, base) = (arc.file.clone(), arc.inner.clone());
+                self.run_archive(Kind::Update, items.len(), move |w, _| {
+                    archive::zip_update(w, &file, &[], &items, &base);
+                });
+            }
+            Action::ArcDelete(remove) => {
+                let Some(arc) = &self.panels[self.active].arc else {
+                    return;
+                };
+                let (file, base) = (arc.file.clone(), arc.inner.clone());
+                self.run_archive(Kind::Update, remove.len(), move |w, _| {
+                    archive::zip_update(w, &file, &remove, &[], &base);
+                });
+            }
             Action::Copy(items) => self.start_job(Kind::Copy, items, Some(self.resolve(&line))),
             Action::Move(items) => self.start_job(Kind::Move, items, Some(self.resolve(&line))),
             Action::Trash(items) => self.start_job(Kind::Trash, items, None),
@@ -1204,6 +1306,7 @@ impl App {
             | Action::Perms(_)
             | Action::MultiRename(_)
             | Action::Searching
+            | Action::Opening
             | Action::Close => {}
         }
     }
@@ -1218,6 +1321,15 @@ impl App {
 
     /// F3: a file in the viewer, a folder's properties (its size).
     fn view(&mut self) {
+        let p = &self.panels[self.active];
+        if let Some(arc) = &p.arc {
+            // Taken out first, then viewed.
+            if let Some(e) = p.current().filter(|e| !e.is_parent() && !e.dir) {
+                let inner = archive::join(&arc.inner, &e.name);
+                self.take_out(inner, true);
+            }
+            return;
+        }
         let Some(path) = self.current_path() else {
             return;
         };
@@ -1225,6 +1337,10 @@ impl App {
             self.properties(path);
             return;
         }
+        self.view_path(path);
+    }
+
+    fn view_path(&mut self, path: PathBuf) {
         let v = Viewer::open(&path);
         if matches!(v.body, Body::Loading) {
             let tx = self.reports.clone();
@@ -1809,6 +1925,8 @@ impl App {
                 item(Cmd::Rename, Msg::Rename, "F2", "edit-rename", self),
                 item(Cmd::MultiRename, Msg::MultiRename, "Ctrl+M", "edit-rename", self),
                 item(Cmd::Trash, Msg::ToTrash, "F8", "user-trash", self),
+                item(Cmd::Pack, Msg::Pack, "Alt+F5", "package-x-generic", self),
+                item(Cmd::Unpack, Msg::Unpack, "Alt+F9", "package-x-generic", self),
                 None,
                 item(Cmd::ClipCopy, Msg::ClipCopy, "Ctrl+C", "edit-copy", self),
                 item(Cmd::ClipCut, Msg::ClipCut, "Ctrl+X", "edit-cut", self),
@@ -1822,7 +1940,7 @@ impl App {
                 ),
                 item(Cmd::Perms, Msg::ChangePerms, "", "emblem-readonly", self),
             ];
-            if trash {
+            if trash || self.panels[panel].arc.is_some() {
                 items.retain(|it| it.as_ref().is_none_or(|it| it.enabled));
             }
             items
@@ -1888,6 +2006,270 @@ impl App {
         }));
     }
 
+    /// Read the archive `file` in a thread, to show it in panel `side` at `inner`
+    /// (Enter) or, with `None`, again where it is shown (it changed).
+    fn read_archive(&mut self, side: usize, file: PathBuf, format: Format, inner: Option<String>) {
+        if !self.tools.can_read(format) {
+            if inner.is_some() {
+                self.missing_program(if format == Format::Rar { "unrar" } else { "7z" });
+            }
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        if inner.is_some() {
+            if let Some((old, _)) = self.opening.take() {
+                old.store(true, Ordering::Relaxed);
+            }
+            self.opening = Some((stop.clone(), file.clone()));
+            let shown = file.clone();
+            let _ = self
+                .handle
+                .insert_source(Timer::from_duration(OPENING_SHOWN), move |_, _, app| {
+                    if app.dialog.is_none() && app.opening.as_ref().is_some_and(|(_, f)| *f == shown) {
+                        let prompt = tr(app.lang, Msg::Reading).replace("{name}", &file_name(&shown));
+                        let mut d = Dialog::message(prompt, Vec::new());
+                        d.action = Action::Opening;
+                        d.icon = Some("package-x-generic");
+                        d.buttons = vec![(tr(app.lang, Msg::Stop).into(), Press::Cancel)];
+                        app.dialog = Some(d);
+                        app.redraw();
+                    }
+                    TimeoutAction::Drop
+                });
+        }
+        let tx = self.reports.clone();
+        let tools = self.tools.clone();
+        std::thread::spawn(move || {
+            let items = archive::list(&file, format, &tools, &stop).map_err(|e| e.to_string());
+            if !stop.load(Ordering::Relaxed) {
+                let _ = tx.send(Report::Listed {
+                    side,
+                    file,
+                    format,
+                    inner,
+                    items,
+                });
+            }
+        });
+    }
+
+    fn listed(
+        &mut self,
+        side: usize,
+        file: PathBuf,
+        format: Format,
+        inner: Option<String>,
+        items: Result<Vec<archive::Item>, String>,
+    ) {
+        let Some(inner) = inner else {
+            // Read again: only if the panel still shows it.
+            if let Ok(items) = items
+                && self.panels[side].arc.as_ref().is_some_and(|a| a.file == file)
+            {
+                self.panels[side].relisted(items);
+            }
+            return;
+        };
+        if !self.opening.as_ref().is_some_and(|(_, f)| *f == file) {
+            return;
+        }
+        self.opening = None;
+        if self.dialog.as_ref().is_some_and(|d| d.action == Action::Opening) {
+            self.dialog = None;
+        }
+        match items {
+            Ok(items) => {
+                log::info!("archive: {} entries in {}", items.len(), file.display());
+                self.panels[side].open_archive(&file, format, items, &inner);
+                self.free[side] = free_space(&self.panels[side].dir);
+            }
+            Err(e) => self.show_error(tr(self.lang, Msg::CannotRead).into(), vec![e]),
+        }
+    }
+
+    fn missing_program(&mut self, program: &str) {
+        let lang = self.lang;
+        let mut d = Dialog::message(
+            tr(lang, Msg::NeedsProgram).replace("{p}", program),
+            vec![tr(lang, Msg::InstallHint).into()],
+        );
+        d.icon = Some("dialog-warning");
+        self.dialog = Some(d);
+    }
+
+    /// Archive work in a thread, with its progress in the bar.
+    fn run_archive(
+        &mut self,
+        kind: Kind,
+        items: usize,
+        work: impl FnOnce(&mut Worker, &archive::Tools) + Send + 'static,
+    ) {
+        if self.job.is_some() {
+            return;
+        }
+        let tx = self.reports.clone();
+        let tools = self.tools.clone();
+        self.job = Some(ops::start_task(
+            kind,
+            items,
+            move |r| {
+                let _ = tx.send(r);
+            },
+            move |w| work(w, &tools),
+        ));
+    }
+
+    /// Take the file `inner` of the shown archive out to a folder of its own, then
+    /// view it (F3) or open it with its program (Enter).
+    fn take_out(&mut self, inner: String, view: bool) {
+        let Some(arc) = &self.panels[self.active].arc else {
+            return;
+        };
+        if self.job.is_some() {
+            return;
+        }
+        let (file, format, base) = (arc.file.clone(), arc.format, arc.inner.clone());
+        self.taken += 1;
+        let which = if view { TEMP_VIEW } else { TEMP_OPEN };
+        let dest = temp_dir(which, std::process::id()).join(self.taken.to_string());
+        if let Err(e) = std::fs::create_dir_all(&dest) {
+            self.show_error(format!("{}: {e}", dest.display()), Vec::new());
+            return;
+        }
+        let name = inner.rsplit('/').next().unwrap_or(&inner).to_string();
+        self.after = Some((view, dest.join(name)));
+        let pick = Pick {
+            wanted: vec![inner],
+            base,
+        };
+        self.run_archive(Kind::Extract, 1, move |w, tools| {
+            archive::extract(w, &file, format, tools, &pick, &dest);
+        });
+    }
+
+    /// F5 in an archive: take out what is marked (or under the cursor).
+    fn extract_dialog(&mut self) {
+        let a = self.active;
+        let Some(arc) = &self.panels[a].arc else {
+            return;
+        };
+        let wanted = self.panels[a].arc_targets();
+        let n = wanted.len().to_string();
+        let action = Action::Extract {
+            file: arc.file.clone(),
+            format: arc.format,
+            pick: Pick {
+                wanted,
+                base: arc.inner.clone(),
+            },
+        };
+        let dest = self.panels[1 - a].dir.display().to_string();
+        let prompt = tr(self.lang, Msg::ExtractAsk).replace("{n}", &n);
+        self.dialog = Some(Dialog::input(prompt, dest, action));
+    }
+
+    /// F5 towards an archive: add to it, if it is a ZIP.
+    fn zip_add_dialog(&mut self) {
+        let a = self.active;
+        let Some(arc) = &self.panels[1 - a].arc else {
+            return;
+        };
+        let lang = self.lang;
+        if !arc.format.writable() {
+            self.show_error(tr(lang, Msg::ReadOnlyArchive).into(), Vec::new());
+            return;
+        }
+        let name = file_name(&arc.file);
+        let items = self.panels[a].targets();
+        let prompt = tr(lang, Msg::AddToArchive)
+            .replace("{n}", &items.len().to_string())
+            .replace("{name}", &name);
+        let names = Self::names(&items);
+        self.ask(prompt, Action::ZipAdd(items), names);
+    }
+
+    /// Alt+F5: the name of the new archive, its kind by the ending typed.
+    fn pack_dialog(&mut self) {
+        let a = self.active;
+        let items = self.panels[a].targets();
+        let stem = match items.as_slice() {
+            [one] if !one.is_dir() => one.file_stem(),
+            [one] => one.file_name(),
+            _ => self.panels[a].dir.file_name(),
+        }
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "archive".into());
+        let out = self.panels[1 - a].dir.join(format!("{stem}.zip"));
+        let lang = self.lang;
+        let prompt = tr(lang, Msg::PackAsk).replace("{n}", &items.len().to_string());
+        let mut d = Dialog::input(prompt, out.display().to_string(), Action::Pack(items));
+        let endings = archive::pack_endings(&self.tools).join("  ");
+        d.lines = vec![tr(lang, Msg::PackHint).replace("{list}", &endings)];
+        self.dialog = Some(d);
+    }
+
+    fn pack(&mut self, items: Vec<PathBuf>, line: &str) {
+        let out = self.resolve(line);
+        let lang = self.lang;
+        let name = file_name(&out);
+        let Some(format) = archive::format_of(&name) else {
+            self.show_error(tr(lang, Msg::UnknownArchive).into(), vec![name]);
+            return;
+        };
+        match format {
+            Format::SevenZip if self.tools.sevenzip.is_none() => return self.missing_program("7z"),
+            Format::Rar if self.tools.rar.is_none() => return self.missing_program("rar"),
+            _ => {}
+        }
+        if items.iter().any(|i| out.starts_with(i)) {
+            // Into itself: it would pack its own growing file.
+            self.show_error(tr(lang, Msg::Failed).into(), vec![out.display().to_string()]);
+            return;
+        }
+        if out.symlink_metadata().is_ok() {
+            if format == Format::Zip && out.is_file() {
+                self.run_archive(Kind::Update, items.len(), move |w, _| {
+                    archive::zip_update(w, &out, &[], &items, "");
+                });
+            } else {
+                self.show_error(tr(lang, Msg::Exists).into(), vec![name]);
+            }
+            return;
+        }
+        self.run_archive(Kind::Pack, items.len(), move |w, tools| {
+            archive::pack(w, &items, &out, format, tools);
+        });
+    }
+
+    /// Alt+F9: the whole archive under the cursor (or the one shown) out.
+    fn unpack_dialog(&mut self) {
+        let a = self.active;
+        let (file, format) = match &self.panels[a].arc {
+            Some(arc) => (arc.file.clone(), arc.format),
+            None => {
+                let Some(path) = self.current_path() else {
+                    return;
+                };
+                let Some(format) = archive::format_of(&file_name(&path)) else {
+                    return;
+                };
+                (path, format)
+            }
+        };
+        if !self.tools.can_read(format) {
+            self.missing_program(if format == Format::Rar { "unrar" } else { "7z" });
+            return;
+        }
+        let prompt = tr(self.lang, Msg::UnpackAsk).replace("{name}", &file_name(&file));
+        let dest = self.panels[1 - a].dir.display().to_string();
+        let action = Action::Extract {
+            file,
+            format,
+            pick: Pick::default(),
+        };
+        self.dialog = Some(Dialog::input(prompt, dest, action));
+    }
+
     fn report(&mut self, report: Report) {
         match report {
             Report::Progress(progress) => {
@@ -1895,13 +2277,25 @@ impl App {
                     job.progress = progress;
                 }
             }
-            Report::Conflict { source, target } => self.conflict(&source, &target),
+            Report::Conflict {
+                source,
+                target,
+                source_meta,
+                target_meta,
+            } => self.conflict(&source, &target, (source_meta, target_meta)),
             Report::Size { path, tally, done } => self.counted(&path, tally, done),
             Report::Found {
                 entries,
                 scanned,
                 done,
             } => self.found(entries, scanned, done),
+            Report::Listed {
+                side,
+                file,
+                format,
+                inner,
+                items,
+            } => self.listed(side, file, format, inner, items),
             Report::Picture { path, picture } => {
                 if let Some(v) = &mut self.viewer
                     && v.path == path
@@ -1917,10 +2311,21 @@ impl App {
                 if self.dialog.as_ref().is_some_and(|d| d.action == Action::Conflict) {
                     self.dialog = None;
                 }
-                self.panels[self.active].marked.clear();
+                let after = self.after.take();
+                if after.is_none() {
+                    self.panels[self.active].marked.clear();
+                }
                 self.reload();
                 if !errors.is_empty() {
                     self.show_error(tr(self.lang, Msg::Failed).into(), errors);
+                } else if let Some((view, path)) = after
+                    && path.exists()
+                {
+                    if view {
+                        self.view_path(path);
+                    } else {
+                        open(&path);
+                    }
                 }
             }
         }
@@ -2046,6 +2451,8 @@ impl App {
             Keysym::F4 => self.cmd(Cmd::Edit),
             Keysym::F5 if ctrl => self.cmd(Cmd::SortDate),
             Keysym::F6 if ctrl => self.cmd(Cmd::SortSize),
+            Keysym::F5 if alt => self.cmd(Cmd::Pack),
+            Keysym::F9 if alt => self.cmd(Cmd::Unpack),
             Keysym::F5 => self.cmd(Cmd::Copy),
             Keysym::F6 => self.cmd(Cmd::Move),
             Keysym::F7 if alt => self.cmd(Cmd::Search),
@@ -2392,6 +2799,51 @@ fn open_uri(what: impl AsRef<std::ffi::OsStr>) {
     }
 }
 
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Files taken out of archives to view; removed when amber ends.
+const TEMP_VIEW: &str = "amber-view-";
+/// Files taken out to open with other programs, which may still read them after
+/// amber ends: removed at a later start, once the amber that made them is gone.
+const TEMP_OPEN: &str = "amber-open-";
+
+fn temp_dir(which: &str, pid: u32) -> PathBuf {
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|d| !d.is_empty())
+        .map_or_else(std::env::temp_dir, PathBuf::from);
+    base.join(format!("{which}{pid}"))
+}
+
+/// Remove what ended ambers left (only ours: our folders, not links).
+fn clean_temp() {
+    use std::os::unix::fs::MetadataExt;
+    let Some(base) = temp_dir("", 0).parent().map(Path::to_path_buf) else {
+        return;
+    };
+    let Ok(me) = std::fs::metadata("/proc/self").map(|m| m.uid()) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&base) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let pid = [TEMP_VIEW, TEMP_OPEN]
+            .iter()
+            .find_map(|w| name.strip_prefix(w))
+            .and_then(|p| p.parse::<u32>().ok());
+        let Some(pid) = pid else { continue };
+        let ours = entry.metadata().is_ok_and(|m| m.is_dir() && m.uid() == me);
+        if ours && !Path::new(&format!("/proc/{pid}")).exists() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// The slot of a shown tab (its panel is in `App::panels`).
 fn placeholder() -> Panel {
     Panel::empty(Path::new("/"), None)
@@ -2539,6 +2991,15 @@ fn state_of(
     cmd: Cmd,
 ) -> menu::State {
     let p = &panels[active];
+    let other = &panels[1 - active];
+    if p.arc.is_some()
+        && let Some(enabled) = arc_state(p, other, busy, cmd)
+    {
+        return menu::State {
+            enabled,
+            checked: None,
+        };
+    }
     let in_trash = p.in_trash();
     // Search results: no new folders or pasting there, renaming in their own folders.
     let results = p.found.is_some();
@@ -2555,7 +3016,15 @@ fn state_of(
         Cmd::Edit => (on_file && !in_trash, None),
         Cmd::Compare => (!single, None),
         Cmd::CloseTab | Cmd::NextTab => (tabs > 1, None),
-        Cmd::Copy | Cmd::Move | Cmd::Trash => (has_targets && !busy, None),
+        Cmd::Copy => (has_targets && !busy, None),
+        // Into an archive only by copying (to a ZIP).
+        Cmd::Move => (has_targets && !busy && other.arc.is_none(), None),
+        Cmd::Trash => (has_targets && !busy, None),
+        Cmd::Pack => (has_targets && !busy && !in_trash, None),
+        Cmd::Unpack => (
+            on_file && !busy && p.current().is_some_and(|e| archive::format_of(&e.name).is_some()),
+            None,
+        ),
         Cmd::ClipCopy => (has_targets, None),
         Cmd::ClipCut => (has_targets && !in_trash, None),
         Cmd::Search => (!busy, None),
@@ -2574,6 +3043,37 @@ fn state_of(
         _ => (true, None),
     };
     menu::State { enabled, checked }
+}
+
+/// What a panel showing an archive changes: `None` for what works as anywhere
+/// (moving about, marking, sorting, tabs).
+fn arc_state(p: &Panel, other: &Panel, busy: bool, cmd: Cmd) -> Option<bool> {
+    let writable = p.arc.as_ref().is_some_and(|a| a.format.writable());
+    let has_targets = !p.arc_targets().is_empty();
+    let on_file = p.current().is_some_and(|e| !e.is_parent() && !e.dir);
+    Some(match cmd {
+        Cmd::View => on_file && !busy,
+        Cmd::Copy => has_targets && !busy && other.arc.is_none(),
+        // Says why not (F6 is only copying out of an archive).
+        Cmd::Move => has_targets,
+        Cmd::Trash => has_targets && writable && !busy,
+        Cmd::Unpack => !busy,
+        Cmd::Edit
+        | Cmd::Properties
+        | Cmd::Perms
+        | Cmd::Rename
+        | Cmd::MultiRename
+        | Cmd::NewFolder
+        | Cmd::Pack
+        | Cmd::ClipCopy
+        | Cmd::ClipCut
+        | Cmd::Paste
+        | Cmd::Search
+        | Cmd::AddFavourite
+        | Cmd::Restore
+        | Cmd::Delete => false,
+        _ => return None,
+    })
 }
 
 impl CompositorHandler for App {

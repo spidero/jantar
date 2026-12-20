@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use iced::widget::{button, checkbox, column, pick_list, row, rule, text};
+use iced::widget::{button, checkbox, column, pick_list, row, rule, text, text_input};
 use iced::{Element, Length};
 use jantar_config::{AmberSort, Config, Lang};
 
@@ -57,6 +57,9 @@ pub enum Message {
     Font(FontChoice),
     ConfirmTrash(bool),
     Remember(bool),
+    SevenZip(String),
+    Unrar(String),
+    Rar(String),
     /// Show the default applications page (handled by the window).
     Defaults,
 }
@@ -75,6 +78,9 @@ impl AmberPage {
             Message::Font(c) => Write::Int(&["amber", "font_size"], i64::from(c.size)),
             Message::ConfirmTrash(on) => Write::Bool(&["amber", "confirm_trash"], on),
             Message::Remember(on) => Write::Bool(&["amber", "remember"], on),
+            Message::SevenZip(v) => Write::Str(&["amber", "archivers", "sevenzip"], v),
+            Message::Unrar(v) => Write::Str(&["amber", "archivers", "unrar"], v),
+            Message::Rar(v) => Write::Str(&["amber", "archivers", "rar"], v),
             Message::Defaults => return None,
         })
     }
@@ -100,6 +106,34 @@ impl AmberPage {
         if !fonts.iter().any(|c| c.size == size) {
             fonts.push(font(size));
         }
+        let arc = &a.archivers;
+        let found = |path: Option<std::path::PathBuf>| -> Element<'a, Message> {
+            match path {
+                Some(p) => text(t(Msg::AmberFound).replace("{}", &p.display().to_string()))
+                    .size(12)
+                    .style(text::success)
+                    .into(),
+                None => text(t(Msg::AmberNotFound)).size(12).style(text::danger).into(),
+            }
+        };
+        let seven = arc.sevenzip_path();
+        let unrar = arc.unrar_path();
+        // Without unrar, RAR still opens through 7-Zip.
+        let unrar_status = if unrar.is_none() && seven.is_some() {
+            text(t(Msg::AmberRarBy7z)).size(12).style(text::secondary).into()
+        } else {
+            found(unrar)
+        };
+        let program = |label, value: &'a str, hint, on: fn(String) -> Message, status| {
+            labeled(
+                label,
+                row![text_input(hint, value).on_input(on).width(220), status,]
+                    .spacing(12)
+                    .align_y(iced::Center)
+                    .into(),
+            )
+        };
+        let cmd = |s: &'a str| text(s).size(13).font(iced::Font::MONOSPACE);
         column![
             text(t(Msg::AmberTitle)).size(22),
             rule::horizontal(1),
@@ -134,6 +168,37 @@ impl AmberPage {
             rule::horizontal(1),
             text(t(Msg::AmberDefaultsHelp)).size(12).style(text::secondary),
             button(text(t(Msg::AmberDefaultsButton))).on_press(Message::Defaults),
+            rule::horizontal(1),
+            text(t(Msg::AmberArchivers)).size(18),
+            text(t(Msg::AmberArchiversHelp)).size(12).style(text::secondary),
+            program(
+                t(Msg::AmberSevenZip),
+                &arc.sevenzip,
+                "7z",
+                Message::SevenZip,
+                found(seven)
+            ),
+            program(
+                t(Msg::AmberUnrar),
+                &arc.unrar,
+                "unrar",
+                Message::Unrar,
+                unrar_status
+            ),
+            program(
+                t(Msg::AmberRar),
+                &arc.rar,
+                "rar",
+                Message::Rar,
+                found(arc.rar_path())
+            ),
+            text(t(Msg::AmberInstall)),
+            column![
+                cmd("Debian 13, Ubuntu 24.04+:  sudo apt install 7zip unrar rar"),
+                cmd("Arch:                      sudo pacman -S 7zip unrar"),
+            ]
+            .spacing(4),
+            text(t(Msg::AmberNonFree)).size(12).style(text::secondary),
         ]
         .spacing(16)
         .width(Length::Fill)

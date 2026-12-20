@@ -5,6 +5,7 @@
 //! Trash alone opens in one panel.
 
 mod app;
+mod archive;
 mod dialog;
 mod dnd;
 mod draw;

@@ -5,6 +5,9 @@ use std::collections::HashSet;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::archive::{self, Format};
 
 /// One line of a panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,7 +122,88 @@ pub enum Activate {
     Entered,
     /// A file to open with its program.
     File(PathBuf),
+    /// A file inside the shown archive, by its inner path.
+    ArcFile(String),
     Nothing,
+}
+
+/// An archive shown as a folder.
+#[derive(Debug, Clone)]
+pub struct ArcView {
+    pub file: PathBuf,
+    pub format: Format,
+    /// The folder inside shown, "" for its root.
+    pub inner: String,
+    pub items: Arc<Vec<archive::Item>>,
+    /// The archive's time when it was listed: another one lists it again.
+    pub stamp: Option<std::time::SystemTime>,
+}
+
+impl ArcView {
+    /// The entries of `inner`: what lies directly in it, folders also when the
+    /// archive names only what they hold.
+    fn entries(&self, show_hidden: bool) -> Vec<Entry> {
+        let mut out: Vec<Entry> = Vec::new();
+        let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for item in self.items.iter() {
+            let rest = if self.inner.is_empty() {
+                item.path.as_str()
+            } else {
+                match item
+                    .path
+                    .strip_prefix(self.inner.as_str())
+                    .and_then(|r| r.strip_prefix('/'))
+                {
+                    Some(r) => r,
+                    None => continue,
+                }
+            };
+            let (name, deeper) = match rest.split_once('/') {
+                Some((n, _)) => (n, true),
+                None => (rest, false),
+            };
+            if name.is_empty() || (!show_hidden && name.starts_with('.')) {
+                continue;
+            }
+            let entry = if deeper {
+                Entry {
+                    name: name.to_string(),
+                    dir: true,
+                    link: false,
+                    size: 0,
+                    mtime: 0,
+                }
+            } else {
+                Entry {
+                    name: name.to_string(),
+                    dir: item.dir,
+                    link: item.link,
+                    size: item.size,
+                    mtime: item.mtime,
+                }
+            };
+            match seen.get(name) {
+                // The entry itself is better than a folder made up from its contents.
+                Some(&i) if !deeper => {
+                    out[i] = Entry {
+                        dir: out[i].dir || entry.dir,
+                        ..entry
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    seen.insert(name.to_string(), out.len());
+                    out.push(entry);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The time of `file`, to see that it changed.
+pub fn stamp(file: &Path) -> Option<std::time::SystemTime> {
+    file.metadata().and_then(|m| m.modified()).ok()
 }
 
 pub struct Panel {
@@ -139,6 +223,8 @@ pub struct Panel {
     /// Search results (Alt+F7) in place of the listing: what was looked for. The
     /// names are then paths under `dir`, and ".." leaves the results.
     pub found: Option<String>,
+    /// An archive shown in place of the folder; `dir` is then the folder it is in.
+    pub arc: Option<ArcView>,
 }
 
 /// How many folders the history keeps.
@@ -167,7 +253,100 @@ impl Panel {
             back: Vec::new(),
             forward: Vec::new(),
             found: None,
+            arc: None,
         }
+    }
+
+    /// The archive's listing in place of the folder.
+    fn arc_entries(&self, arc: &ArcView) -> Vec<Entry> {
+        let mut entries = arc.entries(self.show_hidden);
+        sort_entries(self.sort, &mut entries);
+        entries.insert(0, Entry::parent());
+        entries
+    }
+
+    /// Show the archive `file` (listed as `items`) at its folder `inner`, as a step
+    /// of the history.
+    pub fn open_archive(&mut self, file: &Path, format: Format, items: Vec<archive::Item>, inner: &str) {
+        let Some(parent) = file.parent() else {
+            return;
+        };
+        if self.arc.is_none() && self.dir != parent {
+            self.back.push(self.dir.clone());
+            self.forward.clear();
+        } else if self.arc.is_none() {
+            self.back.push(self.dir.clone());
+        }
+        self.dir = parent.to_path_buf();
+        let arc = ArcView {
+            file: file.to_path_buf(),
+            format,
+            inner: inner.to_string(),
+            items: Arc::new(items),
+            stamp: stamp(file),
+        };
+        self.found = None;
+        self.arc = Some(arc);
+        self.arc_cd(inner, None);
+    }
+
+    /// The archive listed again (it changed); the folder inside stays when it is
+    /// still there.
+    pub fn relisted(&mut self, items: Vec<archive::Item>) {
+        let Some(arc) = &mut self.arc else { return };
+        arc.items = Arc::new(items);
+        arc.stamp = stamp(&arc.file);
+        let mut inner = arc.inner.clone();
+        while !inner.is_empty()
+            && !arc
+                .items
+                .iter()
+                .any(|i| archive::under(&i.path, &inner) && i.path != inner)
+            && !arc.items.iter().any(|i| i.path == inner && i.dir)
+        {
+            inner = inner
+                .rsplit_once('/')
+                .map_or(String::new(), |(p, _)| p.to_string());
+        }
+        if inner == arc.inner {
+            let _ = self.reload();
+        } else {
+            self.arc_cd(&inner, None);
+        }
+    }
+
+    /// Into the folder `inner` of the shown archive.
+    fn arc_cd(&mut self, inner: &str, select: Option<&str>) {
+        let Some(arc) = &mut self.arc else { return };
+        arc.inner = inner.to_string();
+        let arc = arc.clone();
+        self.entries = self.arc_entries(&arc);
+        self.marked.clear();
+        self.top = 0;
+        self.cursor = select
+            .and_then(|n| self.entries.iter().position(|e| e.name == n))
+            .unwrap_or(0);
+    }
+
+    /// The inner paths an operation in the shown archive works on: the marked
+    /// entries, else the one under the cursor.
+    pub fn arc_targets(&self) -> Vec<String> {
+        let Some(arc) = &self.arc else {
+            return Vec::new();
+        };
+        let names: Vec<&str> = if self.marked.is_empty() {
+            self.current()
+                .filter(|e| !e.is_parent())
+                .map(|e| vec![e.name.as_str()])
+                .unwrap_or_default()
+        } else {
+            self.entries
+                .iter()
+                .filter(|e| self.marked.contains(&e.name))
+                .map(|e| e.name.as_str())
+                .collect()
+        };
+        names.into_iter().map(|n| archive::join(&arc.inner, n)).collect()
     }
 
     /// The listing of `dir`: "..", folders, then files, each group in the panel's order.
@@ -222,7 +401,9 @@ impl Panel {
     /// Read the directory again; the cursor stays on the same name when it is still there.
     pub fn reload(&mut self) -> io::Result<()> {
         let current = self.current().map(|e| e.name.clone());
-        self.entries = if self.found.is_some() {
+        self.entries = if let Some(arc) = &self.arc {
+            self.arc_entries(arc)
+        } else if self.found.is_some() {
             self.refresh_found()
         } else {
             self.read(&self.dir.clone())?
@@ -241,6 +422,7 @@ impl Panel {
         self.dir = dir.to_path_buf();
         self.entries = entries;
         self.found = None;
+        self.arc = None;
         self.marked.clear();
         self.top = 0;
         self.cursor = select
@@ -252,8 +434,9 @@ impl Panel {
     /// Show `dir` as a step of the history (entering, going up, a typed path).
     pub fn go(&mut self, dir: &Path, select: Option<&str>) -> io::Result<()> {
         let from = self.dir.clone();
+        let was_arc = self.arc.is_some();
         self.cd(dir, select)?;
-        if from != self.dir {
+        if from != self.dir && !was_arc {
             self.back.push(from);
             if self.back.len() > HISTORY {
                 self.back.remove(0);
@@ -320,6 +503,14 @@ impl Panel {
         if entry.is_parent() {
             return self.up().map(|_| Activate::Entered);
         }
+        if let Some(arc) = &self.arc {
+            let inner = archive::join(&arc.inner, &entry.name);
+            if entry.dir {
+                self.arc_cd(&inner, None);
+                return Ok(Activate::Entered);
+            }
+            return Ok(Activate::ArcFile(inner));
+        }
         let path = self.dir.join(&entry.name);
         if entry.dir {
             self.go(&path, None)?;
@@ -334,6 +525,24 @@ impl Panel {
         // Out of the results, back to the folder searched.
         if self.found.is_some() {
             self.cd(&self.dir.clone(), None)?;
+            return Ok(true);
+        }
+        if let Some(arc) = &self.arc {
+            match arc.inner.rsplit_once('/') {
+                _ if arc.inner.is_empty() => {
+                    // Out of the archive, the cursor on it.
+                    let name = arc.file.file_name().map(|n| n.to_string_lossy().into_owned());
+                    self.cd(&self.dir.clone(), name.as_deref())?;
+                }
+                Some((parent, left)) => {
+                    let (parent, left) = (parent.to_string(), left.to_string());
+                    self.arc_cd(&parent, Some(&left));
+                }
+                None => {
+                    let left = arc.inner.clone();
+                    self.arc_cd("", Some(&left));
+                }
+            }
             return Ok(true);
         }
         if !self.has_parent(&self.dir) {
@@ -395,7 +604,10 @@ impl Panel {
 
     /// What an operation works on: the marked entries, else the one under the cursor.
     pub fn targets(&self) -> Vec<PathBuf> {
-        if self.marked.is_empty() {
+        if self.arc.is_some() {
+            // Not on the disk: see `arc_targets`.
+            Vec::new()
+        } else if self.marked.is_empty() {
             self.current()
                 .filter(|e| !e.is_parent())
                 .map(|e| vec![self.dir.join(&e.name)])
@@ -531,6 +743,48 @@ mod tests {
 
     fn names(p: &Panel) -> Vec<&str> {
         p.entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn an_archive_as_a_folder() {
+        let dir = tmp("arc");
+        let file = dir.join("a.zip");
+        std::fs::write(&file, b"x").expect("write");
+        let mut p = Panel::new(&dir, None).expect("panel");
+        let item = |path: &str, dir: bool| archive::Item {
+            path: path.into(),
+            dir,
+            link: false,
+            size: 1,
+            mtime: 0,
+        };
+        // "docs" is named only by what it holds.
+        let items = vec![
+            item("readme.txt", false),
+            item("docs/x/y.txt", false),
+            item("src", true),
+            item("src/m.rs", false),
+        ];
+        p.open_archive(&file, Format::Zip, items, "");
+        assert_eq!(names(&p), ["..", "docs", "src", "readme.txt"]);
+        assert_eq!(p.back, std::slice::from_ref(&dir));
+        p.set_cursor(1);
+        assert!(matches!(p.activate(), Ok(Activate::Entered)));
+        assert_eq!(names(&p), ["..", "x"]);
+        p.set_cursor(1);
+        assert!(matches!(p.activate(), Ok(Activate::Entered)));
+        p.set_cursor(1);
+        assert!(matches!(p.activate(), Ok(Activate::ArcFile(ref f)) if f == "docs/x/y.txt"));
+        assert_eq!(p.arc_targets(), ["docs/x/y.txt"]);
+        assert!(p.targets().is_empty());
+        p.up().expect("up");
+        p.up().expect("up");
+        assert_eq!(p.current().map(|e| e.name.as_str()), Some("docs"));
+        p.up().expect("up");
+        // Out, the cursor on the archive.
+        assert!(p.arc.is_none());
+        assert_eq!(p.current().map(|e| e.name.as_str()), Some("a.zip"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

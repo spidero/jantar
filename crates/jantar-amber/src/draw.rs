@@ -416,6 +416,17 @@ pub fn shown_path(panel: &Panel, lang: Lang, home: Option<&Path>) -> String {
 }
 
 fn folder_path(panel: &Panel, lang: Lang, home: Option<&Path>) -> String {
+    if let Some(arc) = &panel.arc {
+        // Inside an archive: its folder, its name, the folder inside.
+        let name = arc.file.file_name().unwrap_or_default().to_string_lossy();
+        let dir = disk_path(panel, home);
+        let dir = dir.trim_end_matches('/');
+        return if arc.inner.is_empty() {
+            format!("{dir}/{name}")
+        } else {
+            format!("{dir}/{name}/{}", arc.inner)
+        };
+    }
     if let Some(root) = &panel.trash_root
         && let Ok(rest) = panel.dir.strip_prefix(root)
     {
@@ -427,6 +438,10 @@ fn folder_path(panel: &Panel, lang: Lang, home: Option<&Path>) -> String {
             format!("{trash}/{rest}")
         };
     }
+    disk_path(panel, home)
+}
+
+fn disk_path(panel: &Panel, home: Option<&Path>) -> String {
     match home.and_then(|h| panel.dir.strip_prefix(h).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~/{}", rest.display()),
@@ -986,7 +1001,8 @@ fn draw_panel(
         let ss = style(look, lay.px, sub);
         let w = text.measure(&size, &ss).0;
         text.draw(pm, &size, &ss, size_right.saturating_sub(w) as i32, ty, clip);
-        if show_date && !entry.is_parent() {
+        // mtime 0: unknown (a folder only implied inside an archive).
+        if show_date && !entry.is_parent() && entry.mtime != 0 {
             text.draw(pm, &date(entry.mtime), &ss, date_x as i32, ty, clip);
         }
     }
@@ -1068,6 +1084,9 @@ fn draw_bar(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, scene: 
             Kind::Move => Msg::Moving,
             Kind::Trash => Msg::Trashing,
             Kind::Delete => Msg::Deleting,
+            Kind::Extract => Msg::Extracting,
+            Kind::Pack => Msg::Packing,
+            Kind::Update => Msg::Updating,
         };
         let p = &job.progress;
         let part = p.part();

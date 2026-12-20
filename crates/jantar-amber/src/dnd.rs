@@ -152,7 +152,8 @@ impl App {
     /// The folder a drop on `target` goes into.
     fn dnd_dir(&self, target: (usize, Option<usize>)) -> Option<PathBuf> {
         let panel = &self.panels[target.0];
-        if panel.in_trash() {
+        // Not into an archive (F5 adds to a ZIP).
+        if panel.in_trash() || panel.arc.is_some() {
             return None;
         }
         match target.1.and_then(|i| panel.entries.get(i)) {

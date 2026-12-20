@@ -1205,6 +1205,76 @@ pub struct Amber {
     pub remember: bool,
     /// Favourite folders (Ctrl+D), in order: `~/...` or absolute paths.
     pub favourites: Vec<String>,
+    /// The programs for 7z and RAR archives (ZIP and tar need none).
+    pub archivers: AmberArchivers,
+}
+
+/// `[amber.archivers]`: a program name looked up in PATH, or a path (`~/...` allowed).
+/// Empty = the usual names.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AmberArchivers {
+    /// 7-Zip: reads and makes .7z, also reads .rar without unrar.
+    pub sevenzip: String,
+    /// Reads .rar.
+    pub unrar: String,
+    /// Makes .rar.
+    pub rar: String,
+}
+
+impl Default for AmberArchivers {
+    fn default() -> Self {
+        Self {
+            sevenzip: "7z".into(),
+            unrar: "unrar".into(),
+            rar: "rar".into(),
+        }
+    }
+}
+
+impl AmberArchivers {
+    /// 7-Zip as set, else the first of its usual names found.
+    pub fn sevenzip_path(&self) -> Option<std::path::PathBuf> {
+        find_program(&self.sevenzip, &["7z", "7zz", "7za"])
+    }
+
+    pub fn unrar_path(&self) -> Option<std::path::PathBuf> {
+        find_program(&self.unrar, &["unrar"])
+    }
+
+    pub fn rar_path(&self) -> Option<std::path::PathBuf> {
+        find_program(&self.rar, &["rar"])
+    }
+}
+
+/// A program: `setting` as a path (`~/` allowed) or a name looked up in PATH. An empty
+/// setting, or the first usual name, tries all of `names` in turn.
+pub fn find_program(setting: &str, names: &[&str]) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    let setting = setting.trim();
+    let runnable = |p: &Path| {
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if setting.contains('/') {
+        let path = match setting.strip_prefix("~/") {
+            Some(rest) => std::env::var_os("HOME").map(PathBuf::from)?.join(rest),
+            None => PathBuf::from(setting),
+        };
+        return runnable(&path).then_some(path);
+    }
+    let path = std::env::var_os("PATH")?;
+    let tried: Vec<&str> = if setting.is_empty() || names.first() == Some(&setting) {
+        names.to_vec()
+    } else {
+        vec![setting]
+    };
+    tried.iter().find_map(|name| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(name))
+            .find(|p| runnable(p))
+    })
 }
 
 impl Default for Amber {
@@ -1218,6 +1288,7 @@ impl Default for Amber {
             confirm_trash: true,
             remember: true,
             favourites: Vec::new(),
+            archivers: AmberArchivers::default(),
         }
     }
 }

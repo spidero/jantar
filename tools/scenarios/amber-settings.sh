@@ -75,6 +75,10 @@ shot "$D/amber-settings-1-page.png"
 # A click on "show hidden files" writes it at once.
 $TI move 483 176 sleep 200 click left sleep 600 >>"$D/ti.log" 2>&1
 check "settings write hidden = true" 'grep -q "^hidden = true" "$TOML"'
+# The archive programs, further down: 7z found or not, the packages to install.
+$TI move 700 400 sleep 200 scroll 10 sleep 600 >>"$D/ti.log" 2>&1
+shot "$D/amber-settings-7-archivers.png"
+$TI move 700 400 sleep 200 scroll -10 sleep 600 >>"$D/ti.log" 2>&1
 # The button leads to the default applications.
 $TI move 566 449 sleep 200 click left sleep 800 >>"$D/ti.log" 2>&1
 shot "$D/amber-settings-2-defaults.png"

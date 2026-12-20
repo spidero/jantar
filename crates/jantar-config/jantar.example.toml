@@ -31,6 +31,11 @@ confirm_trash = true       # ask before moving files to the Trash
 remember = true            # open the tabs and folders of the last session
 favourites = []            # favourite folders (Ctrl+D): "~/..." or absolute paths
 
+[amber.archivers]          # ZIP and tar are built in; these programs add 7z and RAR
+sevenzip = "7z"            # a name in PATH or a path ("~/..."); reads .rar too without unrar
+unrar = "unrar"
+rar = "rar"                # packing into .rar
+
 [wallpaper]
 mode = "slideshow"         # single | slideshow | gradient
 color = "#3a2c1e"          # without an image, and around it with fit/center

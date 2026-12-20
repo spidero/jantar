@@ -19,6 +19,12 @@ pub enum Kind {
     Trash,
     /// Out of the Trash for good.
     Delete,
+    /// Out of an archive.
+    Extract,
+    /// Into a new archive.
+    Pack,
+    /// Into or out of an archive that is there (a ZIP).
+    Update,
 }
 
 /// The user's answer to a name already taken.
@@ -55,6 +61,9 @@ impl Progress {
     }
 }
 
+/// Size and time (seconds) of an entry that is not on the disk.
+pub type Meta = Option<(u64, i64)>;
+
 /// What the thread reports.
 #[derive(Debug)]
 pub enum Report {
@@ -63,6 +72,9 @@ pub enum Report {
     Conflict {
         source: PathBuf,
         target: PathBuf,
+        /// Size and time of an entry that is not on the disk (inside an archive).
+        source_meta: Option<(u64, i64)>,
+        target_meta: Option<(u64, i64)>,
     },
     /// All done (or cancelled): one line per entry that failed.
     Finished {
@@ -80,6 +92,15 @@ pub enum Report {
         entries: Vec<crate::panel::Entry>,
         scanned: usize,
         done: bool,
+    },
+    /// An archive read (Enter on it, or again when it changed): to be shown in
+    /// panel `side` at its folder `inner` (`None`: where it is shown already).
+    Listed {
+        side: usize,
+        file: PathBuf,
+        format: crate::archive::Format,
+        inner: Option<String>,
+        items: Result<Vec<crate::archive::Item>, String>,
     },
     /// The picture for the viewer, decoded in a thread.
     Picture {
@@ -333,20 +354,63 @@ pub fn start(
     }
 }
 
+/// Run `work` in a thread as an operation of `kind` on `items` entries: it gets the
+/// worker for progress, questions and errors, as the operations above use it.
+pub fn start_task(
+    kind: Kind,
+    items: usize,
+    send: impl Fn(Report) + Send + 'static,
+    work: impl FnOnce(&mut Worker) + Send + 'static,
+) -> Job {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (answers, answer_rx) = mpsc::channel();
+    let stop = cancel.clone();
+    std::thread::spawn(move || {
+        let mut w = Worker {
+            kind,
+            cancel: &stop,
+            send: &send,
+            answers: &answer_rx,
+            progress: Progress {
+                items_total: items,
+                ..Progress::default()
+            },
+            last_sent: None,
+            always: None,
+            errors: Vec::new(),
+        };
+        w.tick(true);
+        work(&mut w);
+        w.tick(true);
+        let errors = w.errors;
+        send(Report::Finished { errors });
+    });
+    Job {
+        kind,
+        cancel,
+        progress: Progress {
+            items_total: items,
+            ..Progress::default()
+        },
+        started: Instant::now(),
+        answers,
+    }
+}
+
 const CHUNK: usize = 1 << 20;
 /// Progress reports at most this often.
 const TICK: Duration = Duration::from_millis(100);
 
-fn interrupted() -> io::Error {
+pub(crate) fn interrupted() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "cancelled")
 }
 
-struct Worker<'a> {
+pub(crate) struct Worker<'a> {
     kind: Kind,
     cancel: &'a AtomicBool,
     send: &'a dyn Fn(Report),
     answers: &'a mpsc::Receiver<(Answer, bool)>,
-    progress: Progress,
+    pub(crate) progress: Progress,
     last_sent: Option<Instant>,
     /// The answer chosen "for all".
     always: Option<Answer>,
@@ -354,18 +418,22 @@ struct Worker<'a> {
 }
 
 impl Worker<'_> {
-    fn cancelled(&self) -> bool {
+    pub(crate) fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
 
-    fn tick(&mut self, force: bool) {
+    pub(crate) fn tick(&mut self, force: bool) {
         if force || self.last_sent.is_none_or(|t| t.elapsed() >= TICK) {
             self.last_sent = Some(Instant::now());
             (self.send)(Report::Progress(self.progress.clone()));
         }
     }
 
-    fn error(&mut self, path: &Path, e: &io::Error) {
+    pub(crate) fn note(&mut self, line: String) {
+        self.errors.push(line);
+    }
+
+    pub(crate) fn error(&mut self, path: &Path, e: &io::Error) {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -411,6 +479,10 @@ impl Worker<'_> {
                 }
                 (Kind::Trash, _) => jantar_xdg::trash::put(item).map(|_| ()),
                 (Kind::Delete, _) => delete(item),
+                // Archives run through `start_task`.
+                (Kind::Extract | Kind::Pack | Kind::Update, _) => {
+                    Err(io::Error::new(io::ErrorKind::Unsupported, "archive work"))
+                }
             };
             match done {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => break,
@@ -447,12 +519,19 @@ impl Worker<'_> {
 
     /// `to` is taken: what to do. A cancel stops the whole operation.
     fn ask(&mut self, from: &Path, to: &Path) -> Answer {
+        self.ask_about(from, to, (None, None))
+    }
+
+    /// [`Self::ask`] with the size and time of entries not on the disk.
+    pub(crate) fn ask_about(&mut self, from: &Path, to: &Path, metas: (Meta, Meta)) -> Answer {
         if let Some(a) = self.always {
             return a;
         }
         (self.send)(Report::Conflict {
             source: from.to_path_buf(),
             target: to.to_path_buf(),
+            source_meta: metas.0,
+            target_meta: metas.1,
         });
         let (answer, all) = self.answers.recv().unwrap_or((Answer::Cancel, true));
         if all {
@@ -490,6 +569,37 @@ impl Worker<'_> {
                 }
                 Ok(Some((to.to_path_buf(), true)))
             }
+        }
+    }
+
+    /// Where an entry of an archive (`shown`, of `meta`) is written: `to`, or after a
+    /// question when `to` is taken. Ok(None) skips; else the path and whether it
+    /// replaces what is there.
+    pub(crate) fn claim(
+        &mut self,
+        shown: &Path,
+        meta: (u64, i64),
+        to: &Path,
+    ) -> io::Result<Option<(PathBuf, bool)>> {
+        if to.symlink_metadata().is_err() {
+            return Ok(Some((to.to_path_buf(), false)));
+        }
+        match self.ask_about(shown, to, (Some(meta), None)) {
+            Answer::Cancel => Err(interrupted()),
+            Answer::Skip => {
+                self.progress.bytes_done += meta.0;
+                Ok(None)
+            }
+            Answer::Rename => {
+                let dir = to.parent().unwrap_or(Path::new("/"));
+                let name = to.file_name().unwrap_or_default();
+                Ok(Some((jantar_xdg::files::free_name(dir, name)?, false)))
+            }
+            Answer::Replace if is_real_dir(to) => Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "a folder of that name is there",
+            )),
+            Answer::Replace => Ok(Some((to.to_path_buf(), true))),
         }
     }
 
@@ -556,13 +666,32 @@ impl Worker<'_> {
         meta: &std::fs::Metadata,
         replace: bool,
     ) -> io::Result<()> {
+        let mut src = std::fs::File::open(from)?;
+        self.write_from(
+            &mut src,
+            to,
+            replace,
+            Some(meta.permissions()),
+            meta.modified().ok(),
+        )
+    }
+
+    /// Write what `src` gives to `to` in chunks (progress, cancel), as
+    /// [`Self::copy_file`] does; `perms` and `mtime` are set when given.
+    pub(crate) fn write_from(
+        &mut self,
+        src: &mut dyn Read,
+        to: &Path,
+        replace: bool,
+        perms: Option<std::fs::Permissions>,
+        mtime: Option<std::time::SystemTime>,
+    ) -> io::Result<()> {
         let write_to = if replace {
             let name = to.file_name().unwrap_or_default().to_string_lossy();
             to.with_file_name(format!(".{name}.amber-part"))
         } else {
             to.to_path_buf()
         };
-        let mut src = std::fs::File::open(from)?;
         let mut dst = std::fs::File::create_new(&write_to)?;
         let copied = (|| {
             let mut buf = vec![0u8; CHUNK];
@@ -580,8 +709,10 @@ impl Worker<'_> {
                 self.progress.bytes_done += n as u64;
                 self.tick(false);
             }
-            dst.set_permissions(meta.permissions())?;
-            if let Ok(t) = meta.modified() {
+            if let Some(p) = perms {
+                dst.set_permissions(p)?;
+            }
+            if let Some(t) = mtime {
                 let _ = dst.set_modified(t);
             }
             Ok(())
@@ -603,7 +734,7 @@ impl Worker<'_> {
 
     /// Move `from` to `to`: a rename on one disk, a copy and removal across disks (each
     /// file removed once its copy is whole).
-    fn move_item(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+    pub(crate) fn move_item(&mut self, from: &Path, to: &Path) -> io::Result<()> {
         if self.cancelled() {
             return Err(interrupted());
         }
@@ -676,12 +807,12 @@ impl Worker<'_> {
     }
 }
 
-fn is_real_dir(path: &Path) -> bool {
+pub(crate) fn is_real_dir(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_dir())
 }
 
 /// Bytes of the files in `path` (links not followed).
-fn tree_size(path: &Path, cancel: &AtomicBool) -> u64 {
+pub(crate) fn tree_size(path: &Path, cancel: &AtomicBool) -> u64 {
     let Ok(meta) = path.symlink_metadata() else {
         return 0;
     };

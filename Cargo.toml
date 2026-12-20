@@ -33,6 +33,13 @@ wayland-client = "0.31.15"
 # jantar-term: terminal emulation (Term + vte parser + PTY), without its threaded EventLoop.
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+# amber: archives built in, all pure Rust (no C libraries to build or link).
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2", "bzip2", "xz"] }
+tar = { version = "0.4.47", default-features = false }
+flate2 = "1.1.11"
+bzip2 = "0.6.1"
+lzma-rust2 = { version = "0.26.1", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
+ruzstd = "0.9.1"
 iced = { version = "0.14.0", default-features = false, features = ["tiny-skia", "wayland", "thread-pool", "image-without-codecs"] }
 
 [workspace.lints.rust]

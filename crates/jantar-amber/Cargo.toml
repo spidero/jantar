@@ -19,6 +19,12 @@ log.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 inotify.workspace = true
 image.workspace = true
+zip.workspace = true
+tar.workspace = true
+flate2.workspace = true
+bzip2.workspace = true
+lzma-rust2.workspace = true
+ruzstd.workspace = true
 
 [lints]
 workspace = true

@@ -35,6 +35,20 @@ pub enum Action {
     SearchText(String),
     /// The search running: any button stops it and shows what it found.
     Searching,
+    /// Take `pick` out of the archive `file` into the typed folder.
+    Extract {
+        file: PathBuf,
+        format: crate::archive::Format,
+        pick: crate::archive::Pick,
+    },
+    /// Pack these entries into the typed archive.
+    Pack(Vec<PathBuf>),
+    /// Add these entries to the ZIP shown in the other panel.
+    ZipAdd(Vec<PathBuf>),
+    /// Take these inner paths out of the ZIP shown in the active panel.
+    ArcDelete(Vec<String>),
+    /// An archive being read: any button stops it.
+    Opening,
     /// Only to read (errors, the keys).
     Close,
 }

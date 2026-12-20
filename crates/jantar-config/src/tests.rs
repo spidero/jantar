@@ -741,3 +741,20 @@ fn amber_section() {
     err("[amber]\nfont_size = 100\n");
     err("[amber]\npanels = 1\n");
 }
+
+#[test]
+fn amber_archivers() {
+    let c = ok("").config;
+    assert_eq!(c.amber.archivers.sevenzip, "7z");
+    let c = ok("[amber.archivers]\nsevenzip = \"~/bin/7zz\"\nrar = \"\"\n").config;
+    assert_eq!(c.amber.archivers.sevenzip, "~/bin/7zz");
+    assert_eq!(c.amber.archivers.unrar, "unrar");
+    assert_eq!(c.amber.archivers.rar, "");
+    err("[amber.archivers]\nzip = \"zip\"\n");
+    // A path that is not there is not found; a missing program by name neither.
+    assert!(find_program("/nonexistent/7z", &["7z"]).is_none());
+    assert!(find_program("no-such-program-jantar", &["x"]).is_none());
+    // sh is everywhere: found by name and by path.
+    let sh = find_program("sh", &["sh"]).expect("sh in PATH");
+    assert_eq!(find_program(&sh.display().to_string(), &[]), Some(sh));
+}
