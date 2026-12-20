@@ -138,6 +138,8 @@ pub struct App {
     shape: Shape,
     /// The path line of a panel being typed in.
     path_edit: Option<crate::pathbar::PathEdit>,
+    /// The folder of a path line under the pointer (panel, folder).
+    crumb: Option<(usize, PathBuf)>,
     free: [Option<u64>; 2],
     pub(crate) dialog: Option<Dialog>,
     pub(crate) job: Option<Job>,
@@ -424,6 +426,7 @@ pub fn run(start: Start) -> Result<(), String> {
         enter_serial: 0,
         shape: Shape::Default,
         path_edit: None,
+        crumb: None,
         free,
         dialog: None,
         job: None,
@@ -675,6 +678,7 @@ impl App {
             popup: self.popup.as_ref(),
             drop: self.drop_target(),
             path_edit: self.path_edit.as_ref(),
+            crumb: self.crumb.as_ref().map(|(side, p)| (*side, p.as_path())),
         };
         self.geo = draw::draw(
             pixmap,
@@ -819,6 +823,7 @@ impl App {
             format!("a…z\t{}", tr(lang, Msg::QuickSearch)),
             format!("F9\t{}", tr(lang, Msg::Menu)),
             tr(lang, Msg::HelpPath).into(),
+            tr(lang, Msg::HelpCrumb).into(),
             tr(lang, Msg::HelpDivider).into(),
         ];
         // Pairs share a line, so the whole list fits.
@@ -3090,7 +3095,24 @@ impl App {
                 }
             }
             Hit::Path(panel) => {
-                if self.path_edit.is_none() {
+                if self.path_edit.is_some() {
+                } else if let Some((side, dir)) = self.geo.crumb(x, y) {
+                    let dir = dir.to_path_buf();
+                    self.active = side;
+                    self.crumb = None;
+                    // The cursor on the folder that was left, as with "..".
+                    let from = self.panels[side].dir.clone();
+                    let select = from
+                        .strip_prefix(&dir)
+                        .ok()
+                        .and_then(|r| r.components().next())
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned());
+                    log::info!("path line: {} (from {})", dir.display(), from.display());
+                    match self.panels[side].go(&dir, select.as_deref()) {
+                        Ok(()) => self.free[side] = free_space(&dir),
+                        Err(e) => self.show_error(format!("{}: {e}", dir.display()), Vec::new()),
+                    }
+                } else {
                     self.edit_path(panel, false);
                 }
             }
@@ -3221,6 +3243,7 @@ impl App {
             }
             match self.layout.hit(x, y) {
                 Hit::Divider => Shape::ColResize,
+                Hit::Path(_) if self.geo.crumb(x, y).is_some() => Shape::Pointer,
                 Hit::Path(_) => Shape::Text,
                 _ => Shape::Default,
             }
@@ -3237,6 +3260,15 @@ impl App {
     /// The pointer moved: an open menu follows it.
     fn hover(&mut self) {
         let (x, y) = self.device(self.pointer_at);
+        let crumb = if self.dialog.is_none() && self.menu.is_none() && self.popup.is_none() {
+            self.geo.crumb(x, y).map(|(side, p)| (side, p.to_path_buf()))
+        } else {
+            None
+        };
+        if crumb != self.crumb {
+            self.crumb = crumb;
+            self.redraw();
+        }
         if let Some(e) = &mut self.path_edit
             && let Spot::Sugg(i) = self.geo.at(x, y)
             && e.sel != Some(i)

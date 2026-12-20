@@ -208,7 +208,8 @@ pub fn stamp(file: &Path) -> Option<std::time::SystemTime> {
 
 pub struct Panel {
     pub dir: PathBuf,
-    /// The panel shows the Trash (`trash:///`): its root has no "..".
+    /// Where the Trash's files are (every panel knows, to tell when it is in there:
+    /// [`Panel::in_trash`]); its root has no "..".
     pub trash_root: Option<PathBuf>,
     pub entries: Vec<Entry>,
     pub cursor: usize,

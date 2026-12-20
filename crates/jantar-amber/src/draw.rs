@@ -2,7 +2,7 @@
 //! the progress of a running operation. Everything in buffer (physical) pixels.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use jantar_config::{Color, Lang};
 use jantar_ui::{Rect, Style, Text, line_height};
@@ -249,6 +249,8 @@ pub struct Scene<'a> {
     pub drop: Option<(usize, Option<usize>)>,
     /// The path line being typed in.
     pub path_edit: Option<&'a PathEdit>,
+    /// The folder of a path line under the pointer (panel, folder): underlined.
+    pub crumb: Option<(usize, &'a Path)>,
 }
 
 /// Where the drawn controls are, for the pointer.
@@ -274,6 +276,8 @@ pub struct Geometry {
     /// The folders offered under the path line (rectangle, index).
     pub sugg: Vec<(Rect, usize)>,
     pub sugg_box: Option<Rect>,
+    /// The folders of the path lines a click goes to (rectangle, panel, folder).
+    pub crumbs: Vec<(Rect, usize, PathBuf)>,
 }
 
 /// A spot of [`Geometry`] under the pointer.
@@ -300,6 +304,16 @@ pub enum Spot {
     PopBox,
     /// None of these: the layout says what is there.
     Other,
+}
+
+impl Geometry {
+    /// The folder of a path line at (`x`, `y`): its panel and path.
+    pub fn crumb(&self, x: i32, y: i32) -> Option<(usize, &Path)> {
+        self.crumbs
+            .iter()
+            .find(|(r, _, _)| inside(r, x, y))
+            .map(|(_, side, p)| (*side, p.as_path()))
+    }
 }
 
 fn inside(r: &Rect, x: i32, y: i32) -> bool {
@@ -503,6 +517,30 @@ pub fn edit_path(panel: &Panel, home: Option<&Path>) -> String {
 
 fn disk_path(panel: &Panel, home: Option<&Path>) -> String {
     home_path(&panel.dir, home)
+}
+
+/// The folders a shown path ([`home_path`]) is made of: where each name is in it (bytes,
+/// end not included) and the folder it stands for, from the top (`/` or `~`) down to
+/// `path` itself.
+pub fn crumbs(path: &Path, home: Option<&Path>) -> Vec<(usize, usize, PathBuf)> {
+    let (base, rest) = match home.and_then(|h| path.strip_prefix(h).ok().map(|r| (h, r))) {
+        Some((h, rest)) => (h.to_path_buf(), rest),
+        None => match path.strip_prefix("/") {
+            Ok(rest) => (PathBuf::from("/"), rest),
+            Err(_) => return Vec::new(),
+        },
+    };
+    let mut out = vec![(0, 1, base.clone())];
+    // "~/" or "/" before the first name.
+    let mut at = if home.is_some_and(|h| base == h) { 2 } else { 1 };
+    let mut dir = base;
+    for part in rest.components() {
+        let name = part.as_os_str().to_string_lossy();
+        dir.push(part);
+        out.push((at, at + name.len(), dir.clone()));
+        at += name.len() + 1;
+    }
+    out
 }
 
 /// A path as it is shown: the home folder as `~`.
@@ -919,6 +957,32 @@ fn draw_panel(
             let shown = text.ellipsize(&path, &st, b.w.saturating_sub(2 * pad));
             let ty = (b.top_y + lay.path_h.saturating_sub(lay.lh) / 2) as i32;
             text.draw(pm, &shown, &st, (b.x + pad) as i32, ty, clip);
+            // The folders above this one go there with a click (in an archive the one it
+            // is in too); not in the Trash, nor when the line had to be shortened.
+            if shown == path && !panel.in_trash() {
+                let mut parts = crumbs(&panel.dir, scene.home);
+                if panel.arc.is_none() {
+                    parts.pop();
+                }
+                for (start, end, dir) in parts {
+                    let (Some(a), Some(z)) = (path.get(..start), path.get(..end)) else {
+                        continue;
+                    };
+                    let x0 = b.x + pad + text.measure(a, &st).0;
+                    let x1 = b.x + pad + text.measure(z, &st).0;
+                    let r = Rect {
+                        x: x0.saturating_sub(dp(s, 2.0)),
+                        y: b.top_y,
+                        w: x1 - x0 + dp(s, 4.0),
+                        h: lay.path_h,
+                    };
+                    if scene.crumb.is_some_and(|(side, p)| side == b.index && p == dir) {
+                        let uy = ty as u32 + lay.lh.saturating_sub(dp(s, 3.0));
+                        fill(pm, x0, uy, x1 - x0, dp(s, 1.0).max(1), title_fg);
+                    }
+                    geo.crumbs.push((r, b.index, dir));
+                }
+            }
         }
     }
 
@@ -1760,6 +1824,32 @@ fn tr_keys(d: &Dialog, lang: Lang) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_of_a_path_line() {
+        let home = Path::new("/home/ola");
+        let names = |p: &str, h: Option<&Path>| {
+            let shown = home_path(Path::new(p), h);
+            crumbs(Path::new(p), h)
+                .into_iter()
+                .map(|(a, z, dir)| format!("{}={}", &shown[a..z], dir.display()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names("/home/ola/Dokumenty/Umowy", Some(home)),
+            [
+                "~=/home/ola",
+                "Dokumenty=/home/ola/Dokumenty",
+                "Umowy=/home/ola/Dokumenty/Umowy"
+            ]
+        );
+        assert_eq!(names("/home/ola", Some(home)), ["~=/home/ola"]);
+        assert_eq!(
+            names("/usr/share/łąka", Some(home)),
+            ["/=/", "usr=/usr", "share=/usr/share", "łąka=/usr/share/łąka"]
+        );
+        assert_eq!(names("/", None), ["/=/"]);
+    }
 
     #[test]
     fn hits() {

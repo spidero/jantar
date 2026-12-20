@@ -3,7 +3,7 @@
 # (kept in the session file), a click on the path line to type a folder with the folders
 # offered under it (Tab completes, Down picks, Enter goes), a file's path showing its
 # folder with the file under the cursor, a folder that is not there said under the line;
-# the keys help (F1) and Alt+A for the permissions.
+# the keys help (F1) and Alt+A for the permissions; a folder of the path line clicked.
 # Works only in a scratch home.
 #
 #   tools/scenarios/amber-pathbar.sh [--no-build]
@@ -117,11 +117,20 @@ shot "$D/amber-path-8-perms.png"
 wait $K
 keys key Escape sleep 200
 
+# The folders of the path line are links: "Dokumenty" in the left one (now
+# ~/Dokumenty/Faktury) underlined under the pointer, a click goes there.
+ptr move 205 85 sleep 400
+sleep 0.2
+shot "$D/amber-path-9-crumb.png"
+ptr click left sleep 400
+check "a folder of the path line goes there" \
+    'grep -q "path line: $H/Dokumenty (from $H/Dokumenty/Faktury)" "$D/amber.log"'
+
 # F10 quits; the session file keeps the folders and where the line was.
 keys key F10 sleep 800
 sleep 0.5
 check "amber quit" '! kill -0 $A 2>/dev/null'
 cp "$STATE" "$D/amber-path-state.txt" 2>/dev/null
-check "left panel went to the picked folder" 'grep -qx "L\* $H/Dokumenty/Faktury" "$STATE"'
+check "left panel in the folder clicked on the path line" 'grep -qx "L\* $H/Dokumenty" "$STATE"'
 check "a file's path shows its folder" 'grep -qx "R\* $H/Dokumenty/Umowy" "$STATE"'
 check "the dragged line is kept" 'awk "/^split /{exit !(\$2 > 0.6 && \$2 < 0.7)}" "$STATE" && grep -q "^split " "$STATE"'
