@@ -31,6 +31,8 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    # A build usually takes about 5 minutes; a hung runner otherwise holds it for 6 hours.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,6 +40,7 @@ jobs:
           # Tags decide the nightly version (after a release: the next patch version).
           fetch-depth: 0
       - name: System libraries and packaging tools
+        timeout-minutes: 10
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libpam0g-dev pkg-config rpm
       - name: Toolchain (from rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
@@ -61,6 +64,7 @@ jobs:
 
   arch:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     container: archlinux:base-devel
     steps:
       - name: Git
