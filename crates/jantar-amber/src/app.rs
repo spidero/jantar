@@ -4,6 +4,7 @@
 //! frame callback. File operations run in a thread (see `ops`) and report through a
 //! calloop channel.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -168,6 +169,11 @@ pub struct App {
     comparing: Option<Arc<AtomicBool>>,
     /// A server being mounted.
     connecting: Option<Connecting>,
+    /// A server's folder being read in a thread.
+    loading: Option<Loading>,
+    loading_id: u64,
+    /// The addresses of the servers connected to in this run (by their folder).
+    server_addresses: HashMap<PathBuf, String>,
     /// The server address typed last.
     last_server: String,
     /// The names and the text looked for last.
@@ -215,6 +221,16 @@ fn home() -> Option<PathBuf> {
 
 /// Files of a panel sorted by a plugin's column the plugin is asked about.
 const MAX_SORTED: usize = 5000;
+/// The same on a server, where each file is read over the network.
+const MAX_SORTED_SERVER: usize = 500;
+
+fn sorted_limit(dir: &Path) -> usize {
+    if servers::root_of(dir).is_some() {
+        MAX_SORTED_SERVER
+    } else {
+        MAX_SORTED
+    }
+}
 
 /// The connect dialog's line follows the server picked in its list (Up, Down, a click).
 fn follow_pick(d: &mut Dialog) {
@@ -228,6 +244,26 @@ fn follow_pick(d: &mut Dialog) {
         c.query.clone_from(&picked);
         d.input = Some(picked);
     }
+}
+
+/// How long a server's folder is read before "Reading…" shows.
+const LOADING_SHOWN: Duration = Duration::from_millis(400);
+
+/// A server's folder being read in a thread.
+struct Loading {
+    id: u64,
+    side: usize,
+    dir: PathBuf,
+    then: Then,
+    stop: Arc<AtomicBool>,
+}
+
+/// What is done with a server's folder once read.
+enum Then {
+    /// Show it, the cursor on this name.
+    Go(Option<String>),
+    /// Show it again where it is shown.
+    Reload,
 }
 
 /// A server being mounted (in a thread).
@@ -328,6 +364,10 @@ fn restore(saved: crate::state::Saved, prefs: &Amber) -> Restored {
 
 /// Free bytes on the file system of `dir`.
 fn free_space(dir: &Path) -> Option<u64> {
+    // A server's may take long (or forever, with the connection gone).
+    if servers::root_of(dir).is_some() {
+        return None;
+    }
     rustix::fs::statvfs(dir)
         .ok()
         .map(|v| v.f_bavail.saturating_mul(v.f_frsize))
@@ -485,6 +525,9 @@ pub fn run(start: Start) -> Result<(), String> {
         searching: None,
         comparing: None,
         connecting: None,
+        loading: None,
+        loading_id: 0,
+        server_addresses: HashMap::new(),
         last_server: String::new(),
         last_search: ("*".into(), String::new()),
         watch,
@@ -639,7 +682,7 @@ impl App {
             .collect();
         let files = shown.iter().flat_map(|p| {
             let (skip, take) = if p.sort.key == SortKey::Plugin {
-                (0, MAX_SORTED)
+                (0, sorted_limit(&p.dir))
             } else {
                 (p.top, rows)
             };
@@ -674,11 +717,12 @@ impl App {
             if p.arc.is_some() {
                 continue;
             }
+            let limit = sorted_limit(&p.dir);
             let values = p
                 .entries
                 .iter()
                 .filter(|e| !e.dir)
-                .take(MAX_SORTED)
+                .take(limit)
                 .filter_map(|e| {
                     let text = plugins.cell(&p.dir.join(&e.name), e.mtime, &key)?;
                     Some((e.name.clone(), text.to_owned()))
@@ -891,6 +935,10 @@ impl App {
     }
 
     fn go(&mut self, dir: &Path) {
+        if servers::root_of(dir).is_some() {
+            self.load(self.active, dir.to_path_buf(), Then::Go(None));
+            return;
+        }
         match self.panel().go(dir, None) {
             Ok(()) => self.free[self.active] = free_space(dir),
             Err(e) => self.show_error(format!("{}: {e}", dir.display()), Vec::new()),
@@ -1071,6 +1119,20 @@ impl App {
             self.server_reply(outcome);
             return;
         }
+        if d.action == Action::Loading {
+            if let Some(l) = self.loading.take() {
+                l.stop.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
+        if let Action::Gone { root, address } = &d.action {
+            match outcome {
+                Outcome::Choice(0) => self.reconnect(root.clone(), address.clone()),
+                Outcome::Choice(1) => self.disconnect_root(root.clone()),
+                _ => {}
+            }
+            return;
+        }
         if d.action == Action::Opening {
             if let Some((stop, _)) = self.opening.take() {
                 stop.store(true, Ordering::Relaxed);
@@ -1126,6 +1188,21 @@ impl App {
 
     /// Enter on the cursor of the active panel.
     fn enter(&mut self) {
+        // A server's folder is read in a thread.
+        let p = &self.panels[self.active];
+        if p.arc.is_none()
+            && let Some(e) = p.current().filter(|e| e.dir)
+        {
+            if e.is_parent() {
+                self.up();
+                return;
+            }
+            let path = p.dir.join(&e.name);
+            if servers::root_of(&path).is_some() {
+                self.load(self.active, path, Then::Go(None));
+                return;
+            }
+        }
         match self.panel().activate() {
             Ok(Activate::Entered) => self.free[self.active] = free_space(&self.panels[self.active].dir),
             Ok(Activate::File(path)) => {
@@ -1142,6 +1219,15 @@ impl App {
     }
 
     fn up(&mut self) {
+        let p = &self.panels[self.active];
+        if p.arc.is_none()
+            && p.found.is_none()
+            && let Some(parent) = p.dir.parent().filter(|d| servers::root_of(d).is_some())
+        {
+            let left = p.dir.file_name().map(|n| n.to_string_lossy().into_owned());
+            self.load(self.active, parent.to_path_buf(), Then::Go(left));
+            return;
+        }
         match self.panel().up() {
             Ok(_) => self.free[self.active] = free_space(&self.panels[self.active].dir),
             Err(e) => self.show_error(e.to_string(), Vec::new()),
@@ -1159,6 +1245,18 @@ impl App {
                 } else if panel::stamp(&file) != stamp {
                     self.read_archive(i, file, format, None);
                 }
+            }
+            if self.panels[i].arc.is_none()
+                && self.panels[i].found.is_none()
+                && servers::root_of(&self.panels[i].dir).is_some()
+            {
+                // A server's: read in a thread, unless being read already.
+                if self.loading.as_ref().is_none_or(|l| l.side != i) {
+                    let dir = self.panels[i].dir.clone();
+                    self.load(i, dir, Then::Reload);
+                }
+                self.free[i] = None;
+                continue;
             }
             if let Err(e) = self.panels[i].reload() {
                 // The folder went away: up to the first that is still there.
@@ -1512,6 +1610,8 @@ impl App {
             | Action::Opening
             | Action::Connecting
             | Action::ServerReply
+            | Action::Loading
+            | Action::Gone { .. }
             | Action::Comparing
             | Action::OpenWith { .. }
             | Action::Close => {}
@@ -2794,27 +2894,158 @@ impl App {
         let Some((name, dir)) = servers::mounted().into_iter().find(|(_, d)| here.starts_with(d)) else {
             return;
         };
+        self.disconnect_named(&name, &dir);
+    }
+
+    /// Disconnect the server at folder `root`.
+    fn disconnect_root(&mut self, root: PathBuf) {
+        let name = servers::root_of(&root).map_or_else(|| root.display().to_string(), |(_, n)| n);
+        self.disconnect_named(&name, &root);
+    }
+
+    /// Connect again to the server whose connection is gone (at folder `root`).
+    fn reconnect(&mut self, root: PathBuf, address: String) {
+        self.disconnect_root(root);
+        self.connect(&address);
+    }
+
+    fn disconnect_named(&mut self, name: &str, dir: &Path) {
+        if let Some(l) = self.loading.take_if(|l| l.dir.starts_with(dir)) {
+            l.stop.store(true, Ordering::Relaxed);
+        }
         let home = self.home.clone().unwrap_or_else(|| PathBuf::from("/"));
         let active = self.active;
         for side in 0..2 {
-            if self.panels[side].dir.starts_with(&dir) {
+            if self.panels[side].dir.starts_with(dir) {
                 self.active = side;
                 self.go(&home);
             }
         }
         self.active = active;
         for p in self.tabs.iter_mut().flatten() {
-            if p.dir.starts_with(&dir) {
+            if p.dir.starts_with(dir) {
                 let _ = p.go(&home, None);
             }
         }
-        match servers::disconnect(&dir, &servers::Tools::find()) {
+        match servers::disconnect(dir, &servers::Tools::find()) {
             Ok(()) => log::info!("server {name} disconnected"),
             Err(e) => self.show_error(
-                tr(self.lang, Msg::CannotDisconnect).replace("{name}", &name),
+                tr(self.lang, Msg::CannotDisconnect).replace("{name}", name),
                 vec![e],
             ),
         }
+    }
+
+    /// Read the server's folder `dir` for panel `side` in a thread, then do `then`; after
+    /// a moment "Reading…" shows, with a button that stops waiting.
+    fn load(&mut self, side: usize, dir: PathBuf, then: Then) {
+        if let Some(old) = self.loading.take() {
+            old.stop.store(true, Ordering::Relaxed);
+        }
+        self.loading_id += 1;
+        let id = self.loading_id;
+        let stop = Arc::new(AtomicBool::new(false));
+        self.loading = Some(Loading {
+            id,
+            side,
+            dir: dir.clone(),
+            then,
+            stop: stop.clone(),
+        });
+        let tx = self.reports.clone();
+        let hidden = self.panels[side].show_hidden;
+        let read = dir.clone();
+        std::thread::spawn(move || {
+            let entries = panel::list_dir(&read, hidden);
+            if !stop.load(Ordering::Relaxed) {
+                let _ = tx.send(Report::DirRead { id, entries });
+            }
+        });
+        let _ = self
+            .handle
+            .insert_source(Timer::from_duration(LOADING_SHOWN), move |_, _, app| {
+                if app.dialog.is_none() && app.loading.as_ref().is_some_and(|l| l.id == id) {
+                    let lang = app.lang;
+                    let name = draw::home_path(&dir, app.home.as_deref());
+                    let mut d =
+                        Dialog::message(tr(lang, Msg::ReadingFolder).replace("{name}", &name), Vec::new());
+                    d.action = Action::Loading;
+                    d.icon = Some("network-server");
+                    d.buttons = vec![(tr(lang, Msg::Stop).into(), Press::Cancel)];
+                    app.dialog = Some(d);
+                    app.redraw();
+                }
+                TimeoutAction::Drop
+            });
+    }
+
+    /// A server's folder was read: shown as asked, or why not.
+    fn dir_read(&mut self, id: u64, entries: std::io::Result<Vec<Entry>>) {
+        let Some(l) = self.loading.take_if(|l| l.id == id) else {
+            return;
+        };
+        if self.dialog.as_ref().is_some_and(|d| d.action == Action::Loading) {
+            self.dialog = None;
+        }
+        let side = l.side;
+        match entries {
+            Ok(entries) => {
+                let p = &mut self.panels[side];
+                p.preread = Some((l.dir.clone(), entries));
+                let done = match l.then {
+                    Then::Go(select) => p.go(&l.dir, select.as_deref()),
+                    Then::Reload if p.dir == l.dir => p.reload(),
+                    Then::Reload => Ok(()),
+                };
+                p.preread = None;
+                self.free[side] = None;
+                if let Err(e) = done {
+                    self.show_error(format!("{}: {e}", l.dir.display()), Vec::new());
+                }
+            }
+            Err(e) if servers::gone(&e) => self.connection_gone(&l.dir, &e),
+            Err(e) => {
+                if matches!(l.then, Then::Reload) {
+                    // Gone while shown: up to a folder of the server that is there.
+                    log::info!("{}: {e}", l.dir.display());
+                    if let Some(parent) = l.dir.parent().filter(|d| servers::root_of(d).is_some()) {
+                        self.load(side, parent.to_path_buf(), Then::Go(None));
+                    }
+                } else {
+                    let shown = draw::home_path(&l.dir, self.home.as_deref());
+                    self.show_error(format!("{shown}: {e}"), Vec::new());
+                }
+            }
+        }
+        self.redraw();
+    }
+
+    /// The connection of the server holding `dir` is gone: say so, offer to connect again
+    /// or to disconnect.
+    fn connection_gone(&mut self, dir: &Path, e: &std::io::Error) {
+        let lang = self.lang;
+        let Some((root, name)) = servers::root_of(dir) else {
+            self.show_error(format!("{}: {e}", dir.display()), Vec::new());
+            return;
+        };
+        log::info!("server {name}: connection gone ({e})");
+        let address = self
+            .server_addresses
+            .get(&root)
+            .cloned()
+            .unwrap_or_else(|| name.clone());
+        let mut d = Dialog::message(
+            tr(lang, Msg::ConnectionGone).replace("{name}", &name),
+            vec![e.to_string()],
+        );
+        d.action = Action::Gone { root, address };
+        d.icon = Some("network-error");
+        d.buttons = vec![
+            (tr(lang, Msg::Reconnect).into(), Press::Choice(0)),
+            (tr(lang, Msg::DisconnectButton).into(), Press::Choice(1)),
+            (tr(lang, Msg::Close).into(), Press::Cancel),
+        ];
+        self.dialog = Some(d);
     }
 
     /// `address` first in `[amber] servers` (at most `AMBER_SERVERS`).
@@ -2926,6 +3157,7 @@ impl App {
                 match result {
                     Ok(dir) => {
                         self.active = c.side;
+                        self.server_addresses.insert(dir.clone(), c.address.clone());
                         self.go(&dir);
                         self.remember_server(&c.address);
                     }
@@ -3196,6 +3428,7 @@ impl App {
             } => self.listed(side, file, format, inner, items),
             Report::Compared { left, right, result } => self.compared(left, right, result),
             Report::Server(event) => self.server_event(event),
+            Report::DirRead { id, entries } => self.dir_read(id, entries),
             Report::Picture { path, picture } => {
                 if let Some(v) = &mut self.viewer
                     && v.path == path
@@ -3777,8 +4010,9 @@ impl App {
         let recent = self
             .recent
             .iter()
-            .filter(|p| p.is_dir())
-            .map(|p| format!("{}/", draw::home_path(p, home).trim_end_matches('/')))
+            // A server's folder is not asked (its connection may be gone).
+            .filter(|p| servers::root_of(p).is_some() || p.is_dir())
+            .map(|p| format!("{}/", draw::home_only(p, home).trim_end_matches('/')))
             .collect();
         self.path_edit = Some(crate::pathbar::PathEdit::new(side, text, all, recent));
     }

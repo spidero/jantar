@@ -111,6 +111,11 @@ pub enum Report {
         right: PathBuf,
         result: Result<(Vec<crate::sync::Diff>, bool), String>,
     },
+    /// A server's folder read in a thread (`id` of the [`crate::app`] loading).
+    DirRead {
+        id: u64,
+        entries: std::io::Result<Vec<crate::panel::Entry>>,
+    },
     /// A server being mounted asks something, or is mounted (or not).
     Server(crate::servers::Event),
     /// The picture for the viewer, decoded in a thread.

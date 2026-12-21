@@ -440,15 +440,32 @@ fn gvfs_dir() -> Option<PathBuf> {
         .map(|d| PathBuf::from(d).join("gvfs"))
 }
 
-/// The servers mounted now: (name, folder). Amber's sshfs mounts and gvfs' ones.
+/// The servers mounted now: (name, folder), by name. Amber's sshfs mounts and gvfs' ones.
 pub fn mounted() -> Vec<(String, PathBuf)> {
-    let mut out = Vec::new();
+    let mut out: Vec<(String, PathBuf)> = roots().into_iter().map(|(dir, name)| (name, dir)).collect();
+    out.sort();
+    out
+}
+
+/// The servers' folders and their names as addresses (`sftp://host/srv`, `smb://nas/foto`),
+/// the longest first; read again at most once a second.
+pub fn roots() -> Vec<(PathBuf, String)> {
+    type Roots = Vec<(PathBuf, String)>;
+    static CACHE: std::sync::Mutex<Option<(Instant, Roots)>> = std::sync::Mutex::new(None);
+    let Ok(mut cache) = CACHE.lock() else {
+        return Vec::new();
+    };
+    if let Some((at, roots)) = cache.as_ref()
+        && at.elapsed() < Duration::from_secs(1)
+    {
+        return roots.clone();
+    }
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    let mut roots = Vec::new();
     if let Some(dir) = mounts_dir() {
-        let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
-        for point in sshfs_points(&mountinfo) {
-            if let Ok(name) = point.strip_prefix(&dir) {
-                let name = name.to_string_lossy().into_owned();
-                out.push((name, point.clone()));
+        for (point, source) in sshfs_mounts(&mountinfo) {
+            if point.starts_with(&dir) {
+                roots.push((point, sshfs_label(&source)));
             }
         }
     }
@@ -456,12 +473,48 @@ pub fn mounted() -> Vec<(String, PathBuf)> {
         && let Ok(list) = std::fs::read_dir(&dir)
     {
         for item in list.flatten() {
-            let name = item.file_name().to_string_lossy().into_owned();
-            out.push((gvfs_label(&name), item.path()));
+            roots.push((item.path(), gvfs_label(&item.file_name().to_string_lossy())));
         }
     }
-    out.sort();
-    out
+    roots.sort_by_key(|(p, _)| std::cmp::Reverse(p.as_os_str().len()));
+    *cache = Some((Instant::now(), roots.clone()));
+    roots
+}
+
+/// The server folder `path` is in: (its folder, its name).
+pub fn root_of(path: &Path) -> Option<(PathBuf, String)> {
+    roots().into_iter().find(|(root, _)| path.starts_with(root))
+}
+
+/// `host:/srv` → `sftp://host/srv`; `ola@host:docs` (from the home folder) →
+/// `sftp://ola@host/~/docs`.
+fn sshfs_label(source: &str) -> String {
+    let (host, path) = source.split_once(':').unwrap_or((source, ""));
+    let path = match path {
+        "" => "/~".to_owned(),
+        p if p.starts_with('/') => p.trim_end_matches('/').to_owned(),
+        p => format!("/~/{}", p.trim_end_matches('/')),
+    };
+    format!("sftp://{host}{path}")
+}
+
+/// The sshfs mounts of a mountinfo text: (mount point, source).
+fn sshfs_mounts(mountinfo: &str) -> Vec<(PathBuf, String)> {
+    mountinfo
+        .lines()
+        .filter_map(|l| {
+            let (left, right) = l.split_once(" - ")?;
+            let source = right.strip_prefix("fuse.sshfs ")?.split(' ').next()?;
+            let point = left.split(' ').nth(4).map(crate_unescape)?;
+            Some((PathBuf::from(point), crate_unescape(source)))
+        })
+        .collect()
+}
+
+/// Whether an error reading a server's folder means its connection is gone.
+pub fn gone(e: &std::io::Error) -> bool {
+    // ENOTCONN (a dead FUSE mount), EIO, ECONNABORTED, ETIMEDOUT, EHOSTUNREACH.
+    matches!(e.raw_os_error(), Some(107 | 5 | 103 | 110 | 113))
 }
 
 /// The sshfs mount points of a mountinfo text.
@@ -503,7 +556,8 @@ pub fn is_mounted(address: &str, mounted: &[(String, PathBuf)]) -> bool {
         _ => String::new(),
     };
     let gvfs = format!("{}://{user}{}{port}{share}", a.scheme.name(), a.host);
-    mounted.iter().any(|(name, _)| *name == ours || *name == gvfs)
+    let in_ours = |dir: &PathBuf| a.scheme == Scheme::Sftp && dir.file_name().is_some_and(|n| *n == *ours);
+    mounted.iter().any(|(name, dir)| *name == gvfs || in_ours(dir))
 }
 
 /// gvfs shows its mounts as folders now.
@@ -829,7 +883,15 @@ pub fn disconnect(dir: &Path, tools: &Tools) -> Result<(), String> {
     };
     let (ok, _, err) = run(cmd, None, &stop).map_err(|e| e.to_string())?;
     if !ok {
-        return Err(last_line(&err));
+        // A dead connection may not let go: detached all the same.
+        let lazy = tools.fusermount.as_ref().map(|f| {
+            let mut c = Command::new(f);
+            c.args(["-u", "-z"]).arg(dir);
+            run(c, None, &stop)
+        });
+        if !matches!(lazy, Some(Ok((true, _, _)))) {
+            return Err(last_line(&err));
+        }
     }
     if !in_gvfs {
         let _ = std::fs::remove_dir(dir);
@@ -1073,6 +1135,16 @@ mod tests {
         );
         assert_eq!(gvfs_label("sftp:host=nas,port=2222"), "sftp://nas:2222");
         assert_eq!(gvfs_label("weird"), "weird");
+        assert_eq!(sshfs_label("test-server:/tmp/srv/"), "sftp://test-server/tmp/srv");
+        assert_eq!(sshfs_label("ola@nas:docs"), "sftp://ola@nas/~/docs");
+        assert_eq!(sshfs_label("nas:"), "sftp://nas/~");
+        assert_eq!(
+            sshfs_mounts(info)[0],
+            (
+                PathBuf::from("/run/user/1000/jantar/servers/ola@nas"),
+                "ola@nas:".to_owned()
+            )
+        );
         assert_eq!(
             gvfs_label("dav:host=127.0.0.1,port=8399,ssl=false"),
             "dav://127.0.0.1:8399"

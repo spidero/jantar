@@ -159,12 +159,27 @@ shot "$D/amber-servers-4-mounted.png"
 keys key End sleep 300 key F5 sleep 600 key Return sleep 1500
 check "F5 copies a file from the server" '[[ $(cat "$H/Kopie/raport.txt" 2>/dev/null) == "raport z serwera" ]]'
 
+# The server goes away (sshd and its sessions stopped): entering a folder says the
+# connection is gone; with the server back, "Connect again" mounts it anew.
+descendants() { local c; for c in $(pgrep -P "$1"); do echo "$c"; descendants "$c"; done; }
+L=$(cat "$SSHD/sshd.pid")
+kill "$L" $(descendants "$L") 2>/dev/null
+sleep 0.5
+# (a folder not read yet: sshfs keeps listings it read for a while)
+keys key Up sleep 200 key Return sleep 1500
+check "a gone connection is said so" 'grep -q "server sftp://test-server$SSHD/srv: connection gone" "$AL"'
+shot "$D/amber-servers-4b-gone.png"
+/usr/sbin/sshd -f "$SSHD/sshd_config" -E "$SSHD/sshd.log"
+sleep 0.5
+keys key Return sleep 3000
+check "connect again mounts it anew" '[[ $(grep -c "server test-server mounted at" "$AL") == 2 ]] && mounted'
+
 # Alt+F1: the server is listed; its last line disconnects it.
 keys key alt+F1 sleep 600
 shot "$D/amber-servers-5-places.png"
 keys key Up sleep 200 key Return sleep 1500
 check "the places disconnect it" '! mounted'
-check "the panel leaves it" 'grep -q "server test-server disconnected" "$AL"'
+check "the panel leaves it" 'grep -q "server sftp://test-server$SSHD/srv disconnected" "$AL"'
 check "amber still runs" 'kill -0 $A 2>/dev/null'
 
 # Again: the key is known, no question.

@@ -271,6 +271,8 @@ pub struct Panel {
     /// [`SortKey::Plugin`], and its texts (file name → text) known so far.
     pub sort_column: Option<String>,
     pub sort_values: HashMap<String, String>,
+    /// A listing read beforehand (folder, entries): the next read of that folder takes it.
+    pub preread: Option<(PathBuf, Vec<Entry>)>,
     /// Folders visited before (Alt+Left) and after (Alt+Right) this one.
     pub back: Vec<PathBuf>,
     pub forward: Vec<PathBuf>,
@@ -306,6 +308,7 @@ impl Panel {
             sort: Sort::default(),
             sort_column: None,
             sort_values: HashMap::new(),
+            preread: None,
             back: Vec::new(),
             forward: Vec::new(),
             found: None,
@@ -406,19 +409,12 @@ impl Panel {
     }
 
     /// The listing of `dir`: "..", folders, then files, each group in the panel's order.
-    fn read(&self, dir: &Path) -> io::Result<Vec<Entry>> {
-        let mut entries = Vec::new();
-        for item in std::fs::read_dir(dir)? {
-            let Ok(item) = item else { continue };
-            let name = item.file_name().to_string_lossy().into_owned();
-            if !self.show_hidden && name.starts_with('.') {
-                continue;
-            }
-            // A link to a folder is entered like a folder.
-            if let Some(entry) = Entry::of(&item.path(), name) {
-                entries.push(entry);
-            }
-        }
+    /// A listing read beforehand ([`Panel::preread`], a server's in a thread) is taken.
+    fn read(&mut self, dir: &Path) -> io::Result<Vec<Entry>> {
+        let mut entries = match self.preread.take() {
+            Some((read, entries)) if read == dir => entries,
+            _ => list_dir(dir, self.show_hidden)?,
+        };
         sort_entries(self.sort, &self.sort_values, &mut entries);
         if self.has_parent(dir) {
             entries.insert(0, Entry::parent());
@@ -793,6 +789,24 @@ impl Panel {
             .map(|e| e.name.clone())
             .collect()
     }
+}
+
+/// The entries of `dir` (hidden ones with `show_hidden`), in no order, without "..".
+pub fn list_dir(dir: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
+    let mut entries = Vec::new();
+    for item in std::fs::read_dir(dir)? {
+        // A folder that opens and then cannot be read (a server gone) says so.
+        let item = item?;
+        let name = item.file_name().to_string_lossy().into_owned();
+        if !show_hidden && name.starts_with('.') {
+            continue;
+        }
+        // A link to a folder is entered like a folder.
+        if let Some(entry) = Entry::of(&item.path(), name) {
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
 }
 
 /// "..", folders, then files, each group in `sort`'s order.

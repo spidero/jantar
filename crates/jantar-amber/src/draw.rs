@@ -497,7 +497,7 @@ fn folder_path(panel: &Panel, lang: Lang, home: Option<&Path>) -> String {
     if let Some(arc) = &panel.arc {
         // Inside an archive: its folder, its name, the folder inside.
         let name = arc.file.file_name().unwrap_or_default().to_string_lossy();
-        let dir = disk_path(panel, home);
+        let dir = home_path(&panel.dir, home);
         let dir = dir.trim_end_matches('/');
         return if arc.inner.is_empty() {
             format!("{dir}/{name}")
@@ -516,7 +516,7 @@ fn folder_path(panel: &Panel, lang: Lang, home: Option<&Path>) -> String {
             format!("{trash}/{rest}")
         };
     }
-    disk_path(panel, home)
+    home_path(&panel.dir, home)
 }
 
 /// The path line's text when it is typed in: the folder on disk, `~` for the home folder.
@@ -525,23 +525,28 @@ pub fn edit_path(panel: &Panel, home: Option<&Path>) -> String {
 }
 
 fn disk_path(panel: &Panel, home: Option<&Path>) -> String {
-    home_path(&panel.dir, home)
+    home_only(&panel.dir, home)
 }
 
 /// The folders a shown path ([`home_path`]) is made of: where each name is in it (bytes,
 /// end not included) and the folder it stands for, from the top (`/` or `~`) down to
 /// `path` itself.
 pub fn crumbs(path: &Path, home: Option<&Path>) -> Vec<(usize, usize, PathBuf)> {
-    let (base, rest) = match home.and_then(|h| path.strip_prefix(h).ok().map(|r| (h, r))) {
-        Some((h, rest)) => (h.to_path_buf(), rest),
-        None => match path.strip_prefix("/") {
-            Ok(rest) => (PathBuf::from("/"), rest),
-            Err(_) => return Vec::new(),
-        },
+    crumbs_in(path, home, &crate::servers::roots())
+}
+
+/// [`crumbs`] with the servers' folders `roots` (folder, name).
+fn crumbs_in(path: &Path, home: Option<&Path>, roots: &[(PathBuf, String)]) -> Vec<(usize, usize, PathBuf)> {
+    let Some((base, label, rest)) = base_of(path, home, roots) else {
+        return Vec::new();
     };
-    let mut out = vec![(0, 1, base.clone())];
-    // "~/" or "/" before the first name.
-    let mut at = if home.is_some_and(|h| base == h) { 2 } else { 1 };
+    let mut out = vec![(0, label.len(), base.clone())];
+    // "~/" or "/" (or the server's name and "/") before the first name.
+    let mut at = if label.ends_with('/') {
+        label.len()
+    } else {
+        label.len() + 1
+    };
     let mut dir = base;
     for part in rest.components() {
         let name = part.as_os_str().to_string_lossy();
@@ -552,13 +557,42 @@ pub fn crumbs(path: &Path, home: Option<&Path>) -> Vec<(usize, usize, PathBuf)> 
     out
 }
 
-/// A path as it is shown: the home folder as `~`.
+/// The folder a shown path starts from: a server's folder (shown as its address), the
+/// home folder (`~`) or the root (`/`); with the rest of `path` under it.
+fn base_of<'a>(
+    path: &'a Path,
+    home: Option<&Path>,
+    roots: &[(PathBuf, String)],
+) -> Option<(PathBuf, String, &'a Path)> {
+    if let Some((root, name)) = roots.iter().find(|(r, _)| path.starts_with(r)) {
+        return Some((root.clone(), name.clone(), path.strip_prefix(root).ok()?));
+    }
+    if let Some(h) = home
+        && let Ok(rest) = path.strip_prefix(h)
+    {
+        return Some((h.to_path_buf(), "~".into(), rest));
+    }
+    let rest = path.strip_prefix("/").ok()?;
+    Some((PathBuf::from("/"), "/".into(), rest))
+}
+
+/// A path as it is shown: the home folder as `~`, a server's folder as its address.
 pub fn home_path(path: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|h| path.strip_prefix(h).ok()) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
-        Some(rest) => format!("~/{}", rest.display()),
+    shown_in(path, home, &crate::servers::roots())
+}
+
+fn shown_in(path: &Path, home: Option<&Path>, roots: &[(PathBuf, String)]) -> String {
+    match base_of(path, home, roots) {
+        Some((_, label, rest)) if rest.as_os_str().is_empty() => label,
+        Some((_, label, rest)) if label.ends_with('/') => format!("{label}{}", rest.display()),
+        Some((_, label, rest)) => format!("{label}/{}", rest.display()),
         None => path.display().to_string(),
     }
+}
+
+/// A path as typed in: the home folder as `~` (a server's folder as it is on disk).
+pub fn home_only(path: &Path, home: Option<&Path>) -> String {
+    shown_in(path, home, &[])
 }
 
 pub fn date(mtime: i64) -> String {
@@ -1911,6 +1945,30 @@ mod tests {
             ["/=/", "usr=/usr", "share=/usr/share", "łąka=/usr/share/łąka"]
         );
         assert_eq!(names("/", None), ["/=/"]);
+        // A server's folder: its address, then the folders under it.
+        let roots = [(
+            PathBuf::from("/run/user/1/jantar/servers/nas"),
+            "sftp://nas/srv".to_owned(),
+        )];
+        let p = Path::new("/run/user/1/jantar/servers/nas/foto/2024");
+        let shown = shown_in(p, Some(home), &roots);
+        assert_eq!(shown, "sftp://nas/srv/foto/2024");
+        let parts: Vec<String> = crumbs_in(p, Some(home), &roots)
+            .into_iter()
+            .map(|(a, z, dir)| format!("{}={}", &shown[a..z], dir.display()))
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                "sftp://nas/srv=/run/user/1/jantar/servers/nas",
+                "foto=/run/user/1/jantar/servers/nas/foto",
+                "2024=/run/user/1/jantar/servers/nas/foto/2024"
+            ]
+        );
+        assert_eq!(
+            home_only(p, Some(home)),
+            "/run/user/1/jantar/servers/nas/foto/2024"
+        );
     }
 
     #[test]

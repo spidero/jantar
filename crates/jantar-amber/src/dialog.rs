@@ -69,6 +69,14 @@ pub enum Action {
     Connect,
     /// A server being mounted: any button gives up.
     Connecting,
+    /// A server's folder being read: any button stops waiting.
+    Loading,
+    /// The connection to the server at this folder is gone: connect again (with this
+    /// address) or disconnect.
+    Gone {
+        root: std::path::PathBuf,
+        address: String,
+    },
     /// The mounting asks (login, password, a question): the line or the button answers.
     ServerReply,
     /// Only to read (errors, the keys).
