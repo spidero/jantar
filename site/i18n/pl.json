@@ -388,12 +388,12 @@
  "e3843261": "Instalacja",
  "15770a7f": "System live startuje z gotowym pulpitem; ikona <em>Zainstaluj Jantar</em> uruchamia instalator <a href=\"https://calamares.io/\">Calamares</a>, który instaluje ten sam system na dysku: na całym dysku albo obok innego systemu, z opcjonalnym szyfrowaniem dysku (LUKS), na komputerach z BIOS i UEFI, z Secure Boot (podpisane shim i GRUB z Debiana). Wybrane w nim język, klawiatura i strefa czasowa stają się ustawieniami zainstalowanego systemu.",
  "c76d1807": "Aktualizacje",
- "09f9763b": "Zainstalowany system bierze paczki z repozytoriów Debiana (main, contrib, non-free i non-free-firmware, z poprawkami bezpieczeństwa) oraz z podpisanych repozytoriów Jantara i Mozilli. Wszystko, łącznie z Jantarem, aktualizuje się razem z systemem:",
  "d2a686af": "Aktualizacja systemu",
  "1ebe0274": "System przedstawia się jako Jantar (<code>/etc/os-release</code>: <code>ID=jantar</code>, <code>ID_LIKE=debian</code>), a paczki z Debiana 13 instalują się w nim tak jak w Debianie.",
  "b76ab659": "Sprzęt",
  "5505cf6d": "Komputer 64-bitowy x86 (x86_64), BIOS lub UEFI.",
  "909347f3": "Co najmniej 1 GB pamięci, 2 GB lub więcej z przeglądarką internetową; sam pulpit zajmuje około 15 MB, cała sesja około 140 MB.",
  "13af54dc": "Co najmniej 10 GB na dysku do instalacji i pendrive o pojemności 4 GB lub większej na obraz.",
- "37fc71dc": "Na komputerach ARM (Raspberry Pi, Orange Pi i inne płytki) i w innych dystrybucjach zainstaluj pulpit Jantar w tym systemie z <a href=\"install.html\">paczek</a>."
+ "37fc71dc": "Na komputerach ARM (Raspberry Pi, Orange Pi i inne płytki) i w innych dystrybucjach zainstaluj pulpit Jantar w tym systemie z <a href=\"install.html\">paczek</a>.",
+ "23b66ffb": "Zainstalowany system bierze paczki z repozytoriów Debiana (main i non-free-firmware, z poprawkami bezpieczeństwa) oraz z podpisanych repozytoriów Jantara i Mozilli. Jądro, firmware i Mesa (sterowniki grafiki) pochodzą z trixie-backports, są nowsze niż w trixie i obsługują nowe laptopy i karty graficzne. Wszystko, łącznie z Jantarem, aktualizuje się razem z systemem:"
 }

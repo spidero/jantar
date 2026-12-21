@@ -388,12 +388,12 @@
  "e3843261": "Instalación",
  "15770a7f": "El sistema live arranca con el escritorio listo; su icono <em>Instalar Jantar</em> abre el instalador <a href=\"https://calamares.io/\">Calamares</a>, que instala ese mismo sistema en el disco: en todo el disco o junto a otro sistema, con cifrado de disco opcional (LUKS), en equipos BIOS y UEFI, con Secure Boot (shim y GRUB firmados de Debian). El idioma, el teclado y la zona horaria elegidos allí son los del sistema instalado.",
  "c76d1807": "Actualizaciones",
- "09f9763b": "El sistema instalado toma sus paquetes de los repositorios de Debian (main, contrib, non-free y non-free-firmware, con actualizaciones de seguridad) y de los repositorios firmados de Jantar y de Mozilla. Todo, Jantar incluido, se actualiza con el sistema:",
  "d2a686af": "Actualizar el sistema",
  "1ebe0274": "El sistema se identifica como Jantar (<code>/etc/os-release</code>: <code>ID=jantar</code>, <code>ID_LIKE=debian</code>), y los paquetes de Debian 13 se instalan en él como en Debian.",
  "b76ab659": "Hardware",
  "5505cf6d": "Un equipo x86 de 64 bits (x86_64), BIOS o UEFI.",
  "909347f3": "Al menos 1 GB de memoria, 2 GB o más con un navegador web; el escritorio en sí ocupa unos 15 MB y toda la sesión unos 140 MB.",
  "13af54dc": "Al menos 10 GB de disco para instalar y una memoria USB de 4 GB o más para la imagen.",
- "37fc71dc": "En equipos ARM (Raspberry Pi, Orange Pi y otras placas) y en otras distribuciones, instala el escritorio Jantar en ese sistema desde los <a href=\"install.html\">paquetes</a>."
+ "37fc71dc": "En equipos ARM (Raspberry Pi, Orange Pi y otras placas) y en otras distribuciones, instala el escritorio Jantar en ese sistema desde los <a href=\"install.html\">paquetes</a>.",
+ "23b66ffb": "El sistema instalado toma sus paquetes de los repositorios de Debian (main y non-free-firmware, con actualizaciones de seguridad) y de los repositorios firmados de Jantar y de Mozilla. El kernel, el firmware y Mesa (los controladores gráficos) vienen de trixie-backports, más nuevos que los de trixie, para portátiles y tarjetas gráficas recientes. Todo, Jantar incluido, se actualiza con el sistema:"
 }

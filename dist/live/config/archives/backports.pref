@@ -1,0 +1,16 @@
+# Newer hardware support from trixie-backports: the kernel, the firmware and Mesa (the
+# graphics drivers), so that recent laptops and graphics cards work; everything else stays
+# trixie's. Kept in the installed system too: these packages keep following backports
+# (with its security fixes), the rest follows trixie and trixie-security.
+Package: linux-* firmware-*
+Pin: release n=trixie-backports
+Pin-Priority: 990
+
+Package: src:mesa
+Pin: release n=trixie-backports
+Pin-Priority: 990
+
+# What Mesa from backports may need newer than trixie has (libdrm is backported with it).
+Package: src:libdrm
+Pin: release n=trixie-backports
+Pin-Priority: 990

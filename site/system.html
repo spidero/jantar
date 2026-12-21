@@ -57,9 +57,10 @@
     time zone chosen there are the installed system's.</p>
 
   <h2 id="updates">Updates</h2>
-  <p>The installed system takes its packages from Debian's repositories (main, contrib, non-free and
-    non-free-firmware, with security updates) and from Jantar's and Mozilla's signed repositories.
-    Everything, Jantar included, updates with the system:</p>
+  <p>The installed system takes its packages from Debian's repositories (main and non-free-firmware,
+    with security updates) and from Jantar's and Mozilla's signed repositories. The kernel, the
+    firmware and Mesa (the graphics drivers) come from trixie-backports, newer than trixie's, for
+    recent laptops and graphics cards. Everything, Jantar included, updates with the system:</p>
   <div class="code">
     <div class="code-bar">Update the system<button class="copy" type="button">Copy</button></div>
     <pre><code><span class="prompt">$ </span>sudo apt update &amp;&amp; sudo apt full-upgrade</code></pre>

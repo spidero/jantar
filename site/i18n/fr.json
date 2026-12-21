@@ -388,12 +388,12 @@
  "e3843261": "Installation",
  "15770a7f": "Le système live démarre avec le bureau prêt ; son icône <em>Installer Jantar</em> lance l’installateur <a href=\"https://calamares.io/\">Calamares</a>, qui installe ce même système sur le disque : sur tout le disque ou à côté d’un autre système, avec chiffrement du disque en option (LUKS), sur les ordinateurs BIOS et UEFI, avec Secure Boot (shim et GRUB signés de Debian). La langue, le clavier et le fuseau horaire choisis là sont ceux du système installé.",
  "c76d1807": "Mises à jour",
- "09f9763b": "Le système installé prend ses paquets dans les dépôts de Debian (main, contrib, non-free et non-free-firmware, avec les mises à jour de sécurité) et dans les dépôts signés de Jantar et de Mozilla. Tout, Jantar compris, se met à jour avec le système :",
  "d2a686af": "Mettre à jour le système",
  "1ebe0274": "Le système se présente comme Jantar (<code>/etc/os-release</code>: <code>ID=jantar</code>, <code>ID_LIKE=debian</code>), et les paquets de Debian 13 s’y installent comme sur Debian.",
  "b76ab659": "Matériel",
  "5505cf6d": "Un ordinateur x86 64 bits (x86_64), BIOS ou UEFI.",
  "909347f3": "Au moins 1 Go de mémoire, 2 Go ou plus avec un navigateur web ; le bureau lui-même occupe environ 15 Mo, toute la session environ 140 Mo.",
  "13af54dc": "Au moins 10 Go de disque pour l’installation, et une clé USB de 4 Go ou plus pour l’image.",
- "37fc71dc": "Sur les ordinateurs ARM (Raspberry Pi, Orange Pi et autres cartes) et dans les autres distributions, installez le bureau Jantar sur ce système à partir des <a href=\"install.html\">paquets</a>."
+ "37fc71dc": "Sur les ordinateurs ARM (Raspberry Pi, Orange Pi et autres cartes) et dans les autres distributions, installez le bureau Jantar sur ce système à partir des <a href=\"install.html\">paquets</a>.",
+ "23b66ffb": "Le système installé prend ses paquets dans les dépôts de Debian (main et non-free-firmware, avec les mises à jour de sécurité) et dans les dépôts signés de Jantar et de Mozilla. Le noyau, les micrologiciels et Mesa (les pilotes graphiques) viennent de trixie-backports, plus récents que ceux de trixie, pour les portables et cartes graphiques récents. Tout, Jantar compris, se met à jour avec le système :"
 }

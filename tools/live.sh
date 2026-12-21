@@ -186,7 +186,8 @@ cat /etc/sddm.conf
 ls /etc/apt/sources.list.d /etc/apt/keyrings /etc/apt/trusted.gpg.d 2>/dev/null; cat /etc/apt/sources.list.d/*.list 2>/dev/null
 ls /etc/calamares/branding/jantar; grep ^branding /etc/calamares/settings.conf
 firefox --version 2>/dev/null
-dpkg-query -W jantar calamares 2>/dev/null
+dpkg-query -W jantar calamares libgl1-mesa-dri firmware-misc-nonfree 2>/dev/null
+. /etc/os-release; echo "os-release: $PRETTY_NAME, ID=$ID, ID_LIKE=$ID_LIKE"
 ls /var/lib/live/config | tr "\n" " "; echo
 head -50 /var/log/live/config.log 2>/dev/null | grep -i jantar
 sudo journalctl -b -u sddm --no-pager | grep -i "autolog\|session\|error" | tail -8
@@ -312,7 +313,9 @@ gpg --show-keys --with-colons "$work/config/archives/mozilla.key" | grep -q '^fp
 
 iso=jantar-live-$version-amd64.iso
 echo "building $iso ($channel) in $IMAGE"
-docker run --rm --privileged \
+# A sane open-files limit: with docker's default of two billion, apt closes every possible
+# descriptor after each fork, and a build that took minutes hangs for hours in apt-get.
+docker run --rm --privileged --ulimit nofile=65536:65536 \
     -v "$work:/src:ro" -v "$out:/out" -v "$CACHE:/cache" \
     -e JANTAR_VERSION="$version" -e ISO="$iso" -e HOST_UID="$(id -u)" \
     "$IMAGE" bash -euo pipefail -c '

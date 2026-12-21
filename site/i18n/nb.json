@@ -388,12 +388,12 @@
  "e3843261": "Installasjon",
  "15770a7f": "Live-systemet starter med skrivebordet klart; ikonet <em>Installer Jantar</em> starter installasjonsprogrammet <a href=\"https://calamares.io/\">Calamares</a>, som installerer det samme systemet på disken: hele disken eller ved siden av et annet system, med valgfri diskkryptering (LUKS), på BIOS- og UEFI-maskiner, med Secure Boot (Debians signerte shim og GRUB). Språket, tastaturet og tidssonen du velger der, blir det installerte systemets.",
  "c76d1807": "Oppdateringer",
- "09f9763b": "Det installerte systemet henter pakkene fra Debians pakkebrønner (main, contrib, non-free og non-free-firmware, med sikkerhetsoppdateringer) og fra Jantars og Mozillas signerte pakkebrønner. Alt, også Jantar, oppdateres med systemet:",
  "d2a686af": "Oppdater systemet",
  "1ebe0274": "Systemet kaller seg Jantar (<code>/etc/os-release</code>: <code>ID=jantar</code>, <code>ID_LIKE=debian</code>), og pakker for Debian 13 installeres på det som på Debian.",
  "b76ab659": "Maskinvare",
  "5505cf6d": "En 64-biters x86-maskin (x86_64), BIOS eller UEFI.",
  "909347f3": "Minst 1 GB minne, 2 GB eller mer med en nettleser; selve skrivebordet bruker omtrent 15 MB, hele økten omtrent 140 MB.",
  "13af54dc": "Minst 10 GB disk for å installere, og en minnepinne på 4 GB eller mer for bildet.",
- "37fc71dc": "På ARM-maskiner (Raspberry Pi, Orange Pi og andre kort) og i andre distribusjoner installerer du Jantar-skrivebordet på det systemet fra <a href=\"install.html\">pakkene</a>."
+ "37fc71dc": "På ARM-maskiner (Raspberry Pi, Orange Pi og andre kort) og i andre distribusjoner installerer du Jantar-skrivebordet på det systemet fra <a href=\"install.html\">pakkene</a>.",
+ "23b66ffb": "Det installerte systemet henter pakkene fra Debians pakkebrønner (main og non-free-firmware, med sikkerhetsoppdateringer) og fra Jantars og Mozillas signerte pakkebrønner. Kjernen, fastvaren og Mesa (grafikkdriverne) kommer fra trixie-backports, nyere enn i trixie, for nye bærbare og grafikkort. Alt, også Jantar, oppdateres med systemet:"
 }

@@ -388,12 +388,12 @@
  "e3843261": "Paigaldamine",
  "15770a7f": "Live-süsteem käivitub valmis töölauaga; selle ikoon <em>Paigalda Jantar</em> avab paigaldaja <a href=\"https://calamares.io/\">Calamares</a>, mis paigaldab sama süsteemi kettale: kogu kettale või teise süsteemi kõrvale, soovi korral ketta krüpteerimisega (LUKS), BIOS- ja UEFI-arvutitele, Secure Booti toega (Debiani allkirjastatud shim ja GRUB). Seal valitud keel, klaviatuur ja ajavöönd on paigaldatud süsteemi omad.",
  "c76d1807": "Uuendused",
- "09f9763b": "Paigaldatud süsteem võtab paketid Debiani hoidlatest (main, contrib, non-free ja non-free-firmware, koos turvauuendustega) ning Jantari ja Mozilla allkirjastatud hoidlatest. Kõik, ka Jantar, uueneb koos süsteemiga:",
  "d2a686af": "Süsteemi uuendamine",
  "1ebe0274": "Süsteem nimetab end Jantariks (<code>/etc/os-release</code>: <code>ID=jantar</code>, <code>ID_LIKE=debian</code>) ja Debian 13 paketid paigalduvad sellele nagu Debianile.",
  "b76ab659": "Riistvara",
  "5505cf6d": "64-bitine x86 arvuti (x86_64), BIOS või UEFI.",
  "909347f3": "Vähemalt 1 GB mälu, veebibrauseriga 2 GB või rohkem; töölaud ise võtab umbes 15 MB, kogu seanss umbes 140 MB.",
  "13af54dc": "Paigaldamiseks vähemalt 10 GB kettaruumi ja tõmmise jaoks 4 GB või suurem USB-pulk.",
- "37fc71dc": "ARM-arvutitel (Raspberry Pi, Orange Pi ja muud plaadid) ja teistes distributsioonides paigaldage Jantari töölaud sellesse süsteemi <a href=\"install.html\">pakettidest</a>."
+ "37fc71dc": "ARM-arvutitel (Raspberry Pi, Orange Pi ja muud plaadid) ja teistes distributsioonides paigaldage Jantari töölaud sellesse süsteemi <a href=\"install.html\">pakettidest</a>.",
+ "23b66ffb": "Paigaldatud süsteem võtab paketid Debiani hoidlatest (main ja non-free-firmware, koos turvauuendustega) ning Jantari ja Mozilla allkirjastatud hoidlatest. Tuum, püsivara ja Mesa (graafikadraiverid) tulevad trixie-backportsist, uuemad kui trixies, uute sülearvutite ja graafikakaartide jaoks. Kõik, ka Jantar, uueneb koos süsteemiga:"
 }

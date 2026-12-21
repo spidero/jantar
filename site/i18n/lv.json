@@ -388,12 +388,12 @@
  "e3843261": "Instalēšana",
  "15770a7f": "Live sistēma startē ar gatavu darbvirsmu; tās ikona <em>Instalēt Jantar</em> palaiž <a href=\"https://calamares.io/\">Calamares</a> instalētāju, kas instalē to pašu sistēmu diskā: visā diskā vai blakus citai sistēmai, ar izvēles diska šifrēšanu (LUKS), BIOS un UEFI datoros, ar Secure Boot (Debian parakstīti shim un GRUB). Tur izvēlētā valoda, tastatūra un laika josla kļūst par instalētās sistēmas iestatījumiem.",
  "c76d1807": "Atjauninājumi",
- "09f9763b": "Instalētā sistēma ņem pakotnes no Debian repozitorijiem (main, contrib, non-free un non-free-firmware, ar drošības atjauninājumiem) un no parakstītajiem Jantar un Mozilla repozitorijiem. Viss, arī Jantar, atjauninās kopā ar sistēmu:",
  "d2a686af": "Atjaunināt sistēmu",
  "1ebe0274": "Sistēma sevi sauc par Jantar (<code>/etc/os-release</code>: <code>ID=jantar</code>, <code>ID_LIKE=debian</code>), un Debian 13 pakotnes tajā instalējas kā Debian.",
  "b76ab659": "Aparatūra",
  "5505cf6d": "64 bitu x86 dators (x86_64), BIOS vai UEFI.",
  "909347f3": "Vismaz 1 GB atmiņas, 2 GB vai vairāk ar tīmekļa pārlūku; pati darbvirsma aizņem ap 15 MB, visa sesija ap 140 MB.",
  "13af54dc": "Vismaz 10 GB diska vietas instalēšanai un 4 GB vai lielāka USB zibatmiņa attēlam.",
- "37fc71dc": "ARM datoros (Raspberry Pi, Orange Pi un citās platēs) un citās distribūcijās instalējiet Jantar darbvirsmu tajā sistēmā no <a href=\"install.html\">pakotnēm</a>."
+ "37fc71dc": "ARM datoros (Raspberry Pi, Orange Pi un citās platēs) un citās distribūcijās instalējiet Jantar darbvirsmu tajā sistēmā no <a href=\"install.html\">pakotnēm</a>.",
+ "23b66ffb": "Instalētā sistēma ņem pakotnes no Debian repozitorijiem (main un non-free-firmware, ar drošības atjauninājumiem) un no parakstītajiem Jantar un Mozilla repozitorijiem. Kodols, programmaparatūra un Mesa (grafikas draiveri) nāk no trixie-backports, jaunāki nekā trixie, jauniem klēpjdatoriem un videokartēm. Viss, arī Jantar, atjauninās kopā ar sistēmu:"
 }

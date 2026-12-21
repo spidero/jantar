@@ -388,12 +388,12 @@
  "e3843261": "Diegimas",
  "15770a7f": "Live sistema paleidžiama su paruoštu darbalaukiu; jos piktograma <em>Įdiegti Jantar</em> paleidžia <a href=\"https://calamares.io/\">Calamares</a> diegimo programą, kuri įdiegia tą pačią sistemą į diską: į visą diską arba šalia kitos sistemos, su pasirenkamu disko šifravimu (LUKS), BIOS ir UEFI kompiuteriuose, su Secure Boot (Debian pasirašyti shim ir GRUB). Ten pasirinkta kalba, klaviatūra ir laiko juosta tampa įdiegtos sistemos nustatymais.",
  "c76d1807": "Atnaujinimai",
- "09f9763b": "Įdiegta sistema paketus gauna iš Debian saugyklų (main, contrib, non-free ir non-free-firmware, su saugumo atnaujinimais) bei iš pasirašytų Jantar ir Mozilla saugyklų. Viskas, įskaitant Jantar, atnaujinama kartu su sistema:",
  "d2a686af": "Atnaujinti sistemą",
  "1ebe0274": "Sistema prisistato kaip Jantar (<code>/etc/os-release</code>: <code>ID=jantar</code>, <code>ID_LIKE=debian</code>), o Debian 13 paketai joje diegiami kaip Debian.",
  "b76ab659": "Aparatinė įranga",
  "5505cf6d": "64 bitų x86 kompiuteris (x86_64), BIOS arba UEFI.",
  "909347f3": "Bent 1 GB atminties, 2 GB ar daugiau su interneto naršykle; pats darbalaukis užima apie 15 MB, visa sesija apie 140 MB.",
  "13af54dc": "Bent 10 GB disko vietos diegimui ir 4 GB ar didesnis USB atmintukas atvaizdui.",
- "37fc71dc": "ARM kompiuteriuose (Raspberry Pi, Orange Pi ir kitose plokštėse) ir kitose distribucijose įdiekite Jantar darbalaukį toje sistemoje iš <a href=\"install.html\">paketų</a>."
+ "37fc71dc": "ARM kompiuteriuose (Raspberry Pi, Orange Pi ir kitose plokštėse) ir kitose distribucijose įdiekite Jantar darbalaukį toje sistemoje iš <a href=\"install.html\">paketų</a>.",
+ "23b66ffb": "Įdiegta sistema paketus gauna iš Debian saugyklų (main ir non-free-firmware, su saugumo atnaujinimais) bei iš pasirašytų Jantar ir Mozilla saugyklų. Branduolys, programinė įranga (firmware) ir Mesa (grafikos tvarkyklės) imami iš trixie-backports, naujesni nei trixie, naujiems nešiojamiesiems kompiuteriams ir vaizdo plokštėms. Viskas, įskaitant Jantar, atnaujinama kartu su sistema:"
 }
