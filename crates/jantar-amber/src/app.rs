@@ -662,7 +662,7 @@ impl App {
         let Some(mut pixmap) = Pixmap::new(w, h) else {
             return;
         };
-        if let Some(viewer) = &self.viewer {
+        if let Some(viewer) = &mut self.viewer {
             viewer.draw(&mut pixmap, &mut self.text, &self.look, s as f32, self.lang);
             self.geo = Geometry::default();
         } else {
@@ -1445,7 +1445,24 @@ impl App {
     }
 
     fn view_path(&mut self, path: PathBuf) {
-        let v = Viewer::open(&path);
+        let mut v = Viewer::open(&path);
+        // A plugin's view first, when one shows such files.
+        if let Ok(meta) = std::fs::metadata(&path)
+            && meta.is_file()
+        {
+            use std::os::unix::fs::MetadataExt;
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let mime = self.icons.mime_of(&name).map(str::to_owned);
+            if let Some((plugin, title)) =
+                self.plugins
+                    .ask_preview(&path, &name, meta.len(), meta.mtime(), mime)
+            {
+                v.preview = Some(viewer::Preview::waiting(plugin, title));
+            }
+        }
         if matches!(v.body, Body::Loading) {
             let tx = self.reports.clone();
             let p = path.clone();
@@ -1472,6 +1489,11 @@ impl App {
             Keysym::Page_Up | Keysym::KP_Page_Up => v.scroll(-page, rows),
             Keysym::Page_Down | Keysym::KP_Page_Down | Keysym::space => v.scroll(page, rows),
             Keysym::Home | Keysym::KP_Home => v.top = 0,
+            Keysym::Tab => {
+                if !v.toggle() {
+                    return;
+                }
+            }
             Keysym::End | Keysym::KP_End => v.scroll(isize::MAX, rows),
             _ => return,
         }
@@ -2700,7 +2722,15 @@ impl App {
 
     fn report(&mut self, report: Report) {
         match report {
+            Report::Plugin(crate::plugins::Answer::Preview { plugin, path, lines }) => {
+                if let Some(v) = &mut self.viewer {
+                    v.previewed(&plugin, &path, lines);
+                }
+            }
             Report::Plugin(answer) => {
+                if let (Some(v), crate::plugins::Answer::Off { plugin }) = (&mut self.viewer, &answer) {
+                    v.plugin_off(plugin);
+                }
                 self.plugins.answered(answer);
             }
             Report::Progress(progress) => {

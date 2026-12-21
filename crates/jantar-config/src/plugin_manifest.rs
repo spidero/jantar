@@ -31,6 +31,9 @@
 //! width = 10                     # characters
 //! ```
 //!
+//! `preview = true`: the plugin shows its files in amber's viewer (F3) through its
+//! `preview(path, info)`.
+//!
 //! Unknown keys are allowed, so a plugin written for a newer Jantar still loads.
 
 use std::collections::BTreeMap;
@@ -166,6 +169,9 @@ pub struct Manifest {
     /// amber: the columns it adds.
     #[serde(default)]
     pub columns: Vec<Column>,
+    /// amber: it shows its files in the viewer (F3).
+    #[serde(default)]
+    pub preview: bool,
 }
 
 fn panel_only() -> Vec<Place> {
@@ -187,6 +193,7 @@ impl Default for Manifest {
             multiple: false,
             matches: Vec::new(),
             columns: Vec::new(),
+            preview: false,
         }
     }
 }
@@ -314,6 +321,7 @@ min = 10
         .expect("manifest");
         assert!(m.shows_on(Place::Amber) && !m.shows_on(Place::Panel));
         assert_eq!(m.matches, vec!["image/*"]);
+        assert!(!m.preview && Manifest::parse("preview = true").expect("parses").preview);
         assert_eq!((m.columns[0].width, m.columns[1].width), (10, 16));
         assert_eq!(m.columns[0].title.get(Lang::Pl), "Wymiary");
         let col = |c: &str| Manifest::parse(&format!("[[columns]]\n{c}"));

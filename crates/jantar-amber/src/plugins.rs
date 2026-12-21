@@ -1,9 +1,14 @@
-//! amber's Lua plugins: columns in the panels (as Total Commander's content plugins).
+//! amber's Lua plugins: columns in the panels (as Total Commander's content plugins)
+//! and views of files in the viewer (as its lister plugins).
 //!
 //! A plugin for amber has `places = ["amber"]` in its plugin.toml, the files it is for
 //! (`match`: MIME types or name masks) and its `[[columns]]`. A column shows only when
 //! `[amber] columns` names it (`"<plugin>.<column>"`, View > Columns), and a plugin runs
 //! only while one of its columns is shown: without them amber starts no Lua at all.
+//! A plugin with `preview = true` starts when F3 first opens one of its files and is
+//! asked `preview(path, info)`: nil leaves the file to the viewer, else the lines to
+//! show (a string, or a list of strings and `{ text = …, style = "head" }`; styles:
+//! head, muted, code).
 //!
 //! Each running plugin has a thread of its own with a sandboxed engine (`jantar-lua`),
 //! so the window never waits for one. The window asks for the rows it shows; the thread
@@ -23,6 +28,7 @@ use jantar_lua::{Done, Engine, Options};
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
 use crate::ops::Report;
+use crate::viewer::{Kind, Line};
 
 /// Files asked for at once may wait for a busy plugin; more are dropped (asked again
 /// at the next drawing).
@@ -31,6 +37,10 @@ const INBOX: usize = 16;
 const MAX_CELL: usize = 80;
 /// Answers kept; past this the cache starts over.
 const MAX_CACHED: usize = 20_000;
+/// Lines of a plugin's view kept (the rest is dropped).
+const MAX_PREVIEW_LINES: usize = 20_000;
+/// Characters of a line of a plugin's view kept.
+const MAX_PREVIEW_LINE: usize = 4000;
 
 /// A column a plugin adds.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +64,8 @@ pub struct Installed {
     script: PathBuf,
     matches: Vec<String>,
     pub columns: Vec<Column>,
+    /// It shows its files in the viewer.
+    pub preview: bool,
     /// Its settings: the manifest's defaults under `[plugins.<name>]`.
     settings: toml::Table,
 }
@@ -127,6 +139,7 @@ pub fn installed(config: &Config, lang: Lang) -> Vec<Installed> {
                 },
                 settings: manifest.merged(&own),
                 matches: manifest.matches.clone(),
+                preview: manifest.preview,
                 script,
                 columns,
                 name,
@@ -158,12 +171,19 @@ pub enum Answer {
         mtime: i64,
         cells: Vec<(String, String)>,
     },
+    /// The plugin's view of `path`; none: the viewer shows the file as it is.
+    Preview {
+        plugin: String,
+        path: PathBuf,
+        lines: Option<Vec<Line>>,
+    },
     /// The plugin was turned off (over a limit, or failing again and again).
     Off { plugin: String },
 }
 
 enum Msg {
     Ask(Vec<Ask>),
+    Preview(Ask),
     Ran(Done),
     Stop,
 }
@@ -237,9 +257,12 @@ impl Plugins {
         // Plugins stopped or started again: their answers are forgotten, the others'
         // are kept.
         let mut changed: Vec<String> = Vec::new();
+        let installed = &self.installed;
         self.running.retain(|name, r| {
-            // A plugin whose script or settings changed starts again.
-            let keep = wanted.iter().any(|p| p.name == *name && **p == r.plugin);
+            // A plugin whose script or settings changed starts again; one started for
+            // the viewer stays while it is the same.
+            let same = |p: &&Installed| p.name == *name && **p == r.plugin;
+            let keep = wanted.iter().any(same) || installed.iter().any(|p| p.preview && same(&p));
             if !keep {
                 changed.push(name.clone());
             }
@@ -339,6 +362,37 @@ impl Plugins {
         }
     }
 
+    /// Ask a plugin with a view of file `name` at `path` for it (starting the plugin
+    /// when it is not running): the plugin's (name, title), or None when no plugin
+    /// shows such files (or it cannot be asked now).
+    pub fn ask_preview(
+        &mut self,
+        path: &Path,
+        name: &str,
+        size: u64,
+        mtime: i64,
+        mime: Option<String>,
+    ) -> Option<(String, String)> {
+        let p = self.installed.iter().find(|p| {
+            p.preview && p.is_for(name, mime.as_deref()) && !self.running.get(&p.name).is_some_and(|r| r.off)
+        })?;
+        if !self.running.contains_key(&p.name) {
+            let r = start(p, self.lang, self.reports.clone());
+            self.running.insert(p.name.clone(), r);
+        }
+        let r = self.running.get(&p.name)?;
+        let ask = Ask {
+            path: path.to_path_buf(),
+            name: name.to_owned(),
+            size,
+            mtime,
+            mime,
+            ids: Vec::new(),
+        };
+        r.inbox.try_send(Msg::Preview(ask)).ok()?;
+        Some((p.name.clone(), p.title.clone()))
+    }
+
     /// A plugin answered; true when something shown may have changed.
     pub fn answered(&mut self, answer: Answer) -> bool {
         match answer {
@@ -361,6 +415,7 @@ impl Plugins {
                 }
                 true
             }
+            Answer::Preview { .. } => true,
             Answer::Off { plugin } => {
                 if let Some(r) = self.running.get_mut(&plugin) {
                     r.off = true;
@@ -484,6 +539,27 @@ fn serve(
                     }));
                 }
             }
+            Ok(Msg::Preview(a)) => {
+                let lines = if engine.failed() {
+                    None
+                } else {
+                    match preview(&mut engine, &a) {
+                        Ok(lines) => {
+                            engine.succeeded();
+                            lines
+                        }
+                        Err(e) => {
+                            after(&mut engine, Err(e));
+                            None
+                        }
+                    }
+                };
+                let _ = reports.send(Report::Plugin(Answer::Preview {
+                    plugin: name.clone(),
+                    path: a.path,
+                    lines,
+                }));
+            }
             Ok(Msg::Ran(done)) => {
                 if let Some(r) = engine.finish(done) {
                     after(&mut engine, r);
@@ -512,6 +588,53 @@ fn cells(engine: &mut Engine, a: &Ask) -> Result<Vec<(String, String)>, String> 
         out.push((id.clone(), cell_text(v.unwrap_or(Value::Nil))));
     }
     Ok(out)
+}
+
+/// `preview(path, info)`: the lines to show, or None for the file as it is.
+fn preview(engine: &mut Engine, a: &Ask) -> Result<Option<Vec<Line>>, String> {
+    let info = info_table(engine.lua(), a).map_err(|e| e.to_string())?;
+    let path = a.path.to_string_lossy().into_owned();
+    let v: Option<Value> = engine.call_with("preview", (path.as_str(), info))?;
+    preview_lines(v.unwrap_or(Value::Nil))
+}
+
+/// What `preview` returned as lines: nil → None; a string; a list of strings and
+/// `{ text = …, style = … }` tables.
+fn preview_lines(v: Value) -> Result<Option<Vec<Line>>, String> {
+    let mut lines = Vec::new();
+    let mut push = |kind: Kind, text: &str| {
+        for l in text.split('\n') {
+            if lines.len() >= MAX_PREVIEW_LINES {
+                return;
+            }
+            let l = l.strip_suffix('\r').unwrap_or(l);
+            let text = match l.char_indices().nth(MAX_PREVIEW_LINE) {
+                Some((i, _)) => l[..i].to_owned(),
+                None => l.to_owned(),
+            };
+            lines.push(Line { kind, text });
+        }
+    };
+    match v {
+        Value::Nil => return Ok(None),
+        Value::String(s) => push(Kind::Text, &s.to_string_lossy()),
+        Value::Table(t) => {
+            for item in t.sequence_values::<Value>() {
+                match item.map_err(|e| e.to_string())? {
+                    Value::String(s) => push(Kind::Text, &s.to_string_lossy()),
+                    Value::Table(l) => {
+                        let text: Option<mlua::LuaString> = l.get("text").map_err(|e| e.to_string())?;
+                        let style: Option<mlua::LuaString> = l.get("style").map_err(|e| e.to_string())?;
+                        let kind = style.map_or(Kind::Text, |s| Kind::from_name(&s.to_string_lossy()));
+                        push(kind, &text.map(|t| t.to_string_lossy()).unwrap_or_default());
+                    }
+                    other => return Err(format!("preview: a line cannot be {}", other.type_name())),
+                }
+            }
+        }
+        other => return Err(format!("preview: lines or nil, not {}", other.type_name())),
+    }
+    Ok(Some(lines))
 }
 
 /// The file as the plugin sees it: `{ name, size, mtime, mime }`.
@@ -564,6 +687,45 @@ mod tests {
         assert_eq!(cell_text(Value::String(s)), "first");
         let long = lua.create_string("x".repeat(200)).expect("string");
         assert_eq!(cell_text(Value::String(long)).chars().count(), MAX_CELL);
+    }
+
+    #[test]
+    fn a_plugin_shows_a_file() {
+        let mut engine = Engine::new(Options::new("test", Lang::En)).expect("a Lua state");
+        engine
+            .start(
+                r#"return { preview = function(path, info)
+                    if info.name == "none.md" then return nil end
+                    if info.name == "bad.md" then return 42 end
+                    return { { text = "Title", style = "head" }, "one\ntwo", { text = "x = 1", style = "code" }, { style = "odd" } }
+                end }"#,
+                &toml::Table::new(),
+            )
+            .expect("start");
+        let ask = |name: &str| Ask {
+            path: format!("/x/{name}").into(),
+            name: name.into(),
+            size: 3,
+            mtime: 1,
+            mime: None,
+            ids: Vec::new(),
+        };
+        let line = |kind, text: &str| Line {
+            kind,
+            text: text.into(),
+        };
+        assert_eq!(
+            preview(&mut engine, &ask("a.md")).expect("lines"),
+            Some(vec![
+                line(Kind::Head, "Title"),
+                line(Kind::Text, "one"),
+                line(Kind::Text, "two"),
+                line(Kind::Code, "x = 1"),
+                line(Kind::Text, ""),
+            ])
+        );
+        assert_eq!(preview(&mut engine, &ask("none.md")).expect("nil"), None);
+        assert!(preview(&mut engine, &ask("bad.md")).is_err());
     }
 
     #[test]

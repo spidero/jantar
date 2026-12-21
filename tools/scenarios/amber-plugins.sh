@@ -3,7 +3,9 @@
 # Columns… lists the plugins' columns and keeps the ticked ones in [amber] columns; a
 # shown column is asked for the files it matches only (and only those on the screen);
 # a plugin stuck in an endless loop is turned off while amber keeps working; hiding
-# the columns stops the plugins. Works only in a scratch folder.
+# the columns stops the plugins. A plugin with a view of its files starts when F3 opens
+# one: its lines (headings, code, wrapped text) are shown, Tab switches to the file as it
+# is, nil leaves the file to the viewer. Works only in a scratch folder.
 #
 #   tools/scenarios/amber-plugins.sh [--no-build]
 #
@@ -30,7 +32,7 @@ widgets = ["launcher", "spacer", "clock"]
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     P=$SCRATCH/data/jantar/plugins
-    mkdir -p "$P/lengths" "$P/spin"
+    mkdir -p "$P/lengths" "$P/spin" "$P/md"
     cat >"$P/lengths/plugin.toml" <<'TOML'
 title = { en = "Lengths", pl = "Długości" }
 places = ["amber"]
@@ -60,10 +62,43 @@ id = "x"
 title = "Spin"
 TOML
     printf 'return { column = function() while true do end end }\n' >"$P/spin/plugin.lua"
+    cat >"$P/md/plugin.toml" <<'TOML'
+title = "Markdown"
+places = ["amber"]
+match = ["*.md"]
+preview = true
+TOML
+    cat >"$P/md/plugin.lua" <<'LUA'
+return {
+  preview = function(path, info)
+    jantar.log("preview " .. info.name)
+    if info.name == "raw.md" then return nil end
+    local out = {}
+    for line in (jantar.read(path) or ""):gmatch("[^\n]*") do
+      local head = line:match("^#+%s*(.*)")
+      if head then
+        out[#out + 1] = { text = head, style = "head" }
+      elseif line:match("^    ") then
+        out[#out + 1] = { text = line:sub(5), style = "code" }
+      else
+        out[#out + 1] = line
+      end
+    end
+    out[#out + 1] = { text = info.size .. " B", style = "muted" }
+    return out
+  end,
+}
+LUA
     H=$SCRATCH/home
     printf 'hello\n' >"$H/a.txt"
     printf 'zakupy: mleko, chleb\n' >"$H/b.txt"
     head -c 3000 /dev/zero >"$H/obraz.png"
+    {
+        printf '# Notatki\n\nZakupy na sobotę i plan wyjazdu.'
+        for _ in $(seq 12); do printf ' Długi akapit, który musi się zawinąć do szerokości okna.'; done
+        printf '\n\n## Kod\n\n    let x = 1;\n    println!("{x}");\n\nKoniec.\n'
+    } >"$H/notes.md"
+    printf '# Surowy\n' >"$H/raw.md"
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput \
             -p jantar-amber || exit 1
@@ -140,6 +175,21 @@ keys key space sleep 200 key Down sleep 200 key space sleep 200 key Return sleep
 check "no columns kept" 'grep -q "^columns = \[\]" "$CONF"'
 check "the plugins stop" 'grep -q "plugin lengths stopped" "$AL"'
 
+# F3: the plugin with a view starts only now. The list: .., two folders, a–d.txt,
+# notes.md, obraz.png, raw.md.
+check "a plugin with a view waits for F3" '! grep -q "plugin md loaded" "$AL"'
+keys key End sleep 200 key F3 sleep 1200
+check "F3 starts it and asks for the file" 'grep -q "plugin md: preview raw.md" "$AL"'
+shot "$D/amber-plugins-5-raw.png"
+keys key Escape sleep 300 key Up key Up sleep 200 key F3 sleep 1200
+check "it is asked for another file" 'grep -q "plugin md: preview notes.md" "$AL"'
+check "it was started once" '[[ $(grep -c "plugin md loaded" "$AL") == 1 ]]'
+shot "$D/amber-plugins-6-preview.png"
+keys key Tab sleep 500
+shot "$D/amber-plugins-7-tab.png"
+keys key Tab sleep 300 key Escape sleep 300
+check "amber still runs after the views" 'kill -0 $A 2>/dev/null'
+
 keys key F10 sleep 500
 grep -iE 'panic' "$AL" >>"$RESULT" && fail "panic" || pass "no panics"
-kill "$A" 2>/dev/null
+kill "$A" 2>/dev/null || true
