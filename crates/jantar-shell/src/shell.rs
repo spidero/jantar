@@ -97,6 +97,8 @@ mod write_image;
 const BRIGHT_STEP: i32 = 5;
 /// How long the on-screen display stays after the last key.
 const OSD_TIME: Duration = Duration::from_millis(1500);
+/// How long a window without an icon of its own is looked at again for one (its X11 icon).
+const TASK_ICON_WAIT: Duration = Duration::from_secs(10);
 
 /// Which worker's answer the on-screen display is waiting for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -339,6 +341,11 @@ pub struct Shell {
     shared: widgets::Shared,
     /// Program and icon by app id (cleared when the applications change).
     task_apps: HashMap<String, (Option<String>, Option<PathBuf>)>,
+    /// Icons X11 windows set for themselves (XWayland), for windows without one of theirs.
+    x11_icons: crate::x11icon::X11Icons,
+    /// App ids without an icon of their own yet, since when: a program may set its X11
+    /// icon a moment after its window shows, so it is looked for again for a while.
+    task_icon_wait: HashMap<String, std::time::Instant>,
     /// A panel update for the windows is scheduled.
     windows_dirty: bool,
     /// The compositor's virtual desktops.
@@ -662,6 +669,8 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         night_timer: None,
         shared,
         task_apps: HashMap::new(),
+        x11_icons: crate::x11icon::X11Icons::new(),
+        task_icon_wait: HashMap::new(),
         windows_dirty: false,
         workspaces: workspaces::Workspaces::bind(&globals, &qh),
         window_desktops: HashMap::new(),
@@ -2891,12 +2900,31 @@ impl Shell {
             log::debug!("windows: {}", list.join(" "));
         }
         let mut tasks = Vec::new();
+        self.task_icon_wait.retain(|_, t| t.elapsed() < TASK_ICON_WAIT);
         for w in self.toplevels.windows().filter(|w| !w.has_parent) {
-            if !self.task_apps.contains_key(&w.app_id) {
+            let waiting = self
+                .task_icon_wait
+                .get(&w.app_id)
+                .is_some_and(|t| t.elapsed() < TASK_ICON_WAIT);
+            if !self.task_apps.contains_key(&w.app_id) || waiting {
                 let app = jantar_xdg::apps::find_by_app_id(&self.apps, &w.app_id);
                 let icon_name = app.map_or(w.app_id.as_str(), |a| a.entry.icon.as_str());
-                let names = [icon_name, w.app_id.as_str(), "application-x-executable"];
-                let icon = self.desktop.icons_mut().lookup_any(&names, 48, 2);
+                let icons = self.desktop.icons_mut();
+                // Big enough for a thick panel at scale 2.
+                let own = icons.lookup_any(&[icon_name, w.app_id.as_str()], 48, 2);
+                let own = own.or_else(|| self.x11_icons.icon(&w.app_id, 96));
+                if own.is_some() {
+                    self.task_icon_wait.remove(&w.app_id);
+                } else {
+                    self.task_icon_wait
+                        .entry(w.app_id.clone())
+                        .or_insert_with(std::time::Instant::now);
+                }
+                let icon = own.or_else(|| {
+                    self.desktop
+                        .icons_mut()
+                        .lookup_any(&["application-x-executable"], 48, 2)
+                });
                 self.task_apps
                     .insert(w.app_id.clone(), (app.map(|a| a.id.clone()), icon));
             }

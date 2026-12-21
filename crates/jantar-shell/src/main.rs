@@ -54,6 +54,7 @@ mod widgets;
 mod wifi;
 mod wifi_popup;
 mod workspaces;
+mod x11icon;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
