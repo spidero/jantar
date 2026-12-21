@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use jantar_config::plugin_manifest::{Manifest, Place};
 use jantar_config::{Config, Lang};
@@ -452,6 +452,9 @@ fn start(plugin: &Installed, lang: Lang, reports: Sender<Report>) -> Running {
     }
 }
 
+/// How often a waiting plugin thread looks whether it was stopped.
+const STOP_CHECK: Duration = Duration::from_millis(500);
+
 /// A plugin's thread: load it, then answer until stopped.
 fn serve(
     plugin: Installed,
@@ -466,6 +469,9 @@ fn serve(
         let _ = reports.send(Report::Plugin(Answer::Off { plugin: name.clone() }));
     };
     let mut options = Options::new(&name, lang);
+    // Also read here: the Stop message is lost when the inbox is full, and the thread's
+    // own sender (for `done`) keeps the inbox from ever closing.
+    let halt = stopped.clone();
     options.stopped = stopped;
     // Programs a plugin starts are amber's children, through `sh -c`.
     options.spawn = Some(Box::new(|command: String| {
@@ -509,10 +515,13 @@ fn serve(
         }
     };
     loop {
-        let msg = match engine.next_timer() {
-            Some(t) => inbox.recv_timeout(t.saturating_duration_since(Instant::now())),
-            None => inbox.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
-        };
+        if halt.load(Ordering::Relaxed) {
+            break;
+        }
+        let wait = engine.next_timer().map_or(STOP_CHECK, |t| {
+            t.saturating_duration_since(Instant::now()).min(STOP_CHECK)
+        });
+        let msg = inbox.recv_timeout(wait);
         match msg {
             Ok(Msg::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Ok(Msg::Ask(asks)) => {

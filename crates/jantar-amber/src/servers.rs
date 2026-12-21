@@ -120,15 +120,26 @@ impl Address {
             // A path in an address is from the root (`sftp://host/srv`); none: the
             // server's start folder (the home folder over SFTP).
             let path = path.trim_end_matches('/');
-            let path = if path.is_empty() {
-                String::new()
-            } else {
-                format!("/{path}")
+            let path = match path.strip_prefix('~') {
+                // `/~/docs`, as amber names a mount of the home folder: from the home folder.
+                Some(home) if scheme == Scheme::Sftp && (home.is_empty() || home.starts_with('/')) => {
+                    home.trim_start_matches('/').to_owned()
+                }
+                _ if path.is_empty() => String::new(),
+                _ => format!("/{path}"),
             };
             (host.to_owned(), port, path)
         };
         let valid = |c: char| c.is_alphanumeric() || "-._:".contains(c);
-        if host.is_empty() || !host.chars().all(valid) {
+        // A leading '-' would be an option of ssh or sshfs (-oProxyCommand=…).
+        if host.is_empty() || host.starts_with('-') || !host.chars().all(valid) {
+            return None;
+        }
+        if let Some(u) = &user
+            && (u.starts_with('-')
+                || u.contains(':')
+                || u.chars().any(|c| c.is_whitespace() || c.is_control()))
+        {
             return None;
         }
         Some(Self {
@@ -138,6 +149,16 @@ impl Address {
             port,
             path,
         })
+    }
+
+    /// Whether `text` carries a password (`user:password@host`): such an address is
+    /// refused, the password is asked for and never written anywhere.
+    pub fn has_password(text: &str) -> bool {
+        let rest = text.trim().split_once("://").map_or(text.trim(), |(_, r)| r);
+        let authority = rest.split('/').next().unwrap_or("");
+        authority
+            .rsplit_once('@')
+            .is_some_and(|(user, _)| user.contains(':'))
     }
 
     /// As gvfs takes it.
@@ -489,7 +510,15 @@ pub fn root_of(path: &Path) -> Option<(PathBuf, String)> {
 /// `host:/srv` → `sftp://host/srv`; `ola@host:docs` (from the home folder) →
 /// `sftp://ola@host/~/docs`.
 fn sshfs_label(source: &str) -> String {
-    let (host, path) = source.split_once(':').unwrap_or((source, ""));
+    // "[fe80::1]:/srv": the host's own ':' are in brackets.
+    let cut = match source.find("]:") {
+        Some(i) => Some(i + 1),
+        None => source.find(':'),
+    };
+    let (host, path) = match cut {
+        Some(i) => (&source[..i], &source[i + 1..]),
+        None => (source, ""),
+    };
     let path = match path {
         "" => "/~".to_owned(),
         p if p.starts_with('/') => p.trim_end_matches('/').to_owned(),
@@ -724,7 +753,7 @@ fn ssh_probe(address: &Address, tools: &Tools, extra: &[&str], stop: &AtomicBool
     for o in extra {
         cmd.args(["-o", o]);
     }
-    cmd.args([target.as_str(), "true"]);
+    cmd.args(["--", target.as_str(), "true"]);
     match run(cmd, None, stop) {
         Ok((ok, _, err)) => ssh_says(ok, &err),
         Err(e) => SshSays::Other(e.to_string()),
@@ -738,7 +767,7 @@ fn fingerprints(address: &Address, tools: &Tools, stop: &AtomicBool) -> Vec<Stri
     if let Some(ssh) = &tools.ssh {
         let (target, port_args) = address.ssh_target();
         let mut cmd = Command::new(ssh);
-        cmd.args(ssh_config()).args(port_args).args(["-G", &target]);
+        cmd.args(ssh_config()).args(port_args).args(["-G", "--", &target]);
         if let Ok((true, out, _)) = run(cmd, None, stop) {
             for line in out.lines() {
                 match line.split_once(' ') {
@@ -750,7 +779,7 @@ fn fingerprints(address: &Address, tools: &Tools, stop: &AtomicBool) -> Vec<Stri
         }
     }
     let mut scan = Command::new("ssh-keyscan");
-    scan.args(["-p", &port.to_string(), "-T", "10", &host]);
+    scan.args(["-p", &port.to_string(), "-T", "10", "--", &host]);
     let Ok((_, keys, _)) = run(scan, None, stop) else {
         return Vec::new();
     };
@@ -770,10 +799,15 @@ fn fingerprints(address: &Address, tools: &Tools, stop: &AtomicBool) -> Vec<Stri
         .collect()
 }
 
-/// A folder name for the mount of `address`.
+/// A folder name for the mount of `address`: its server and folder, so that two folders
+/// of one server are two mounts.
 fn mount_name(address: &Address) -> String {
-    address
-        .label()
+    let path = match address.path.as_str() {
+        "" => String::new(),
+        p if p.starts_with('/') => p.to_owned(),
+        p => format!("~/{p}"),
+    };
+    format!("{}{path}", address.label())
         .chars()
         .map(|c| if c == '/' { '_' } else { c })
         .collect()
@@ -828,7 +862,13 @@ fn sshfs(address: &Address, tools: &Tools, talk: &Talk) -> Result<PathBuf, Optio
     let mut tries = 0;
     loop {
         tries += 1;
-        let (target, _) = address.ssh_target();
+        // sshfs ends the host at the first ':' unless it is in brackets (IPv6).
+        let user = address.user.as_ref().map(|u| format!("{u}@")).unwrap_or_default();
+        let target = if address.host.contains(':') {
+            format!("{user}[{}]", address.host)
+        } else {
+            format!("{user}{}", address.host)
+        };
         let mut cmd = Command::new(tools.sshfs.as_ref().ok_or(None)?);
         cmd.args(ssh_config());
         if let Some(p) = address.port {
@@ -1138,6 +1178,7 @@ mod tests {
         assert_eq!(sshfs_label("test-server:/tmp/srv/"), "sftp://test-server/tmp/srv");
         assert_eq!(sshfs_label("ola@nas:docs"), "sftp://ola@nas/~/docs");
         assert_eq!(sshfs_label("nas:"), "sftp://nas/~");
+        assert_eq!(sshfs_label("ola@[fe80::1]:/srv"), "sftp://ola@[fe80::1]/srv");
         assert_eq!(
             sshfs_mounts(info)[0],
             (
@@ -1152,12 +1193,21 @@ mod tests {
         assert_eq!(gvfs_label("dav:host=x,ssl=true,user=ola"), "davs://ola@x");
         let mounted = vec![
             ("smb://ola@nas/foto".to_owned(), PathBuf::from("/g/1")),
-            ("test-server".to_owned(), PathBuf::from("/s/test-server")),
+            (
+                "sftp://test-server/srv".to_owned(),
+                PathBuf::from("/s/test-server_srv"),
+            ),
+            (
+                "sftp://test-server/~/docs".to_owned(),
+                PathBuf::from("/s/test-server~_docs"),
+            ),
         ];
         assert!(is_mounted("smb://ola@nas/foto/2024", &mounted));
         assert!(!is_mounted("smb://nas/foto", &mounted));
         assert!(is_mounted("sftp://test-server/srv", &mounted));
         assert!(is_mounted("test-server:docs", &mounted));
+        // Another folder of the same server is another mount.
+        assert!(!is_mounted("sftp://test-server/home", &mounted));
         assert!(!is_mounted("sftp://other/srv", &mounted));
     }
 
@@ -1189,5 +1239,29 @@ mod tests {
         };
         assert_eq!(gvfs.how(Scheme::Smb), Some(How::Gio));
         assert_eq!(gvfs.how(Scheme::Sftp), Some(How::Gio));
+    }
+
+    #[test]
+    fn addresses_that_are_refused_or_turned() {
+        // Options of ssh in disguise, and passwords.
+        assert_eq!(Address::parse("sftp://-oProxyCommand=x@h/"), None);
+        assert_eq!(Address::parse("sftp://ola@-oProxyCommand=x/"), None);
+        assert_eq!(Address::parse("-oProxyCommand=x@h:docs"), None);
+        assert_eq!(Address::parse("ftp://ola:tajne@nas/"), None);
+        assert!(Address::has_password("ftp://ola:tajne@nas/"));
+        assert!(Address::has_password("ola:tajne@nas:docs"));
+        assert!(!Address::has_password("ola@nas:docs"));
+        assert!(!Address::has_password("sftp://nas:2222/srv"));
+        // A home folder mount's name is read back as the home folder.
+        let home = Address::parse("sftp://ola@nas/~/docs").expect("address");
+        assert_eq!(home.path, "docs");
+        assert_eq!(Address::parse("sftp://ola@nas/~").expect("address").path, "");
+        assert_eq!(Address::parse("smb://nas/~x").expect("address").path, "/~x");
+        // Two folders of one server are two mounts.
+        let a = Address::parse("sftp://nas/srv/www").expect("address");
+        let b = Address::parse("sftp://nas/home/ola").expect("address");
+        assert_ne!(mount_name(&a), mount_name(&b));
+        assert_eq!(mount_name(&home), "ola@nas~_docs");
+        assert_eq!(mount_name(&Address::parse("nas:").expect("address")), "nas");
     }
 }

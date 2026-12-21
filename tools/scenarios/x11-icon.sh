@@ -57,13 +57,12 @@ APP=$(windows | grep -o "[0-9]*:[^[ ]*\[first\]" | sed "s/^[0-9]*://; s/\\[first
 grep -q "] X11 icon for $APP" "$LOG" && fail "an icon before the window set one" \
     || pass "no X11 icon before the window sets one"
 
-# A 7×7 red icon (xprop sets at most 64 values), then a new title (the window list is updated on it).
+# A 7×7 red icon (xprop sets at most 64 values).
 PIX=$(printf '0xffff0000,%.0s' $(seq 49))
 # xprop takes one format letter for each value: 2 sizes and 49 pixels.
 xprop -id "$W" -f _NET_WM_ICON "32$(printf 'c%.0s' $(seq 51))" -set _NET_WM_ICON "7,7,${PIX%,}"
-xprop -id "$W" -f _NET_WM_NAME 8u -set _NET_WM_NAME second
-xprop -id "$W" -f WM_NAME 8s -set WM_NAME second
-sleep 1.5
+# Nothing else changes: no title, no focus; the list looks again by itself.
+sleep 2.5
 FILE=$(grep -o "X11 icon for $APP: .*" "$LOG" | tail -1 | sed 's/.*: //')
 if [[ -n $FILE && -s $FILE ]]; then pass "the window's own icon is taken: ${FILE##*/}"; else
     fail "no X11 icon taken: $(grep -E 'X11 icon' "$LOG" | tail -3)"; fi

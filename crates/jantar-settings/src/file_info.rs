@@ -115,7 +115,16 @@ impl FileInfo {
         let mime = if is_dir {
             "inode/directory".to_string()
         } else {
-            db.for_name(&name).unwrap_or(plain_or_binary(&path)).to_string()
+            // Only a regular file is read (a FIFO's reading would wait for a writer).
+            let regular = meta.as_ref().is_ok_and(std::fs::Metadata::is_file);
+            db.for_name(&name).map(str::to_owned).unwrap_or_else(|| {
+                if regular {
+                    plain_or_binary(&path)
+                } else {
+                    "inode/x-special"
+                }
+                .to_owned()
+            })
         };
         let icon = icon(&db, &path, &mime);
         let modified = meta

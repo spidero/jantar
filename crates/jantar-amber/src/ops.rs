@@ -117,7 +117,14 @@ pub enum Report {
         entries: std::io::Result<Vec<crate::panel::Entry>>,
     },
     /// A server being mounted asks something, or is mounted (or not).
-    Server(crate::servers::Event),
+    /// An event of the connection with this id.
+    Server(u64, crate::servers::Event),
+    /// A server unmounted (its name), or why not; then connected to this address again.
+    Disconnected {
+        name: String,
+        result: Result<(), String>,
+        then_connect: Option<String>,
+    },
     /// The picture for the viewer, decoded in a thread.
     Picture {
         path: PathBuf,

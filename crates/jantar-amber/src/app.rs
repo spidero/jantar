@@ -169,9 +169,11 @@ pub struct App {
     comparing: Option<Arc<AtomicBool>>,
     /// A server being mounted.
     connecting: Option<Connecting>,
-    /// A server's folder being read in a thread.
-    loading: Option<Loading>,
+    /// A server's folder being read in a thread, for each panel.
+    loading: [Option<Loading>; 2],
     loading_id: u64,
+    /// The latest connection started (its events carry it: a stopped one's are dropped).
+    connect_id: u64,
     /// The addresses of the servers connected to in this run (by their folder).
     server_addresses: HashMap<PathBuf, String>,
     /// The server address typed last.
@@ -268,6 +270,8 @@ enum Then {
 
 /// A server being mounted (in a thread).
 struct Connecting {
+    /// Its events carry it ([`App::connect_id`]).
+    id: u64,
     /// As typed (kept in `[amber] servers` once connected).
     address: String,
     replies: std::sync::mpsc::Sender<servers::Reply>,
@@ -525,7 +529,8 @@ pub fn run(start: Start) -> Result<(), String> {
         searching: None,
         comparing: None,
         connecting: None,
-        loading: None,
+        loading: [None, None],
+        connect_id: 0,
         loading_id: 0,
         server_addresses: HashMap::new(),
         last_server: String::new(),
@@ -1120,7 +1125,7 @@ impl App {
             return;
         }
         if d.action == Action::Loading {
-            if let Some(l) = self.loading.take() {
+            for l in self.loading.iter_mut().filter_map(Option::take) {
                 l.stop.store(true, Ordering::Relaxed);
             }
             return;
@@ -1128,7 +1133,7 @@ impl App {
         if let Action::Gone { root, address } = &d.action {
             match outcome {
                 Outcome::Choice(0) => self.reconnect(root.clone(), address.clone()),
-                Outcome::Choice(1) => self.disconnect_root(root.clone()),
+                Outcome::Choice(1) => self.disconnect_root(root.clone(), None),
                 _ => {}
             }
             return;
@@ -1251,7 +1256,7 @@ impl App {
                 && servers::root_of(&self.panels[i].dir).is_some()
             {
                 // A server's: read in a thread, unless being read already.
-                if self.loading.as_ref().is_none_or(|l| l.side != i) {
+                if self.loading[i].is_none() {
                     let dir = self.panels[i].dir.clone();
                     self.load(i, dir, Then::Reload);
                 }
@@ -2843,6 +2848,12 @@ impl App {
         if line.trim().is_empty() {
             return;
         }
+        if servers::Address::has_password(line) {
+            // Not shown back, not kept: the line holds a password.
+            self.last_server.clear();
+            self.show_error(tr(lang, Msg::PasswordInAddress).into(), Vec::new());
+            return;
+        }
         self.last_server = line.trim().to_owned();
         let Some(address) = servers::Address::parse(line) else {
             let mut lines = vec![line.trim().to_owned()];
@@ -2864,11 +2875,14 @@ impl App {
         if let Some(old) = self.connecting.take() {
             old.stop.store(true, Ordering::Relaxed);
         }
+        self.connect_id += 1;
+        let id = self.connect_id;
         log::info!("server: connecting to {} ({how:?})", address.uri());
         let (replies, answers) = std::sync::mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let tx = self.reports.clone();
         self.connecting = Some(Connecting {
+            id,
             address: line.trim().to_owned(),
             replies,
             stop: stop.clone(),
@@ -2880,7 +2894,7 @@ impl App {
             how,
             tools,
             move |event| {
-                let _ = tx.send(Report::Server(event));
+                let _ = tx.send(Report::Server(id, event));
             },
             answers,
             stop,
@@ -2894,24 +2908,28 @@ impl App {
         let Some((name, dir)) = servers::mounted().into_iter().find(|(_, d)| here.starts_with(d)) else {
             return;
         };
-        self.disconnect_named(&name, &dir);
+        self.disconnect_named(&name, &dir, None);
     }
 
     /// Disconnect the server at folder `root`.
-    fn disconnect_root(&mut self, root: PathBuf) {
+    fn disconnect_root(&mut self, root: PathBuf, then_connect: Option<String>) {
         let name = servers::root_of(&root).map_or_else(|| root.display().to_string(), |(_, n)| n);
-        self.disconnect_named(&name, &root);
+        self.disconnect_named(&name, &root, then_connect);
     }
 
-    /// Connect again to the server whose connection is gone (at folder `root`).
+    /// Connect again to the server whose connection is gone (at folder `root`), once
+    /// its dead mount is gone (else it would count as connected).
     fn reconnect(&mut self, root: PathBuf, address: String) {
-        self.disconnect_root(root);
-        self.connect(&address);
+        self.disconnect_root(root, Some(address));
     }
 
-    fn disconnect_named(&mut self, name: &str, dir: &Path) {
-        if let Some(l) = self.loading.take_if(|l| l.dir.starts_with(dir)) {
-            l.stop.store(true, Ordering::Relaxed);
+    /// Unmount the server at `dir` in a thread (a dead server can keep `gio mount -u` or
+    /// `fusermount` waiting); panels on it go home at once.
+    fn disconnect_named(&mut self, name: &str, dir: &Path, then_connect: Option<String>) {
+        for slot in &mut self.loading {
+            if let Some(l) = slot.take_if(|l| l.dir.starts_with(dir)) {
+                l.stop.store(true, Ordering::Relaxed);
+            }
         }
         let home = self.home.clone().unwrap_or_else(|| PathBuf::from("/"));
         let active = self.active;
@@ -2927,25 +2945,46 @@ impl App {
                 let _ = p.go(&home, None);
             }
         }
-        match servers::disconnect(dir, &servers::Tools::find()) {
+        let tx = self.reports.clone();
+        let (name, dir) = (name.to_owned(), dir.to_path_buf());
+        std::thread::spawn(move || {
+            let result = servers::disconnect(&dir, &servers::Tools::find());
+            let _ = tx.send(Report::Disconnected {
+                name,
+                result,
+                then_connect,
+            });
+        });
+    }
+
+    /// A server unmounted, or not.
+    fn disconnected(&mut self, name: &str, result: Result<(), String>, then_connect: Option<String>) {
+        match result {
             Ok(()) => log::info!("server {name} disconnected"),
-            Err(e) => self.show_error(
-                tr(self.lang, Msg::CannotDisconnect).replace("{name}", name),
-                vec![e],
-            ),
+            Err(e) => {
+                self.show_error(
+                    tr(self.lang, Msg::CannotDisconnect).replace("{name}", name),
+                    vec![e],
+                );
+                return;
+            }
+        }
+        if let Some(address) = then_connect {
+            self.connect(&address);
         }
     }
 
     /// Read the server's folder `dir` for panel `side` in a thread, then do `then`; after
     /// a moment "Reading…" shows, with a button that stops waiting.
     fn load(&mut self, side: usize, dir: PathBuf, then: Then) {
-        if let Some(old) = self.loading.take() {
+        // A panel reads one folder at a time; the other panel's reading goes on.
+        if let Some(old) = self.loading[side].take() {
             old.stop.store(true, Ordering::Relaxed);
         }
         self.loading_id += 1;
         let id = self.loading_id;
         let stop = Arc::new(AtomicBool::new(false));
-        self.loading = Some(Loading {
+        self.loading[side] = Some(Loading {
             id,
             side,
             dir: dir.clone(),
@@ -2964,7 +3003,7 @@ impl App {
         let _ = self
             .handle
             .insert_source(Timer::from_duration(LOADING_SHOWN), move |_, _, app| {
-                if app.dialog.is_none() && app.loading.as_ref().is_some_and(|l| l.id == id) {
+                if app.dialog.is_none() && app.loading.iter().flatten().any(|l| l.id == id) {
                     let lang = app.lang;
                     let name = draw::home_path(&dir, app.home.as_deref());
                     let mut d =
@@ -2981,10 +3020,16 @@ impl App {
 
     /// A server's folder was read: shown as asked, or why not.
     fn dir_read(&mut self, id: u64, entries: std::io::Result<Vec<Entry>>) {
-        let Some(l) = self.loading.take_if(|l| l.id == id) else {
+        let Some(l) = self
+            .loading
+            .iter_mut()
+            .find_map(|slot| slot.take_if(|l| l.id == id))
+        else {
             return;
         };
-        if self.dialog.as_ref().is_some_and(|d| d.action == Action::Loading) {
+        if self.loading.iter().all(Option::is_none)
+            && self.dialog.as_ref().is_some_and(|d| d.action == Action::Loading)
+        {
             self.dialog = None;
         }
         let side = l.side;
@@ -3084,9 +3129,10 @@ impl App {
     }
 
     /// The mounting thread asks something, or is done.
-    fn server_event(&mut self, event: servers::Event) {
+    fn server_event(&mut self, id: u64, event: servers::Event) {
         let lang = self.lang;
-        let Some(c) = &self.connecting else {
+        // A connection given up (Stop, or another begun) may still end later: not this one.
+        let Some(c) = self.connecting.as_ref().filter(|c| c.id == id) else {
             return;
         };
         let name = c.name.clone();
@@ -3427,7 +3473,12 @@ impl App {
                 items,
             } => self.listed(side, file, format, inner, items),
             Report::Compared { left, right, result } => self.compared(left, right, result),
-            Report::Server(event) => self.server_event(event),
+            Report::Server(id, event) => self.server_event(id, event),
+            Report::Disconnected {
+                name,
+                result,
+                then_connect,
+            } => self.disconnected(&name, result, then_connect),
             Report::DirRead { id, entries } => self.dir_read(id, entries),
             Report::Picture { path, picture } => {
                 if let Some(v) = &mut self.viewer

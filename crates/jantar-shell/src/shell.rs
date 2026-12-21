@@ -346,6 +346,8 @@ pub struct Shell {
     /// App ids without an icon of their own yet, since when: a program may set its X11
     /// icon a moment after its window shows, so it is looked for again for a while.
     task_icon_wait: HashMap<String, std::time::Instant>,
+    /// A look again for those icons is scheduled (nothing else may update the list).
+    task_icon_timer: bool,
     /// A panel update for the windows is scheduled.
     windows_dirty: bool,
     /// The compositor's virtual desktops.
@@ -671,6 +673,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         task_apps: HashMap::new(),
         x11_icons: crate::x11icon::X11Icons::new(),
         task_icon_wait: HashMap::new(),
+        task_icon_timer: false,
         windows_dirty: false,
         workspaces: workspaces::Workspaces::bind(&globals, &qh),
         window_desktops: HashMap::new(),
@@ -2948,6 +2951,19 @@ impl Shell {
                         .get(&w.key)
                         .is_none_or(|&d| Some(d) == current),
             });
+        }
+        // A window may set its X11 icon after it shows and change nothing else: looked at
+        // again every second while some wait.
+        if !self.task_icon_wait.is_empty() && !self.task_icon_timer {
+            let scheduled = self.handle.insert_source(
+                Timer::from_duration(Duration::from_secs(1)),
+                |_, _, shell: &mut Shell| {
+                    shell.task_icon_timer = false;
+                    shell.windows_changed();
+                    TimeoutAction::Drop
+                },
+            );
+            self.task_icon_timer = scheduled.is_ok();
         }
         if *self.shared.tasks.borrow() == tasks && *self.shared.desks.borrow() == desks {
             return;
