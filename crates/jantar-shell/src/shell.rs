@@ -205,6 +205,8 @@ const LIVE_NOTE: u32 = u32::MAX - 7;
 const LIVE_HELP: &str = "help";
 /// How long after the start the live note comes (the desktop is drawn by then).
 const LIVE_NOTE_DELAY: Duration = Duration::from_secs(3);
+/// How long the live note stays on the screen (long enough to be read).
+const LIVE_NOTE_SHOWN: Duration = Duration::from_secs(20);
 /// The Bluetooth settings program the popup offers when it is installed.
 const BT_SETTINGS: &str = "blueman-manager";
 /// A failed locker is started again at most this many times in a row…
@@ -4516,7 +4518,9 @@ impl Shell {
                         LIVE_HELP.to_string(),
                         tr::tr(shell.lang, Msg::LiveHelp).to_string(),
                     )],
-                    timeout: Some(None),
+                    // Not until closed: it would cover the installer's window, opened
+                    // from the desktop meanwhile. It stays in the bell's history.
+                    timeout: Some(Some(LIVE_NOTE_SHOWN)),
                     critical: false,
                     transient: false,
                     progress: None,
