@@ -56,7 +56,8 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
 - **Desktop:** a single wallpaper, a slideshow or a gradient drawn from colors of your choice (ready-made ones
   to start from, linear or from the middle), and each monitor can have its own (a picture, a slideshow or a gradient), desktop icons (Computer, Trash, the Desktop folder):
   select several with a rectangle and drag them together, drop files on the Trash or a folder, rename in
-  place, "New folder" and "Move to the trash…" from the right-click menu (the trash always asks first).
+  place, "New folder" and "Move to the trash…" from the right-click menu (the trash always asks first),
+  "Properties" with the file's type, size and date and the program that opens its type (changed there for good).
   Files drag both ways between the desktop and other programs (file managers, browsers, editors):
   on the same disk they move, from another disk they are copied.
 - **Panel:** the application menu with search and categories, pinned programs, the window list, the system

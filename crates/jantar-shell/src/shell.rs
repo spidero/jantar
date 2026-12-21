@@ -4909,6 +4909,15 @@ impl Shell {
                 Some(Action::TrashAsk(files, at)),
             ));
         }
+        if single
+            && let Some(file) = self.desktop.file(index)
+            && let Some(settings) = spawn::find_own(SETTINGS)
+        {
+            entries.push((
+                jantar_ui::Item::action(tr::tr(lang, Msg::Properties)),
+                Some(Action::Properties(settings, file)),
+            ));
+        }
         if is_trash && single {
             let label = tr::tr(self.lang, Msg::EmptyTrash);
             entries.push(if jantar_xdg::trash::is_empty() {
@@ -5344,6 +5353,12 @@ impl Shell {
                 self.desktop_error(Msg::NotTrashed, failed);
             }
             Action::Rename(index) => self.start_rename(index),
+            Action::Properties(settings, file) => {
+                let args = [std::ffi::OsStr::new("--file"), file.as_os_str()];
+                if let Err(e) = spawn::spawn(&self.handle, &settings, &args) {
+                    log::warn!("cannot start {}: {e}", settings.display());
+                }
+            }
             Action::NewFolder(at) => {
                 let Some(dir) = self.desktop.dir().map(Path::to_path_buf) else {
                     return;

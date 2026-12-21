@@ -2,6 +2,7 @@
 //!
 //!   jantar-settings [--page wallpaper|displays|panel|desktops|clock|appearance|terminal|
 //!                    keyboard|mouse|keys|power|autostart|plugins]
+//!   jantar-settings --file PATH     a file's properties and the program that opens its type
 //!
 //! Changes are written to `jantar.toml` immediately; the shell reloads it on its own.
 //! Only one instance runs per Wayland display.
@@ -15,6 +16,7 @@ mod datetime_page;
 mod defaults_page;
 mod desktops_page;
 mod displays_page;
+mod file_info;
 mod gradient_page;
 mod heap;
 mod keyboard_page;
@@ -67,13 +69,21 @@ fn main() -> ExitCode {
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
             "--monitor" => monitor = args.next().filter(|m| !m.is_empty()),
+            // A file's properties: a window of its own, beside the settings window.
+            "--file" => match args.next() {
+                Some(path) => return file_info::run(path.into(), Lang::detect()),
+                None => {
+                    eprintln!("jantar-settings: --file needs a path");
+                    return ExitCode::from(2);
+                }
+            },
             "--version" => {
                 println!("jantar-settings {}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|amber|plugins|about] [--monitor OUTPUT] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|amber|plugins|about] [--monitor OUTPUT] [--file PATH] [--version]"
                 );
                 return ExitCode::from(2);
             }
