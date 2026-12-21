@@ -22,7 +22,7 @@ rustix = { workspace = true, features = ["event", "fs", "net", "process"] }
 image.workspace = true
 fast_image_resize.workspace = true
 zbus.workspace = true
-mlua.workspace = true
+jantar-lua = { path = "../jantar-lua" }
 toml.workspace = true
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 futures-channel = { version = "0.3.34", default-features = false, features = ["std"] }

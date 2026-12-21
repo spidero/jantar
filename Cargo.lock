@@ -1355,6 +1355,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "jantar-lua"
+version = "0.13.0"
+dependencies = [
+ "jantar-config",
+ "jantar-xdg",
+ "log",
+ "mlua",
+ "rustix 1.1.6",
+ "toml",
+]
+
+[[package]]
 name = "jantar-settings"
 version = "0.13.0"
 dependencies = [
@@ -1380,11 +1392,11 @@ dependencies = [
  "inotify",
  "jantar-config",
  "jantar-displays",
+ "jantar-lua",
  "jantar-ui",
  "jantar-xdg",
  "jiff",
  "log",
- "mlua",
  "rustix 1.1.6",
  "smithay-client-toolkit 0.21.1",
  "tiny-skia 0.12.0",
