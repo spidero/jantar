@@ -10,11 +10,19 @@
 set -uo pipefail
 
 if [[ -z ${RESULT:-} ]]; then
+    # Monitor positions, scale and switching outputs off come from wlr-randr.
+    if ! command -v wlr-randr >/dev/null; then
+        echo "display-layout.sh: needs wlr-randr (apt install wlr-randr)" >&2
+        exit 1
+    fi
     ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
     SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-layout.XXXXXX")
     trap 'rm -rf "$SCRATCH"' EXIT
     mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/cache"
-    printf 'version = 1\n[wallpaper]\nmode = "single"\ncolor = "#14243a"\n' >"$SCRATCH/config/jantar/jantar.toml"
+    # The desktop in the scratch folder, not the real one (its icons would take clicks).
+    mkdir -p "$SCRATCH/desk"
+    printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
+    printf 'version = 1\n[theme]\nscheme = "jantar"\n[wallpaper]\nmode = "single"\ncolor = "#14243a"\n' >"$SCRATCH/config/jantar/jantar.toml"
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" \
             -p jantar-shell -p jantar-settings -p jantar-testinput || exit 1
@@ -39,7 +47,8 @@ fail() { echo "FAIL $1" >>"$RESULT"; }
 pos() { wlr-randr | awk -v o="$1" '/^[^ ]/ { cur = $1 } cur == o && $1 == "Position:" { print $2; exit }'; }
 
 # find MODE R G B: "x y" of the pixels of that color on screen: the centre of all of them
-# (MODE=all) or of the lowest group at the right edge (MODE=low), or nothing.
+# (MODE=all) or of the lowest / highest group at the right edge (MODE=low / high), or
+# nothing.
 find() {
     grim -t ppm - | python3 -c '
 import sys
@@ -52,12 +61,16 @@ want = bytes(int(v) for v in sys.argv[2:5])
 # The panel (40 px at the bottom) has an accent line too: look above it.
 pts = [(x, y) for y in range(0, h - 40, 2) for x in range(0, w, 2)
        if px[(y * w + x) * 3:(y * w + x) * 3 + 3] == want]
-if mode == "low" and pts:
-    # The buttons at the right edge (Refresh, Apply): the lowest of them.
+if mode in ("low", "high") and pts:
+    # The buttons at the right edge (Refresh, Apply): the lowest or the highest of them.
     right = max(x for x, _ in pts)
     pts = [(x, y) for x, y in pts if x > right - 50]
-    bottom = max(y for _, y in pts)
-    pts = [(x, y) for x, y in pts if y > bottom - 40]
+    if mode == "low":
+        bottom = max(y for _, y in pts)
+        pts = [(x, y) for x, y in pts if y > bottom - 40]
+    else:
+        top = min(y for _, y in pts)
+        pts = [(x, y) for x, y in pts if y < top + 40]
 if len(pts) > 10:
     xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
     print((min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2)
@@ -104,7 +117,15 @@ fi
 # Scale 150 % on the selected monitor, Apply, no "Keep": back to 100 % after the countdown.
 # The scale list stands at a fixed offset from the Apply button (same window size).
 scale_of() { wlr-randr | awk -v o="$1" '/^[^ ]/ { cur = $1 } cur == o && $1 == "Scale:" { print $2; exit }'; }
+# Apply's place from Refresh (always lit, at the page's top right): the window moves with
+# its monitor whenever the layout changes, and a dimmed Apply has other colors.
+anchor() {
+    local r
+    r=$(find high 232 160 48)
+    [[ -n $r ]] && read -r ax ay <<<"$r" && ay=$((ay + 301))
+}
 pick_scale() {
+    anchor
     $TI move $((ax - 250)) $((ay + 160)) click left sleep 400
     shot "$D/scale-$1-open.png"
     # The list opens upwards (little room below): 300, 250, 200, 175, 150 above the box.
@@ -113,17 +134,27 @@ pick_scale() {
 if [[ -n ${ax:-} ]]; then
     SELNAME=$(wlr-randr | awk '/^[^ ]/ { print $1 }' | while read -r o; do
         [[ $(pos "$o") == 0,0 ]] || echo "$o"; done | head -1)
-    # The window stays where it was on screen and the dragged monitor stays selected.
+    # The dragged monitor stays selected.
     pick_scale undo
     $TI move "$ax" "$ay" click left sleep 1500
     shot "$D/scale-undo-ask.png"
     s1=$(scale_of "$SELNAME"); echo "scale while asking: $s1 ($SELNAME)" >>"$RESULT"
     sleep 15
     s2=$(scale_of "$SELNAME"); echo "scale after the countdown: $s2" >>"$RESULT"
+    echo "after the countdown: $LEFT at $(pos "$LEFT"), $RIGHT at $(pos "$RIGHT")" >>"$RESULT"
+    # Undone to how they stood just before (swapped), not to how the page first read them.
+    [[ $(pos "$RIGHT") == 0,0 && $(pos "$LEFT") != 0,0 ]] && pass "the undo keeps the swapped layout" \
+        || fail "the undo went back to an older layout"
     [[ $s1 == 1.5* && $s2 == 1.0* ]] && pass "new scale undone without Keep" \
         || fail "scale not undone ($s1 -> $s2)"
     grep -q '^scale = 1.5' "$CONF" && fail "undone scale was saved" || pass "undone scale not saved"
-    # Again, and "Keep" (where Apply was): it stays and is saved.
+    # Again, and "Keep" (where Apply was): it stays and is saved. The window goes to the
+    # other monitor first, by its title bar: on the one made 150 % its right side, with
+    # Keep, would leave the screen.
+    anchor
+    $TI move $((ax - 300)) $((ay - 353)) press left sleep 100 move $((ax - 700)) $((ay - 353)) sleep 100 \
+        move $((ax - 1300)) $((ay - 353)) sleep 100 release left sleep 500
+    shot "$D/scale-keep-moved.png"
     pick_scale keep
     $TI move "$ax" "$ay" click left sleep 1500
     shot "$D/scale-keep-ask.png"

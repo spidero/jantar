@@ -18,9 +18,11 @@
     <a href="features.html">Features</a>
     <a href="./#memory">Performance</a>
     <a href="install.html">Install</a>
+    <a href="system.html">System</a>
     <a href="docs.html">Docs</a>
     <a href="plugins.html" aria-current="page">Plugins</a>
     <a href="changelog.html">Changes</a>
+    <a href="https://github.com/spidero/jantar/discussions">Support</a>
     <a href="https://github.com/spidero/jantar">Source code</a>
   </nav>
   <!-- langs:menu --><!-- /langs -->
@@ -136,6 +138,22 @@ return p</code></pre>
     </table>
   </section>
 
+  <section id="amber" aria-labelledby="h-amber">
+    <h2 id="h-amber">Columns and file views in amber</h2>
+    <p>Plugins work in amber, the file manager, too. A plugin can add a column to the panels, such as a
+      picture's dimensions or the date a photo was taken, and show files its own way in the viewer (F3): Markdown
+      with headings and lists, JSON indented. Tab in the viewer switches to the file as it is.</p>
+    <p>Columns are off until you choose them, under <em>View &gt; Columns…</em> in amber or on the <em>Amber</em>
+      page of the settings. amber asks a plugin only about the files on the screen, and starts no plugin at all
+      while none of its columns is shown.</p>
+    <table>
+      <tr><th>image-info</th><td>a picture's dimensions and the date a photo was taken, from the start of the
+        file</td></tr>
+      <tr><th>markdown</th><td>Markdown in the viewer: headings, paragraphs, lists, quotes, code and tables</td></tr>
+      <tr><th>json</th><td>JSON in the viewer, indented, keys in the file's order</td></tr>
+    </table>
+  </section>
+
   <section id="limits" aria-labelledby="h-limits">
     <h2 id="h-limits">A plugin cannot slow the panel down</h2>
     <p>Every plugin runs in a thread of its own, with a limit on work per call and 8 MiB of memory, and its
@@ -150,6 +168,8 @@ return p</code></pre>
 </main>
 
 <footer class="wrap foot">
+  <p>Questions and help: <a href="https://github.com/spidero/jantar/discussions">GitHub Discussions</a>;
+    bugs: <a href="https://github.com/spidero/jantar/issues">issues</a>.</p>
   <p>Jantar is free software under the GNU GPL version 3 or later.</p>
   <p>Jantar is the old Polish word for amber.</p>
 </footer>

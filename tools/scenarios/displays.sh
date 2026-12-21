@@ -8,6 +8,11 @@
 set -uo pipefail
 
 if [[ -z ${RESULT:-} ]]; then
+    # Monitor positions, scale and switching outputs off come from wlr-randr.
+    if ! command -v wlr-randr >/dev/null; then
+        echo "displays.sh: needs wlr-randr (apt install wlr-randr)" >&2
+        exit 1
+    fi
     ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
     cargo build -q --manifest-path "$ROOT/Cargo.toml" -p jantar-displays --example displays || exit 1
     "$ROOT/tools/run-nested.sh" --release --headless --outputs 2 --script "$ROOT/tools/scenarios/displays.sh"

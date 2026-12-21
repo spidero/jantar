@@ -45,6 +45,10 @@ desktop icons and a settings application, running on the labwc compositor. Choos
 %package -n jantar-amber
 Summary:        Two-panel file manager of the Jantar shell
 Recommends:     xdg-utils
+Recommends:     openssh-clients
+Recommends:     fuse-sshfs
+Recommends:     gvfs-fuse
+Recommends:     gvfs-smb
 
 %description -n jantar-amber
 Amber is a simple two-panel file manager driven by the keyboard (F5 copy, F6 move,

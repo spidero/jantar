@@ -55,6 +55,9 @@ pub enum Action {
     Trash(Vec<std::path::PathBuf>),
     /// Rename desktop icon .0 in place.
     Rename(usize),
+    /// A file's properties window (jantar-settings --file), where the program that opens
+    /// its type can be changed.
+    Properties(std::path::PathBuf, std::path::PathBuf),
     /// A new folder on the desktop, at this place on the wallpaper.
     NewFolder(crate::desktop::Spot),
     /// Start the application with this desktop file ID.

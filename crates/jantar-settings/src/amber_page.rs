@@ -60,16 +60,84 @@ pub enum Message {
     SevenZip(String),
     Unrar(String),
     Rar(String),
+    /// A plugin's column (`"<plugin>.<column>"`) shown or hidden.
+    Column(String, bool),
+    /// Forget a server connected to lately (`[amber] servers`).
+    Forget(String),
     /// Show the default applications page (handled by the window).
     Defaults,
 }
 
+/// A column an installed plugin adds to amber's panels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginColumn {
+    /// `"<plugin>.<column>"`, as `[amber] columns` names it.
+    pub key: String,
+    pub title: String,
+    /// The plugin's name for people.
+    pub plugin: String,
+}
+
+/// The columns `manifest` (of plugin `name`) adds, in `lang`.
+pub fn columns_of(
+    name: &str,
+    manifest: &jantar_config::plugin_manifest::Manifest,
+    lang: Lang,
+) -> Vec<PluginColumn> {
+    use jantar_config::plugin_manifest::Place;
+    if !manifest.shows_on(Place::Amber) {
+        return Vec::new();
+    }
+    let plugin = match manifest.title.get(lang) {
+        "" => name.to_owned(),
+        t => t.to_owned(),
+    };
+    manifest
+        .columns
+        .iter()
+        .map(|c| PluginColumn {
+            key: format!("{name}.{}", c.id),
+            title: match c.title.get(lang) {
+                "" => c.id.clone(),
+                t => t.to_owned(),
+            },
+            plugin: plugin.clone(),
+        })
+        .collect()
+}
+
+/// `[amber] columns` with `key` shown or hidden; the others keep their order.
+pub fn toggled(columns: &[String], key: &str, on: bool) -> Vec<String> {
+    let mut out: Vec<String> = columns.iter().filter(|k| *k != key).cloned().collect();
+    if on {
+        out.push(key.to_owned());
+    }
+    out
+}
+
 #[derive(Default)]
-pub struct AmberPage;
+pub struct AmberPage {
+    /// The installed plugins' columns, read when the page is shown.
+    columns: Vec<PluginColumn>,
+}
 
 impl AmberPage {
+    /// Read the installed plugins' columns (when the page is shown).
+    pub fn load_plugins(&mut self, lang: Lang) {
+        use jantar_config::plugin_manifest::Manifest;
+        self.columns = jantar_xdg::catalog::installed()
+            .into_iter()
+            .filter_map(|p| {
+                let file = jantar_xdg::dirs::plugin_manifest(&p.path)?;
+                let m = Manifest::parse(&std::fs::read_to_string(file).ok()?).ok()?;
+                Some(columns_of(&p.name, &m, lang))
+            })
+            .flatten()
+            .collect();
+    }
+
     /// The write a message makes, if any.
-    pub fn update(&mut self, message: Message) -> Option<Write> {
+    pub fn update(&mut self, message: Message, config: &Config) -> Option<Write> {
         Some(match message {
             Message::Single(on) => Write::Bool(&["amber", "single"], on),
             Message::Hidden(on) => Write::Bool(&["amber", "hidden"], on),
@@ -81,6 +149,19 @@ impl AmberPage {
             Message::SevenZip(v) => Write::Str(&["amber", "archivers", "sevenzip"], v),
             Message::Unrar(v) => Write::Str(&["amber", "archivers", "unrar"], v),
             Message::Rar(v) => Write::Str(&["amber", "archivers", "rar"], v),
+            Message::Column(key, on) => {
+                Write::List(&["amber", "columns"], toggled(&config.amber.columns, &key, on))
+            }
+            Message::Forget(address) => Write::List(
+                &["amber", "servers"],
+                config
+                    .amber
+                    .servers
+                    .iter()
+                    .filter(|a| **a != address)
+                    .cloned()
+                    .collect(),
+            ),
             Message::Defaults => return None,
         })
     }
@@ -166,6 +247,9 @@ impl AmberPage {
                 .label(t(Msg::AmberRemember))
                 .on_toggle(Message::Remember),
             rule::horizontal(1),
+            text(t(Msg::AmberColumns)).size(18),
+            self.columns_view(config, lang),
+            rule::horizontal(1),
             text(t(Msg::AmberDefaultsHelp)).size(12).style(text::secondary),
             button(text(t(Msg::AmberDefaultsButton))).on_press(Message::Defaults),
             rule::horizontal(1),
@@ -199,9 +283,102 @@ impl AmberPage {
             ]
             .spacing(4),
             text(t(Msg::AmberNonFree)).size(12).style(text::secondary),
+            rule::horizontal(1),
+            text(t(Msg::AmberServers)).size(18),
+            servers_view(config, lang),
         ]
         .spacing(16)
         .width(Length::Fill)
         .into()
+    }
+}
+
+/// The servers amber connected to lately, each with a button that forgets it.
+fn servers_view<'a>(config: &'a Config, lang: Lang) -> Element<'a, Message> {
+    let t = |m| tr(lang, m);
+    let mut list = column![text(t(Msg::AmberServersHelp)).size(12).style(text::secondary)].spacing(10);
+    if config.amber.servers.is_empty() {
+        return list
+            .push(text(t(Msg::AmberNoServers)).size(12).style(text::secondary))
+            .into();
+    }
+    for address in &config.amber.servers {
+        list = list.push(
+            row![
+                text(address.as_str()).width(Length::Fill),
+                button(text(t(Msg::AmberForget))).on_press(Message::Forget(address.clone())),
+            ]
+            .spacing(12)
+            .align_y(iced::Center),
+        );
+    }
+    list.into()
+}
+
+impl AmberPage {
+    fn columns_view<'a>(&self, config: &'a Config, lang: Lang) -> Element<'a, Message> {
+        let t = |m| tr(lang, m);
+        if self.columns.is_empty() {
+            return text(t(Msg::AmberNoColumns))
+                .size(12)
+                .style(text::secondary)
+                .into();
+        }
+        let mut list = column![text(t(Msg::AmberColumnsHelp)).size(12).style(text::secondary)].spacing(10);
+        for c in &self.columns {
+            let key = c.key.clone();
+            list = list.push(
+                checkbox(config.amber.columns.contains(&c.key))
+                    .label(format!("{} — {}", c.title, c.plugin))
+                    .on_toggle(move |on| Message::Column(key.clone(), on)),
+            );
+        }
+        list.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_keep_their_order() {
+        let now = vec!["a.x".to_owned(), "b.y".to_owned()];
+        assert_eq!(toggled(&now, "c.z", true), ["a.x", "b.y", "c.z"]);
+        assert_eq!(toggled(&now, "a.x", false), ["b.y"]);
+        assert_eq!(
+            toggled(&now, "a.x", true),
+            ["b.y", "a.x"],
+            "shown again: at the end"
+        );
+    }
+
+    #[test]
+    fn only_amber_plugins_add_columns() {
+        use jantar_config::plugin_manifest::Manifest;
+        let m = Manifest::parse(
+            "title = { en = \"Images\" }\nplaces = [\"amber\"]\n[[columns]]\nid = \"size\"\ntitle = { en = \"Size\" }\n[[columns]]\nid = \"raw\"",
+        )
+        .expect("manifest");
+        assert_eq!(
+            columns_of("img", &m, Lang::En),
+            vec![
+                PluginColumn {
+                    key: "img.size".into(),
+                    title: "Size".into(),
+                    plugin: "Images".into()
+                },
+                PluginColumn {
+                    key: "img.raw".into(),
+                    title: "raw".into(),
+                    plugin: "Images".into()
+                },
+            ]
+        );
+        let panel = Manifest::parse("[[columns]]\nid = \"size\"").expect("manifest");
+        assert!(
+            columns_of("p", &panel, Lang::En).is_empty(),
+            "not for amber: no columns"
+        );
     }
 }

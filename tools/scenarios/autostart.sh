@@ -17,6 +17,9 @@ if [[ -z ${RESULT:-} ]]; then
     system=$SCRATCH/xdg/autostart
     bin=$SCRATCH/bin
     mkdir -p "$user" "$system" "$bin" "$SCRATCH/config/jantar" "$SCRATCH/out"
+    # The desktop in the scratch folder, not the real one (its icons would take clicks).
+    mkdir -p "$SCRATCH/desk"
+    printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     # Each test program leaves a file named after itself.
     for p in started replaced-system own polkit-test-agent kde-only hidden-one; do
         printf '#!/bin/sh\ntouch "%s/%s"\n' "$SCRATCH/out" "$p" >"$bin/$p"

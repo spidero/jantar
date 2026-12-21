@@ -18,6 +18,22 @@
 //! label = { en = "City", pl = "Miasto" }
 //! ```
 //!
+//! A plugin for amber, the file manager, says which files it is for and the columns it
+//! adds to the panels:
+//!
+//! ```toml
+//! places = ["amber"]
+//! match = ["image/*", "*.svg"]   # MIME types or name masks; none: every file
+//!
+//! [[columns]]
+//! id = "size"
+//! title = { en = "Dimensions", pl = "Wymiary" }
+//! width = 10                     # characters
+//! ```
+//!
+//! `preview = true`: the plugin shows its files in amber's viewer (F3) through its
+//! `preview(path, info)`.
+//!
 //! Unknown keys are allowed, so a plugin written for a newer Jantar still loads.
 
 use std::collections::BTreeMap;
@@ -67,7 +83,28 @@ impl Texts {
 pub enum Place {
     Panel,
     Desktop,
+    /// amber, the file manager: columns of its panels.
+    Amber,
 }
+
+/// A column a plugin adds to amber's panels.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Column {
+    /// Unique within the plugin: letters, digits, `-` and `_`.
+    pub id: String,
+    #[serde(default)]
+    pub title: Texts,
+    /// The column's width in characters.
+    #[serde(default = "column_width")]
+    pub width: u32,
+}
+
+fn column_width() -> u32 {
+    10
+}
+
+/// The most characters a plugin's column may take.
+pub const MAX_COLUMN_WIDTH: u32 = 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -125,6 +162,16 @@ pub struct Manifest {
     /// Several desktop tiles at once (e.g. notes), each told apart by its tile id.
     #[serde(default)]
     pub multiple: bool,
+    /// amber: the files it is for, as MIME types (`image/*`) or name masks (`*.md`);
+    /// empty: every file.
+    #[serde(default, rename = "match")]
+    pub matches: Vec<String>,
+    /// amber: the columns it adds.
+    #[serde(default)]
+    pub columns: Vec<Column>,
+    /// amber: it shows its files in the viewer (F3).
+    #[serde(default)]
+    pub preview: bool,
 }
 
 fn panel_only() -> Vec<Place> {
@@ -144,6 +191,9 @@ impl Default for Manifest {
             requires: Vec::new(),
             settings: Vec::new(),
             multiple: false,
+            matches: Vec::new(),
+            columns: Vec::new(),
+            preview: false,
         }
     }
 }
@@ -163,6 +213,17 @@ impl Manifest {
             }
             if s.kind == SettingKind::Choice && s.choices.is_empty() {
                 return Err(format!("setting {}: a choice without choices", s.key));
+            }
+        }
+        for (i, c) in m.columns.iter().enumerate() {
+            if !crate::is_plugin_name(&c.id) {
+                return Err(format!("column \"{}\": letters, digits, '-' and '_' only", c.id));
+            }
+            if m.columns[..i].iter().any(|o| o.id == c.id) {
+                return Err(format!("column \"{}\" twice", c.id));
+            }
+            if !(1..=MAX_COLUMN_WIDTH).contains(&c.width) {
+                return Err(format!("column {}: width from 1 to {MAX_COLUMN_WIDTH}", c.id));
             }
         }
         Ok(m)
@@ -250,5 +311,22 @@ min = 10
         assert!(Manifest::parse("[[settings]]\nkey = \"a\"\ntype = \"int\"\ndefault = \"x\"").is_err());
         assert!(Manifest::parse("[[settings]]\nkey = \"a\"\ntype = \"choice\"").is_err());
         assert!(Manifest::parse("places = [\"moon\"]").is_err());
+    }
+
+    #[test]
+    fn amber_columns() {
+        let m = Manifest::parse(
+            "places = [\"amber\"]\nmatch = [\"image/*\"]\n[[columns]]\nid = \"size\"\ntitle = { pl = \"Wymiary\" }\n[[columns]]\nid = \"date\"\nwidth = 16",
+        )
+        .expect("manifest");
+        assert!(m.shows_on(Place::Amber) && !m.shows_on(Place::Panel));
+        assert_eq!(m.matches, vec!["image/*"]);
+        assert!(!m.preview && Manifest::parse("preview = true").expect("parses").preview);
+        assert_eq!((m.columns[0].width, m.columns[1].width), (10, 16));
+        assert_eq!(m.columns[0].title.get(Lang::Pl), "Wymiary");
+        let col = |c: &str| Manifest::parse(&format!("[[columns]]\n{c}"));
+        assert!(col("id = \"a b\"").is_err());
+        assert!(col("id = \"a\"\nwidth = 0").is_err());
+        assert!(Manifest::parse("[[columns]]\nid = \"a\"\n[[columns]]\nid = \"a\"").is_err());
     }
 }

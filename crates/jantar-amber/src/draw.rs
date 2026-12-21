@@ -251,6 +251,8 @@ pub struct Scene<'a> {
     pub path_edit: Option<&'a PathEdit>,
     /// The folder of a path line under the pointer (panel, folder): underlined.
     pub crumb: Option<(usize, &'a Path)>,
+    /// Plugins' columns and their texts.
+    pub plugins: &'a crate::plugins::Plugins,
 }
 
 /// Where the drawn controls are, for the pointer.
@@ -263,6 +265,8 @@ pub struct Geometry {
     pub items: Vec<(Rect, usize)>,
     /// Column heads (rectangle, panel, what a click sorts by).
     pub heads: Vec<(Rect, usize, SortKey)>,
+    /// Plugins' column heads (rectangle, panel, index in the columns shown).
+    pub columns: Vec<(Rect, usize, usize)>,
     pub dialog: Option<Rect>,
     pub buttons: Vec<Rect>,
     pub check: Option<Rect>,
@@ -288,6 +292,8 @@ pub enum Spot {
     /// In the open menu, not on an item (a separator).
     Dropdown,
     Head(usize, SortKey),
+    /// A plugin's column head (panel, index in the columns shown).
+    Column(usize, usize),
     Button(usize),
     Check,
     /// A line of the dialog's list.
@@ -363,6 +369,9 @@ impl Geometry {
         }
         if let Some(i) = self.titles.iter().position(|r| inside(r, x, y)) {
             return Spot::Title(i);
+        }
+        if let Some(&(_, p, i)) = self.columns.iter().find(|(r, _, _)| inside(r, x, y)) {
+            return Spot::Column(p, i);
         }
         if let Some(&(_, p, k)) = self.heads.iter().find(|(r, _, _)| inside(r, x, y)) {
             return Spot::Head(p, k);
@@ -488,7 +497,7 @@ fn folder_path(panel: &Panel, lang: Lang, home: Option<&Path>) -> String {
     if let Some(arc) = &panel.arc {
         // Inside an archive: its folder, its name, the folder inside.
         let name = arc.file.file_name().unwrap_or_default().to_string_lossy();
-        let dir = disk_path(panel, home);
+        let dir = home_path(&panel.dir, home);
         let dir = dir.trim_end_matches('/');
         return if arc.inner.is_empty() {
             format!("{dir}/{name}")
@@ -507,7 +516,7 @@ fn folder_path(panel: &Panel, lang: Lang, home: Option<&Path>) -> String {
             format!("{trash}/{rest}")
         };
     }
-    disk_path(panel, home)
+    home_path(&panel.dir, home)
 }
 
 /// The path line's text when it is typed in: the folder on disk, `~` for the home folder.
@@ -516,23 +525,28 @@ pub fn edit_path(panel: &Panel, home: Option<&Path>) -> String {
 }
 
 fn disk_path(panel: &Panel, home: Option<&Path>) -> String {
-    home_path(&panel.dir, home)
+    home_only(&panel.dir, home)
 }
 
 /// The folders a shown path ([`home_path`]) is made of: where each name is in it (bytes,
 /// end not included) and the folder it stands for, from the top (`/` or `~`) down to
 /// `path` itself.
 pub fn crumbs(path: &Path, home: Option<&Path>) -> Vec<(usize, usize, PathBuf)> {
-    let (base, rest) = match home.and_then(|h| path.strip_prefix(h).ok().map(|r| (h, r))) {
-        Some((h, rest)) => (h.to_path_buf(), rest),
-        None => match path.strip_prefix("/") {
-            Ok(rest) => (PathBuf::from("/"), rest),
-            Err(_) => return Vec::new(),
-        },
+    crumbs_in(path, home, &crate::servers::roots())
+}
+
+/// [`crumbs`] with the servers' folders `roots` (folder, name).
+fn crumbs_in(path: &Path, home: Option<&Path>, roots: &[(PathBuf, String)]) -> Vec<(usize, usize, PathBuf)> {
+    let Some((base, label, rest)) = base_of(path, home, roots) else {
+        return Vec::new();
     };
-    let mut out = vec![(0, 1, base.clone())];
-    // "~/" or "/" before the first name.
-    let mut at = if home.is_some_and(|h| base == h) { 2 } else { 1 };
+    let mut out = vec![(0, label.len(), base.clone())];
+    // "~/" or "/" (or the server's name and "/") before the first name.
+    let mut at = if label.ends_with('/') {
+        label.len()
+    } else {
+        label.len() + 1
+    };
     let mut dir = base;
     for part in rest.components() {
         let name = part.as_os_str().to_string_lossy();
@@ -543,13 +557,42 @@ pub fn crumbs(path: &Path, home: Option<&Path>) -> Vec<(usize, usize, PathBuf)> 
     out
 }
 
-/// A path as it is shown: the home folder as `~`.
+/// The folder a shown path starts from: a server's folder (shown as its address), the
+/// home folder (`~`) or the root (`/`); with the rest of `path` under it.
+fn base_of<'a>(
+    path: &'a Path,
+    home: Option<&Path>,
+    roots: &[(PathBuf, String)],
+) -> Option<(PathBuf, String, &'a Path)> {
+    if let Some((root, name)) = roots.iter().find(|(r, _)| path.starts_with(r)) {
+        return Some((root.clone(), name.clone(), path.strip_prefix(root).ok()?));
+    }
+    if let Some(h) = home
+        && let Ok(rest) = path.strip_prefix(h)
+    {
+        return Some((h.to_path_buf(), "~".into(), rest));
+    }
+    let rest = path.strip_prefix("/").ok()?;
+    Some((PathBuf::from("/"), "/".into(), rest))
+}
+
+/// A path as it is shown: the home folder as `~`, a server's folder as its address.
 pub fn home_path(path: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|h| path.strip_prefix(h).ok()) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
-        Some(rest) => format!("~/{}", rest.display()),
+    shown_in(path, home, &crate::servers::roots())
+}
+
+fn shown_in(path: &Path, home: Option<&Path>, roots: &[(PathBuf, String)]) -> String {
+    match base_of(path, home, roots) {
+        Some((_, label, rest)) if rest.as_os_str().is_empty() => label,
+        Some((_, label, rest)) if label.ends_with('/') => format!("{label}{}", rest.display()),
+        Some((_, label, rest)) => format!("{label}/{}", rest.display()),
         None => path.display().to_string(),
     }
+}
+
+/// A path as typed in: the home folder as `~` (a server's folder as it is on disk).
+pub fn home_only(path: &Path, home: Option<&Path>) -> String {
+    shown_in(path, home, &[])
 }
 
 pub fn date(mtime: i64) -> String {
@@ -997,7 +1040,29 @@ fn draw_panel(
     let size_right = if show_date { date_x - dp(s, 16.0) } else { right };
     let icon_px = dp(s, 16.0);
     let name_x = b.x + pad + icon_px + dp(s, 8.0);
-    let name_w = size_right.saturating_sub(size_w + dp(s, 12.0) + name_x);
+    // Plugins' columns between the name and the size, while the name keeps room; the
+    // last ones give way first.
+    let names_end = size_right.saturating_sub(size_w + dp(s, 12.0));
+    let digit_w = text.measure("0", &style(look, lay.px, look.fg)).0.max(1);
+    let gap = dp(s, 12.0);
+    let mut columns: Vec<(&crate::plugins::Column, u32)> = scene
+        .plugins
+        .shown()
+        .iter()
+        .map(|c| (c, digit_w * c.width))
+        .collect();
+    let taken = |cols: &[(&crate::plugins::Column, u32)]| cols.iter().map(|(_, w)| w + gap).sum::<u32>();
+    while !columns.is_empty() && names_end.saturating_sub(taken(&columns)) < name_x + dp(s, 120.0) {
+        columns.pop();
+    }
+    let columns_x = names_end.saturating_sub(taken(&columns));
+    let mut placed = Vec::with_capacity(columns.len());
+    let mut cx = columns_x;
+    for (c, w) in columns {
+        placed.push((c, cx + gap, w));
+        cx += w + gap;
+    }
+    let name_w = columns_x.saturating_sub(name_x);
     let hy = (b.head_y + (b.rows_y - b.head_y).saturating_sub(line_height(small)) / 2) as i32;
     // The column sorted by carries an arrow (down: largest or newest first).
     let sort = panel.sort;
@@ -1026,6 +1091,18 @@ fn draw_panel(
         }
     };
     text.draw(pm, &name_head, pick(SortKey::Name), name_x as i32, hy, clip);
+    for (i, (c, x, w)) in placed.iter().enumerate() {
+        let sorted = sort.key == SortKey::Plugin && panel.sort_column.as_deref() == Some(c.key.as_str());
+        let (label, st) = if sorted {
+            (format!("{}{arrow}", c.title), &accent_hs)
+        } else {
+            (c.title.clone(), &hs)
+        };
+        let label = text.ellipsize(&label, st, *w);
+        text.draw(pm, &label, st, *x as i32, hy, clip);
+        geo.columns
+            .push((head_rect(x.saturating_sub(gap / 2), x + w + gap / 2), b.index, i));
+    }
     let size_head = head(SortKey::Size, Msg::Size);
     let sw = text.measure(&size_head, &hs).0;
     text.draw(
@@ -1132,6 +1209,16 @@ fn draw_panel(
         };
         let name = text.ellipsize(&name, &st, name_w);
         text.draw(pm, &name, &st, name_x as i32, ty, clip);
+        if !entry.dir && panel.arc.is_none() && !placed.is_empty() {
+            let path = panel.dir.join(&entry.name);
+            let cs = style(look, lay.px, sub);
+            for (c, x, w) in &placed {
+                if let Some(cell) = scene.plugins.cell(&path, entry.mtime, &c.key) {
+                    let cell = text.ellipsize(cell, &cs, *w);
+                    text.draw(pm, &cell, &cs, *x as i32, ty, clip);
+                }
+            }
+        }
         let size = if entry.dir {
             String::new()
         } else {
@@ -1605,7 +1692,13 @@ fn draw_dialog(
         let fpad = dp(s, 8.0);
         // The end of a long line stays in view (the caret is there).
         let room = inner - 2 * fpad - dp(s, 2.0);
-        let mut shown = input.as_str();
+        let dots;
+        let mut shown = if d.secret {
+            dots = "•".repeat(input.chars().count());
+            dots.as_str()
+        } else {
+            input.as_str()
+        };
         while text.measure(shown, &st).0 > room && !shown.is_empty() {
             let cut = shown.char_indices().nth(1).map_or(shown.len(), |(i, _)| i);
             shown = &shown[cut..];
@@ -1852,6 +1945,30 @@ mod tests {
             ["/=/", "usr=/usr", "share=/usr/share", "łąka=/usr/share/łąka"]
         );
         assert_eq!(names("/", None), ["/=/"]);
+        // A server's folder: its address, then the folders under it.
+        let roots = [(
+            PathBuf::from("/run/user/1/jantar/servers/nas"),
+            "sftp://nas/srv".to_owned(),
+        )];
+        let p = Path::new("/run/user/1/jantar/servers/nas/foto/2024");
+        let shown = shown_in(p, Some(home), &roots);
+        assert_eq!(shown, "sftp://nas/srv/foto/2024");
+        let parts: Vec<String> = crumbs_in(p, Some(home), &roots)
+            .into_iter()
+            .map(|(a, z, dir)| format!("{}={}", &shown[a..z], dir.display()))
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                "sftp://nas/srv=/run/user/1/jantar/servers/nas",
+                "foto=/run/user/1/jantar/servers/nas/foto",
+                "2024=/run/user/1/jantar/servers/nas/foto/2024"
+            ]
+        );
+        assert_eq!(
+            home_only(p, Some(home)),
+            "/run/user/1/jantar/servers/nas/foto/2024"
+        );
     }
 
     #[test]

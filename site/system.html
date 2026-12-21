@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jantar, the system</title>
+<meta name="description" content="Jantar as a whole system: a Debian 13 based Linux distribution with the Jantar desktop, a live image and the Calamares installer, updated with apt.">
+<meta name="theme-color" content="#f7f4ee">
+<link rel="icon" href="img/jantar.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<!-- langs:head --><!-- /langs -->
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="./"><img src="img/jantar.svg" alt="" width="32" height="32">Jantar</a>
+  <nav aria-label="Site">
+    <a href="./#look">Why Jantar</a>
+    <a href="features.html">Features</a>
+    <a href="./#memory">Performance</a>
+    <a href="install.html">Install</a>
+    <a href="system.html" aria-current="page">System</a>
+    <a href="docs.html">Docs</a>
+    <a href="plugins.html">Plugins</a>
+    <a href="changelog.html">Changes</a>
+    <a href="https://github.com/spidero/jantar/discussions">Support</a>
+    <a href="https://github.com/spidero/jantar">Source code</a>
+  </nav>
+  <!-- langs:menu --><!-- /langs -->
+</header>
+
+<main class="wrap page">
+  <h1>Jantar, the system</h1>
+  <p>Jantar is a desktop for several Linux systems, and a Linux distribution of its own: Debian 13
+    (trixie) with the Jantar desktop and the programs an everyday computer needs, on one image that
+    starts from a USB stick and installs to the disk. Jantar adds its own desktop, settings and
+    installer to Debian; the rest is Debian's, with its packages and security updates.</p>
+  <p><a class="button" href="@LIVE_ISO@">Download Jantar</a> (ISO for x86_64, about @LIVE_ISO_SIZE@ GB).
+    Its SHA-256 checksum and the checksum's signature are on the <a href="@LIVE_RELEASE@">release page</a>;
+    how to write it to a USB stick is on the <a href="install.html#live">install page</a>.</p>
+
+  <h2 id="what">What is in it</h2>
+  <ul>
+    <li>The Jantar desktop on the <a href="https://labwc.github.io/">labwc</a> compositor: panel,
+      application menu, desktop icons, notifications, settings, lock screen and the drop-down terminal.</li>
+    <li>Firefox (from Mozilla's repository), Thunar with removable drives, Mousepad and Ristretto.</li>
+    <li>PipeWire sound, NetworkManager with Wi-Fi, and Bluetooth.</li>
+    <li>Firmware for common Wi-Fi, graphics and sound chips and processor microcode, so most laptops
+      work from the first start.</li>
+    <li>The SDDM login screen in Jantar's look.</li>
+  </ul>
+
+  <h2 id="installer">Installing</h2>
+  <p>The live system starts with the desktop ready; its <em>Install Jantar</em> icon starts the
+    <a href="https://calamares.io/">Calamares</a> installer, which installs that same system to the
+    disk: the whole disk or next to another system, with optional disk encryption (LUKS), on BIOS
+    and UEFI computers, with Secure Boot (Debian's signed shim and GRUB). The language, keyboard and
+    time zone chosen there are the installed system's.</p>
+
+  <h2 id="updates">Updates</h2>
+  <p>The installed system takes its packages from Debian's repositories (main and non-free-firmware,
+    with security updates) and from Jantar's and Mozilla's signed repositories. The kernel, the
+    firmware and Mesa (the graphics drivers) come from trixie-backports, newer than trixie's, for
+    recent laptops and graphics cards. Everything, Jantar included, updates with the system:</p>
+  <div class="code">
+    <div class="code-bar">Update the system<button class="copy" type="button">Copy</button></div>
+    <pre><code><span class="prompt">$ </span>sudo apt update &amp;&amp; sudo apt full-upgrade</code></pre>
+  </div>
+  <p>It says it is Jantar (<code>/etc/os-release</code>: <code>ID=jantar</code>,
+    <code>ID_LIKE=debian</code>), and Debian 13 packages install on it as on Debian.</p>
+
+  <h2 id="hardware">Hardware</h2>
+  <ul>
+    <li>A 64-bit x86 computer (x86_64), BIOS or UEFI.</li>
+    <li>At least 1 GB of memory, 2 GB or more for a web browser; the desktop itself takes about
+      15 MB, the whole session about 140 MB.</li>
+    <li>At least 10 GB of disk for installing, and a USB stick of 4 GB or more for the image.</li>
+  </ul>
+  <p>For ARM computers (Raspberry Pi, Orange Pi and other boards) and other distributions, install the
+    Jantar desktop on that system from the <a href="install.html">packages</a>.</p>
+</main>
+
+<footer class="wrap foot">
+  <p>Questions and help: <a href="https://github.com/spidero/jantar/discussions">GitHub Discussions</a>;
+    bugs: <a href="https://github.com/spidero/jantar/issues">issues</a>.</p>
+  <p>Jantar is free software under the GNU GPL version 3 or later.</p>
+  <p>Jantar is the old Polish word for amber.</p>
+  <p class="marks">Ubuntu, Debian, Fedora, Arch Linux and Armbian are trademarks of their owners; their logos
+    only show where Jantar runs.</p>
+</footer>
+
+<script src="site.js" defer></script>
+</body>
+</html>

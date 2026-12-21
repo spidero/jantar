@@ -35,6 +35,10 @@ pub enum Cmd {
     Paste,
     Goto,
     Places,
+    /// Mount a server and show it.
+    Connect,
+    /// Unmount the server the active panel is on.
+    Disconnect,
     Search,
     Favourites,
     AddFavourite,
@@ -56,6 +60,8 @@ pub enum Cmd {
     SortSize,
     Hidden,
     Panels,
+    /// View > Columns…: which plugins' columns the panels show.
+    Columns,
     Menu,
     Keys,
     About,
@@ -123,6 +129,7 @@ pub const MENUS: [Menu; 5] = [
         &[
             item(Msg::Goto, "Ctrl+L", Cmd::Goto),
             item(Msg::Places, "Alt+F1", Cmd::Places),
+            item(Msg::Connect, "", Cmd::Connect),
             item(Msg::Search, "Alt+F7", Cmd::Search),
             item(Msg::Sync, "", Cmd::Sync),
             item(Msg::Favourites, "Ctrl+D", Cmd::Favourites),
@@ -151,6 +158,7 @@ pub const MENUS: [Menu; 5] = [
             None,
             item(Msg::HiddenFiles, "Ctrl+H", Cmd::Hidden),
             item(Msg::TwoPanels, "Ctrl+P", Cmd::Panels),
+            item(Msg::Columns, "", Cmd::Columns),
             None,
             item(Msg::Settings, "", Cmd::Settings),
         ],
@@ -226,6 +234,8 @@ pub enum PopAct {
     Cmd(Cmd),
     /// Show this folder in the popup's panel.
     Go(std::path::PathBuf),
+    /// Connect to the server at this address (and show it in the popup's panel).
+    Connect(String),
 }
 
 /// One line of a [`Popup`].

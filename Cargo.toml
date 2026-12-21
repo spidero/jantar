@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.13.0"
+version = "0.14.0"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -40,6 +40,8 @@ flate2 = "1.1.11"
 bzip2 = "0.6.1"
 lzma-rust2 = { version = "0.26.1", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
 ruzstd = "0.9.1"
+# jantar-shell: icons of XWayland windows (_NET_WM_ICON); pure Rust, no libxcb.
+x11rb = { version = "0.14.0", default-features = false }
 iced = { version = "0.14.0", default-features = false, features = ["tiny-skia", "wayland", "thread-pool", "image-without-codecs"] }
 
 [workspace.lints.rust]

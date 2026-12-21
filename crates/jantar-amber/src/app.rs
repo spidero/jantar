@@ -4,6 +4,7 @@
 //! frame callback. File operations run in a thread (see `ops`) and report through a
 //! calloop channel.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,13 +63,14 @@ use smithay_client_toolkit::{
 use tiny_skia::Pixmap;
 
 use crate::archive::{self, Format, Pick};
-use crate::dialog::{Action, Choice, Choices, Dialog, Key, Outcome, Press};
+use crate::dialog::{Action, CHOICE_ROWS, Choice, Choices, Dialog, Key, Outcome, Press};
 use crate::draw::{self, Geometry, Hit, IconCache, Layout, Look, Scene, Spot};
 use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
 use crate::ops::{self, Answer, Job, Kind, Meta, Report, Tally, Worker};
 use crate::panel::{self, Activate, Entry, Panel, Sort, SortKey};
 use crate::perms;
 use crate::rename;
+use crate::servers;
 use crate::tr::{self, Msg, tr};
 use crate::viewer::{self, Body, Viewer};
 use crate::watch::Watch;
@@ -165,6 +167,17 @@ pub struct App {
     searching: Option<Searching>,
     /// Comparing the two folders to synchronize them: set to stop it.
     comparing: Option<Arc<AtomicBool>>,
+    /// A server being mounted.
+    connecting: Option<Connecting>,
+    /// A server's folder being read in a thread, for each panel.
+    loading: [Option<Loading>; 2],
+    loading_id: u64,
+    /// The latest connection started (its events carry it: a stopped one's are dropped).
+    connect_id: u64,
+    /// The addresses of the servers connected to in this run (by their folder).
+    server_addresses: HashMap<PathBuf, String>,
+    /// The server address typed last.
+    last_server: String,
     /// The names and the text looked for last.
     last_search: (String, String),
     watch: Option<Watch>,
@@ -174,6 +187,8 @@ pub struct App {
     config_watch: Option<Watch>,
     /// The programs for 7z and RAR (`[amber.archivers]`).
     tools: archive::Tools,
+    /// Plugins' columns (`[amber] columns`) and the plugins running for them.
+    plugins: crate::plugins::Plugins,
     /// An archive being read for Enter: its stop flag and file.
     opening: Option<(Arc<AtomicBool>, PathBuf)>,
     /// A file being taken out of an archive, viewed (true) or opened when it is out.
@@ -204,6 +219,67 @@ fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
+}
+
+/// Files of a panel sorted by a plugin's column the plugin is asked about.
+const MAX_SORTED: usize = 5000;
+/// The same on a server, where each file is read over the network.
+const MAX_SORTED_SERVER: usize = 500;
+
+fn sorted_limit(dir: &Path) -> usize {
+    if servers::root_of(dir).is_some() {
+        MAX_SORTED_SERVER
+    } else {
+        MAX_SORTED
+    }
+}
+
+/// The connect dialog's line follows the server picked in its list (Up, Down, a click).
+fn follow_pick(d: &mut Dialog) {
+    let Some(c) = &mut d.choices else {
+        return;
+    };
+    let Some(picked) = c.picked().map(|p| p.id.clone()) else {
+        return;
+    };
+    if c.query != picked {
+        c.query.clone_from(&picked);
+        d.input = Some(picked);
+    }
+}
+
+/// How long a server's folder is read before "Reading…" shows.
+const LOADING_SHOWN: Duration = Duration::from_millis(400);
+
+/// A server's folder being read in a thread.
+struct Loading {
+    id: u64,
+    side: usize,
+    dir: PathBuf,
+    then: Then,
+    stop: Arc<AtomicBool>,
+}
+
+/// What is done with a server's folder once read.
+enum Then {
+    /// Show it, the cursor on this name.
+    Go(Option<String>),
+    /// Show it again where it is shown.
+    Reload,
+}
+
+/// A server being mounted (in a thread).
+struct Connecting {
+    /// Its events carry it ([`App::connect_id`]).
+    id: u64,
+    /// As typed (kept in `[amber] servers` once connected).
+    address: String,
+    replies: std::sync::mpsc::Sender<servers::Reply>,
+    stop: Arc<AtomicBool>,
+    /// As the dialogs name it.
+    name: String,
+    /// The panel that shows it once mounted.
+    side: usize,
 }
 
 /// The sorting `[amber]` asks for.
@@ -292,6 +368,10 @@ fn restore(saved: crate::state::Saved, prefs: &Amber) -> Restored {
 
 /// Free bytes on the file system of `dir`.
 fn free_space(dir: &Path) -> Option<u64> {
+    // A server's may take long (or forever, with the connection gone).
+    if servers::root_of(dir).is_some() {
+        return None;
+    }
     rustix::fs::statvfs(dir)
         .ok()
         .map(|v| v.f_bavail.saturating_mul(v.f_frsize))
@@ -393,6 +473,8 @@ pub fn run(start: Start) -> Result<(), String> {
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .and_then(|dir| watch_config(&handle, &dir));
     let free = [free_space(&panels[0].dir), free_space(&panels[1].dir)];
+    let mut plugins = crate::plugins::Plugins::new(reports.clone(), Lang::detect());
+    plugins.configure(&config);
     let mut app = App {
         registry: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
@@ -446,11 +528,18 @@ pub fn run(start: Start) -> Result<(), String> {
         search: String::new(),
         searching: None,
         comparing: None,
+        connecting: None,
+        loading: [None, None],
+        connect_id: 0,
+        loading_id: 0,
+        server_addresses: HashMap::new(),
+        last_server: String::new(),
         last_search: ("*".into(), String::new()),
         watch,
         prefs,
         config_watch,
         tools,
+        plugins,
         opening: None,
         after: None,
         taken: 0,
@@ -542,6 +631,7 @@ impl App {
             }
         };
         self.look = look_of(&config);
+        self.plugins.configure(&config);
         if config.amber != self.prefs {
             log::debug!("[amber] changed: {:?}", config.amber);
         }
@@ -564,6 +654,8 @@ impl App {
                 }
                 if sort {
                     p.sort = by;
+                    p.sort_column = None;
+                    p.sort_values.clear();
                 }
             }
             self.reload();
@@ -577,6 +669,81 @@ impl App {
         } else {
             f64::from((self.scale120 / 120).max(1))
         }
+    }
+
+    /// Ask the plugins for the columns of the files shown (`rows` per panel); files in
+    /// an archive have no path of their own and get none. A panel sorted by a plugin's
+    /// column asks for all its files (up to [`MAX_SORTED`]) and is sorted again as the
+    /// answers come.
+    fn ask_columns(&mut self, rows: usize) {
+        if self.plugins.shown().is_empty() || self.viewer.is_some() {
+            return;
+        }
+        let shown: Vec<&Panel> = self
+            .visible()
+            .into_iter()
+            .map(|i| &self.panels[i])
+            .filter(|p| p.arc.is_none())
+            .collect();
+        let files = shown.iter().flat_map(|p| {
+            let (skip, take) = if p.sort.key == SortKey::Plugin {
+                (0, sorted_limit(&p.dir))
+            } else {
+                (p.top, rows)
+            };
+            p.entries
+                .iter()
+                .skip(skip)
+                .take(take)
+                .filter(|e| !e.dir)
+                .map(|e| (p.dir.join(&e.name), e.name.as_str(), e.size, e.mtime))
+        });
+        let icons = &self.icons;
+        self.plugins
+            .ask(files, |name| icons.mime_of(name).map(str::to_owned));
+    }
+
+    /// Panels sorted by a plugin's column: back to names when the column is no longer
+    /// shown, else sorted by the texts answered so far.
+    fn follow_plugin_sort(&mut self) {
+        let plugins = &self.plugins;
+        for p in self.panels.iter_mut().chain(self.tabs.iter_mut().flatten()) {
+            if p.sort.key != SortKey::Plugin {
+                continue;
+            }
+            let key = p.sort_column.clone().unwrap_or_default();
+            if !plugins.shown().iter().any(|c| c.key == key) {
+                log::debug!("column {key} no longer shown: sorted by name");
+                if let Err(e) = p.set_sort(Sort::default()) {
+                    log::info!("{e}");
+                }
+                continue;
+            }
+            if p.arc.is_some() {
+                continue;
+            }
+            let limit = sorted_limit(&p.dir);
+            let values = p
+                .entries
+                .iter()
+                .filter(|e| !e.dir)
+                .take(limit)
+                .filter_map(|e| {
+                    let text = plugins.cell(&p.dir.join(&e.name), e.mtime, &key)?;
+                    Some((e.name.clone(), text.to_owned()))
+                })
+                .collect();
+            p.sort_by_values(values);
+        }
+    }
+
+    /// Sort `panel` by the plugin's column shown at `index`.
+    fn sort_by_column(&mut self, panel: usize, index: usize) {
+        let Some(key) = self.plugins.shown().get(index).map(|c| c.key.clone()) else {
+            return;
+        };
+        self.panels[panel].sort_by_plugin(&key);
+        self.follow_plugin_sort();
     }
 
     fn visible(&self) -> Vec<usize> {
@@ -621,16 +788,18 @@ impl App {
             self.split,
         );
         let rows = self.layout.rows();
+        self.follow_plugin_sort();
         for p in &mut self.panels {
             p.keep_visible(rows);
         }
+        self.ask_columns(rows);
         if let Some(watch) = &mut self.watch {
             watch.set(&[&self.panels[0].dir, &self.panels[1].dir]);
         }
         let Some(mut pixmap) = Pixmap::new(w, h) else {
             return;
         };
-        if let Some(viewer) = &self.viewer {
+        if let Some(viewer) = &mut self.viewer {
             viewer.draw(&mut pixmap, &mut self.text, &self.look, s as f32, self.lang);
             self.geo = Geometry::default();
         } else {
@@ -686,6 +855,7 @@ impl App {
             drop: self.drop_target(),
             path_edit: self.path_edit.as_ref(),
             crumb: self.crumb.as_ref().map(|(side, p)| (*side, p.as_path())),
+            plugins: &self.plugins,
         };
         self.geo = draw::draw(
             pixmap,
@@ -770,6 +940,10 @@ impl App {
     }
 
     fn go(&mut self, dir: &Path) {
+        if servers::root_of(dir).is_some() {
+            self.load(self.active, dir.to_path_buf(), Then::Go(None));
+            return;
+        }
         match self.panel().go(dir, None) {
             Ok(()) => self.free[self.active] = free_space(dir),
             Err(e) => self.show_error(format!("{}: {e}", dir.display()), Vec::new()),
@@ -940,6 +1114,30 @@ impl App {
             }
             return;
         }
+        if d.action == Action::Connecting {
+            if let Some(c) = self.connecting.take() {
+                c.stop.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
+        if d.action == Action::ServerReply {
+            self.server_reply(outcome);
+            return;
+        }
+        if d.action == Action::Loading {
+            for l in self.loading.iter_mut().filter_map(Option::take) {
+                l.stop.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
+        if let Action::Gone { root, address } = &d.action {
+            match outcome {
+                Outcome::Choice(0) => self.reconnect(root.clone(), address.clone()),
+                Outcome::Choice(1) => self.disconnect_root(root.clone(), None),
+                _ => {}
+            }
+            return;
+        }
         if d.action == Action::Opening {
             if let Some((stop, _)) = self.opening.take() {
                 stop.store(true, Ordering::Relaxed);
@@ -995,6 +1193,21 @@ impl App {
 
     /// Enter on the cursor of the active panel.
     fn enter(&mut self) {
+        // A server's folder is read in a thread.
+        let p = &self.panels[self.active];
+        if p.arc.is_none()
+            && let Some(e) = p.current().filter(|e| e.dir)
+        {
+            if e.is_parent() {
+                self.up();
+                return;
+            }
+            let path = p.dir.join(&e.name);
+            if servers::root_of(&path).is_some() {
+                self.load(self.active, path, Then::Go(None));
+                return;
+            }
+        }
         match self.panel().activate() {
             Ok(Activate::Entered) => self.free[self.active] = free_space(&self.panels[self.active].dir),
             Ok(Activate::File(path)) => {
@@ -1011,6 +1224,15 @@ impl App {
     }
 
     fn up(&mut self) {
+        let p = &self.panels[self.active];
+        if p.arc.is_none()
+            && p.found.is_none()
+            && let Some(parent) = p.dir.parent().filter(|d| servers::root_of(d).is_some())
+        {
+            let left = p.dir.file_name().map(|n| n.to_string_lossy().into_owned());
+            self.load(self.active, parent.to_path_buf(), Then::Go(left));
+            return;
+        }
         match self.panel().up() {
             Ok(_) => self.free[self.active] = free_space(&self.panels[self.active].dir),
             Err(e) => self.show_error(e.to_string(), Vec::new()),
@@ -1028,6 +1250,18 @@ impl App {
                 } else if panel::stamp(&file) != stamp {
                     self.read_archive(i, file, format, None);
                 }
+            }
+            if self.panels[i].arc.is_none()
+                && self.panels[i].found.is_none()
+                && servers::root_of(&self.panels[i].dir).is_some()
+            {
+                // A server's: read in a thread, unless being read already.
+                if self.loading[i].is_none() {
+                    let dir = self.panels[i].dir.clone();
+                    self.load(i, dir, Then::Reload);
+                }
+                self.free[i] = None;
+                continue;
             }
             if let Err(e) = self.panels[i].reload() {
                 // The folder went away: up to the first that is still there.
@@ -1239,6 +1473,8 @@ impl App {
             }
             Cmd::Sync => self.start_sync(),
             Cmd::Places => self.places(a),
+            Cmd::Connect => self.connect_dialog(),
+            Cmd::Disconnect => self.disconnect(),
             Cmd::NewTab => self.new_tab(a),
             Cmd::CloseTab => self.close_tab(a),
             Cmd::NextTab => {
@@ -1264,6 +1500,7 @@ impl App {
                 }));
             }
             Cmd::Keys => self.keys_help(),
+            Cmd::Columns => self.columns_dialog(),
             Cmd::About => self.about(),
             Cmd::Settings => spawn_detached("jantar-settings", &["--page", "amber"]),
             Cmd::ClipCopy | Cmd::ClipCut => {
@@ -1282,6 +1519,8 @@ impl App {
     fn accept(&mut self, action: Action, line: String) {
         let dir = self.panels[self.active].dir.clone();
         match action {
+            Action::Columns(list) => self.save_columns(&list),
+            Action::Connect => self.connect(&line),
             Action::NewFolder => {
                 let made = jantar_xdg::files::valid_name(&line)
                     .map(str::to_string)
@@ -1374,6 +1613,10 @@ impl App {
             | Action::MultiRename(_)
             | Action::Searching
             | Action::Opening
+            | Action::Connecting
+            | Action::ServerReply
+            | Action::Loading
+            | Action::Gone { .. }
             | Action::Comparing
             | Action::OpenWith { .. }
             | Action::Close => {}
@@ -1410,7 +1653,24 @@ impl App {
     }
 
     fn view_path(&mut self, path: PathBuf) {
-        let v = Viewer::open(&path);
+        let mut v = Viewer::open(&path);
+        // A plugin's view first, when one shows such files.
+        if let Ok(meta) = std::fs::metadata(&path)
+            && meta.is_file()
+        {
+            use std::os::unix::fs::MetadataExt;
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let mime = self.icons.mime_of(&name).map(str::to_owned);
+            if let Some((plugin, title)) =
+                self.plugins
+                    .ask_preview(&path, &name, meta.len(), meta.mtime(), mime)
+            {
+                v.preview = Some(viewer::Preview::waiting(plugin, title));
+            }
+        }
         if matches!(v.body, Body::Loading) {
             let tx = self.reports.clone();
             let p = path.clone();
@@ -1437,6 +1697,11 @@ impl App {
             Keysym::Page_Up | Keysym::KP_Page_Up => v.scroll(-page, rows),
             Keysym::Page_Down | Keysym::KP_Page_Down | Keysym::space => v.scroll(page, rows),
             Keysym::Home | Keysym::KP_Home => v.top = 0,
+            Keysym::Tab => {
+                if !v.toggle() {
+                    return;
+                }
+            }
             Keysym::End | Keysym::KP_End => v.scroll(isize::MAX, rows),
             _ => return,
         }
@@ -1473,6 +1738,10 @@ impl App {
         };
         if let Action::MultiRename(items) = &d.action {
             d.lines = rename_preview(lang, items, d.input.as_deref().unwrap_or_default());
+            return;
+        }
+        if d.action == Action::Connect {
+            follow_pick(d);
             return;
         }
         if let Action::OpenWith { path, mime } = &d.action {
@@ -1878,6 +2147,89 @@ impl App {
         self.dialog = Some(d);
     }
 
+    /// View > Columns…: the plugins' columns, the shown ones ticked.
+    fn columns_dialog(&mut self) {
+        let lang = self.lang;
+        let shown: Vec<&str> = self.plugins.shown().iter().map(|c| c.key.as_str()).collect();
+        let list: Vec<(String, bool)> = self
+            .plugins
+            .available()
+            .map(|(_, c)| (c.key.clone(), shown.contains(&c.key.as_str())))
+            .collect();
+        if list.is_empty() {
+            let mut d = Dialog::message(
+                tr(lang, Msg::NoColumns).into(),
+                vec![tr(lang, Msg::NoColumnsHint).into()],
+            );
+            d.icon = Some("view-list-details");
+            self.dialog = Some(d);
+            return;
+        }
+        let rows = self
+            .plugins
+            .available()
+            .zip(&list)
+            .map(|((p, c), (_, on))| column_row(&c.title, &p.title, *on))
+            .collect();
+        let mut choices = Choices::new(rows);
+        choices.shown = list.len().clamp(3, CHOICE_ROWS);
+        let mut d = Dialog::ask(
+            tr(lang, Msg::ColumnsAsk).into(),
+            Action::Columns(list),
+            tr(lang, Msg::Ok),
+            tr(lang, Msg::Cancel),
+        );
+        d.lines = vec![tr(lang, Msg::ColumnsKeys).into()];
+        d.icon = Some("view-list-details");
+        d.choices = Some(choices);
+        self.dialog = Some(d);
+    }
+
+    /// Show or hide the column of line `i` of the columns' list (`None`: the picked one).
+    fn toggle_column(&mut self, i: Option<usize>) {
+        let Some(d) = &mut self.dialog else { return };
+        let Action::Columns(list) = &mut d.action else {
+            return;
+        };
+        let Some(i) = i.or_else(|| d.choices.as_ref().and_then(|c| c.sel)) else {
+            return;
+        };
+        let Some((_, on)) = list.get_mut(i) else { return };
+        *on = !*on;
+        let on = *on;
+        if let Some(c) = d.choices.as_mut() {
+            c.pick(i);
+            if let Some(row) = c.rows.get_mut(i) {
+                row.lead = tick(on).into();
+            }
+        }
+    }
+
+    /// Keep the columns shown in `[amber] columns`: those shown before keep their
+    /// order, newly ticked ones come after them.
+    fn save_columns(&mut self, list: &[(String, bool)]) {
+        let on = |key: &String| list.iter().any(|(k, shown)| k == key && *shown);
+        let mut keys: Vec<String> = self.prefs.columns.iter().filter(|k| on(k)).cloned().collect();
+        for (k, shown) in list {
+            if *shown && !keys.contains(k) {
+                keys.push(k.clone());
+            }
+        }
+        let Some(path) = jantar_config::default_path() else {
+            return;
+        };
+        match jantar_config::edit::ConfigDoc::load(&path)
+            .and_then(|mut doc| doc.change(|d| d.set_strings(&["amber", "columns"], &keys)))
+        {
+            Ok(config) => {
+                log::info!("columns: {keys:?}");
+                self.plugins.configure(&config);
+                self.prefs.columns = config.amber.columns;
+            }
+            Err(e) => self.show_error(e, Vec::new()),
+        }
+    }
+
     /// A way chosen for line `i` of the synchronizing list (`None`: the next one).
     fn sync_way(&mut self, i: Option<usize>, way: Option<crate::sync::Way>) {
         let lang = self.lang;
@@ -1987,6 +2339,8 @@ impl App {
         let mut p = Panel::empty(&old.dir, old.trash_root.clone());
         p.show_hidden = old.show_hidden;
         p.sort = old.sort;
+        p.sort_column = old.sort_column.clone();
+        p.sort_values = old.sort_values.clone();
         if let Err(e) = p.reload() {
             log::info!("{e}");
         }
@@ -2072,6 +2426,53 @@ impl App {
                 icon: Some("drive-removable-media"),
                 enabled: true,
                 act: PopAct::Go(dir),
+            }));
+        }
+        // Servers: those mounted (not asked for their free space: it can take long),
+        // and connecting to another.
+        items.push(None);
+        let here = self.panels[side].dir.clone();
+        let mut on_server = None;
+        let mounted = servers::mounted();
+        for (label, dir) in &mounted {
+            if here.starts_with(dir) {
+                on_server = Some(label.clone());
+            }
+            items.push(Some(PopItem {
+                label: label.clone(),
+                key: String::new(),
+                icon: Some("network-server"),
+                enabled: true,
+                act: PopAct::Go(dir.clone()),
+            }));
+        }
+        // Servers connected to before: a click connects again.
+        for address in &self.prefs.servers {
+            if servers::is_mounted(address, &mounted) {
+                continue;
+            }
+            items.push(Some(PopItem {
+                label: address.clone(),
+                key: String::new(),
+                icon: Some("network-workgroup"),
+                enabled: true,
+                act: PopAct::Connect(address.clone()),
+            }));
+        }
+        items.push(Some(PopItem {
+            label: tr(lang, Msg::Connect).into(),
+            key: String::new(),
+            icon: Some("network-server"),
+            enabled: true,
+            act: PopAct::Cmd(Cmd::Connect),
+        }));
+        if let Some(name) = on_server {
+            items.push(Some(PopItem {
+                label: tr(lang, Msg::Disconnect).replace("{name}", &name),
+                key: String::new(),
+                icon: Some("media-eject"),
+                enabled: true,
+                act: PopAct::Cmd(Cmd::Disconnect),
             }));
         }
         self.popup = Some(Popup::new(self.under_head(side), side, items));
@@ -2262,6 +2663,7 @@ impl App {
         match popup.act(i) {
             Some(PopAct::Cmd(cmd)) => self.cmd(cmd),
             Some(PopAct::Go(dir)) => self.go(&dir),
+            Some(PopAct::Connect(address)) => self.connect(&address),
             None => self.popup = Some(popup),
         }
     }
@@ -2386,6 +2788,459 @@ impl App {
                 self.free[side] = free_space(&self.panels[side].dir);
             }
             Err(e) => self.show_error(tr(self.lang, Msg::CannotRead).into(), vec![e]),
+        }
+    }
+
+    /// Commands > Connect to a server…: the address, and what the system has for it.
+    fn connect_dialog(&mut self) {
+        let lang = self.lang;
+        let tools = servers::Tools::find();
+        let mut lines: Vec<String> = tr(lang, Msg::ConnectExamples)
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        lines.push(String::new());
+        for need in tools.needs() {
+            lines.push(if need.found {
+                format!("✓ {} — {}", need.name, need.serves)
+            } else {
+                format!(
+                    "✗ {} — {} · {}",
+                    need.name,
+                    need.serves,
+                    tr(lang, Msg::InstallPackage).replace("{p}", need.package)
+                )
+            });
+        }
+        let recent = &self.prefs.servers;
+        let first = if self.last_server.is_empty() {
+            recent.first().cloned().unwrap_or_default()
+        } else {
+            self.last_server.clone()
+        };
+        let mut d = Dialog::input(tr(lang, Msg::ConnectAsk).into(), first.clone(), Action::Connect);
+        d.lines = lines;
+        d.icon = Some("network-server");
+        if !recent.is_empty() {
+            // Up and Down pick one of the servers connected to lately.
+            let rows = recent
+                .iter()
+                .map(|a| Choice {
+                    name: a.clone(),
+                    icon: "network-server".into(),
+                    id: a.clone(),
+                    note: String::new(),
+                    lead: String::new(),
+                })
+                .collect();
+            let mut choices = Choices::new(rows);
+            choices.shown = recent.len().min(CHOICE_ROWS);
+            choices.sel = recent.iter().position(|a| *a == first);
+            choices.query = first;
+            d.choices = Some(choices);
+        }
+        self.dialog = Some(d);
+    }
+
+    /// Mount the server at `line` in a thread; the active panel shows it once mounted.
+    fn connect(&mut self, line: &str) {
+        let lang = self.lang;
+        if line.trim().is_empty() {
+            return;
+        }
+        if servers::Address::has_password(line) {
+            // Not shown back, not kept: the line holds a password.
+            self.last_server.clear();
+            self.show_error(tr(lang, Msg::PasswordInAddress).into(), Vec::new());
+            return;
+        }
+        self.last_server = line.trim().to_owned();
+        let Some(address) = servers::Address::parse(line) else {
+            let mut lines = vec![line.trim().to_owned()];
+            lines.extend(tr(lang, Msg::ConnectExamples).lines().map(str::to_owned));
+            self.show_error(tr(lang, Msg::BadAddress).into(), lines);
+            return;
+        };
+        let tools = servers::Tools::find();
+        let Some(how) = tools.how(address.scheme) else {
+            let packages = tools.missing_for(address.scheme).join(", ");
+            let mut d = Dialog::message(
+                tr(lang, Msg::ServerNeeds).replace("{s}", address.scheme.title()),
+                vec![tr(lang, Msg::InstallPackage).replace("{p}", &packages)],
+            );
+            d.icon = Some("dialog-warning");
+            self.dialog = Some(d);
+            return;
+        };
+        if let Some(old) = self.connecting.take() {
+            old.stop.store(true, Ordering::Relaxed);
+        }
+        self.connect_id += 1;
+        let id = self.connect_id;
+        log::info!("server: connecting to {} ({how:?})", address.uri());
+        let (replies, answers) = std::sync::mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let tx = self.reports.clone();
+        self.connecting = Some(Connecting {
+            id,
+            address: line.trim().to_owned(),
+            replies,
+            stop: stop.clone(),
+            name: address.label(),
+            side: self.active,
+        });
+        servers::connect(
+            address,
+            how,
+            tools,
+            move |event| {
+                let _ = tx.send(Report::Server(id, event));
+            },
+            answers,
+            stop,
+        );
+        self.connecting_dialog();
+    }
+
+    /// Unmount the server the active panel is on; panels on it go home first.
+    fn disconnect(&mut self) {
+        let here = self.panels[self.active].dir.clone();
+        let Some((name, dir)) = servers::mounted().into_iter().find(|(_, d)| here.starts_with(d)) else {
+            return;
+        };
+        self.disconnect_named(&name, &dir, None);
+    }
+
+    /// Disconnect the server at folder `root`.
+    fn disconnect_root(&mut self, root: PathBuf, then_connect: Option<String>) {
+        let name = servers::root_of(&root).map_or_else(|| root.display().to_string(), |(_, n)| n);
+        self.disconnect_named(&name, &root, then_connect);
+    }
+
+    /// Connect again to the server whose connection is gone (at folder `root`), once
+    /// its dead mount is gone (else it would count as connected).
+    fn reconnect(&mut self, root: PathBuf, address: String) {
+        self.disconnect_root(root, Some(address));
+    }
+
+    /// Unmount the server at `dir` in a thread (a dead server can keep `gio mount -u` or
+    /// `fusermount` waiting); panels on it go home at once.
+    fn disconnect_named(&mut self, name: &str, dir: &Path, then_connect: Option<String>) {
+        for slot in &mut self.loading {
+            if let Some(l) = slot.take_if(|l| l.dir.starts_with(dir)) {
+                l.stop.store(true, Ordering::Relaxed);
+            }
+        }
+        let home = self.home.clone().unwrap_or_else(|| PathBuf::from("/"));
+        let active = self.active;
+        for side in 0..2 {
+            if self.panels[side].dir.starts_with(dir) {
+                self.active = side;
+                self.go(&home);
+            }
+        }
+        self.active = active;
+        for p in self.tabs.iter_mut().flatten() {
+            if p.dir.starts_with(dir) {
+                let _ = p.go(&home, None);
+            }
+        }
+        let tx = self.reports.clone();
+        let (name, dir) = (name.to_owned(), dir.to_path_buf());
+        std::thread::spawn(move || {
+            let result = servers::disconnect(&dir, &servers::Tools::find());
+            let _ = tx.send(Report::Disconnected {
+                name,
+                result,
+                then_connect,
+            });
+        });
+    }
+
+    /// A server unmounted, or not.
+    fn disconnected(&mut self, name: &str, result: Result<(), String>, then_connect: Option<String>) {
+        match result {
+            Ok(()) => log::info!("server {name} disconnected"),
+            Err(e) => {
+                self.show_error(
+                    tr(self.lang, Msg::CannotDisconnect).replace("{name}", name),
+                    vec![e],
+                );
+                return;
+            }
+        }
+        if let Some(address) = then_connect {
+            self.connect(&address);
+        }
+    }
+
+    /// Read the server's folder `dir` for panel `side` in a thread, then do `then`; after
+    /// a moment "Reading…" shows, with a button that stops waiting.
+    fn load(&mut self, side: usize, dir: PathBuf, then: Then) {
+        // A panel reads one folder at a time; the other panel's reading goes on.
+        if let Some(old) = self.loading[side].take() {
+            old.stop.store(true, Ordering::Relaxed);
+        }
+        self.loading_id += 1;
+        let id = self.loading_id;
+        let stop = Arc::new(AtomicBool::new(false));
+        self.loading[side] = Some(Loading {
+            id,
+            side,
+            dir: dir.clone(),
+            then,
+            stop: stop.clone(),
+        });
+        let tx = self.reports.clone();
+        let hidden = self.panels[side].show_hidden;
+        let read = dir.clone();
+        std::thread::spawn(move || {
+            let entries = panel::list_dir(&read, hidden);
+            if !stop.load(Ordering::Relaxed) {
+                let _ = tx.send(Report::DirRead { id, entries });
+            }
+        });
+        let _ = self
+            .handle
+            .insert_source(Timer::from_duration(LOADING_SHOWN), move |_, _, app| {
+                if app.dialog.is_none() && app.loading.iter().flatten().any(|l| l.id == id) {
+                    let lang = app.lang;
+                    let name = draw::home_path(&dir, app.home.as_deref());
+                    let mut d =
+                        Dialog::message(tr(lang, Msg::ReadingFolder).replace("{name}", &name), Vec::new());
+                    d.action = Action::Loading;
+                    d.icon = Some("network-server");
+                    d.buttons = vec![(tr(lang, Msg::Stop).into(), Press::Cancel)];
+                    app.dialog = Some(d);
+                    app.redraw();
+                }
+                TimeoutAction::Drop
+            });
+    }
+
+    /// A server's folder was read: shown as asked, or why not.
+    fn dir_read(&mut self, id: u64, entries: std::io::Result<Vec<Entry>>) {
+        let Some(l) = self
+            .loading
+            .iter_mut()
+            .find_map(|slot| slot.take_if(|l| l.id == id))
+        else {
+            return;
+        };
+        if self.loading.iter().all(Option::is_none)
+            && self.dialog.as_ref().is_some_and(|d| d.action == Action::Loading)
+        {
+            self.dialog = None;
+        }
+        let side = l.side;
+        match entries {
+            Ok(entries) => {
+                let p = &mut self.panels[side];
+                p.preread = Some((l.dir.clone(), entries));
+                let done = match l.then {
+                    Then::Go(select) => p.go(&l.dir, select.as_deref()),
+                    Then::Reload if p.dir == l.dir => p.reload(),
+                    Then::Reload => Ok(()),
+                };
+                p.preread = None;
+                self.free[side] = None;
+                if let Err(e) = done {
+                    self.show_error(format!("{}: {e}", l.dir.display()), Vec::new());
+                }
+            }
+            Err(e) if servers::gone(&e) => self.connection_gone(&l.dir, &e),
+            Err(e) => {
+                if matches!(l.then, Then::Reload) {
+                    // Gone while shown: up to a folder of the server that is there.
+                    log::info!("{}: {e}", l.dir.display());
+                    if let Some(parent) = l.dir.parent().filter(|d| servers::root_of(d).is_some()) {
+                        self.load(side, parent.to_path_buf(), Then::Go(None));
+                    }
+                } else {
+                    let shown = draw::home_path(&l.dir, self.home.as_deref());
+                    self.show_error(format!("{shown}: {e}"), Vec::new());
+                }
+            }
+        }
+        self.redraw();
+    }
+
+    /// The connection of the server holding `dir` is gone: say so, offer to connect again
+    /// or to disconnect.
+    fn connection_gone(&mut self, dir: &Path, e: &std::io::Error) {
+        let lang = self.lang;
+        let Some((root, name)) = servers::root_of(dir) else {
+            self.show_error(format!("{}: {e}", dir.display()), Vec::new());
+            return;
+        };
+        log::info!("server {name}: connection gone ({e})");
+        let address = self
+            .server_addresses
+            .get(&root)
+            .cloned()
+            .unwrap_or_else(|| name.clone());
+        let mut d = Dialog::message(
+            tr(lang, Msg::ConnectionGone).replace("{name}", &name),
+            vec![e.to_string()],
+        );
+        d.action = Action::Gone { root, address };
+        d.icon = Some("network-error");
+        d.buttons = vec![
+            (tr(lang, Msg::Reconnect).into(), Press::Choice(0)),
+            (tr(lang, Msg::DisconnectButton).into(), Press::Choice(1)),
+            (tr(lang, Msg::Close).into(), Press::Cancel),
+        ];
+        self.dialog = Some(d);
+    }
+
+    /// `address` first in `[amber] servers` (at most `AMBER_SERVERS`).
+    fn remember_server(&mut self, address: &str) {
+        let mut list = vec![address.to_owned()];
+        list.extend(self.prefs.servers.iter().filter(|a| *a != address).cloned());
+        list.truncate(jantar_config::AMBER_SERVERS);
+        if list == self.prefs.servers {
+            return;
+        }
+        let Some(path) = jantar_config::default_path() else {
+            return;
+        };
+        match jantar_config::edit::ConfigDoc::load(&path)
+            .and_then(|mut doc| doc.change(|d| d.set_strings(&["amber", "servers"], &list)))
+        {
+            Ok(config) => {
+                log::info!("servers: {list:?}");
+                self.prefs.servers = config.amber.servers;
+            }
+            Err(e) => log::warn!("[amber] servers: {e}"),
+        }
+    }
+
+    /// "Connecting to …", with a button that gives up.
+    fn connecting_dialog(&mut self) {
+        let Some(c) = &self.connecting else {
+            return;
+        };
+        let lang = self.lang;
+        let mut d = Dialog::message(tr(lang, Msg::Connecting).replace("{name}", &c.name), Vec::new());
+        d.action = Action::Connecting;
+        d.icon = Some("network-server");
+        d.buttons = vec![(tr(lang, Msg::Stop).into(), Press::Cancel)];
+        self.dialog = Some(d);
+    }
+
+    /// The mounting thread asks something, or is done.
+    fn server_event(&mut self, id: u64, event: servers::Event) {
+        let lang = self.lang;
+        // A connection given up (Stop, or another begun) may still end later: not this one.
+        let Some(c) = self.connecting.as_ref().filter(|c| c.id == id) else {
+            return;
+        };
+        let name = c.name.clone();
+        let closing = |app: &mut Self| {
+            if app
+                .dialog
+                .as_ref()
+                .is_some_and(|d| matches!(d.action, Action::Connecting | Action::ServerReply))
+            {
+                app.dialog = None;
+            }
+        };
+        match event {
+            servers::Event::Ask(prompt) => {
+                let d = match prompt {
+                    servers::Prompt::User { default } => Dialog::input(
+                        tr(lang, Msg::ServerUser).replace("{name}", &name),
+                        default,
+                        Action::ServerReply,
+                    ),
+                    servers::Prompt::Domain { default } => {
+                        Dialog::input(tr(lang, Msg::ServerDomain).into(), default, Action::ServerReply)
+                    }
+                    servers::Prompt::Password => {
+                        let mut d = Dialog::input(
+                            tr(lang, Msg::ServerPassword).replace("{name}", &name),
+                            String::new(),
+                            Action::ServerReply,
+                        );
+                        d.secret = true;
+                        d
+                    }
+                    servers::Prompt::Choice { message, choices } => {
+                        let mut lines = message.into_iter();
+                        let prompt = lines.next().unwrap_or_else(|| name.clone());
+                        let mut d = Dialog::message(prompt, lines.collect());
+                        d.action = Action::ServerReply;
+                        d.buttons = choices
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, c)| (c, Press::Choice(i.min(255) as u8)))
+                            .collect();
+                        d
+                    }
+                    servers::Prompt::HostKey { fingerprints } => {
+                        let mut lines = fingerprints;
+                        lines.push(String::new());
+                        lines.extend(tr(lang, Msg::HostKeyNote).lines().map(str::to_owned));
+                        let mut d =
+                            Dialog::message(tr(lang, Msg::HostKeyAsk).replace("{name}", &name), lines);
+                        d.action = Action::ServerReply;
+                        d.buttons = vec![
+                            (tr(lang, Msg::ConnectButton).into(), Press::Choice(0)),
+                            (tr(lang, Msg::Cancel).into(), Press::Choice(1)),
+                        ];
+                        d
+                    }
+                };
+                let mut d = d;
+                d.icon = Some("network-server");
+                self.dialog = Some(d);
+            }
+            servers::Event::Done(result) => {
+                let Some(c) = self.connecting.take() else {
+                    return;
+                };
+                closing(self);
+                match result {
+                    Ok(dir) => {
+                        self.active = c.side;
+                        self.server_addresses.insert(dir.clone(), c.address.clone());
+                        self.go(&dir);
+                        self.remember_server(&c.address);
+                    }
+                    Err(Some(e)) => {
+                        let why = match e.as_str() {
+                            "gvfs-fuse" => tr(lang, Msg::InstallPackage).replace("{p}", "gvfs-fuse"),
+                            "gvfs-fuse-off" => tr(lang, Msg::GvfsFuseOff).into(),
+                            "host key changed" => tr(lang, Msg::HostKeyChanged).into(),
+                            _ => e,
+                        };
+                        self.show_error(tr(lang, Msg::CannotConnect).replace("{name}", &name), vec![why]);
+                    }
+                    Err(None) => {}
+                }
+            }
+        }
+        self.redraw();
+    }
+
+    /// The answer of a server's question, back to the mounting thread.
+    fn server_reply(&mut self, outcome: Outcome) {
+        let Some(c) = &self.connecting else {
+            return;
+        };
+        let reply = match outcome {
+            Outcome::Accept(line) => servers::Reply::Text(line),
+            Outcome::Choice(i) => servers::Reply::Choice(usize::from(i)),
+            Outcome::Cancel | Outcome::Open => servers::Reply::Cancel,
+        };
+        let cancel = reply == servers::Reply::Cancel;
+        let _ = c.replies.send(reply);
+        if cancel {
+            if let Some(c) = self.connecting.take() {
+                c.stop.store(true, Ordering::Relaxed);
+            }
+        } else {
+            self.connecting_dialog();
         }
     }
 
@@ -2582,6 +3437,17 @@ impl App {
 
     fn report(&mut self, report: Report) {
         match report {
+            Report::Plugin(crate::plugins::Answer::Preview { plugin, path, lines }) => {
+                if let Some(v) = &mut self.viewer {
+                    v.previewed(&plugin, &path, lines);
+                }
+            }
+            Report::Plugin(answer) => {
+                if let (Some(v), crate::plugins::Answer::Off { plugin }) = (&mut self.viewer, &answer) {
+                    v.plugin_off(plugin);
+                }
+                self.plugins.answered(answer);
+            }
             Report::Progress(progress) => {
                 if let Some(job) = &mut self.job {
                     job.progress = progress;
@@ -2607,6 +3473,13 @@ impl App {
                 items,
             } => self.listed(side, file, format, inner, items),
             Report::Compared { left, right, result } => self.compared(left, right, result),
+            Report::Server(id, event) => self.server_event(id, event),
+            Report::Disconnected {
+                name,
+                result,
+                then_connect,
+            } => self.disconnected(&name, result, then_connect),
+            Report::DirRead { id, entries } => self.dir_read(id, entries),
             Report::Picture { path, picture } => {
                 if let Some(v) = &mut self.viewer
                     && v.path == path
@@ -2655,6 +3528,11 @@ impl App {
             // With a line to type, Space is text: Ctrl+Space toggles the check box.
             if sym == Keysym::space && ctrl {
                 dialog.toggle_check();
+                self.redraw();
+                return;
+            }
+            if matches!(dialog.action, Action::Columns(_)) && sym == Keysym::space {
+                self.toggle_column(None);
                 self.redraw();
                 return;
             }
@@ -2989,6 +3867,16 @@ impl App {
                     if self
                         .dialog
                         .as_ref()
+                        .is_some_and(|d| matches!(d.action, Action::Columns(_))) =>
+                {
+                    // A click picks the line and shows or hides its column.
+                    self.toggle_column(Some(i));
+                    None
+                }
+                Spot::Choice(i)
+                    if self
+                        .dialog
+                        .as_ref()
                         .is_some_and(|d| matches!(d.action, Action::Sync { .. })) =>
                 {
                     // The arrow (or a double click) turns the line's way; it never accepts.
@@ -3020,6 +3908,9 @@ impl App {
                     self.last_choice = if double { None } else { Some((i, now)) };
                     self.dialog.as_mut().and_then(|d| {
                         d.choices.as_mut()?.pick(i);
+                        if d.action == Action::Connect {
+                            follow_pick(d);
+                        }
                         double.then(|| Outcome::Accept(d.input.clone().unwrap_or_default()))
                     })
                 }
@@ -3082,6 +3973,12 @@ impl App {
             Spot::Head(panel, key) => {
                 self.active = panel;
                 self.sort(panel, key);
+                self.redraw();
+                return;
+            }
+            Spot::Column(panel, index) => {
+                self.active = panel;
+                self.sort_by_column(panel, index);
                 self.redraw();
                 return;
             }
@@ -3164,8 +4061,9 @@ impl App {
         let recent = self
             .recent
             .iter()
-            .filter(|p| p.is_dir())
-            .map(|p| format!("{}/", draw::home_path(p, home).trim_end_matches('/')))
+            // A server's folder is not asked (its connection may be gone).
+            .filter(|p| servers::root_of(p).is_some() || p.is_dir())
+            .map(|p| format!("{}/", draw::home_only(p, home).trim_end_matches('/')))
             .collect();
         self.path_edit = Some(crate::pathbar::PathEdit::new(side, text, all, recent));
     }
@@ -3533,6 +4431,21 @@ fn sync_row(lang: Lang, d: &crate::sync::Diff) -> Choice {
     }
 }
 
+/// A line of the columns' list: the column, its plugin, ticked when shown.
+fn column_row(title: &str, plugin: &str, on: bool) -> Choice {
+    Choice {
+        name: title.into(),
+        icon: String::new(),
+        id: String::new(),
+        note: plugin.into(),
+        lead: tick(on).into(),
+    }
+}
+
+fn tick(on: bool) -> &'static str {
+    if on { "✓" } else { "" }
+}
+
 /// The synchronizing dialog's question: how much goes each way.
 fn sync_counts(d: &mut Dialog, lang: Lang) {
     if let Action::Sync { diffs, .. } = &d.action {
@@ -3726,7 +4639,7 @@ fn mounted_drives() -> Vec<PathBuf> {
 }
 
 /// Mount points in mountinfo have spaces and such as octal escapes (`\040`).
-fn unescape_mount(s: &str) -> String {
+pub(crate) fn unescape_mount(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

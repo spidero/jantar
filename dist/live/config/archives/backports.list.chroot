@@ -1,0 +1,3 @@
+# Building only: the installed system gets trixie-backports in its sources.list from the
+# installer (calamares-sources-final), the live image's own list stays Debian's.
+deb http://deb.debian.org/debian trixie-backports main contrib non-free non-free-firmware

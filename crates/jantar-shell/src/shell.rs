@@ -59,7 +59,7 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler},
 };
 
-use jantar_config::plugin_manifest::Place;
+use crate::plugins::Place;
 use jantar_config::{Edge, Outputs, Seen, Transition, WallpaperMode};
 
 use crate::appmenu::{self, AppMenu};
@@ -97,6 +97,8 @@ mod write_image;
 const BRIGHT_STEP: i32 = 5;
 /// How long the on-screen display stays after the last key.
 const OSD_TIME: Duration = Duration::from_millis(1500);
+/// How long a window without an icon of its own is looked at again for one (its X11 icon).
+const TASK_ICON_WAIT: Duration = Duration::from_secs(10);
 
 /// Which worker's answer the on-screen display is waiting for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,6 +207,8 @@ const LIVE_NOTE: u32 = u32::MAX - 7;
 const LIVE_HELP: &str = "help";
 /// How long after the start the live note comes (the desktop is drawn by then).
 const LIVE_NOTE_DELAY: Duration = Duration::from_secs(3);
+/// How long the live note stays on the screen (long enough to be read).
+const LIVE_NOTE_SHOWN: Duration = Duration::from_secs(20);
 /// The Bluetooth settings program the popup offers when it is installed.
 const BT_SETTINGS: &str = "blueman-manager";
 /// A failed locker is started again at most this many times in a row…
@@ -337,6 +341,13 @@ pub struct Shell {
     shared: widgets::Shared,
     /// Program and icon by app id (cleared when the applications change).
     task_apps: HashMap<String, (Option<String>, Option<PathBuf>)>,
+    /// Icons X11 windows set for themselves (XWayland), for windows without one of theirs.
+    x11_icons: crate::x11icon::X11Icons,
+    /// App ids without an icon of their own yet, since when: a program may set its X11
+    /// icon a moment after its window shows, so it is looked for again for a while.
+    task_icon_wait: HashMap<String, std::time::Instant>,
+    /// A look again for those icons is scheduled (nothing else may update the list).
+    task_icon_timer: bool,
     /// A panel update for the windows is scheduled.
     windows_dirty: bool,
     /// The compositor's virtual desktops.
@@ -660,6 +671,9 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         night_timer: None,
         shared,
         task_apps: HashMap::new(),
+        x11_icons: crate::x11icon::X11Icons::new(),
+        task_icon_wait: HashMap::new(),
+        task_icon_timer: false,
         windows_dirty: false,
         workspaces: workspaces::Workspaces::bind(&globals, &qh),
         window_desktops: HashMap::new(),
@@ -2889,12 +2903,31 @@ impl Shell {
             log::debug!("windows: {}", list.join(" "));
         }
         let mut tasks = Vec::new();
+        self.task_icon_wait.retain(|_, t| t.elapsed() < TASK_ICON_WAIT);
         for w in self.toplevels.windows().filter(|w| !w.has_parent) {
-            if !self.task_apps.contains_key(&w.app_id) {
+            let waiting = self
+                .task_icon_wait
+                .get(&w.app_id)
+                .is_some_and(|t| t.elapsed() < TASK_ICON_WAIT);
+            if !self.task_apps.contains_key(&w.app_id) || waiting {
                 let app = jantar_xdg::apps::find_by_app_id(&self.apps, &w.app_id);
                 let icon_name = app.map_or(w.app_id.as_str(), |a| a.entry.icon.as_str());
-                let names = [icon_name, w.app_id.as_str(), "application-x-executable"];
-                let icon = self.desktop.icons_mut().lookup_any(&names, 48, 2);
+                let icons = self.desktop.icons_mut();
+                // Big enough for a thick panel at scale 2.
+                let own = icons.lookup_any(&[icon_name, w.app_id.as_str()], 48, 2);
+                let own = own.or_else(|| self.x11_icons.icon(&w.app_id, 96));
+                if own.is_some() {
+                    self.task_icon_wait.remove(&w.app_id);
+                } else {
+                    self.task_icon_wait
+                        .entry(w.app_id.clone())
+                        .or_insert_with(std::time::Instant::now);
+                }
+                let icon = own.or_else(|| {
+                    self.desktop
+                        .icons_mut()
+                        .lookup_any(&["application-x-executable"], 48, 2)
+                });
                 self.task_apps
                     .insert(w.app_id.clone(), (app.map(|a| a.id.clone()), icon));
             }
@@ -2918,6 +2951,19 @@ impl Shell {
                         .get(&w.key)
                         .is_none_or(|&d| Some(d) == current),
             });
+        }
+        // A window may set its X11 icon after it shows and change nothing else: looked at
+        // again every second while some wait.
+        if !self.task_icon_wait.is_empty() && !self.task_icon_timer {
+            let scheduled = self.handle.insert_source(
+                Timer::from_duration(Duration::from_secs(1)),
+                |_, _, shell: &mut Shell| {
+                    shell.task_icon_timer = false;
+                    shell.windows_changed();
+                    TimeoutAction::Drop
+                },
+            );
+            self.task_icon_timer = scheduled.is_ok();
         }
         if *self.shared.tasks.borrow() == tasks && *self.shared.desks.borrow() == desks {
             return;
@@ -4516,7 +4562,9 @@ impl Shell {
                         LIVE_HELP.to_string(),
                         tr::tr(shell.lang, Msg::LiveHelp).to_string(),
                     )],
-                    timeout: Some(None),
+                    // Not until closed: it would cover the installer's window, opened
+                    // from the desktop meanwhile. It stays in the bell's history.
+                    timeout: Some(Some(LIVE_NOTE_SHOWN)),
                     critical: false,
                     transient: false,
                     progress: None,
@@ -4730,6 +4778,13 @@ impl Shell {
         }
     }
 
+    /// Whether `surface` is the wallpaper of `output`.
+    fn is_wallpaper_of(&self, output: Option<u32>, surface: &WlSurface) -> bool {
+        output
+            .and_then(|id| self.outputs.get(&id))
+            .is_some_and(|entry| entry.wallpaper.layer.wl_surface() == surface)
+    }
+
     /// A key while an icon's name is edited.
     fn desktop_key(&mut self, ev: &KeyEvent) {
         let Some(end) = self
@@ -4868,6 +4923,15 @@ impl Shell {
             entries.push((
                 jantar_ui::Item::action(tr::tr(lang, Msg::MoveToTrash)),
                 Some(Action::TrashAsk(files, at)),
+            ));
+        }
+        if single
+            && let Some(file) = self.desktop.file(index)
+            && let Some(settings) = spawn::find_own(SETTINGS)
+        {
+            entries.push((
+                jantar_ui::Item::action(tr::tr(lang, Msg::Properties)),
+                Some(Action::Properties(settings, file)),
             ));
         }
         if is_trash && single {
@@ -5305,6 +5369,12 @@ impl Shell {
                 self.desktop_error(Msg::NotTrashed, failed);
             }
             Action::Rename(index) => self.start_rename(index),
+            Action::Properties(settings, file) => {
+                let args = [std::ffi::OsStr::new("--file"), file.as_os_str()];
+                if let Err(e) = spawn::spawn(&self.handle, &settings, &args) {
+                    log::warn!("cannot start {}: {e}", settings.display());
+                }
+            }
             Action::NewFolder(at) => {
                 let Some(dir) = self.desktop.dir().map(Path::to_path_buf) else {
                     return;
@@ -5925,8 +5995,14 @@ impl KeyboardHandler for Shell {
             self.close_runner();
         }
         self.stop_repeat();
-        self.cancel_desktop_edit();
-        self.end_tile_edit();
+        // Only the wallpaper with the edit losing the keyboard ends it: the menu that
+        // started the edit loses it too as it closes, just after the edit began.
+        if self.is_wallpaper_of(self.desktop.edit_output(), surface) {
+            self.cancel_desktop_edit();
+        }
+        if self.is_wallpaper_of(self.tiles.edit_output(), surface) {
+            self.end_tile_edit();
+        }
     }
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, ev: KeyEvent) {
         self.stop_repeat();

@@ -46,6 +46,10 @@ pub enum Message {
     Refresh,
     Panel(String, bool),
     Desktop(String, bool),
+    /// A plugin's column in amber (`"<plugin>.<column>"`) shown or hidden.
+    AmberColumn(String, bool),
+    /// Which plugins the lists show.
+    Filter(Filter),
     /// Show or hide a plugin's settings.
     Expand(String),
     /// A text or number field of a setting was edited: (plugin, key, text).
@@ -110,8 +114,39 @@ pub enum Edit {
     Defaults(String),
     Widgets(Vec<String>),
     Tiles(Vec<Tile>),
-    /// A removed plugin leaves the panel and the desktop.
-    Detach(Vec<String>, Vec<Tile>),
+    /// `[amber] columns`.
+    AmberColumns(Vec<String>),
+    /// A removed plugin leaves the panel, the desktop and amber's columns.
+    Detach(Vec<String>, Vec<Tile>, Vec<String>),
+}
+
+/// Which plugins the lists show: all, those for the panel and the desktop, or those for
+/// amber.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Filter {
+    #[default]
+    All,
+    Desktop,
+    Amber,
+}
+
+impl Filter {
+    /// Whether a plugin shown in `places` passes.
+    fn passes<'a>(self, mut places: impl Iterator<Item = &'a str>) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Desktop => places.any(|p| p == "panel" || p == "desktop"),
+            Filter::Amber => places.any(|p| p == "amber"),
+        }
+    }
+}
+
+fn place_name(p: Place) -> &'static str {
+    match p {
+        Place::Panel => "panel",
+        Place::Desktop => "desktop",
+        Place::Amber => "amber",
+    }
 }
 
 pub enum Value {
@@ -136,9 +171,11 @@ impl Edit {
             Edit::Defaults(name) => d.remove(&["plugins", &name]),
             Edit::Widgets(w) => d.set_strings(&["panel", "widgets"], &w),
             Edit::Tiles(t) => d.set_tiles(&t),
-            Edit::Detach(w, t) => {
+            Edit::AmberColumns(c) => d.set_strings(&["amber", "columns"], &c),
+            Edit::Detach(w, t, c) => {
                 d.set_strings(&["panel", "widgets"], &w);
                 d.set_tiles(&t);
+                d.set_strings(&["amber", "columns"], &c);
             }
         }
     }
@@ -156,6 +193,7 @@ pub struct PluginsPage {
     /// Plugins being installed or removed.
     busy: HashSet<String>,
     error: Option<String>,
+    filter: Filter,
 }
 
 impl PluginsPage {
@@ -239,6 +277,15 @@ impl PluginsPage {
                 }
                 none(Some(Edit::Tiles(tiles)))
             }
+            Message::AmberColumn(key, on) => none(Some(Edit::AmberColumns(crate::amber_page::toggled(
+                &config.amber.columns,
+                &key,
+                on,
+            )))),
+            Message::Filter(f) => {
+                self.filter = f;
+                none(None)
+            }
             Message::Expand(name) => {
                 if !self.expanded.remove(&name) {
                     self.expanded.insert(name);
@@ -312,8 +359,10 @@ impl PluginsPage {
                     w.retain(|x| *x != name);
                     let mut t = config.desktop.tiles.clone();
                     t.retain(|x| x.plugin != name);
-                    if w != config.panel.widgets || t != config.desktop.tiles {
-                        return none(Some(Edit::Detach(w, t)));
+                    let mut c = config.amber.columns.clone();
+                    c.retain(|k| k.split_once('.').is_none_or(|(p, _)| p != name));
+                    if w != config.panel.widgets || t != config.desktop.tiles || c != config.amber.columns {
+                        return none(Some(Edit::Detach(w, t, c)));
                     }
                 }
                 none(None)
@@ -379,9 +428,29 @@ impl PluginsPage {
             return page.push(text(t(Msg::Loading))).into();
         };
 
+        let choice = |f: Filter, m| {
+            button(text(t(m)).size(13))
+                .style(if self.filter == f {
+                    button::primary
+                } else {
+                    button::secondary
+                })
+                .on_press(Message::Filter(f))
+        };
+        page = page.push(
+            row![
+                choice(Filter::All, Msg::PluginsFilterAll),
+                choice(Filter::Desktop, Msg::PluginsFilterDesktop),
+                choice(Filter::Amber, Msg::PluginsFilterAmber),
+            ]
+            .spacing(8),
+        );
         page = page.push(heading(t(Msg::PluginsInstalled)));
         let mut list = column![].spacing(14);
-        for r in &loaded.rows {
+        for r in loaded.rows.iter().filter(|r| {
+            self.filter
+                .passes(r.manifest.places.iter().map(|p| place_name(*p)))
+        }) {
             let icon = r
                 .manifest
                 .icon
@@ -503,6 +572,24 @@ impl PluginsPage {
             );
         }
         let mut card = column![head, row![space().width(ICON_GAP), places]].spacing(8);
+        // amber: a switch for each column, and a word on the viewer.
+        let columns = crate::amber_page::columns_of(&r.name, m, lang);
+        if !columns.is_empty() || (m.preview && m.shows_on(Place::Amber)) {
+            let mut amber = column![].spacing(8);
+            for c in columns {
+                let key = c.key.clone();
+                amber = amber.push(
+                    toggler(config.amber.columns.contains(&c.key))
+                        .label(t(Msg::AmberColumnOn).replace("{}", &c.title))
+                        .text_size(14)
+                        .on_toggle(move |on| Message::AmberColumn(key.clone(), on)),
+                );
+            }
+            if m.preview && m.shows_on(Place::Amber) {
+                amber = amber.push(text(t(Msg::AmberPreviewNote)).size(12).style(text::secondary));
+            }
+            card = card.push(row![space().width(ICON_GAP), amber]);
+        }
         if self.expanded.contains(&r.name) {
             card = card.push(row![space().width(ICON_GAP), self.settings_view(r, config, lang)]);
         }
@@ -616,12 +703,22 @@ impl PluginsPage {
         let have: HashSet<&str> = loaded.rows.iter().map(|r| r.name.as_str()).collect();
         let mut list = column![].spacing(14);
         let mut any = false;
-        for e in index.plugins.iter().filter(|e| !have.contains(e.name.as_str())) {
+        for e in index
+            .plugins
+            .iter()
+            .filter(|e| !have.contains(e.name.as_str()))
+            .filter(|e| self.filter.passes(e.places.iter().map(String::as_str)))
+        {
             any = true;
             list = list.push(self.entry_view(e, lang));
         }
         if !any {
-            return text(t(Msg::CatalogAllInstalled)).style(text::secondary).into();
+            let m = if self.filter == Filter::All {
+                Msg::CatalogAllInstalled
+            } else {
+                Msg::CatalogNoneOfKind
+            };
+            return text(t(m)).style(text::secondary).into();
         }
         list.into()
     }
@@ -643,6 +740,7 @@ impl PluginsPage {
             .filter_map(|p| match p.as_str() {
                 "panel" => Some(t(Msg::OnPanel)),
                 "desktop" => Some(t(Msg::OnDesktop)),
+                "amber" => Some(t(Msg::InAmber)),
                 _ => None,
             })
             .collect();

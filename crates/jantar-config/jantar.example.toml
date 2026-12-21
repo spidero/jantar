@@ -30,6 +30,8 @@ font_size = 0              # points; 0 = [theme] font_size
 confirm_trash = true       # ask before moving files to the Trash
 remember = true            # open the tabs and folders of the last session
 favourites = []            # favourite folders (Ctrl+D): "~/..." or absolute paths
+columns = []               # plugins' columns (View > Columns): "<plugin>.<column>"
+servers = []               # servers connected to lately (Connect to a server…), no passwords
 
 [amber.archivers]          # ZIP and tar are built in; these programs add 7z and RAR
 sevenzip = "7z"            # a name in PATH or a path ("~/..."); reads .rar too without unrar

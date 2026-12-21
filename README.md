@@ -56,7 +56,8 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
 - **Desktop:** a single wallpaper, a slideshow or a gradient drawn from colors of your choice (ready-made ones
   to start from, linear or from the middle), and each monitor can have its own (a picture, a slideshow or a gradient), desktop icons (Computer, Trash, the Desktop folder):
   select several with a rectangle and drag them together, drop files on the Trash or a folder, rename in
-  place, "New folder" and "Move to the trash…" from the right-click menu (the trash always asks first).
+  place, "New folder" and "Move to the trash…" from the right-click menu (the trash always asks first),
+  "Properties" with the file's type, size and date and the program that opens its type (changed there for good).
   Files drag both ways between the desktop and other programs (file managers, browsers, editors):
   on the same disk they move, from another disk they are copied.
 - **Panel:** the application menu with search and categories, pinned programs, the window list, the system
@@ -82,7 +83,9 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   the system's programs), files are taken out, added and deleted, and folders packed and unpacked. **Synchronize
   folders** compares the two panels and copies what you choose, never deleting anything. The path line can be
   typed in, with folders and recent places offered, and its folders are links. Open with… picks the program
-  for a file. Its settings are on the Amber page.
+  for a file. **Servers:** Connect to a server… (Commands, Alt+F1) shows an SFTP, SMB, FTP or WebDAV server as a
+  folder, mounted by the system (sshfs, gvfs; the dialog says what is installed); passwords are not kept. Its
+  settings are on the Amber page.
 - **Clipboard history:** a panel widget keeps the last 10 copied texts (in memory only, never written to disk;
   password managers' copies are skipped); a click on one puts it on the clipboard again.
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,

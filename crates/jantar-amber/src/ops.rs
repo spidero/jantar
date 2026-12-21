@@ -68,6 +68,8 @@ pub type Meta = Option<(u64, i64)>;
 #[derive(Debug)]
 pub enum Report {
     Progress(Progress),
+    /// A plugin answered (its columns' texts) or was turned off.
+    Plugin(crate::plugins::Answer),
     /// `target` exists: the thread waits for `Job::answer`.
     Conflict {
         source: PathBuf,
@@ -108,6 +110,20 @@ pub enum Report {
         left: PathBuf,
         right: PathBuf,
         result: Result<(Vec<crate::sync::Diff>, bool), String>,
+    },
+    /// A server's folder read in a thread (`id` of the [`crate::app`] loading).
+    DirRead {
+        id: u64,
+        entries: std::io::Result<Vec<crate::panel::Entry>>,
+    },
+    /// A server being mounted asks something, or is mounted (or not).
+    /// An event of the connection with this id.
+    Server(u64, crate::servers::Event),
+    /// A server unmounted (its name), or why not; then connected to this address again.
+    Disconnected {
+        name: String,
+        result: Result<(), String>,
+        then_connect: Option<String>,
     },
     /// The picture for the viewer, decoded in a thread.
     Picture {

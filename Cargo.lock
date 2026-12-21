@@ -931,6 +931,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gethostname"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+dependencies = [
+ "rustix 1.1.6",
+ "windows-link 0.2.1",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1298,13 +1308,14 @@ dependencies = [
 
 [[package]]
 name = "jantar-amber"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "bzip2",
  "flate2",
  "image",
  "inotify",
  "jantar-config",
+ "jantar-lua",
  "jantar-ui",
  "jantar-xdg",
  "jiff",
@@ -1315,12 +1326,13 @@ dependencies = [
  "smithay-client-toolkit 0.21.1",
  "tar",
  "tiny-skia 0.12.0",
+ "toml",
  "zip",
 ]
 
 [[package]]
 name = "jantar-config"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "inotify",
  "jiff",
@@ -1332,7 +1344,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-displays"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "jantar-config",
  "log",
@@ -1342,7 +1354,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-lock"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "fast_image_resize",
  "image",
@@ -1355,8 +1367,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "jantar-lua"
+version = "0.14.0"
+dependencies = [
+ "jantar-config",
+ "jantar-xdg",
+ "log",
+ "mlua",
+ "rustix 1.1.6",
+ "toml",
+]
+
+[[package]]
 name = "jantar-settings"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "iced",
  "image",
@@ -1371,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-shell"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "fast_image_resize",
  "futures-channel",
@@ -1380,21 +1404,22 @@ dependencies = [
  "inotify",
  "jantar-config",
  "jantar-displays",
+ "jantar-lua",
  "jantar-ui",
  "jantar-xdg",
  "jiff",
  "log",
- "mlua",
  "rustix 1.1.6",
  "smithay-client-toolkit 0.21.1",
  "tiny-skia 0.12.0",
  "toml",
+ "x11rb",
  "zbus",
 ]
 
 [[package]]
 name = "jantar-term"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "alacritty_terminal",
  "cosmic-text 0.19.0",
@@ -1408,7 +1433,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-testinput"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "smithay-client-toolkit 0.21.1",
  "xkbcommon",
@@ -1416,7 +1441,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-ui"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "cosmic-text 0.19.0",
  "jantar-config",
@@ -1425,7 +1450,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-xdg"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "futures-util",
  "image",
@@ -3993,6 +4018,23 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "x11rb"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a8885a854a8bfdf87a301e53e41b17c5f8f33639903131338b997b1eb614f44"
+dependencies = [
+ "gethostname",
+ "rustix 1.1.6",
+ "x11rb-protocol",
+]
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "acf4d1bc32aa46eec18caa634ec3cf4c05bfa151f12b93b510b15190f69a1ca8"
 
 [[package]]
 name = "xcursor"

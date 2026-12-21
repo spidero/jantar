@@ -84,12 +84,17 @@ check "a drop on the trash asks first" '[[ -e $DESK/d.txt ]]'
 item "$(ix 0)" "$(iy 1)" 1
 check "dropped file moved to the trash" '[[ ! -e $DESK/d.txt && -e $TRASH/files/d.txt ]]'
 
-# 4. New folder from the wallpaper menu, named in place.
+# 4. New folder from the wallpaper menu, named in place. The keyboard is there before the
+# menu opens (as a real one): the menu has it and loses it as it closes, which must not
+# end the edit that has just begun.
+keys sleep 2500 type Photos sleep 200 key Return sleep 600 &
+KEYS=$!
+sleep 0.8
 $TI move 600 300 click right sleep 500
 item 600 300 1
 shot "$D/files-5-new-folder.png"
 check "new folder made" '[[ -d "$DESK/New folder" ]]'
-keys type Photos sleep 200 key Return sleep 600
+wait "$KEYS"
 shot "$D/files-6-named.png"
 check "new folder named in place" '[[ -d $DESK/Photos && ! -e "$DESK/New folder" ]]'
 check "it stays where the menu opened" 'awk -F"\t" "\$3 == \"Photos\" && \$1 >= 4" "$(state)" | grep -q .'
