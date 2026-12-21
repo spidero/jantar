@@ -364,5 +364,11 @@
  "b6a650d7": "Nustatymų puslapiai sugrupuoti pagal temas.",
  "527bc47d": "Terminalas ir pataisymai",
  "6c9dc326": "Dešinysis spustelėjimas terminale atveria meniu: kopijuoti, įdėti, žymėti viską, išvalyti, nauja kortelė ar langas.",
- "db6df3db": "Ekrano bendrinimas naršyklėse vėl veikia prisijungus iš kitos darbo aplinkos, pvz., Xfce."
+ "db6df3db": "Ekrano bendrinimas naršyklėse vėl veikia prisijungus iš kitos darbo aplinkos, pvz., Xfce.",
+ "92052a5b": "Stulpeliai ir failų peržiūros amber",
+ "2590ff92": "Papildiniai veikia ir amber, failų tvarkytuve. Papildinys gali pridėti stulpelį skydeliuose, pavyzdžiui, paveikslėlio matmenis ar nuotraukos darymo datą, ir savaip rodyti failus peržiūroje (F3): Markdown su antraštėmis ir sąrašais, JSON su įtraukomis. Tab peržiūroje perjungia į patį failą.",
+ "51590ea0": "Stulpeliai išjungti, kol jų nepasirenkate: amber meniu <em>Rodinys &gt; Stulpeliai…</em> arba nustatymų puslapyje <em>Amber</em>. amber klausia papildinio tik apie ekrane matomus failus ir nepaleidžia jokio papildinio, kol nerodomas nė vienas jo stulpelis.",
+ "4711ffd6": "paveikslėlio matmenys ir nuotraukos darymo data, iš failo pradžios",
+ "28bfbcad": "Markdown peržiūroje: antraštės, pastraipos, sąrašai, citatos, kodas ir lentelės",
+ "4a4098e0": "JSON peržiūroje, su įtraukomis, raktai failo tvarka"
 }

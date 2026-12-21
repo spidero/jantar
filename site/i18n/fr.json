@@ -364,5 +364,11 @@
  "b6a650d7": "Les pages des réglages sont regroupées par thème.",
  "527bc47d": "Terminal et corrections",
  "6c9dc326": "Un clic droit dans le terminal ouvre un menu : copier, coller, tout sélectionner, effacer, nouvel onglet ou nouvelle fenêtre.",
- "db6df3db": "Le partage d'écran dans les navigateurs fonctionne de nouveau après une connexion depuis un autre bureau comme Xfce."
+ "db6df3db": "Le partage d'écran dans les navigateurs fonctionne de nouveau après une connexion depuis un autre bureau comme Xfce.",
+ "92052a5b": "Colonnes et vues de fichiers dans amber",
+ "2590ff92": "Les plugins fonctionnent aussi dans amber, le gestionnaire de fichiers. Un plugin peut ajouter une colonne aux panneaux, comme les dimensions d'une image ou la date de prise d'une photo, et afficher les fichiers à sa façon dans la visionneuse (F3) : Markdown avec titres et listes, JSON indenté. Tab dans la visionneuse passe au fichier lui-même.",
+ "51590ea0": "Les colonnes sont désactivées tant que vous ne les choisissez pas : dans amber sous <em>Affichage &gt; Colonnes…</em> ou sur la page <em>Amber</em> des paramètres. amber n'interroge un plugin que sur les fichiers à l'écran, et ne démarre aucun plugin tant qu'aucune de ses colonnes n'est affichée.",
+ "4711ffd6": "les dimensions d'une image et la date de prise d'une photo, lues au début du fichier",
+ "28bfbcad": "Markdown dans la visionneuse : titres, paragraphes, listes, citations, code et tableaux",
+ "4a4098e0": "JSON dans la visionneuse, indenté, clés dans l'ordre du fichier"
 }

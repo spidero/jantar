@@ -371,7 +371,7 @@ impl App {
             panel: PanelPage::default(),
             term: TermPage::default(),
             windows: WindowsPage::default(),
-            amber: AmberPage,
+            amber: AmberPage::default(),
             power: PowerPage::default(),
             night: NightPage::default(),
             notes: NotesPage::default(),
@@ -632,6 +632,9 @@ impl App {
                 if page == Page::Power {
                     self.power.load_plugins(self.lang);
                 }
+                if page == Page::Amber {
+                    self.amber.load_plugins(self.lang);
+                }
                 if page == Page::Keys {
                     self.keys.load(&self.config, self.lang);
                 }
@@ -735,7 +738,7 @@ impl App {
                 return self.update(Message::Page(Page::DefaultApps));
             }
             Message::Amber(m) => {
-                if let Some(w) = self.amber.update(m) {
+                if let Some(w) = self.amber.update(m, &self.config) {
                     self.write(|d| w.apply(d));
                 }
             }

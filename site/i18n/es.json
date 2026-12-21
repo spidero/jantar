@@ -364,5 +364,11 @@
  "b6a650d7": "Las páginas de ajustes están agrupadas por tema.",
  "527bc47d": "Terminal y correcciones",
  "6c9dc326": "Un clic derecho en el terminal abre un menú: copiar, pegar, seleccionar todo, limpiar, nueva pestaña o ventana.",
- "db6df3db": "Compartir pantalla en los navegadores vuelve a funcionar tras iniciar sesión desde otro escritorio como Xfce."
+ "db6df3db": "Compartir pantalla en los navegadores vuelve a funcionar tras iniciar sesión desde otro escritorio como Xfce.",
+ "92052a5b": "Columnas y vistas de archivos en amber",
+ "2590ff92": "Los complementos también funcionan en amber, el gestor de archivos. Un complemento puede añadir una columna a los paneles, como las dimensiones de una imagen o la fecha en que se tomó una foto, y mostrar archivos a su manera en el visor (F3): Markdown con títulos y listas, JSON con sangría. Tab en el visor cambia al archivo tal cual.",
+ "51590ea0": "Las columnas están desactivadas hasta que las elijas: en amber en <em>Ver &gt; Columnas…</em> o en la página <em>Amber</em> de los ajustes. amber solo pregunta a un complemento por los archivos que están en pantalla, y no inicia ningún complemento mientras no se muestre ninguna de sus columnas.",
+ "4711ffd6": "las dimensiones de una imagen y la fecha en que se tomó una foto, del inicio del archivo",
+ "28bfbcad": "Markdown en el visor: títulos, párrafos, listas, citas, código y tablas",
+ "4a4098e0": "JSON en el visor, con sangría, claves en el orden del archivo"
 }

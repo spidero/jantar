@@ -364,5 +364,11 @@
  "b6a650d7": "Die Einstellungsseiten sind nach Themen gruppiert.",
  "527bc47d": "Terminal und Korrekturen",
  "6c9dc326": "Ein Rechtsklick im Terminal öffnet ein Menü: kopieren, einfügen, alles auswählen, leeren, neuer Tab oder neues Fenster.",
- "db6df3db": "Bildschirmfreigabe in Browsern geht wieder nach einer Anmeldung aus einer anderen Arbeitsumgebung wie Xfce."
+ "db6df3db": "Bildschirmfreigabe in Browsern geht wieder nach einer Anmeldung aus einer anderen Arbeitsumgebung wie Xfce.",
+ "92052a5b": "Spalten und Dateiansichten in amber",
+ "2590ff92": "Plugins funktionieren auch in amber, dem Dateimanager. Ein Plugin kann den Feldern eine Spalte hinzufügen, etwa die Abmessungen eines Bildes oder das Aufnahmedatum eines Fotos, und Dateien im Betrachter (F3) auf seine Weise zeigen: Markdown mit Überschriften und Listen, JSON eingerückt. Tab im Betrachter wechselt zur Datei selbst.",
+ "51590ea0": "Spalten sind aus, bis Sie sie wählen: in amber unter <em>Ansicht &gt; Spalten…</em> oder auf der Seite <em>Amber</em> der Einstellungen. amber fragt ein Plugin nur nach den Dateien auf dem Bildschirm und startet kein Plugin, solange keine seiner Spalten angezeigt wird.",
+ "4711ffd6": "die Abmessungen eines Bildes und das Aufnahmedatum eines Fotos, aus dem Anfang der Datei",
+ "28bfbcad": "Markdown im Betrachter: Überschriften, Absätze, Listen, Zitate, Code und Tabellen",
+ "4a4098e0": "JSON im Betrachter, eingerückt, Schlüssel in der Reihenfolge der Datei"
 }

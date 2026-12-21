@@ -364,5 +364,11 @@
  "b6a650d7": "Strony ustawień są pogrupowane tematycznie.",
  "527bc47d": "Terminal i poprawki",
  "6c9dc326": "Prawy przycisk w terminalu otwiera menu: kopiuj, wklej, zaznacz wszystko, wyczyść, nowa karta albo okno.",
- "db6df3db": "Udostępnianie ekranu w przeglądarkach znowu działa po zalogowaniu się z innego pulpitu, np. Xfce."
+ "db6df3db": "Udostępnianie ekranu w przeglądarkach znowu działa po zalogowaniu się z innego pulpitu, np. Xfce.",
+ "92052a5b": "Kolumny i podgląd plików w amberze",
+ "2590ff92": "Pluginy działają też w amberze, menedżerze plików. Plugin może dodać kolumnę w panelach, na przykład wymiary obrazu albo datę zrobienia zdjęcia, i po swojemu pokazać pliki w podglądzie (F3): Markdown z nagłówkami i listami, JSON z wcięciami. Tab w podglądzie przełącza na sam plik.",
+ "51590ea0": "Kolumny są wyłączone, dopóki ich nie wybierzesz: w amberze w <em>Pokaż &gt; Kolumny…</em> albo na stronie <em>Amber</em> w ustawieniach. Amber pyta plugin tylko o pliki widoczne na ekranie i nie uruchamia żadnego pluginu, dopóki nie pokazuje żadnej jego kolumny.",
+ "4711ffd6": "wymiary obrazu i data zrobienia zdjęcia, odczytane z początku pliku",
+ "28bfbcad": "Markdown w podglądzie: nagłówki, akapity, listy, cytaty, kod i tabele",
+ "4a4098e0": "JSON w podglądzie, z wcięciami, klucze w kolejności z pliku"
 }

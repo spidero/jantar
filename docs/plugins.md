@@ -3,7 +3,9 @@
 ![Plugins on the panel: a command's output ("up 40h") and the bundled cpu plugin](screenshots/plugins.png)
 
 A plugin is a small Lua script that describes a widget on the panel. Jantar draws the
-widget with the theme's font and colours, so a plugin needs no graphics code.
+widget with the theme's font and colours, so a plugin needs no graphics code. A plugin
+can also add columns and file views to amber, the file manager: see
+[Plugins for amber](#plugins-for-amber).
 
 Jantar comes with two plugins:
 
@@ -203,6 +205,7 @@ return p
 | `jantar.run(command, fn)` | runs `sh -c command` in the background, then calls `fn(output, exit_code)` |
 | `jantar.spawn(command)` | starts a program (`sh -c`), without waiting for it; `false` when over the limit |
 | `jantar.read(path)` | the file's text (at most 64 KiB), or `nil, error`; meant for `/proc` and `/sys` |
+| `jantar.read_bytes(path, offset, length)` | `length` bytes (1 to 65536) of a file from `offset`, as a binary string (fewer at its end), or `nil, error`; for headers of pictures and other binary files |
 | `jantar.log(...)`, `print(...)` | a line in the shell's log, `~/.local/state/jantar/jantar-shell.log` |
 | `jantar.fetch(url, fn)` | downloads an `https://` address (curl, at most 256 KiB, 15 s), then calls `fn(body)` or `fn(nil, error)`; counts as a running command |
 | `jantar.json(text)` | the JSON text as Lua tables (`null` is `nil`), or `nil, error` |
@@ -249,3 +252,72 @@ plugin that hangs stops only itself. Jantar also enforces these rules:
 These limits protect the panel's responsiveness. They are not a security boundary
 against a hostile script: `jantar.run` and `jantar.spawn` can run any command as your
 user. Install plugins only from sources you trust, as with any program.
+
+## Plugins for amber
+
+A plugin can add **columns** to amber's panels (like the content plugins of Total
+Commander: a picture's dimensions, the date a photo was taken) and show files its own
+way in amber's **viewer** (F3: Markdown with headings, JSON indented). Its
+`plugin.toml` says so:
+
+```toml
+version = "1.0.0"
+title = { en = "Image information", pl = "Informacje o obrazach" }
+places = ["amber"]
+match = ["image/*", "*.png", "*.jpg"]   # MIME types or name masks; none: every file
+preview = true                          # it has a view for the viewer
+
+[[columns]]
+id = "size"                             # letters, digits, '-' and '_'
+title = { en = "Dimensions", pl = "Wymiary" }
+width = 11                              # characters, 1 to 40 (default 10)
+```
+
+and `plugin.lua` answers amber:
+
+```lua
+local p = {}
+
+-- A column's text for one file: a string or a number, or nil for an empty cell.
+-- info = { name = "a.png", size = 1234, mtime = 1700000000, mime = "image/png" }
+function p.column(id, path, info)
+  local head = jantar.read_bytes(path, 0, 24)
+  if id == "size" and head and head:sub(2, 4) == "PNG" then
+    local w, h = string.unpack(">I4I4", head, 17)
+    return w .. "×" .. h
+  end
+end
+
+-- The viewer: nil leaves the file to amber, otherwise the lines to show.
+function p.preview(path, info)
+  return {
+    { text = info.name, style = "head" },   -- in the accent colour, a rule under it
+    "Plain text is wrapped to the window.",
+    { text = "code, not wrapped", style = "code" },
+    { text = info.size .. " bytes", style = "muted" },
+  }
+end
+
+return p
+```
+
+- **Columns** are off until chosen: in amber under *View > Columns…*, or on the *Amber*
+  page of the settings (also the switches on the *Plugins* page). They are kept in
+  `[amber] columns = ["<plugin>.<column>"]`. A column stands between the name and the
+  size; when the window is narrow, the last columns give way to the name.
+- amber asks a plugin only for the files on the screen that match `match`, once for
+  each file and its modification time; folders and files inside archives get none. A
+  cell is one line of at most 80 characters.
+- **The viewer** asks the first plugin with `preview = true` whose `match` fits. `preview`
+  returns a string or a list of lines: strings and `{ text = …, style = … }` tables with
+  the styles `head`, `muted` and `code` (anything else is plain text); at most 20000
+  lines. Tab switches between the plugin's view and the file as it is.
+- amber starts a plugin only when one of its columns is shown, or when F3 first opens
+  one of its files: without plugins for amber, amber runs no Lua at all. The functions,
+  libraries and limits are the shell's (above); a plugin over a limit is turned off,
+  amber goes on without its column or view and writes why in its log.
+- Each running plugin takes about 1 MB of memory (measured with `image-info` and
+  `markdown`).
+
+The catalog has `image-info` (dimensions and the date taken), `markdown` and `json`.
+

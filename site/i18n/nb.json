@@ -364,5 +364,11 @@
  "b6a650d7": "Innstillingssidene er gruppert etter emne.",
  "527bc47d": "Terminal og rettelser",
  "6c9dc326": "Et høyreklikk i terminalen åpner en meny: kopier, lim inn, merk alt, tøm, ny fane eller nytt vindu.",
- "db6df3db": "Skjermdeling i nettlesere virker igjen etter innlogging fra et annet skrivebord som Xfce."
+ "db6df3db": "Skjermdeling i nettlesere virker igjen etter innlogging fra et annet skrivebord som Xfce.",
+ "92052a5b": "Kolonner og filvisninger i amber",
+ "2590ff92": "Programtillegg virker også i amber, filbehandleren. Et programtillegg kan legge til en kolonne i panelene, for eksempel et bildes dimensjoner eller datoen et foto ble tatt, og vise filer på sin måte i visningen (F3): Markdown med overskrifter og lister, JSON med innrykk. Tab i visningen bytter til selve filen.",
+ "51590ea0": "Kolonner er av til du velger dem: i amber under <em>Vis &gt; Kolonner…</em> eller på siden <em>Amber</em> i innstillingene. amber spør et programtillegg bare om filene på skjermen, og starter ikke noe programtillegg så lenge ingen av kolonnene dets vises.",
+ "4711ffd6": "et bildes dimensjoner og datoen et foto ble tatt, fra starten av filen",
+ "28bfbcad": "Markdown i visningen: overskrifter, avsnitt, lister, sitater, kode og tabeller",
+ "4a4098e0": "JSON i visningen, med innrykk, nøkler i filens rekkefølge"
 }

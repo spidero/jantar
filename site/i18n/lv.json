@@ -364,5 +364,11 @@
  "b6a650d7": "Iestatījumu lapas ir sagrupētas pa tēmām.",
  "527bc47d": "Terminālis un labojumi",
  "6c9dc326": "Labais klikšķis terminālī atver izvēlni: kopēt, ielīmēt, atlasīt visu, notīrīt, jauna cilne vai logs.",
- "db6df3db": "Ekrāna kopīgošana pārlūkos atkal darbojas pēc pieteikšanās no citas darbvirsmas, piemēram, Xfce."
+ "db6df3db": "Ekrāna kopīgošana pārlūkos atkal darbojas pēc pieteikšanās no citas darbvirsmas, piemēram, Xfce.",
+ "92052a5b": "Kolonnas un failu skati amber",
+ "2590ff92": "Spraudņi darbojas arī amber, failu pārvaldniekā. Spraudnis var pievienot paneļiem kolonnu, piemēram, attēla izmērus vai fotoattēla uzņemšanas datumu, un savā veidā rādīt failus skatītājā (F3): Markdown ar virsrakstiem un sarakstiem, JSON ar atkāpēm. Tab skatītājā pārslēdz uz pašu failu.",
+ "51590ea0": "Kolonnas ir izslēgtas, līdz tās izvēlaties: amber izvēlnē <em>Skats &gt; Kolonnas…</em> vai iestatījumu lapā <em>Amber</em>. amber jautā spraudnim tikai par ekrānā redzamajiem failiem un nepalaiž nevienu spraudni, kamēr netiek rādīta neviena tā kolonna.",
+ "4711ffd6": "attēla izmēri un fotoattēla uzņemšanas datums, no faila sākuma",
+ "28bfbcad": "Markdown skatītājā: virsraksti, rindkopas, saraksti, citāti, kods un tabulas",
+ "4a4098e0": "JSON skatītājā, ar atkāpēm, atslēgas faila secībā"
 }

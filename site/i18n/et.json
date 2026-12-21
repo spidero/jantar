@@ -364,5 +364,11 @@
  "b6a650d7": "Seadete lehed on teemade kaupa rühmitatud.",
  "527bc47d": "Terminal ja parandused",
  "6c9dc326": "Paremklõps terminalis avab menüü: kopeeri, kleebi, vali kõik, puhasta, uus kaart või aken.",
- "db6df3db": "Ekraani jagamine brauserites töötab taas pärast sisselogimist teisest töökeskkonnast, näiteks Xfce-st."
+ "db6df3db": "Ekraani jagamine brauserites töötab taas pärast sisselogimist teisest töökeskkonnast, näiteks Xfce-st.",
+ "92052a5b": "Veerud ja failivaated amberis",
+ "2590ff92": "Pluginad töötavad ka amberis, failihalduris. Plugin saab lisada paneelidele veeru, näiteks pildi mõõtmed või foto pildistamise kuupäeva, ja näidata faile vaaturis (F3) omal moel: Markdown pealkirjade ja loenditega, JSON taandega. Tab vaaturis lülitab faili enda peale.",
+ "51590ea0": "Veerud on välja lülitatud, kuni need valid: amberis menüüs <em>Vaade &gt; Veerud…</em> või seadete lehel <em>Amber</em>. amber küsib pluginalt ainult ekraanil olevate failide kohta ega käivita ühtegi pluginat, kuni ükski selle veerg pole nähtaval.",
+ "4711ffd6": "pildi mõõtmed ja foto pildistamise kuupäev, faili algusest",
+ "28bfbcad": "Markdown vaaturis: pealkirjad, lõigud, loendid, tsitaadid, kood ja tabelid",
+ "4a4098e0": "JSON vaaturis, taandega, võtmed faili järjekorras"
 }
