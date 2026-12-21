@@ -355,10 +355,20 @@ fn wrap(lines: &[Line], text: &mut Text, style: &Style, width: u32) -> Vec<Line>
             });
             continue;
         }
-        for piece in text.wrap(&l.text, style, width, usize::MAX) {
+        // Indentation (a nested list) stays in front of every piece.
+        let rest = l.text.trim_start();
+        let indent = &l.text[..l.text.len() - rest.len()];
+        let indent_w = if indent.is_empty() {
+            0
+        } else {
+            let with = text.measure(&format!("{indent}x"), style).0;
+            with.saturating_sub(text.measure("x", style).0)
+        };
+        let inner = width.saturating_sub(indent_w).max(width / 2);
+        for piece in text.wrap(rest, style, inner, usize::MAX) {
             out.push(Line {
                 kind: l.kind,
-                text: piece,
+                text: format!("{indent}{piece}"),
             });
         }
     }

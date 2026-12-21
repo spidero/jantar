@@ -27,7 +27,8 @@ VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+-]{0,31}$")
 FILE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$")
 MAX_FILE = 1 << 20
 MAX_FILES = 16
-PLACES = {"panel", "desktop"}
+PLACES = {"panel", "desktop", "amber"}
+MAX_COLUMN_WIDTH = 40
 
 
 def fail(msg):
@@ -42,6 +43,40 @@ def texts(value, where):
     if not isinstance(value, dict) or not all(isinstance(v, str) for v in value.values()):
         fail(f"{where}: must be a text or a table of texts")
     return value
+
+
+def amber_fields(name, m, for_amber):
+    """amber's keys (match, columns, preview), checked as Jantar's manifest does."""
+    matches = m.get("match", [])
+    columns = m.get("columns", [])
+    preview = m.get("preview", False)
+    if not isinstance(matches, list) or not all(isinstance(x, str) and x for x in matches):
+        fail(f"{name}: match is a list of MIME types and name masks")
+    if not isinstance(preview, bool):
+        fail(f"{name}: preview is true or false")
+    if not isinstance(columns, list) or not all(isinstance(c, dict) for c in columns):
+        fail(f"{name}: columns is a list of [[columns]] tables")
+    out = []
+    for c in columns:
+        cid = c.get("id")
+        if not isinstance(cid, str) or not NAME.match(cid):
+            fail(f"{name}: a column's id has only letters, digits, '-' and '_'")
+        if any(o["id"] == cid for o in out):
+            fail(f"{name}: column {cid} twice")
+        width = c.get("width", 10)
+        if not isinstance(width, int) or isinstance(width, bool) or not 1 <= width <= MAX_COLUMN_WIDTH:
+            fail(f"{name}: column {cid}: width from 1 to {MAX_COLUMN_WIDTH}")
+        out.append({"id": cid, "title": texts(c.get("title"), f"{name}: column {cid}: title"), "width": width})
+    if (matches or out or preview) and not for_amber:
+        fail(f"{name}: match, columns and preview are for amber: \"amber\" in places")
+    if for_amber and not (out or preview):
+        fail(f"{name}: a plugin for amber adds columns or a preview")
+    if not for_amber:
+        return {}
+    fields = {"match": matches, "columns": out}
+    if preview:
+        fields["preview"] = True
+    return fields
 
 
 def plugin(d):
@@ -60,12 +95,13 @@ def plugin(d):
         fail(f"{name}: plugin.toml needs an English title (title.en)")
     places = m.get("places", ["panel"])
     if not isinstance(places, list) or not places or not set(places) <= PLACES:
-        fail(f"{name}: places must be \"panel\" and/or \"desktop\"")
+        fail(f"{name}: places must be \"panel\", \"desktop\" and/or \"amber\"")
     multiple = m.get("multiple", False)
     if not isinstance(multiple, bool):
         fail(f"{name}: multiple is true or false")
     if multiple and "desktop" not in places:
         fail(f"{name}: multiple needs \"desktop\" in places")
+    amber = amber_fields(name, m, "amber" in places)
     requires = m.get("requires", [])
     if not isinstance(requires, list) or not all(isinstance(r, str) and FILE.match(r) for r in requires):
         fail(f"{name}: requires is a list of program names")
@@ -97,6 +133,7 @@ def plugin(d):
     }
     if multiple:
         entry["multiple"] = True
+    entry.update(amber)
     if isinstance(m.get("icon"), str):
         entry["icon"] = m["icon"]
     return entry
