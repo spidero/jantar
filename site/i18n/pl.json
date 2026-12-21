@@ -395,5 +395,16 @@
  "909347f3": "Co najmniej 1 GB pamięci, 2 GB lub więcej z przeglądarką internetową; sam pulpit zajmuje około 15 MB, cała sesja około 140 MB.",
  "13af54dc": "Co najmniej 10 GB na dysku do instalacji i pendrive o pojemności 4 GB lub większej na obraz.",
  "37fc71dc": "Na komputerach ARM (Raspberry Pi, Orange Pi i inne płytki) i w innych dystrybucjach zainstaluj pulpit Jantar w tym systemie z <a href=\"install.html\">paczek</a>.",
- "23b66ffb": "Zainstalowany system bierze paczki z repozytoriów Debiana (main i non-free-firmware, z poprawkami bezpieczeństwa) oraz z podpisanych repozytoriów Jantara i Mozilli. Jądro, firmware i Mesa (sterowniki grafiki) pochodzą z trixie-backports, są nowsze niż w trixie i obsługują nowe laptopy i karty graficzne. Wszystko, łącznie z Jantarem, aktualizuje się razem z systemem:"
+ "23b66ffb": "Zainstalowany system bierze paczki z repozytoriów Debiana (main i non-free-firmware, z poprawkami bezpieczeństwa) oraz z podpisanych repozytoriów Jantara i Mozilli. Jądro, firmware i Mesa (sterowniki grafiki) pochodzą z trixie-backports, są nowsze niż w trixie i obsługują nowe laptopy i karty graficzne. Wszystko, łącznie z Jantarem, aktualizuje się razem z systemem:",
+ "5ee550ed": "0.14.0 <time datetime=\"2026-12-21\">21 grudnia 2026</time>",
+ "7257fb16": "<strong>Połącz z serwerem</strong>: foldery SFTP, SMB, FTP i WebDAV otwierają się w panelu, a kopiowanie, podgląd i archiwa działają tam jak na dysku. Amber mówi, jakich programów do tego brakuje w systemie, i pamięta serwery, z których korzystasz, nigdy ich haseł.",
+ "c201b4c8": "<strong>Pluginy do Ambera</strong>: pluginy mogą dodawać kolumny do listy plików i własne widoki plików do podglądu (F3); kliknięcie nagłówka kolumny sortuje według niej.",
+ "43f0f8b3": "Pulpit i panel",
+ "79ba0e97": "<strong>Właściwości</strong> w menu pliku na pulpicie: typ, rozmiar i data pliku oraz program, który otwiera pliki tego typu, i można go tam zmienić.",
+ "6beb65e8": "Lista okien pokazuje ikony programów uruchamianych bez instalacji, np. AppImage, oraz kolorowe ikony motywu Breeze zamiast małych szarych.",
+ "1e8a2d57": "Nadawanie nazwy nowemu folderowi i zmiana nazwy na pulpicie znów działają z klawiatury.",
+ "ec3380fe": "System Jantar",
+ "7cff8b77": "Zainstalowany system nazywa się Jantar i ma nowsze jądro, firmware i sterowniki grafiki dla nowych laptopów i kart graficznych.",
+ "ea03af3e": "Instalator nazywa się Zainstaluj Jantar, a komputer dostaje własną nazwę.",
+ "43a5089e": "Nowa strona <a href=\"system.html\">System</a> mówi, co w nim jest; pytania kieruj do <a href=\"https://github.com/spidero/jantar/discussions\">wsparcia</a>."
 }

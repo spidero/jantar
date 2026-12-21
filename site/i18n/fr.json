@@ -395,5 +395,16 @@
  "909347f3": "Au moins 1 Go de mémoire, 2 Go ou plus avec un navigateur web ; le bureau lui-même occupe environ 15 Mo, toute la session environ 140 Mo.",
  "13af54dc": "Au moins 10 Go de disque pour l’installation, et une clé USB de 4 Go ou plus pour l’image.",
  "37fc71dc": "Sur les ordinateurs ARM (Raspberry Pi, Orange Pi et autres cartes) et dans les autres distributions, installez le bureau Jantar sur ce système à partir des <a href=\"install.html\">paquets</a>.",
- "23b66ffb": "Le système installé prend ses paquets dans les dépôts de Debian (main et non-free-firmware, avec les mises à jour de sécurité) et dans les dépôts signés de Jantar et de Mozilla. Le noyau, les micrologiciels et Mesa (les pilotes graphiques) viennent de trixie-backports, plus récents que ceux de trixie, pour les portables et cartes graphiques récents. Tout, Jantar compris, se met à jour avec le système :"
+ "23b66ffb": "Le système installé prend ses paquets dans les dépôts de Debian (main et non-free-firmware, avec les mises à jour de sécurité) et dans les dépôts signés de Jantar et de Mozilla. Le noyau, les micrologiciels et Mesa (les pilotes graphiques) viennent de trixie-backports, plus récents que ceux de trixie, pour les portables et cartes graphiques récents. Tout, Jantar compris, se met à jour avec le système :",
+ "5ee550ed": "0.14.0 <time datetime=\"2026-12-21\">21 décembre 2026</time>",
+ "7257fb16": "<strong>Se connecter à un serveur</strong> : les dossiers SFTP, SMB, FTP et WebDAV s’ouvrent dans un panneau, et la copie, l’affichage et les archives y fonctionnent comme sur un disque. Amber dit quels programmes manquent au système pour cela et retient les serveurs utilisés, jamais leurs mots de passe.",
+ "c201b4c8": "<strong>Plugins pour Amber</strong> : les plugins peuvent ajouter des colonnes à la liste des fichiers et leurs propres vues de fichiers à la visionneuse (F3) ; un clic sur l’en-tête d’une colonne trie selon elle.",
+ "43f0f8b3": "Bureau et panneau",
+ "79ba0e97": "<strong>Propriétés</strong> dans le menu d’un fichier du bureau : son type, sa taille et sa date, et le programme qui ouvre les fichiers de son type, que l’on peut y changer.",
+ "6beb65e8": "La liste des fenêtres montre les icônes des programmes lancés sans installation, comme les AppImage, et les icônes en couleur du thème Breeze au lieu de petites grises.",
+ "1e8a2d57": "Nommer un nouveau dossier et renommer sur le bureau fonctionnent à nouveau au clavier.",
+ "ec3380fe": "Le système Jantar",
+ "7cff8b77": "Le système installé s’appelle Jantar et a un noyau, des firmwares et des pilotes graphiques plus récents pour les portables et cartes graphiques récents.",
+ "ea03af3e": "L’installateur s’appelle Installer Jantar, et l’ordinateur reçoit un nom à lui.",
+ "43a5089e": "Une nouvelle page, <a href=\"system.html\">Système</a>, dit ce qu’il contient ; les questions vont à l’<a href=\"https://github.com/spidero/jantar/discussions\">assistance</a>."
 }

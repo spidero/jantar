@@ -395,5 +395,16 @@
  "909347f3": "Bent 1 GB atminties, 2 GB ar daugiau su interneto naršykle; pats darbalaukis užima apie 15 MB, visa sesija apie 140 MB.",
  "13af54dc": "Bent 10 GB disko vietos diegimui ir 4 GB ar didesnis USB atmintukas atvaizdui.",
  "37fc71dc": "ARM kompiuteriuose (Raspberry Pi, Orange Pi ir kitose plokštėse) ir kitose distribucijose įdiekite Jantar darbalaukį toje sistemoje iš <a href=\"install.html\">paketų</a>.",
- "23b66ffb": "Įdiegta sistema paketus gauna iš Debian saugyklų (main ir non-free-firmware, su saugumo atnaujinimais) bei iš pasirašytų Jantar ir Mozilla saugyklų. Branduolys, programinė įranga (firmware) ir Mesa (grafikos tvarkyklės) imami iš trixie-backports, naujesni nei trixie, naujiems nešiojamiesiems kompiuteriams ir vaizdo plokštėms. Viskas, įskaitant Jantar, atnaujinama kartu su sistema:"
+ "23b66ffb": "Įdiegta sistema paketus gauna iš Debian saugyklų (main ir non-free-firmware, su saugumo atnaujinimais) bei iš pasirašytų Jantar ir Mozilla saugyklų. Branduolys, programinė įranga (firmware) ir Mesa (grafikos tvarkyklės) imami iš trixie-backports, naujesni nei trixie, naujiems nešiojamiesiems kompiuteriams ir vaizdo plokštėms. Viskas, įskaitant Jantar, atnaujinama kartu su sistema:",
+ "5ee550ed": "0.14.0 <time datetime=\"2026-12-21\">2026 m. gruodžio 21 d.</time>",
+ "7257fb16": "<strong>Prisijungti prie serverio</strong>: SFTP, SMB, FTP ir WebDAV aplankai atsidaro skydelyje, o kopijavimas, peržiūra ir archyvai ten veikia kaip diske. Amber pasako, kokių programų tam trūksta sistemoje, ir įsimena naudotus serverius, bet niekada jų slaptažodžių.",
+ "c201b4c8": "<strong>Įskiepiai Amber</strong>: įskiepiai gali pridėti stulpelių į failų sąrašą ir savų failų rodinių į peržiūros langą (F3); paspaudus stulpelio antraštę, rikiuojama pagal jį.",
+ "43f0f8b3": "Darbalaukis ir skydelis",
+ "79ba0e97": "<strong>Savybės</strong> darbalaukio failo meniu: failo tipas, dydis ir data bei programa, atidaranti tokio tipo failus, kurią ten galima pakeisti.",
+ "6beb65e8": "Langų sąrašas rodo be diegimo paleistų programų, pvz., AppImage, piktogramas ir spalvotas Breeze temos piktogramas vietoj mažų pilkų.",
+ "1e8a2d57": "Naujo aplanko pavadinimas ir pervadinimas darbalaukyje vėl veikia klaviatūra.",
+ "ec3380fe": "Jantar sistema",
+ "7cff8b77": "Įdiegta sistema vadinasi Jantar ir turi naujesnį branduolį, programinę aparatinę įrangą ir grafikos tvarkykles naujiems nešiojamiesiems ir vaizdo plokštėms.",
+ "ea03af3e": "Diegimo programa vadinasi Įdiegti Jantar, o kompiuteris gauna savo vardą.",
+ "43a5089e": "Naujas puslapis <a href=\"system.html\">Sistema</a> pasakoja, kas joje yra; klausimai – į <a href=\"https://github.com/spidero/jantar/discussions\">pagalbą</a>."
 }

@@ -395,5 +395,16 @@
  "909347f3": "Vismaz 1 GB atmiņas, 2 GB vai vairāk ar tīmekļa pārlūku; pati darbvirsma aizņem ap 15 MB, visa sesija ap 140 MB.",
  "13af54dc": "Vismaz 10 GB diska vietas instalēšanai un 4 GB vai lielāka USB zibatmiņa attēlam.",
  "37fc71dc": "ARM datoros (Raspberry Pi, Orange Pi un citās platēs) un citās distribūcijās instalējiet Jantar darbvirsmu tajā sistēmā no <a href=\"install.html\">pakotnēm</a>.",
- "23b66ffb": "Instalētā sistēma ņem pakotnes no Debian repozitorijiem (main un non-free-firmware, ar drošības atjauninājumiem) un no parakstītajiem Jantar un Mozilla repozitorijiem. Kodols, programmaparatūra un Mesa (grafikas draiveri) nāk no trixie-backports, jaunāki nekā trixie, jauniem klēpjdatoriem un videokartēm. Viss, arī Jantar, atjauninās kopā ar sistēmu:"
+ "23b66ffb": "Instalētā sistēma ņem pakotnes no Debian repozitorijiem (main un non-free-firmware, ar drošības atjauninājumiem) un no parakstītajiem Jantar un Mozilla repozitorijiem. Kodols, programmaparatūra un Mesa (grafikas draiveri) nāk no trixie-backports, jaunāki nekā trixie, jauniem klēpjdatoriem un videokartēm. Viss, arī Jantar, atjauninās kopā ar sistēmu:",
+ "5ee550ed": "0.14.0 <time datetime=\"2026-12-21\">2026. gada 21. decembris</time>",
+ "7257fb16": "<strong>Savienoties ar serveri</strong>: SFTP, SMB, FTP un WebDAV mapes atveras panelī, un kopēšana, skatīšana un arhīvi tur darbojas kā diskā. Amber pasaka, kuru programmu sistēmai tam trūkst, un atceras izmantotos serverus, nekad to paroles.",
+ "c201b4c8": "<strong>Spraudņi Amber</strong>: spraudņi var pievienot kolonnas failu sarakstam un savus failu skatus skatītājam (F3); klikšķis uz kolonnas galvenes kārto pēc tās.",
+ "43f0f8b3": "Darbvirsma un panelis",
+ "79ba0e97": "<strong>Rekvizīti</strong> darbvirsmas faila izvēlnē: faila tips, izmērs un datums un programma, kas atver šī tipa failus, ko tur var mainīt.",
+ "6beb65e8": "Logu saraksts rāda bez instalēšanas palaistu programmu, piemēram, AppImage, ikonas un Breeze tēmas krāsainās ikonas mazu pelēku vietā.",
+ "1e8a2d57": "Jaunas mapes nosaukšana un pārdēvēšana darbvirsmā atkal darbojas ar tastatūru.",
+ "ec3380fe": "Jantar sistēma",
+ "7cff8b77": "Instalētā sistēma sauc sevi par Jantar, un tai ir jaunāks kodols, aparātprogrammatūra un grafikas draiveri jauniem klēpjdatoriem un grafikas kartēm.",
+ "ea03af3e": "Instalētājs saucas Instalēt Jantar, un dators saņem savu vārdu.",
+ "43a5089e": "Jauna lapa <a href=\"system.html\">Sistēma</a> stāsta, kas tajā ir; jautājumi – <a href=\"https://github.com/spidero/jantar/discussions\">atbalstā</a>."
 }

@@ -395,5 +395,16 @@
  "909347f3": "Minst 1 GB minne, 2 GB eller mer med en nettleser; selve skrivebordet bruker omtrent 15 MB, hele økten omtrent 140 MB.",
  "13af54dc": "Minst 10 GB disk for å installere, og en minnepinne på 4 GB eller mer for bildet.",
  "37fc71dc": "På ARM-maskiner (Raspberry Pi, Orange Pi og andre kort) og i andre distribusjoner installerer du Jantar-skrivebordet på det systemet fra <a href=\"install.html\">pakkene</a>.",
- "23b66ffb": "Det installerte systemet henter pakkene fra Debians pakkebrønner (main og non-free-firmware, med sikkerhetsoppdateringer) og fra Jantars og Mozillas signerte pakkebrønner. Kjernen, fastvaren og Mesa (grafikkdriverne) kommer fra trixie-backports, nyere enn i trixie, for nye bærbare og grafikkort. Alt, også Jantar, oppdateres med systemet:"
+ "23b66ffb": "Det installerte systemet henter pakkene fra Debians pakkebrønner (main og non-free-firmware, med sikkerhetsoppdateringer) og fra Jantars og Mozillas signerte pakkebrønner. Kjernen, fastvaren og Mesa (grafikkdriverne) kommer fra trixie-backports, nyere enn i trixie, for nye bærbare og grafikkort. Alt, også Jantar, oppdateres med systemet:",
+ "5ee550ed": "0.14.0 <time datetime=\"2026-12-21\">21. desember 2026</time>",
+ "7257fb16": "<strong>Koble til en tjener</strong>: SFTP-, SMB-, FTP- og WebDAV-mapper åpnes i et panel, og kopiering, visning og arkiver virker der som på en disk. Amber sier hvilke programmer systemet mangler for det, og husker tjenerne du har brukt, aldri passordene.",
+ "c201b4c8": "<strong>Programtillegg for Amber</strong>: programtillegg kan legge kolonner til fillisten og egne visninger av filer til fremviseren (F3); et klikk på en kolonneoverskrift sorterer etter den.",
+ "43f0f8b3": "Skrivebord og panel",
+ "79ba0e97": "<strong>Egenskaper</strong> i menyen til en fil på skrivebordet: type, størrelse og dato, og programmet som åpner filer av den typen, som kan endres der.",
+ "6beb65e8": "Vindulisten viser ikonene til programmer som kjøres uten installasjon, som AppImage, og de fargede ikonene i Breeze-temaet i stedet for små grå.",
+ "1e8a2d57": "Å gi en ny mappe navn og å gi nytt navn på skrivebordet virker igjen med tastaturet.",
+ "ec3380fe": "Jantar-systemet",
+ "7cff8b77": "Det installerte systemet kaller seg Jantar og har nyere kjerne, fastvare og grafikkdrivere for nye bærbare og grafikkort.",
+ "ea03af3e": "Installasjonsprogrammet heter Installer Jantar, og datamaskinen får et eget navn.",
+ "43a5089e": "En ny side, <a href=\"system.html\">System</a>, forteller hva som er i det; spørsmål går til <a href=\"https://github.com/spidero/jantar/discussions\">støtte</a>."
 }

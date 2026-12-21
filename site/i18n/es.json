@@ -395,5 +395,16 @@
  "909347f3": "Al menos 1 GB de memoria, 2 GB o más con un navegador web; el escritorio en sí ocupa unos 15 MB y toda la sesión unos 140 MB.",
  "13af54dc": "Al menos 10 GB de disco para instalar y una memoria USB de 4 GB o más para la imagen.",
  "37fc71dc": "En equipos ARM (Raspberry Pi, Orange Pi y otras placas) y en otras distribuciones, instala el escritorio Jantar en ese sistema desde los <a href=\"install.html\">paquetes</a>.",
- "23b66ffb": "El sistema instalado toma sus paquetes de los repositorios de Debian (main y non-free-firmware, con actualizaciones de seguridad) y de los repositorios firmados de Jantar y de Mozilla. El kernel, el firmware y Mesa (los controladores gráficos) vienen de trixie-backports, más nuevos que los de trixie, para portátiles y tarjetas gráficas recientes. Todo, Jantar incluido, se actualiza con el sistema:"
+ "23b66ffb": "El sistema instalado toma sus paquetes de los repositorios de Debian (main y non-free-firmware, con actualizaciones de seguridad) y de los repositorios firmados de Jantar y de Mozilla. El kernel, el firmware y Mesa (los controladores gráficos) vienen de trixie-backports, más nuevos que los de trixie, para portátiles y tarjetas gráficas recientes. Todo, Jantar incluido, se actualiza con el sistema:",
+ "5ee550ed": "0.14.0 <time datetime=\"2026-12-21\">21 de diciembre de 2026</time>",
+ "7257fb16": "<strong>Conectar a un servidor</strong>: las carpetas SFTP, SMB, FTP y WebDAV se abren en un panel, y copiar, ver y los archivos comprimidos funcionan allí como en un disco. Amber dice qué programas le faltan al sistema para ello y recuerda los servidores usados, nunca sus contraseñas.",
+ "c201b4c8": "<strong>Plugins para Amber</strong>: los plugins pueden añadir columnas a la lista de archivos y vistas propias de archivos al visor (F3); un clic en la cabecera de una columna ordena por ella.",
+ "43f0f8b3": "Escritorio y panel",
+ "79ba0e97": "<strong>Propiedades</strong> en el menú de un archivo del escritorio: su tipo, tamaño y fecha, y el programa que abre los archivos de su tipo, que se puede cambiar allí.",
+ "6beb65e8": "La lista de ventanas muestra los iconos de programas que se ejecutan sin instalarlos, como los AppImage, y los iconos en color del tema Breeze en lugar de unos pequeños grises.",
+ "1e8a2d57": "Poner nombre a una carpeta nueva y renombrar en el escritorio vuelven a funcionar con el teclado.",
+ "ec3380fe": "El sistema Jantar",
+ "7cff8b77": "El sistema instalado se llama Jantar y tiene un núcleo, firmware y controladores gráficos más nuevos para portátiles y tarjetas gráficas recientes.",
+ "ea03af3e": "El instalador se llama Instalar Jantar, y el ordenador recibe un nombre propio.",
+ "43a5089e": "Una nueva página, <a href=\"system.html\">Sistema</a>, cuenta lo que contiene; las preguntas van a <a href=\"https://github.com/spidero/jantar/discussions\">Soporte</a>."
 }

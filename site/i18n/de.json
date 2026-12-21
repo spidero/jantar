@@ -395,5 +395,16 @@
  "909347f3": "Mindestens 1 GB Arbeitsspeicher, 2 GB oder mehr mit einem Webbrowser; der Desktop selbst braucht etwa 15 MB, die ganze Sitzung etwa 140 MB.",
  "13af54dc": "Mindestens 10 GB Festplattenplatz für die Installation und ein USB-Stick mit 4 GB oder mehr für das Abbild.",
  "37fc71dc": "Auf ARM-Rechnern (Raspberry Pi, Orange Pi und andere Boards) und in anderen Distributionen installieren Sie den Jantar-Desktop auf diesem System aus den <a href=\"install.html\">Paketen</a>.",
- "23b66ffb": "Das installierte System bezieht seine Pakete aus den Debian-Repositories (main und non-free-firmware, mit Sicherheitsupdates) und aus den signierten Repositories von Jantar und Mozilla. Kernel, Firmware und Mesa (die Grafiktreiber) kommen aus trixie-backports, neuer als in trixie, für aktuelle Laptops und Grafikkarten. Alles, Jantar eingeschlossen, wird mit dem System aktualisiert:"
+ "23b66ffb": "Das installierte System bezieht seine Pakete aus den Debian-Repositories (main und non-free-firmware, mit Sicherheitsupdates) und aus den signierten Repositories von Jantar und Mozilla. Kernel, Firmware und Mesa (die Grafiktreiber) kommen aus trixie-backports, neuer als in trixie, für aktuelle Laptops und Grafikkarten. Alles, Jantar eingeschlossen, wird mit dem System aktualisiert:",
+ "5ee550ed": "0.14.0 <time datetime=\"2026-12-21\">21. Dezember 2026</time>",
+ "7257fb16": "<strong>Mit Server verbinden</strong>: SFTP-, SMB-, FTP- und WebDAV-Ordner öffnen sich in einem Panel, und Kopieren, Ansehen und Archive funktionieren dort wie auf einer Festplatte. Amber sagt, welche Programme dem System dafür fehlen, und merkt sich die benutzten Server, nie ihre Passwörter.",
+ "c201b4c8": "<strong>Plugins für Amber</strong>: Plugins können der Dateiliste Spalten und dem Betrachter (F3) eigene Ansichten von Dateien hinzufügen; ein Klick auf einen Spaltenkopf sortiert danach.",
+ "43f0f8b3": "Desktop und Leiste",
+ "79ba0e97": "<strong>Eigenschaften</strong> im Menü einer Datei auf dem Desktop: Typ, Größe und Datum sowie das Programm, das Dateien dieses Typs öffnet, das sich dort ändern lässt.",
+ "6beb65e8": "Die Fensterliste zeigt die Symbole von Programmen, die ohne Installation laufen, etwa AppImages, und die farbigen Symbole des Breeze-Themas statt kleiner grauer.",
+ "1e8a2d57": "Einen neuen Ordner benennen und auf dem Desktop umbenennen geht wieder mit der Tastatur.",
+ "ec3380fe": "Das System Jantar",
+ "7cff8b77": "Das installierte System nennt sich Jantar und hat einen neueren Kernel, neuere Firmware und Grafiktreiber für aktuelle Laptops und Grafikkarten.",
+ "ea03af3e": "Das Installationsprogramm heißt Jantar installieren, und der Computer bekommt einen eigenen Namen.",
+ "43a5089e": "Eine neue Seite <a href=\"system.html\">System</a> sagt, was darin ist; Fragen gehören in den <a href=\"https://github.com/spidero/jantar/discussions\">Support</a>."
 }
