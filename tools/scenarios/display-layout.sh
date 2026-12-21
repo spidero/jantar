@@ -10,6 +10,11 @@
 set -uo pipefail
 
 if [[ -z ${RESULT:-} ]]; then
+    # Monitor positions, scale and switching outputs off come from wlr-randr.
+    if ! command -v wlr-randr >/dev/null; then
+        echo "display-layout.sh: needs wlr-randr (apt install wlr-randr)" >&2
+        exit 1
+    fi
     ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
     SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-layout.XXXXXX")
     trap 'rm -rf "$SCRATCH"' EXIT
