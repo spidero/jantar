@@ -73,8 +73,6 @@ struct Drag {
 
 struct Pending {
     save: SavedLayouts,
-    /// The monitors as they were, to go back to; None when only places change.
-    previous: Option<Vec<Setting>>,
 }
 
 struct Confirm {
@@ -123,7 +121,9 @@ pub enum Message {
     SetRotation(Rotation),
     SetPrimary(bool),
     Apply,
-    Applied(Result<Outcome, String>),
+    /// The outcome, and the monitors as they were just before when more than their
+    /// places changed (to go back to).
+    Applied(Result<(Outcome, Option<Vec<Setting>>), String>),
     Tick(u32),
     Keep,
     Undo,
@@ -139,6 +139,35 @@ fn configure(settings: Vec<Setting>, done: fn(Result<Outcome, String>) -> Messag
         },
         done,
     )
+}
+
+/// Apply `settings`, first reading how the monitors stand: that is what an undo goes back
+/// to when more than places change. Read here, not taken from the page's list, which may
+/// not have caught up with the last apply yet.
+fn apply(settings: Vec<Setting>) -> Task<Message> {
+    Task::perform(
+        async move {
+            let mut displays = Displays::connect().map_err(|e| e.to_string())?;
+            let now = displays.list();
+            let previous = risky(&now, &settings).then(|| now.iter().map(Setting::current).collect());
+            let outcome = displays.configure(&settings, true).map_err(|e| e.to_string())?;
+            Ok((outcome, previous))
+        },
+        Message::Applied,
+    )
+}
+
+/// Whether `settings` change more than where the monitors in `now` stand.
+fn risky(now: &[Display], settings: &[Setting]) -> bool {
+    settings.iter().any(|s| {
+        now.iter().find(|d| d.name == s.name).is_some_and(|d| {
+            let placed = Setting {
+                position: Some(d.position),
+                ..s.clone()
+            };
+            saved::differs(d, &placed)
+        })
+    })
 }
 
 fn tick(id: u32) -> Task<Message> {
@@ -220,17 +249,6 @@ impl DisplaysPage {
             .iter()
             .zip(&self.edits)
             .any(|(d, s)| saved::differs(d, s))
-    }
-
-    /// Whether the edits change more than where monitors stand.
-    fn risky(&self) -> bool {
-        self.list().iter().zip(&self.edits).any(|(d, s)| {
-            let placed = Setting {
-                position: Some(d.position),
-                ..s.clone()
-            };
-            saved::differs(d, &placed)
-        })
     }
 
     /// Put monitor `index` against its neighbours again after its size changed (no
@@ -373,32 +391,22 @@ impl DisplaysPage {
                     return Task::none();
                 }
                 self.busy = true;
-                let previous = self
-                    .risky()
-                    .then(|| self.list().iter().map(Setting::current).collect());
                 self.pending = Some(Pending {
                     save: profiles_with(
                         config,
                         self.list(),
                         merged_layout(active(config, self.list()), self.list(), &self.edits),
                     ),
-                    previous,
                 });
                 self.to_save = None;
                 pending::begin();
-                return configure(self.edits.clone(), Message::Applied);
+                return apply(self.edits.clone());
             }
             Message::Applied(result) => {
                 self.busy = false;
                 let pending = self.pending.take();
                 match (result, pending) {
-                    (
-                        Ok(Outcome::Succeeded),
-                        Some(Pending {
-                            save,
-                            previous: Some(previous),
-                        }),
-                    ) => {
+                    (Ok((Outcome::Succeeded, Some(previous))), Some(Pending { save })) => {
                         self.confirm_id += 1;
                         self.confirm = Some(Confirm {
                             seconds: CONFIRM_SECS,
@@ -408,12 +416,12 @@ impl DisplaysPage {
                         self.note = None;
                         return Task::batch([self.load(), tick(self.confirm_id)]);
                     }
-                    (Ok(Outcome::Succeeded), waiting) => {
+                    (Ok((Outcome::Succeeded, _)), waiting) => {
                         pending::end();
                         self.to_save = waiting.map(|p| p.save);
                         self.note = Some(Note::Applied);
                     }
-                    (Ok(other), _) => {
+                    (Ok((other, _)), _) => {
                         pending::end();
                         self.note = Some(Note::Error(format!("{other:?}")));
                     }
@@ -975,6 +983,37 @@ mod tests {
             auto_primary(&[d("HDMI-A-1", (10, 0), true), d("DP-2", (1930, 0), true)]),
             Some(1)
         );
+    }
+
+    #[test]
+    fn only_more_than_places_needs_a_confirmation() {
+        let d = |name: &str, position| Display {
+            name: name.into(),
+            description: String::new(),
+            make: String::new(),
+            model: String::new(),
+            serial: String::new(),
+            physical_mm: (0, 0),
+            enabled: true,
+            modes: Vec::new(),
+            current_mode: None,
+            position,
+            transform: jantar_displays::Transform::Normal,
+            scale: 1.0,
+            adaptive_sync: None,
+        };
+        // As they stand now (swapped by an apply the page's list has not caught up with).
+        let now = [d("HEADLESS-1", (0, 0)), d("HEADLESS-2", (1280, 0))];
+        let mut settings: Vec<Setting> = [d("HEADLESS-2", (0, 0)), d("HEADLESS-1", (1280, 0))]
+            .iter()
+            .map(Setting::current)
+            .collect();
+        assert!(!risky(&now, &settings), "places only, matched by name");
+        settings[0].scale = Some(1.5);
+        assert!(risky(&now, &settings), "a new scale");
+        settings[0].scale = Some(1.0);
+        settings[1].enabled = false;
+        assert!(risky(&now, &settings), "a monitor turned off");
     }
 
     #[test]

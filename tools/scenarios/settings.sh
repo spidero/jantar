@@ -13,6 +13,9 @@ if [[ -z ${RESULT:-} ]]; then
     SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-settings.XXXXXX")
     trap 'rm -rf "$SCRATCH"' EXIT
     mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/pics" "$SCRATCH/cache"
+    # The desktop in the scratch folder, not the real one (its icons would take clicks).
+    mkdir -p "$SCRATCH/desk"
+    printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     python3 - "$SCRATCH/pics" <<'PY'
 import struct, sys, zlib
 def png(path, rgb, w=320, h=180):

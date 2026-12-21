@@ -16,6 +16,9 @@ if [[ -z ${RESULT:-} ]]; then
     user=$SCRATCH/config/autostart
     system=$SCRATCH/xdg/autostart
     mkdir -p "$user" "$system" "$SCRATCH/config/jantar"
+    # The desktop in the scratch folder, not the real one (its icons would take clicks).
+    mkdir -p "$SCRATCH/desk"
+    printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     entry() { printf '[Desktop Entry]\nType=Application\nName=%s\nComment=%s\nExec=true\nIcon=%s\n%b' "$2" "$3" "$4" "${5:-}" >"$1"; }
     # Sorted by name on the page: Alpha, Beta, Gamma, Tray.
     entry "$system/alpha.desktop" Alpha "A system entry" utilities-terminal
