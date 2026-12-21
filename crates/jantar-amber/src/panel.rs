@@ -1,7 +1,7 @@
 //! One file panel: a directory's listing, the cursor, marked entries and scrolling.
 //! No drawing and no Wayland here, so all of it is tested directly.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -61,6 +61,8 @@ pub enum SortKey {
     Ext,
     Size,
     Date,
+    /// A plugin's column: [`Panel::sort_column`], by [`Panel::sort_values`].
+    Plugin,
 }
 
 /// Sorting: the column and the direction. Folders always come before files.
@@ -87,7 +89,7 @@ impl Sort {
         }
     }
 
-    fn cmp(self, a: &Entry, b: &Entry) -> std::cmp::Ordering {
+    fn cmp(self, a: &Entry, b: &Entry, values: &HashMap<String, String>) -> std::cmp::Ordering {
         let by_name = || {
             a.name
                 .to_lowercase()
@@ -102,8 +104,55 @@ impl Sort {
                 .then_with(by_name),
             SortKey::Size => a.size.cmp(&b.size).then_with(by_name),
             SortKey::Date => a.mtime.cmp(&b.mtime).then_with(by_name),
+            SortKey::Plugin => {
+                let value = |e: &Entry| values.get(&e.name).map(|v| v.trim()).filter(|v| !v.is_empty());
+                match (value(a), value(b)) {
+                    (Some(x), Some(y)) => natural(x, y).then_with(by_name),
+                    // Files the plugin had nothing for come last, either way.
+                    (Some(_), None) => return std::cmp::Ordering::Less,
+                    (None, Some(_)) => return std::cmp::Ordering::Greater,
+                    (None, None) => return by_name(),
+                }
+            }
         };
         if self.reverse { order.reverse() } else { order }
+    }
+}
+
+/// Texts in "natural" order: runs of digits as numbers ("9" before "10", "726×466"
+/// before "4000×1844"), the rest case ignored.
+pub fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let run = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut digits = String::new();
+                    while let Some(c) = it.next_if(char::is_ascii_digit) {
+                        digits.push(c);
+                    }
+                    digits
+                };
+                let (x, y) = (run(&mut a), run(&mut b));
+                let (tx, ty) = (x.trim_start_matches('0'), y.trim_start_matches('0'));
+                let order = tx.len().cmp(&ty.len()).then_with(|| tx.cmp(ty));
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            (Some(x), Some(y)) => {
+                let order = x.to_lowercase().cmp(y.to_lowercase());
+                if order != Ordering::Equal {
+                    return order;
+                }
+                a.next();
+                b.next();
+            }
+        }
     }
 }
 
@@ -218,6 +267,10 @@ pub struct Panel {
     pub marked: HashSet<String>,
     pub show_hidden: bool,
     pub sort: Sort,
+    /// The plugin's column sorted by (`"<plugin>.<column>"`) when `sort.key` is
+    /// [`SortKey::Plugin`], and its texts (file name → text) known so far.
+    pub sort_column: Option<String>,
+    pub sort_values: HashMap<String, String>,
     /// Folders visited before (Alt+Left) and after (Alt+Right) this one.
     pub back: Vec<PathBuf>,
     pub forward: Vec<PathBuf>,
@@ -251,6 +304,8 @@ impl Panel {
             marked: HashSet::new(),
             show_hidden: false,
             sort: Sort::default(),
+            sort_column: None,
+            sort_values: HashMap::new(),
             back: Vec::new(),
             forward: Vec::new(),
             found: None,
@@ -261,7 +316,7 @@ impl Panel {
     /// The archive's listing in place of the folder.
     fn arc_entries(&self, arc: &ArcView) -> Vec<Entry> {
         let mut entries = arc.entries(self.show_hidden);
-        sort_entries(self.sort, &mut entries);
+        sort_entries(self.sort, &self.sort_values, &mut entries);
         entries.insert(0, Entry::parent());
         entries
     }
@@ -364,7 +419,7 @@ impl Panel {
                 entries.push(entry);
             }
         }
-        sort_entries(self.sort, &mut entries);
+        sort_entries(self.sort, &self.sort_values, &mut entries);
         if self.has_parent(dir) {
             entries.insert(0, Entry::parent());
         }
@@ -373,7 +428,7 @@ impl Panel {
 
     /// Show search results: `entries` named by their paths under `dir`.
     pub fn show_found(&mut self, what: String, mut entries: Vec<Entry>) {
-        sort_entries(self.sort, &mut entries);
+        sort_entries(self.sort, &self.sort_values, &mut entries);
         entries.insert(0, Entry::parent());
         self.entries = entries;
         self.found = Some(what);
@@ -390,7 +445,7 @@ impl Panel {
             .filter(|e| !e.is_parent())
             .filter_map(|e| Entry::of(&self.dir.join(&e.name), e.name.clone()))
             .collect();
-        sort_entries(self.sort, &mut entries);
+        sort_entries(self.sort, &self.sort_values, &mut entries);
         entries.insert(0, Entry::parent());
         entries
     }
@@ -478,7 +533,67 @@ impl Panel {
     /// Sort by `sort`, the cursor staying on its entry.
     pub fn set_sort(&mut self, sort: Sort) -> io::Result<()> {
         self.sort = sort;
+        if sort.key != SortKey::Plugin {
+            self.sort_column = None;
+            self.sort_values.clear();
+        }
         self.reload()
+    }
+
+    /// Sort by the plugin's column `key`: the one sorted by already turns the direction
+    /// around, another starts from the smallest. Its texts come with
+    /// [`Panel::sort_by_values`].
+    pub fn sort_by_plugin(&mut self, key: &str) {
+        let same = self.sort.key == SortKey::Plugin && self.sort_column.as_deref() == Some(key);
+        self.sort = Sort {
+            key: SortKey::Plugin,
+            reverse: same && !self.sort.reverse,
+        };
+        if !same {
+            self.sort_column = Some(key.to_owned());
+            self.sort_values.clear();
+        }
+        self.resort();
+        if same {
+            self.log_order();
+        }
+    }
+
+    /// New texts of the plugin's column sorted by: the entries sorted again when they
+    /// changed (the cursor stays on its entry).
+    pub fn sort_by_values(&mut self, values: HashMap<String, String>) {
+        if values != self.sort_values {
+            self.sort_values = values;
+            self.resort();
+            self.log_order();
+        }
+    }
+
+    /// The first files in the plugin's order, in the log.
+    fn log_order(&self) {
+        let first: Vec<&str> = self
+            .entries
+            .iter()
+            .filter(|e| self.sort_values.contains_key(&e.name))
+            .take(10)
+            .map(|e| e.name.as_str())
+            .collect();
+        log::debug!(
+            "sorted by {}{}: {}",
+            self.sort_column.as_deref().unwrap_or(""),
+            if self.sort.reverse { " (reversed)" } else { "" },
+            first.join(", ")
+        );
+    }
+
+    /// The entries in order again, without reading the folder.
+    fn resort(&mut self) {
+        let current = self.current().map(|e| e.name.clone());
+        let start = usize::from(self.entries.first().is_some_and(Entry::is_parent));
+        sort_entries(self.sort, &self.sort_values, &mut self.entries[start..]);
+        if let Some(i) = current.and_then(|n| self.entries.iter().position(|e| e.name == n)) {
+            self.cursor = i;
+        }
     }
 
     /// Quick search: the first entry from the cursor on (wrapping) whose name starts
@@ -681,14 +796,15 @@ impl Panel {
 }
 
 /// "..", folders, then files, each group in `sort`'s order.
-fn sort_entries(sort: Sort, entries: &mut [Entry]) {
+/// `values`: the texts of the plugin's column sorted by (file name → text).
+fn sort_entries(sort: Sort, values: &HashMap<String, String>, entries: &mut [Entry]) {
     entries.sort_by(|a, b| {
         b.dir.cmp(&a.dir).then_with(|| {
-            // Folders have no size or extension: those keep them by name.
-            if a.dir && matches!(sort.key, SortKey::Size | SortKey::Ext) {
-                Sort::default().cmp(a, b)
+            // Folders have no size, extension or plugin's text: those keep them by name.
+            if a.dir && matches!(sort.key, SortKey::Size | SortKey::Ext | SortKey::Plugin) {
+                Sort::default().cmp(a, b, values)
             } else {
-                sort.cmp(a, b)
+                sort.cmp(a, b, values)
             }
         })
     });
@@ -938,6 +1054,50 @@ mod tests {
         assert_eq!(names(&p), ["..", "dir", "a.zip", "c.md", "b.txt"]);
         assert_eq!(ext(".bashrc"), "");
         assert_eq!(ext("x.tar.gz"), "gz");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn natural_order() {
+        use std::cmp::Ordering::*;
+        assert_eq!(natural("726×466", "4000×1844"), Less);
+        assert_eq!(natural("9", "10"), Less);
+        assert_eq!(natural("007", "7"), Equal);
+        assert_eq!(natural("abc", "ABD"), Less);
+        assert_eq!(natural("2024-05-01 12:00", "2024-05-01 9:30"), Greater);
+        assert_eq!(natural("x", "x1"), Less);
+    }
+
+    #[test]
+    fn sorting_by_a_plugin_column() {
+        let d = tmp("plugin-sort");
+        for name in ["a.png", "b.png", "c.png", "d.txt"] {
+            std::fs::write(d.join(name), "x").expect("write");
+        }
+        std::fs::create_dir(d.join("dir")).expect("mkdir");
+        let mut p = Panel::new(&d, None).expect("panel");
+        p.set_cursor(2);
+        p.sort_by_plugin("img.size");
+        assert_eq!(p.sort_column.as_deref(), Some("img.size"));
+        assert!(!p.sort.reverse);
+        let values = [("a.png", "4000×1844"), ("b.png", "726×466"), ("c.png", "")]
+            .map(|(n, v)| (n.to_owned(), v.to_owned()));
+        p.sort_by_values(values.into_iter().collect());
+        // Files without a text last, either way; folders first, by name.
+        assert_eq!(names(&p), ["..", "dir", "b.png", "a.png", "c.png", "d.txt"]);
+        assert_eq!(p.current().map(|e| e.name.as_str()), Some("a.png"));
+        p.sort_by_plugin("img.size");
+        assert!(p.sort.reverse);
+        assert_eq!(names(&p), ["..", "dir", "a.png", "b.png", "c.png", "d.txt"]);
+        // A reload keeps the order.
+        p.reload().expect("reload");
+        assert_eq!(names(&p), ["..", "dir", "a.png", "b.png", "c.png", "d.txt"]);
+        // Another column starts from the smallest, with no texts yet.
+        p.sort_by_plugin("img.taken");
+        assert!(!p.sort.reverse);
+        assert!(p.sort_values.is_empty());
+        p.set_sort(p.sort.by(SortKey::Name)).expect("sort");
+        assert_eq!(p.sort_column, None);
         let _ = std::fs::remove_dir_all(&d);
     }
 

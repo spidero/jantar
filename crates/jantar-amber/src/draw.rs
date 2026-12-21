@@ -265,6 +265,8 @@ pub struct Geometry {
     pub items: Vec<(Rect, usize)>,
     /// Column heads (rectangle, panel, what a click sorts by).
     pub heads: Vec<(Rect, usize, SortKey)>,
+    /// Plugins' column heads (rectangle, panel, index in the columns shown).
+    pub columns: Vec<(Rect, usize, usize)>,
     pub dialog: Option<Rect>,
     pub buttons: Vec<Rect>,
     pub check: Option<Rect>,
@@ -290,6 +292,8 @@ pub enum Spot {
     /// In the open menu, not on an item (a separator).
     Dropdown,
     Head(usize, SortKey),
+    /// A plugin's column head (panel, index in the columns shown).
+    Column(usize, usize),
     Button(usize),
     Check,
     /// A line of the dialog's list.
@@ -365,6 +369,9 @@ impl Geometry {
         }
         if let Some(i) = self.titles.iter().position(|r| inside(r, x, y)) {
             return Spot::Title(i);
+        }
+        if let Some(&(_, p, i)) = self.columns.iter().find(|(r, _, _)| inside(r, x, y)) {
+            return Spot::Column(p, i);
         }
         if let Some(&(_, p, k)) = self.heads.iter().find(|(r, _, _)| inside(r, x, y)) {
             return Spot::Head(p, k);
@@ -1050,9 +1057,17 @@ fn draw_panel(
         }
     };
     text.draw(pm, &name_head, pick(SortKey::Name), name_x as i32, hy, clip);
-    for (c, x, w) in &placed {
-        let label = text.ellipsize(&c.title, &hs, *w);
-        text.draw(pm, &label, &hs, *x as i32, hy, clip);
+    for (i, (c, x, w)) in placed.iter().enumerate() {
+        let sorted = sort.key == SortKey::Plugin && panel.sort_column.as_deref() == Some(c.key.as_str());
+        let (label, st) = if sorted {
+            (format!("{}{arrow}", c.title), &accent_hs)
+        } else {
+            (c.title.clone(), &hs)
+        };
+        let label = text.ellipsize(&label, st, *w);
+        text.draw(pm, &label, st, *x as i32, hy, clip);
+        geo.columns
+            .push((head_rect(x.saturating_sub(gap / 2), x + w + gap / 2), b.index, i));
     }
     let size_head = head(SortKey::Size, Msg::Size);
     let sw = text.measure(&size_head, &hs).0;

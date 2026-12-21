@@ -208,6 +208,9 @@ fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Files of a panel sorted by a plugin's column the plugin is asked about.
+const MAX_SORTED: usize = 5000;
+
 /// The sorting `[amber]` asks for.
 fn sort_of(prefs: &Amber) -> Sort {
     let key = match prefs.sort {
@@ -570,6 +573,8 @@ impl App {
                 }
                 if sort {
                     p.sort = by;
+                    p.sort_column = None;
+                    p.sort_values.clear();
                 }
             }
             self.reload();
@@ -586,7 +591,9 @@ impl App {
     }
 
     /// Ask the plugins for the columns of the files shown (`rows` per panel); files in
-    /// an archive have no path of their own and get none.
+    /// an archive have no path of their own and get none. A panel sorted by a plugin's
+    /// column asks for all its files (up to [`MAX_SORTED`]) and is sorted again as the
+    /// answers come.
     fn ask_columns(&mut self, rows: usize) {
         if self.plugins.shown().is_empty() || self.viewer.is_some() {
             return;
@@ -598,16 +605,63 @@ impl App {
             .filter(|p| p.arc.is_none())
             .collect();
         let files = shown.iter().flat_map(|p| {
+            let (skip, take) = if p.sort.key == SortKey::Plugin {
+                (0, MAX_SORTED)
+            } else {
+                (p.top, rows)
+            };
             p.entries
                 .iter()
-                .skip(p.top)
-                .take(rows)
+                .skip(skip)
+                .take(take)
                 .filter(|e| !e.dir)
                 .map(|e| (p.dir.join(&e.name), e.name.as_str(), e.size, e.mtime))
         });
         let icons = &self.icons;
         self.plugins
             .ask(files, |name| icons.mime_of(name).map(str::to_owned));
+    }
+
+    /// Panels sorted by a plugin's column: back to names when the column is no longer
+    /// shown, else sorted by the texts answered so far.
+    fn follow_plugin_sort(&mut self) {
+        let plugins = &self.plugins;
+        for p in self.panels.iter_mut().chain(self.tabs.iter_mut().flatten()) {
+            if p.sort.key != SortKey::Plugin {
+                continue;
+            }
+            let key = p.sort_column.clone().unwrap_or_default();
+            if !plugins.shown().iter().any(|c| c.key == key) {
+                log::debug!("column {key} no longer shown: sorted by name");
+                if let Err(e) = p.set_sort(Sort::default()) {
+                    log::info!("{e}");
+                }
+                continue;
+            }
+            if p.arc.is_some() {
+                continue;
+            }
+            let values = p
+                .entries
+                .iter()
+                .filter(|e| !e.dir)
+                .take(MAX_SORTED)
+                .filter_map(|e| {
+                    let text = plugins.cell(&p.dir.join(&e.name), e.mtime, &key)?;
+                    Some((e.name.clone(), text.to_owned()))
+                })
+                .collect();
+            p.sort_by_values(values);
+        }
+    }
+
+    /// Sort `panel` by the plugin's column shown at `index`.
+    fn sort_by_column(&mut self, panel: usize, index: usize) {
+        let Some(key) = self.plugins.shown().get(index).map(|c| c.key.clone()) else {
+            return;
+        };
+        self.panels[panel].sort_by_plugin(&key);
+        self.follow_plugin_sort();
     }
 
     fn visible(&self) -> Vec<usize> {
@@ -652,6 +706,7 @@ impl App {
             self.split,
         );
         let rows = self.layout.rows();
+        self.follow_plugin_sort();
         for p in &mut self.panels {
             p.keep_visible(rows);
         }
@@ -2127,6 +2182,8 @@ impl App {
         let mut p = Panel::empty(&old.dir, old.trash_root.clone());
         p.show_hidden = old.show_hidden;
         p.sort = old.sort;
+        p.sort_column = old.sort_column.clone();
+        p.sort_values = old.sort_values.clone();
         if let Err(e) = p.reload() {
             log::info!("{e}");
         }
@@ -3248,6 +3305,12 @@ impl App {
             Spot::Head(panel, key) => {
                 self.active = panel;
                 self.sort(panel, key);
+                self.redraw();
+                return;
+            }
+            Spot::Column(panel, index) => {
+                self.active = panel;
+                self.sort_by_column(panel, index);
                 self.redraw();
                 return;
             }

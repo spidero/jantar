@@ -157,6 +157,16 @@ printf 'nowy\n' >"$H/c.txt"
 sleep 1.2
 check "a new file is asked for" 'grep -q "plugin lengths: column chars c.txt" "$AL"'
 
+# A click on the column's head sorts by it (numbers as numbers: 5, 6, 21); again,
+# the other way round.
+$TI move 370 112 sleep 200 click left sleep 800 >>"$D/ti.log" 2>&1
+check "a click on a plugin's head sorts by its column" \
+    'grep -q "sorted by lengths.chars: c.txt, a.txt, b.txt$" "$AL"'
+shot "$D/amber-plugins-3b-sorted.png"
+$TI move 370 112 sleep 200 click left sleep 800 >>"$D/ti.log" 2>&1
+check "a second click turns it around" \
+    'grep -q "sorted by lengths.chars (reversed): b.txt, a.txt, c.txt$" "$AL"'
+
 # The endless plugin too: turned off, amber keeps working.
 columns
 keys key Down sleep 200 key space sleep 200 key Return sleep 2500
@@ -174,6 +184,7 @@ columns
 keys key space sleep 200 key Down sleep 200 key space sleep 200 key Return sleep 1000
 check "no columns kept" 'grep -q "^columns = \[\]" "$CONF"'
 check "the plugins stop" 'grep -q "plugin lengths stopped" "$AL"'
+check "the panel is sorted by name again" 'grep -q "column lengths.chars no longer shown: sorted by name" "$AL"'
 
 # F3: the plugin with a view starts only now. The list: .., two folders, a–d.txt,
 # notes.md, obraz.png, raw.md.

@@ -308,6 +308,11 @@ return p
 - amber asks a plugin only for the files on the screen that match `match`, once for
   each file and its modification time; folders and files inside archives get none. A
   cell is one line of at most 80 characters.
+- **Sorting:** a click on a column's head sorts the panel by it, a second click the other
+  way round. Numbers in the texts are compared as numbers (`726×466` before `4000×1844`),
+  files without a text come last, folders stay first by name. A panel sorted by a
+  column asks the plugin for all its files (up to 5000), not only those on the screen;
+  when the column is hidden, the panel goes back to sorting by name.
 - **The viewer** asks the first plugin with `preview = true` whose `match` fits. `preview`
   returns a string or a list of lines: strings and `{ text = …, style = … }` tables with
   the styles `head`, `muted` and `code` (anything else is plain text); at most 20000
