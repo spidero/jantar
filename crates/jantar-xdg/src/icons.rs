@@ -151,23 +151,27 @@ impl Theme {
         {
             return Some(p);
         }
-        // Closest size among directories of the asked scale first (an icon drawn for 64 px
-        // beats one drawn for 16 px shown three times larger), then any.
-        for same_scale in [true, false] {
-            // On a tie the larger directory: scaling down looks better than up.
-            let mut best: Option<((u32, std::cmp::Reverse<u32>), PathBuf)> = None;
-            for d in self.dirs.iter().filter(|d| !same_scale || d.scale == scale) {
-                let dist = (d.distance(size, scale), std::cmp::Reverse(d.size * d.scale));
-                if best.as_ref().is_some_and(|(b, _)| *b <= dist) {
-                    continue;
-                }
-                if let Some(p) = self.file(d, name) {
-                    best = Some((dist, p));
-                }
+        // The closest size in device pixels (as the spec's DirectorySizeDistance): an icon
+        // drawn for 96 px (breeze's apps/48, scalable to 256) beats one drawn at 22@2x, a
+        // small monochrome glyph, when 48 px are wanted at scale 2. On a tie the asked
+        // scale, then the larger directory: scaling down looks better than up.
+        type Rank = (u32, bool, std::cmp::Reverse<u32>);
+        let mut best: Option<(Rank, PathBuf)> = None;
+        for d in &self.dirs {
+            let rank = (
+                d.distance(size, scale),
+                d.scale != scale,
+                std::cmp::Reverse(d.size * d.scale),
+            );
+            if best.as_ref().is_some_and(|(b, _)| *b <= rank) {
+                continue;
             }
-            if best.is_some() {
-                return best.map(|(_, p)| p);
+            if let Some(p) = self.file(d, name) {
+                best = Some((rank, p));
             }
+        }
+        if best.is_some() {
+            return best.map(|(_, p)| p);
         }
         None
     }
@@ -449,6 +453,31 @@ mod tests {
         assert_eq!(found("folder", 96), Some("scalable/places/folder.svg".into()));
         assert_eq!(found("trash", 48), Some("scalable/places/trash.svg".into()));
         assert_eq!(found("missing", 48), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_big_icon_beats_a_small_one_of_the_asked_scale() {
+        // As in breeze: apps/22@2x holds small monochrome glyphs, apps/48 the coloured
+        // icons (scalable up to 256); 48 px at scale 2 is 96 device pixels.
+        let root = std::env::temp_dir().join(format!("jantar-icons-scale-{}", std::process::id()));
+        let theme = root.join("test-theme");
+        std::fs::create_dir_all(theme.join("apps/22@2x")).expect("dir");
+        std::fs::create_dir_all(theme.join("apps/48")).expect("dir");
+        std::fs::write(
+            theme.join("index.theme"),
+            "[Icon Theme]\nName=T\nDirectories=apps/22@2x,apps/48\n\n[apps/22@2x]\nSize=22\nScale=2\nType=Fixed\n\n[apps/48]\nSize=48\nMinSize=48\nMaxSize=256\nType=Scalable\n",
+        )
+        .expect("index");
+        std::fs::write(theme.join("apps/22@2x/terminal.svg"), b"").expect("svg");
+        std::fs::write(theme.join("apps/48/terminal.svg"), b"").expect("svg");
+        let t = Theme::load("test-theme", std::slice::from_ref(&root)).expect("theme");
+        let found = |size, scale| {
+            t.lookup("terminal", size, scale)
+                .map(|p| p.strip_prefix(&theme).expect("in theme").to_path_buf())
+        };
+        assert_eq!(found(48, 2), Some("apps/48/terminal.svg".into()));
+        assert_eq!(found(22, 2), Some("apps/22@2x/terminal.svg".into()));
         let _ = std::fs::remove_dir_all(&root);
     }
 }
