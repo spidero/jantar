@@ -4730,6 +4730,13 @@ impl Shell {
         }
     }
 
+    /// Whether `surface` is the wallpaper of `output`.
+    fn is_wallpaper_of(&self, output: Option<u32>, surface: &WlSurface) -> bool {
+        output
+            .and_then(|id| self.outputs.get(&id))
+            .is_some_and(|entry| entry.wallpaper.layer.wl_surface() == surface)
+    }
+
     /// A key while an icon's name is edited.
     fn desktop_key(&mut self, ev: &KeyEvent) {
         let Some(end) = self
@@ -5925,8 +5932,14 @@ impl KeyboardHandler for Shell {
             self.close_runner();
         }
         self.stop_repeat();
-        self.cancel_desktop_edit();
-        self.end_tile_edit();
+        // Only the wallpaper with the edit losing the keyboard ends it: the menu that
+        // started the edit loses it too as it closes, just after the edit began.
+        if self.is_wallpaper_of(self.desktop.edit_output(), surface) {
+            self.cancel_desktop_edit();
+        }
+        if self.is_wallpaper_of(self.tiles.edit_output(), surface) {
+            self.end_tile_edit();
+        }
     }
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, ev: KeyEvent) {
         self.stop_repeat();
