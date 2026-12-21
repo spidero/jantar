@@ -69,6 +69,7 @@ use crate::ops::{self, Answer, Job, Kind, Meta, Report, Tally, Worker};
 use crate::panel::{self, Activate, Entry, Panel, Sort, SortKey};
 use crate::perms;
 use crate::rename;
+use crate::servers;
 use crate::tr::{self, Msg, tr};
 use crate::viewer::{self, Body, Viewer};
 use crate::watch::Watch;
@@ -165,6 +166,10 @@ pub struct App {
     searching: Option<Searching>,
     /// Comparing the two folders to synchronize them: set to stop it.
     comparing: Option<Arc<AtomicBool>>,
+    /// A server being mounted.
+    connecting: Option<Connecting>,
+    /// The server address typed last.
+    last_server: String,
     /// The names and the text looked for last.
     last_search: (String, String),
     watch: Option<Watch>,
@@ -210,6 +215,16 @@ fn home() -> Option<PathBuf> {
 
 /// Files of a panel sorted by a plugin's column the plugin is asked about.
 const MAX_SORTED: usize = 5000;
+
+/// A server being mounted (in a thread).
+struct Connecting {
+    replies: std::sync::mpsc::Sender<servers::Reply>,
+    stop: Arc<AtomicBool>,
+    /// As the dialogs name it.
+    name: String,
+    /// The panel that shows it once mounted.
+    side: usize,
+}
 
 /// The sorting `[amber]` asks for.
 fn sort_of(prefs: &Amber) -> Sort {
@@ -453,6 +468,8 @@ pub fn run(start: Start) -> Result<(), String> {
         search: String::new(),
         searching: None,
         comparing: None,
+        connecting: None,
+        last_server: String::new(),
         last_search: ("*".into(), String::new()),
         watch,
         prefs,
@@ -1028,6 +1045,16 @@ impl App {
             }
             return;
         }
+        if d.action == Action::Connecting {
+            if let Some(c) = self.connecting.take() {
+                c.stop.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
+        if d.action == Action::ServerReply {
+            self.server_reply(outcome);
+            return;
+        }
         if d.action == Action::Opening {
             if let Some((stop, _)) = self.opening.take() {
                 stop.store(true, Ordering::Relaxed);
@@ -1327,6 +1354,8 @@ impl App {
             }
             Cmd::Sync => self.start_sync(),
             Cmd::Places => self.places(a),
+            Cmd::Connect => self.connect_dialog(),
+            Cmd::Disconnect => self.disconnect(),
             Cmd::NewTab => self.new_tab(a),
             Cmd::CloseTab => self.close_tab(a),
             Cmd::NextTab => {
@@ -1372,6 +1401,7 @@ impl App {
         let dir = self.panels[self.active].dir.clone();
         match action {
             Action::Columns(list) => self.save_columns(&list),
+            Action::Connect => self.connect(&line),
             Action::NewFolder => {
                 let made = jantar_xdg::files::valid_name(&line)
                     .map(str::to_string)
@@ -1464,6 +1494,8 @@ impl App {
             | Action::MultiRename(_)
             | Action::Searching
             | Action::Opening
+            | Action::Connecting
+            | Action::ServerReply
             | Action::Comparing
             | Action::OpenWith { .. }
             | Action::Close => {}
@@ -2271,6 +2303,39 @@ impl App {
                 act: PopAct::Go(dir),
             }));
         }
+        // Servers: those mounted (not asked for their free space: it can take long),
+        // and connecting to another.
+        items.push(None);
+        let here = self.panels[side].dir.clone();
+        let mut on_server = None;
+        for (label, dir) in servers::mounted() {
+            if here.starts_with(&dir) {
+                on_server = Some(label.clone());
+            }
+            items.push(Some(PopItem {
+                label,
+                key: String::new(),
+                icon: Some("network-server"),
+                enabled: true,
+                act: PopAct::Go(dir),
+            }));
+        }
+        items.push(Some(PopItem {
+            label: tr(lang, Msg::Connect).into(),
+            key: String::new(),
+            icon: Some("network-server"),
+            enabled: true,
+            act: PopAct::Cmd(Cmd::Connect),
+        }));
+        if let Some(name) = on_server {
+            items.push(Some(PopItem {
+                label: tr(lang, Msg::Disconnect).replace("{name}", &name),
+                key: String::new(),
+                icon: Some("media-eject"),
+                enabled: true,
+                act: PopAct::Cmd(Cmd::Disconnect),
+            }));
+        }
         self.popup = Some(Popup::new(self.under_head(side), side, items));
     }
 
@@ -2586,6 +2651,241 @@ impl App {
         }
     }
 
+    /// Commands > Connect to a server…: the address, and what the system has for it.
+    fn connect_dialog(&mut self) {
+        let lang = self.lang;
+        let tools = servers::Tools::find();
+        let mut lines: Vec<String> = tr(lang, Msg::ConnectExamples)
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        lines.push(String::new());
+        for need in tools.needs() {
+            lines.push(if need.found {
+                format!("✓ {} — {}", need.name, need.serves)
+            } else {
+                format!(
+                    "✗ {} — {} · {}",
+                    need.name,
+                    need.serves,
+                    tr(lang, Msg::InstallPackage).replace("{p}", need.package)
+                )
+            });
+        }
+        let mut d = Dialog::input(
+            tr(lang, Msg::ConnectAsk).into(),
+            self.last_server.clone(),
+            Action::Connect,
+        );
+        d.lines = lines;
+        d.icon = Some("network-server");
+        self.dialog = Some(d);
+    }
+
+    /// Mount the server at `line` in a thread; the active panel shows it once mounted.
+    fn connect(&mut self, line: &str) {
+        let lang = self.lang;
+        if line.trim().is_empty() {
+            return;
+        }
+        self.last_server = line.trim().to_owned();
+        let Some(address) = servers::Address::parse(line) else {
+            let mut lines = vec![line.trim().to_owned()];
+            lines.extend(tr(lang, Msg::ConnectExamples).lines().map(str::to_owned));
+            self.show_error(tr(lang, Msg::BadAddress).into(), lines);
+            return;
+        };
+        let tools = servers::Tools::find();
+        let Some(how) = tools.how(address.scheme) else {
+            let packages = tools.missing_for(address.scheme).join(", ");
+            let mut d = Dialog::message(
+                tr(lang, Msg::ServerNeeds).replace("{s}", address.scheme.title()),
+                vec![tr(lang, Msg::InstallPackage).replace("{p}", &packages)],
+            );
+            d.icon = Some("dialog-warning");
+            self.dialog = Some(d);
+            return;
+        };
+        if let Some(old) = self.connecting.take() {
+            old.stop.store(true, Ordering::Relaxed);
+        }
+        log::info!("server: connecting to {} ({how:?})", address.uri());
+        let (replies, answers) = std::sync::mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let tx = self.reports.clone();
+        self.connecting = Some(Connecting {
+            replies,
+            stop: stop.clone(),
+            name: address.label(),
+            side: self.active,
+        });
+        servers::connect(
+            address,
+            how,
+            tools,
+            move |event| {
+                let _ = tx.send(Report::Server(event));
+            },
+            answers,
+            stop,
+        );
+        self.connecting_dialog();
+    }
+
+    /// Unmount the server the active panel is on; panels on it go home first.
+    fn disconnect(&mut self) {
+        let here = self.panels[self.active].dir.clone();
+        let Some((name, dir)) = servers::mounted().into_iter().find(|(_, d)| here.starts_with(d)) else {
+            return;
+        };
+        let home = self.home.clone().unwrap_or_else(|| PathBuf::from("/"));
+        let active = self.active;
+        for side in 0..2 {
+            if self.panels[side].dir.starts_with(&dir) {
+                self.active = side;
+                self.go(&home);
+            }
+        }
+        self.active = active;
+        for p in self.tabs.iter_mut().flatten() {
+            if p.dir.starts_with(&dir) {
+                let _ = p.go(&home, None);
+            }
+        }
+        match servers::disconnect(&dir, &servers::Tools::find()) {
+            Ok(()) => log::info!("server {name} disconnected"),
+            Err(e) => self.show_error(
+                tr(self.lang, Msg::CannotDisconnect).replace("{name}", &name),
+                vec![e],
+            ),
+        }
+    }
+
+    /// "Connecting to …", with a button that gives up.
+    fn connecting_dialog(&mut self) {
+        let Some(c) = &self.connecting else {
+            return;
+        };
+        let lang = self.lang;
+        let mut d = Dialog::message(tr(lang, Msg::Connecting).replace("{name}", &c.name), Vec::new());
+        d.action = Action::Connecting;
+        d.icon = Some("network-server");
+        d.buttons = vec![(tr(lang, Msg::Stop).into(), Press::Cancel)];
+        self.dialog = Some(d);
+    }
+
+    /// The mounting thread asks something, or is done.
+    fn server_event(&mut self, event: servers::Event) {
+        let lang = self.lang;
+        let Some(c) = &self.connecting else {
+            return;
+        };
+        let name = c.name.clone();
+        let closing = |app: &mut Self| {
+            if app
+                .dialog
+                .as_ref()
+                .is_some_and(|d| matches!(d.action, Action::Connecting | Action::ServerReply))
+            {
+                app.dialog = None;
+            }
+        };
+        match event {
+            servers::Event::Ask(prompt) => {
+                let d = match prompt {
+                    servers::Prompt::User { default } => Dialog::input(
+                        tr(lang, Msg::ServerUser).replace("{name}", &name),
+                        default,
+                        Action::ServerReply,
+                    ),
+                    servers::Prompt::Domain { default } => {
+                        Dialog::input(tr(lang, Msg::ServerDomain).into(), default, Action::ServerReply)
+                    }
+                    servers::Prompt::Password => {
+                        let mut d = Dialog::input(
+                            tr(lang, Msg::ServerPassword).replace("{name}", &name),
+                            String::new(),
+                            Action::ServerReply,
+                        );
+                        d.secret = true;
+                        d
+                    }
+                    servers::Prompt::Choice { message, choices } => {
+                        let mut lines = message.into_iter();
+                        let prompt = lines.next().unwrap_or_else(|| name.clone());
+                        let mut d = Dialog::message(prompt, lines.collect());
+                        d.action = Action::ServerReply;
+                        d.buttons = choices
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, c)| (c, Press::Choice(i.min(255) as u8)))
+                            .collect();
+                        d
+                    }
+                    servers::Prompt::HostKey { fingerprints } => {
+                        let mut lines = fingerprints;
+                        lines.push(String::new());
+                        lines.extend(tr(lang, Msg::HostKeyNote).lines().map(str::to_owned));
+                        let mut d =
+                            Dialog::message(tr(lang, Msg::HostKeyAsk).replace("{name}", &name), lines);
+                        d.action = Action::ServerReply;
+                        d.buttons = vec![
+                            (tr(lang, Msg::ConnectButton).into(), Press::Choice(0)),
+                            (tr(lang, Msg::Cancel).into(), Press::Choice(1)),
+                        ];
+                        d
+                    }
+                };
+                let mut d = d;
+                d.icon = Some("network-server");
+                self.dialog = Some(d);
+            }
+            servers::Event::Done(result) => {
+                let Some(c) = self.connecting.take() else {
+                    return;
+                };
+                closing(self);
+                match result {
+                    Ok(dir) => {
+                        self.active = c.side;
+                        self.go(&dir);
+                    }
+                    Err(Some(e)) => {
+                        let why = match e.as_str() {
+                            "gvfs-fuse" => tr(lang, Msg::InstallPackage).replace("{p}", "gvfs-fuse"),
+                            "host key changed" => tr(lang, Msg::HostKeyChanged).into(),
+                            _ => e,
+                        };
+                        self.show_error(tr(lang, Msg::CannotConnect).replace("{name}", &name), vec![why]);
+                    }
+                    Err(None) => {}
+                }
+            }
+        }
+        self.redraw();
+    }
+
+    /// The answer of a server's question, back to the mounting thread.
+    fn server_reply(&mut self, outcome: Outcome) {
+        let Some(c) = &self.connecting else {
+            return;
+        };
+        let reply = match outcome {
+            Outcome::Accept(line) => servers::Reply::Text(line),
+            Outcome::Choice(i) => servers::Reply::Choice(usize::from(i)),
+            Outcome::Cancel | Outcome::Open => servers::Reply::Cancel,
+        };
+        let cancel = reply == servers::Reply::Cancel;
+        let _ = c.replies.send(reply);
+        if cancel {
+            if let Some(c) = self.connecting.take() {
+                c.stop.store(true, Ordering::Relaxed);
+            }
+        } else {
+            self.connecting_dialog();
+        }
+    }
+
     fn missing_program(&mut self, program: &str) {
         let lang = self.lang;
         let mut d = Dialog::message(
@@ -2815,6 +3115,7 @@ impl App {
                 items,
             } => self.listed(side, file, format, inner, items),
             Report::Compared { left, right, result } => self.compared(left, right, result),
+            Report::Server(event) => self.server_event(event),
             Report::Picture { path, picture } => {
                 if let Some(v) = &mut self.viewer
                     && v.path == path
@@ -3970,7 +4271,7 @@ fn mounted_drives() -> Vec<PathBuf> {
 }
 
 /// Mount points in mountinfo have spaces and such as octal escapes (`\040`).
-fn unescape_mount(s: &str) -> String {
+pub(crate) fn unescape_mount(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

@@ -59,7 +59,13 @@ package_jantar() {
 package_jantar-amber() {
     pkgdesc='Two-panel file manager of the Jantar shell'
     depends=(glibc gcc-libs libxkbcommon hicolor-icon-theme)
-    optdepends=('xdg-utils: open files with their programs')
+    optdepends=(
+        'xdg-utils: open files with their programs'
+        'openssh: SFTP servers'
+        'sshfs: SFTP servers'
+        'gvfs: SMB, FTP and WebDAV servers'
+        'gvfs-smb: SMB servers'
+    )
     backup=()
     cd "$pkgbase-$pkgver"
     _install_layout dist/layout-amber.txt

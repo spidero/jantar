@@ -82,8 +82,8 @@ A=$!
 sleep 2
 check "amber runs" 'kill -0 $A 2>/dev/null'
 
-# F9, the third menu (Commands), the fourth line: Synchronize folders…
-keys key F9 sleep 200 key Right sleep 100 key Right sleep 200 key Down key Down key Down \
+# F9, the third menu (Commands), the fifth line: Synchronize folders…
+keys key F9 sleep 200 key Right sleep 100 key Right sleep 200 key Down key Down key Down key Down \
     sleep 200 &
 K=$!
 sleep 1.2
@@ -116,7 +116,7 @@ check "a line set to the right is copied" '[[ $(cat "$R/opis.txt") == "wersja le
 check "nothing deleted" '[[ -f $R/góry.jpg && -f $L/kot.jpg && -f $R/kot.jpg ]]'
 
 # Again: only góry.jpg is left, and Escape closes it without copying.
-keys key F9 sleep 200 key Right sleep 100 key Right sleep 200 key Down key Down key Down \
+keys key F9 sleep 200 key Right sleep 100 key Right sleep 200 key Down key Down key Down key Down \
     key Return sleep 800
 check "again: one difference" 'grep -q "sync: 1 difference" "$D/amber.log"'
 keys key Escape sleep 300

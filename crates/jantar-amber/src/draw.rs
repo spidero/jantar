@@ -1658,7 +1658,13 @@ fn draw_dialog(
         let fpad = dp(s, 8.0);
         // The end of a long line stays in view (the caret is there).
         let room = inner - 2 * fpad - dp(s, 2.0);
-        let mut shown = input.as_str();
+        let dots;
+        let mut shown = if d.secret {
+            dots = "•".repeat(input.chars().count());
+            dots.as_str()
+        } else {
+            input.as_str()
+        };
         while text.measure(shown, &st).0 > room && !shown.is_empty() {
             let cut = shown.char_indices().nth(1).map_or(shown.len(), |(i, _)| i);
             shown = &shown[cut..];

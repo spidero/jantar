@@ -16,6 +16,7 @@ mod pathbar;
 mod perms;
 mod plugins;
 mod rename;
+mod servers;
 mod state;
 mod sync;
 mod tr;

@@ -82,7 +82,9 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   the system's programs), files are taken out, added and deleted, and folders packed and unpacked. **Synchronize
   folders** compares the two panels and copies what you choose, never deleting anything. The path line can be
   typed in, with folders and recent places offered, and its folders are links. Open with… picks the program
-  for a file. Its settings are on the Amber page.
+  for a file. **Servers:** Connect to a server… (Commands, Alt+F1) shows an SFTP, SMB, FTP or WebDAV server as a
+  folder, mounted by the system (sshfs, gvfs; the dialog says what is installed); passwords are not kept. Its
+  settings are on the Amber page.
 - **Clipboard history:** a panel widget keeps the last 10 copied texts (in memory only, never written to disk;
   password managers' copies are skipped); a click on one puts it on the clipboard again.
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,

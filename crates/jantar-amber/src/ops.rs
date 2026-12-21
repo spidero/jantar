@@ -111,6 +111,8 @@ pub enum Report {
         right: PathBuf,
         result: Result<(Vec<crate::sync::Diff>, bool), String>,
     },
+    /// A server being mounted asks something, or is mounted (or not).
+    Server(crate::servers::Event),
     /// The picture for the viewer, decoded in a thread.
     Picture {
         path: PathBuf,

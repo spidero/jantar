@@ -65,6 +65,12 @@ pub enum Action {
     /// View > Columns…: each plugin column's key and whether it is shown, in the
     /// list's order.
     Columns(Vec<(String, bool)>),
+    /// Connect to the server at the typed address.
+    Connect,
+    /// A server being mounted: any button gives up.
+    Connecting,
+    /// The mounting asks (login, password, a question): the line or the button answers.
+    ServerReply,
     /// Only to read (errors, the keys).
     Close,
 }
@@ -97,6 +103,8 @@ pub struct Dialog {
     pub wide: bool,
     /// A list to pick from under the line (programs to open a file with).
     pub choices: Option<Choices>,
+    /// The line is a password: shown as dots.
+    pub secret: bool,
 }
 
 /// One line of a list: a program.
@@ -191,6 +199,7 @@ impl Dialog {
             icon: None,
             wide: false,
             choices: None,
+            secret: false,
         }
     }
 
