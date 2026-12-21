@@ -34,5 +34,35 @@ StartupNotify=True
 EOF
 fi
 
+# The system says it is Jantar, a Debian derivative: os-release (read by hostnamectl,
+# neofetch, lsb_release) with ID=jantar and ID_LIKE=debian, so programs that look for
+# Debian still find it. Diverted, so that base-files upgrades write Debian's file aside
+# (os-release.debian) and keep this one. The version is Debian's: Jantar is its desktop,
+# not a release of its own.
+if ! dpkg-divert --list /usr/lib/os-release | grep -q .; then
+    dpkg-divert --quiet --local --rename --divert /usr/lib/os-release.debian --add /usr/lib/os-release
+fi
+(
+    . /usr/lib/os-release.debian
+    cat >/usr/lib/os-release <<EOF
+PRETTY_NAME="Jantar (Debian $VERSION_ID $VERSION_CODENAME)"
+NAME="Jantar"
+VERSION_ID="$VERSION_ID"
+VERSION="$VERSION"
+VERSION_CODENAME=$VERSION_CODENAME
+ID=jantar
+ID_LIKE=debian
+HOME_URL="https://spidero.github.io/jantar/"
+SUPPORT_URL="https://github.com/spidero/jantar/discussions"
+BUG_REPORT_URL="https://github.com/spidero/jantar/issues"
+LOGO=jantar
+EOF
+)
+ln -sf ../usr/lib/os-release /etc/os-release
+# GRUB takes GRUB_DISTRIBUTOR from os-release's NAME (Debian's /etc/default/grub), and
+# grub-install, run again by GRUB upgrades, names the EFI folder after it: now "jantar",
+# the folder the installer makes too (bootloaderEntryName in the branding), where Debian's
+# name gave a second folder, EFI/debian, at the first GRUB upgrade.
+
 apt-get clean
 rm -f /usr/share/doc/*/changelog*
