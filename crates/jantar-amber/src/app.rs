@@ -216,8 +216,24 @@ fn home() -> Option<PathBuf> {
 /// Files of a panel sorted by a plugin's column the plugin is asked about.
 const MAX_SORTED: usize = 5000;
 
+/// The connect dialog's line follows the server picked in its list (Up, Down, a click).
+fn follow_pick(d: &mut Dialog) {
+    let Some(c) = &mut d.choices else {
+        return;
+    };
+    let Some(picked) = c.picked().map(|p| p.id.clone()) else {
+        return;
+    };
+    if c.query != picked {
+        c.query.clone_from(&picked);
+        d.input = Some(picked);
+    }
+}
+
 /// A server being mounted (in a thread).
 struct Connecting {
+    /// As typed (kept in `[amber] servers` once connected).
+    address: String,
     replies: std::sync::mpsc::Sender<servers::Reply>,
     stop: Arc<AtomicBool>,
     /// As the dialogs name it.
@@ -1619,6 +1635,10 @@ impl App {
             d.lines = rename_preview(lang, items, d.input.as_deref().unwrap_or_default());
             return;
         }
+        if d.action == Action::Connect {
+            follow_pick(d);
+            return;
+        }
         if let Action::OpenWith { path, mime } = &d.action {
             let typed = d.input.clone().unwrap_or_default();
             if d.choices.as_ref().is_some_and(|c| c.query == typed) {
@@ -2308,16 +2328,30 @@ impl App {
         items.push(None);
         let here = self.panels[side].dir.clone();
         let mut on_server = None;
-        for (label, dir) in servers::mounted() {
-            if here.starts_with(&dir) {
+        let mounted = servers::mounted();
+        for (label, dir) in &mounted {
+            if here.starts_with(dir) {
                 on_server = Some(label.clone());
             }
             items.push(Some(PopItem {
-                label,
+                label: label.clone(),
                 key: String::new(),
                 icon: Some("network-server"),
                 enabled: true,
-                act: PopAct::Go(dir),
+                act: PopAct::Go(dir.clone()),
+            }));
+        }
+        // Servers connected to before: a click connects again.
+        for address in &self.prefs.servers {
+            if servers::is_mounted(address, &mounted) {
+                continue;
+            }
+            items.push(Some(PopItem {
+                label: address.clone(),
+                key: String::new(),
+                icon: Some("network-workgroup"),
+                enabled: true,
+                act: PopAct::Connect(address.clone()),
             }));
         }
         items.push(Some(PopItem {
@@ -2524,6 +2558,7 @@ impl App {
         match popup.act(i) {
             Some(PopAct::Cmd(cmd)) => self.cmd(cmd),
             Some(PopAct::Go(dir)) => self.go(&dir),
+            Some(PopAct::Connect(address)) => self.connect(&address),
             None => self.popup = Some(popup),
         }
     }
@@ -2672,13 +2707,33 @@ impl App {
                 )
             });
         }
-        let mut d = Dialog::input(
-            tr(lang, Msg::ConnectAsk).into(),
-            self.last_server.clone(),
-            Action::Connect,
-        );
+        let recent = &self.prefs.servers;
+        let first = if self.last_server.is_empty() {
+            recent.first().cloned().unwrap_or_default()
+        } else {
+            self.last_server.clone()
+        };
+        let mut d = Dialog::input(tr(lang, Msg::ConnectAsk).into(), first.clone(), Action::Connect);
         d.lines = lines;
         d.icon = Some("network-server");
+        if !recent.is_empty() {
+            // Up and Down pick one of the servers connected to lately.
+            let rows = recent
+                .iter()
+                .map(|a| Choice {
+                    name: a.clone(),
+                    icon: "network-server".into(),
+                    id: a.clone(),
+                    note: String::new(),
+                    lead: String::new(),
+                })
+                .collect();
+            let mut choices = Choices::new(rows);
+            choices.shown = recent.len().min(CHOICE_ROWS);
+            choices.sel = recent.iter().position(|a| *a == first);
+            choices.query = first;
+            d.choices = Some(choices);
+        }
         self.dialog = Some(d);
     }
 
@@ -2714,6 +2769,7 @@ impl App {
         let stop = Arc::new(AtomicBool::new(false));
         let tx = self.reports.clone();
         self.connecting = Some(Connecting {
+            address: line.trim().to_owned(),
             replies,
             stop: stop.clone(),
             name: address.label(),
@@ -2758,6 +2814,28 @@ impl App {
                 tr(self.lang, Msg::CannotDisconnect).replace("{name}", &name),
                 vec![e],
             ),
+        }
+    }
+
+    /// `address` first in `[amber] servers` (at most `AMBER_SERVERS`).
+    fn remember_server(&mut self, address: &str) {
+        let mut list = vec![address.to_owned()];
+        list.extend(self.prefs.servers.iter().filter(|a| *a != address).cloned());
+        list.truncate(jantar_config::AMBER_SERVERS);
+        if list == self.prefs.servers {
+            return;
+        }
+        let Some(path) = jantar_config::default_path() else {
+            return;
+        };
+        match jantar_config::edit::ConfigDoc::load(&path)
+            .and_then(|mut doc| doc.change(|d| d.set_strings(&["amber", "servers"], &list)))
+        {
+            Ok(config) => {
+                log::info!("servers: {list:?}");
+                self.prefs.servers = config.amber.servers;
+            }
+            Err(e) => log::warn!("[amber] servers: {e}"),
         }
     }
 
@@ -2849,10 +2927,12 @@ impl App {
                     Ok(dir) => {
                         self.active = c.side;
                         self.go(&dir);
+                        self.remember_server(&c.address);
                     }
                     Err(Some(e)) => {
                         let why = match e.as_str() {
                             "gvfs-fuse" => tr(lang, Msg::InstallPackage).replace("{p}", "gvfs-fuse"),
+                            "gvfs-fuse-off" => tr(lang, Msg::GvfsFuseOff).into(),
                             "host key changed" => tr(lang, Msg::HostKeyChanged).into(),
                             _ => e,
                         };
@@ -3544,6 +3624,9 @@ impl App {
                     self.last_choice = if double { None } else { Some((i, now)) };
                     self.dialog.as_mut().and_then(|d| {
                         d.choices.as_mut()?.pick(i);
+                        if d.action == Action::Connect {
+                            follow_pick(d);
+                        }
                         double.then(|| Outcome::Accept(d.input.clone().unwrap_or_default()))
                     })
                 }

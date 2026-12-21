@@ -483,6 +483,48 @@ fn crate_unescape(s: &str) -> String {
     crate::app::unescape_mount(s)
 }
 
+/// Whether the server at `address` (as typed) is among `mounted` ([`mounted`]).
+pub fn is_mounted(address: &str, mounted: &[(String, PathBuf)]) -> bool {
+    let Some(a) = Address::parse(address) else {
+        return false;
+    };
+    let ours = mount_name(&a);
+    let user = a.user.as_ref().map(|u| format!("{u}@")).unwrap_or_default();
+    let port = a.port.map(|p| format!(":{p}")).unwrap_or_default();
+    let share = match a.scheme {
+        Scheme::Smb => a
+            .path
+            .trim_start_matches('/')
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("/{s}"))
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    let gvfs = format!("{}://{user}{}{port}{share}", a.scheme.name(), a.host);
+    mounted.iter().any(|(name, _)| *name == ours || *name == gvfs)
+}
+
+/// gvfs shows its mounts as folders now.
+fn gvfs_fuse_mounted() -> bool {
+    let Some(dir) = gvfs_dir() else {
+        return false;
+    };
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    mountinfo.lines().any(|l| {
+        let Some((left, right)) = l.split_once(" - ") else {
+            return false;
+        };
+        right.starts_with("fuse.gvfsd-fuse ")
+            && left
+                .split(' ')
+                .nth(4)
+                .map(crate_unescape)
+                .is_some_and(|p| Path::new(&p) == dir)
+    })
+}
+
 /// `smb-share:server=nas,share=photos` → `smb://nas/photos`.
 fn gvfs_label(name: &str) -> String {
     let Some((kind, rest)) = name.split_once(':') else {
@@ -501,7 +543,10 @@ fn gvfs_label(name: &str) -> String {
             _ => {}
         }
     }
-    let scheme = kind.split('-').next().unwrap_or(kind);
+    let mut scheme = kind.split('-').next().unwrap_or(kind);
+    if scheme == "dav" && rest.split(',').any(|kv| kv == "ssl=true") {
+        scheme = "davs";
+    }
     let user = if user.is_empty() {
         String::new()
     } else {
@@ -895,14 +940,33 @@ fn gio(address: &Address, tools: &Tools, talk: &Talk) -> Result<PathBuf, Option<
         let e = e.rsplit_once(": ").map_or(e.as_str(), |(_, e)| e).to_owned();
         return Err(Some(if e.is_empty() { "gio mount".to_owned() } else { e }));
     }
-    let mut info = Command::new(gio);
-    info.args(["info", &uri]);
-    let (_, out, _) = run(info, None, &talk.stop).map_err(|e| Some(e.to_string()))?;
-    out.lines()
-        .find_map(|l| l.trim().strip_prefix("local path:"))
-        .map(|p| PathBuf::from(p.trim()))
-        .filter(|p| p.is_dir())
-        .ok_or_else(|| Some("gvfs-fuse".to_owned()))
+    // gvfs starts gvfsd-fuse with itself: just activated, it may need a moment.
+    let start = Instant::now();
+    loop {
+        let mut info = Command::new(gio);
+        info.args(["info", &uri]);
+        let (_, out, _) = run(info, None, &talk.stop).map_err(|e| Some(e.to_string()))?;
+        let local = out
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("local path:"))
+            .map(|p| PathBuf::from(p.trim()))
+            .filter(|p| p.is_dir());
+        if let Some(dir) = local {
+            return Ok(dir);
+        }
+        if talk.stopped() {
+            return Err(None);
+        }
+        if start.elapsed() > Duration::from_secs(3) {
+            // Installed while gvfs was running: it starts with the next login.
+            return Err(Some(if tools.gvfs_fuse && !gvfs_fuse_mounted() {
+                "gvfs-fuse-off".to_owned()
+            } else {
+                "gvfs-fuse".to_owned()
+            }));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
 }
 
 #[cfg(test)]
@@ -1009,6 +1073,20 @@ mod tests {
         );
         assert_eq!(gvfs_label("sftp:host=nas,port=2222"), "sftp://nas:2222");
         assert_eq!(gvfs_label("weird"), "weird");
+        assert_eq!(
+            gvfs_label("dav:host=127.0.0.1,port=8399,ssl=false"),
+            "dav://127.0.0.1:8399"
+        );
+        assert_eq!(gvfs_label("dav:host=x,ssl=true,user=ola"), "davs://ola@x");
+        let mounted = vec![
+            ("smb://ola@nas/foto".to_owned(), PathBuf::from("/g/1")),
+            ("test-server".to_owned(), PathBuf::from("/s/test-server")),
+        ];
+        assert!(is_mounted("smb://ola@nas/foto/2024", &mounted));
+        assert!(!is_mounted("smb://nas/foto", &mounted));
+        assert!(is_mounted("sftp://test-server/srv", &mounted));
+        assert!(is_mounted("test-server:docs", &mounted));
+        assert!(!is_mounted("sftp://other/srv", &mounted));
     }
 
     #[test]

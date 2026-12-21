@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The "Amber" settings page and amber following [amber] of jantar.toml while it is open:
 # hidden files and sorting, no question before the Trash, one panel, and the tabs of the
-# last session opened again. Works only in a scratch folder.
+# last session opened again; a server amber connected to forgotten. Works only in a scratch folder.
 #
 #   tools/scenarios/amber-settings.sh [--no-build]
 #
@@ -25,6 +25,8 @@ color = "#3a5a7a"
 [panel]
 length = "100%"
 widgets = ["launcher", "spacer", "clock"]
+[amber]
+servers = ["sftp://ola@nas/srv", "smb://nas/foto"]
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     H=$SCRATCH/home
@@ -78,9 +80,14 @@ check "settings write hidden = true" 'grep -q "^hidden = true" "$TOML"'
 # The archive programs, further down: 7z found or not, the packages to install.
 $TI move 700 400 sleep 200 scroll 10 sleep 600 >>"$D/ti.log" 2>&1
 shot "$D/amber-settings-7-archivers.png"
-$TI move 700 400 sleep 200 scroll -10 sleep 600 >>"$D/ti.log" 2>&1
+# The servers amber connected to, at the end: the first one forgotten.
+$TI move 700 400 sleep 200 scroll 10 sleep 600 >>"$D/ti.log" 2>&1
+shot "$D/amber-settings-8-servers.png"
+$TI move 945 514 sleep 200 click left sleep 800 >>"$D/ti.log" 2>&1
+check "Forget takes a server out of [amber] servers" 'grep -q "^servers = \\[\"smb://nas/foto\"\\]" "$TOML"'
+$TI move 700 400 sleep 200 scroll -30 sleep 600 >>"$D/ti.log" 2>&1
 # The button leads to the default applications.
-$TI move 566 449 sleep 200 click left sleep 800 >>"$D/ti.log" 2>&1
+$TI move 566 552 sleep 200 click left sleep 800 >>"$D/ti.log" 2>&1
 shot "$D/amber-settings-2-defaults.png"
 kill $S 2>/dev/null
 wait $S 2>/dev/null

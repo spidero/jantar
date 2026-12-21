@@ -62,6 +62,8 @@ pub enum Message {
     Rar(String),
     /// A plugin's column (`"<plugin>.<column>"`) shown or hidden.
     Column(String, bool),
+    /// Forget a server connected to lately (`[amber] servers`).
+    Forget(String),
     /// Show the default applications page (handled by the window).
     Defaults,
 }
@@ -150,6 +152,16 @@ impl AmberPage {
             Message::Column(key, on) => {
                 Write::List(&["amber", "columns"], toggled(&config.amber.columns, &key, on))
             }
+            Message::Forget(address) => Write::List(
+                &["amber", "servers"],
+                config
+                    .amber
+                    .servers
+                    .iter()
+                    .filter(|a| **a != address)
+                    .cloned()
+                    .collect(),
+            ),
             Message::Defaults => return None,
         })
     }
@@ -271,12 +283,39 @@ impl AmberPage {
             ]
             .spacing(4),
             text(t(Msg::AmberNonFree)).size(12).style(text::secondary),
+            rule::horizontal(1),
+            text(t(Msg::AmberServers)).size(18),
+            servers_view(config, lang),
         ]
         .spacing(16)
         .width(Length::Fill)
         .into()
     }
+}
 
+/// The servers amber connected to lately, each with a button that forgets it.
+fn servers_view<'a>(config: &'a Config, lang: Lang) -> Element<'a, Message> {
+    let t = |m| tr(lang, m);
+    let mut list = column![text(t(Msg::AmberServersHelp)).size(12).style(text::secondary)].spacing(10);
+    if config.amber.servers.is_empty() {
+        return list
+            .push(text(t(Msg::AmberNoServers)).size(12).style(text::secondary))
+            .into();
+    }
+    for address in &config.amber.servers {
+        list = list.push(
+            row![
+                text(address.as_str()).width(Length::Fill),
+                button(text(t(Msg::AmberForget))).on_press(Message::Forget(address.clone())),
+            ]
+            .spacing(12)
+            .align_y(iced::Center),
+        );
+    }
+    list.into()
+}
+
+impl AmberPage {
     fn columns_view<'a>(&self, config: &'a Config, lang: Lang) -> Element<'a, Message> {
         let t = |m| tr(lang, m);
         if self.columns.is_empty() {

@@ -234,6 +234,8 @@ pub enum PopAct {
     Cmd(Cmd),
     /// Show this folder in the popup's panel.
     Go(std::path::PathBuf),
+    /// Connect to the server at this address (and show it in the popup's panel).
+    Connect(String),
 }
 
 /// One line of a [`Popup`].

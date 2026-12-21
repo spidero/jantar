@@ -1209,7 +1209,13 @@ pub struct Amber {
     pub archivers: AmberArchivers,
     /// Plugins' columns shown in the panels, in order: `"<plugin>.<column>"`.
     pub columns: Vec<String>,
+    /// Servers connected to lately, newest first (`sftp://user@host/path`, …); amber
+    /// keeps them (never passwords), at most [`AMBER_SERVERS`].
+    pub servers: Vec<String>,
 }
+
+/// How many servers `[amber] servers` keeps.
+pub const AMBER_SERVERS: usize = 10;
 
 /// `[amber.archivers]`: a program name looked up in PATH, or a path (`~/...` allowed).
 /// Empty = the usual names.
@@ -1292,6 +1298,7 @@ impl Default for Amber {
             favourites: Vec::new(),
             archivers: AmberArchivers::default(),
             columns: Vec::new(),
+            servers: Vec::new(),
         }
     }
 }

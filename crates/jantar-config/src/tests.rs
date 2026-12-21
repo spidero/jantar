@@ -733,6 +733,8 @@ fn amber_section() {
     assert!(c.amber.confirm_trash && c.amber.remember && !c.amber.single);
     let c = ok("[amber]\nsingle = true\nhidden = true\nsort = \"date\"\nsort_reverse = true\nfont_size = 12\nconfirm_trash = false\nremember = false\nfavourites = [\"~/Dokumenty\", \"/mnt\"]\n").config;
     assert_eq!(c.amber.favourites, ["~/Dokumenty", "/mnt"]);
+    let servers = ok("[amber]\nservers = [\"sftp://ola@nas/srv\", \"smb://nas/foto\"]\n").config;
+    assert_eq!(servers.amber.servers, ["sftp://ola@nas/srv", "smb://nas/foto"]);
     assert!(c.amber.single && c.amber.hidden && c.amber.sort_reverse);
     assert_eq!(c.amber.sort, AmberSort::Date);
     assert_eq!(c.amber.font_size.get(), 12);
