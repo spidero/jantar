@@ -44,7 +44,7 @@ use jantar_lua::mlua::{self, Function, Table, Value};
 use jantar_lua::{Done, Engine, Options};
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
-use jantar_config::plugin_manifest::{Manifest, Place};
+use jantar_config::plugin_manifest::Manifest;
 use jantar_config::{Color, Config, Lang};
 
 /// Messages waiting for a plugin's thread (clicks beyond it are dropped).
@@ -52,6 +52,14 @@ const INBOX: usize = 64;
 
 /// The `command` plugin: a widget from `[plugins.<name>] command = "..."` alone.
 const COMMAND_PLUGIN: &str = include_str!("plugins/command.lua");
+
+/// Where the shell shows a plugin's view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Panel,
+    /// A desktop tile (the screensaver shows these too).
+    Desktop,
+}
 
 /// What plugins' threads tell the shell, through the event loop.
 #[derive(Debug)]
@@ -1269,7 +1277,10 @@ mod tests {
         for name in ["cpu", "battery"] {
             let text = std::fs::read_to_string(dir.join(name).join("plugin.toml")).expect("plugin.toml");
             let m = Manifest::parse(&text).expect("a valid plugin.toml");
-            assert!(m.shows_on(Place::Desktop) && !m.title.is_empty(), "{name}");
+            assert!(
+                m.shows_on(jantar_config::plugin_manifest::Place::Desktop) && !m.title.is_empty(),
+                "{name}"
+            );
         }
         let mut cpu = load("cpu");
         assert!(!cpu.failed());

@@ -62,6 +62,9 @@ pub enum Action {
         right: PathBuf,
         diffs: Vec<crate::sync::Diff>,
     },
+    /// View > Columns…: each plugin column's key and whether it is shown, in the
+    /// list's order.
+    Columns(Vec<(String, bool)>),
     /// Only to read (errors, the keys).
     Close,
 }

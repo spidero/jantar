@@ -59,7 +59,7 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler},
 };
 
-use jantar_config::plugin_manifest::Place;
+use crate::plugins::Place;
 use jantar_config::{Edge, Outputs, Seen, Transition, WallpaperMode};
 
 use crate::appmenu::{self, AppMenu};

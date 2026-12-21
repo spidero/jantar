@@ -62,7 +62,7 @@ use smithay_client_toolkit::{
 use tiny_skia::Pixmap;
 
 use crate::archive::{self, Format, Pick};
-use crate::dialog::{Action, Choice, Choices, Dialog, Key, Outcome, Press};
+use crate::dialog::{Action, CHOICE_ROWS, Choice, Choices, Dialog, Key, Outcome, Press};
 use crate::draw::{self, Geometry, Hit, IconCache, Layout, Look, Scene, Spot};
 use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
 use crate::ops::{self, Answer, Job, Kind, Meta, Report, Tally, Worker};
@@ -174,6 +174,8 @@ pub struct App {
     config_watch: Option<Watch>,
     /// The programs for 7z and RAR (`[amber.archivers]`).
     tools: archive::Tools,
+    /// Plugins' columns (`[amber] columns`) and the plugins running for them.
+    plugins: crate::plugins::Plugins,
     /// An archive being read for Enter: its stop flag and file.
     opening: Option<(Arc<AtomicBool>, PathBuf)>,
     /// A file being taken out of an archive, viewed (true) or opened when it is out.
@@ -393,6 +395,8 @@ pub fn run(start: Start) -> Result<(), String> {
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .and_then(|dir| watch_config(&handle, &dir));
     let free = [free_space(&panels[0].dir), free_space(&panels[1].dir)];
+    let mut plugins = crate::plugins::Plugins::new(reports.clone(), Lang::detect());
+    plugins.configure(&config);
     let mut app = App {
         registry: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
@@ -451,6 +455,7 @@ pub fn run(start: Start) -> Result<(), String> {
         prefs,
         config_watch,
         tools,
+        plugins,
         opening: None,
         after: None,
         taken: 0,
@@ -542,6 +547,7 @@ impl App {
             }
         };
         self.look = look_of(&config);
+        self.plugins.configure(&config);
         if config.amber != self.prefs {
             log::debug!("[amber] changed: {:?}", config.amber);
         }
@@ -577,6 +583,31 @@ impl App {
         } else {
             f64::from((self.scale120 / 120).max(1))
         }
+    }
+
+    /// Ask the plugins for the columns of the files shown (`rows` per panel); files in
+    /// an archive have no path of their own and get none.
+    fn ask_columns(&mut self, rows: usize) {
+        if self.plugins.shown().is_empty() || self.viewer.is_some() {
+            return;
+        }
+        let shown: Vec<&Panel> = self
+            .visible()
+            .into_iter()
+            .map(|i| &self.panels[i])
+            .filter(|p| p.arc.is_none())
+            .collect();
+        let files = shown.iter().flat_map(|p| {
+            p.entries
+                .iter()
+                .skip(p.top)
+                .take(rows)
+                .filter(|e| !e.dir)
+                .map(|e| (p.dir.join(&e.name), e.name.as_str(), e.size, e.mtime))
+        });
+        let icons = &self.icons;
+        self.plugins
+            .ask(files, |name| icons.mime_of(name).map(str::to_owned));
     }
 
     fn visible(&self) -> Vec<usize> {
@@ -624,6 +655,7 @@ impl App {
         for p in &mut self.panels {
             p.keep_visible(rows);
         }
+        self.ask_columns(rows);
         if let Some(watch) = &mut self.watch {
             watch.set(&[&self.panels[0].dir, &self.panels[1].dir]);
         }
@@ -686,6 +718,7 @@ impl App {
             drop: self.drop_target(),
             path_edit: self.path_edit.as_ref(),
             crumb: self.crumb.as_ref().map(|(side, p)| (*side, p.as_path())),
+            plugins: &self.plugins,
         };
         self.geo = draw::draw(
             pixmap,
@@ -1264,6 +1297,7 @@ impl App {
                 }));
             }
             Cmd::Keys => self.keys_help(),
+            Cmd::Columns => self.columns_dialog(),
             Cmd::About => self.about(),
             Cmd::Settings => spawn_detached("jantar-settings", &["--page", "amber"]),
             Cmd::ClipCopy | Cmd::ClipCut => {
@@ -1282,6 +1316,7 @@ impl App {
     fn accept(&mut self, action: Action, line: String) {
         let dir = self.panels[self.active].dir.clone();
         match action {
+            Action::Columns(list) => self.save_columns(&list),
             Action::NewFolder => {
                 let made = jantar_xdg::files::valid_name(&line)
                     .map(str::to_string)
@@ -1876,6 +1911,89 @@ impl App {
         d.choices = Some(choices);
         sync_counts(&mut d, lang);
         self.dialog = Some(d);
+    }
+
+    /// View > Columns…: the plugins' columns, the shown ones ticked.
+    fn columns_dialog(&mut self) {
+        let lang = self.lang;
+        let shown: Vec<&str> = self.plugins.shown().iter().map(|c| c.key.as_str()).collect();
+        let list: Vec<(String, bool)> = self
+            .plugins
+            .available()
+            .map(|(_, c)| (c.key.clone(), shown.contains(&c.key.as_str())))
+            .collect();
+        if list.is_empty() {
+            let mut d = Dialog::message(
+                tr(lang, Msg::NoColumns).into(),
+                vec![tr(lang, Msg::NoColumnsHint).into()],
+            );
+            d.icon = Some("view-list-details");
+            self.dialog = Some(d);
+            return;
+        }
+        let rows = self
+            .plugins
+            .available()
+            .zip(&list)
+            .map(|((p, c), (_, on))| column_row(&c.title, &p.title, *on))
+            .collect();
+        let mut choices = Choices::new(rows);
+        choices.shown = list.len().clamp(3, CHOICE_ROWS);
+        let mut d = Dialog::ask(
+            tr(lang, Msg::ColumnsAsk).into(),
+            Action::Columns(list),
+            tr(lang, Msg::Ok),
+            tr(lang, Msg::Cancel),
+        );
+        d.lines = vec![tr(lang, Msg::ColumnsKeys).into()];
+        d.icon = Some("view-list-details");
+        d.choices = Some(choices);
+        self.dialog = Some(d);
+    }
+
+    /// Show or hide the column of line `i` of the columns' list (`None`: the picked one).
+    fn toggle_column(&mut self, i: Option<usize>) {
+        let Some(d) = &mut self.dialog else { return };
+        let Action::Columns(list) = &mut d.action else {
+            return;
+        };
+        let Some(i) = i.or_else(|| d.choices.as_ref().and_then(|c| c.sel)) else {
+            return;
+        };
+        let Some((_, on)) = list.get_mut(i) else { return };
+        *on = !*on;
+        let on = *on;
+        if let Some(c) = d.choices.as_mut() {
+            c.pick(i);
+            if let Some(row) = c.rows.get_mut(i) {
+                row.lead = tick(on).into();
+            }
+        }
+    }
+
+    /// Keep the columns shown in `[amber] columns`: those shown before keep their
+    /// order, newly ticked ones come after them.
+    fn save_columns(&mut self, list: &[(String, bool)]) {
+        let on = |key: &String| list.iter().any(|(k, shown)| k == key && *shown);
+        let mut keys: Vec<String> = self.prefs.columns.iter().filter(|k| on(k)).cloned().collect();
+        for (k, shown) in list {
+            if *shown && !keys.contains(k) {
+                keys.push(k.clone());
+            }
+        }
+        let Some(path) = jantar_config::default_path() else {
+            return;
+        };
+        match jantar_config::edit::ConfigDoc::load(&path)
+            .and_then(|mut doc| doc.change(|d| d.set_strings(&["amber", "columns"], &keys)))
+        {
+            Ok(config) => {
+                log::info!("columns: {keys:?}");
+                self.plugins.configure(&config);
+                self.prefs.columns = config.amber.columns;
+            }
+            Err(e) => self.show_error(e, Vec::new()),
+        }
     }
 
     /// A way chosen for line `i` of the synchronizing list (`None`: the next one).
@@ -2582,6 +2700,9 @@ impl App {
 
     fn report(&mut self, report: Report) {
         match report {
+            Report::Plugin(answer) => {
+                self.plugins.answered(answer);
+            }
             Report::Progress(progress) => {
                 if let Some(job) = &mut self.job {
                     job.progress = progress;
@@ -2655,6 +2776,11 @@ impl App {
             // With a line to type, Space is text: Ctrl+Space toggles the check box.
             if sym == Keysym::space && ctrl {
                 dialog.toggle_check();
+                self.redraw();
+                return;
+            }
+            if matches!(dialog.action, Action::Columns(_)) && sym == Keysym::space {
+                self.toggle_column(None);
                 self.redraw();
                 return;
             }
@@ -2983,6 +3109,16 @@ impl App {
                     if let Some(d) = &mut self.dialog {
                         d.toggle_check();
                     }
+                    None
+                }
+                Spot::Choice(i)
+                    if self
+                        .dialog
+                        .as_ref()
+                        .is_some_and(|d| matches!(d.action, Action::Columns(_))) =>
+                {
+                    // A click picks the line and shows or hides its column.
+                    self.toggle_column(Some(i));
                     None
                 }
                 Spot::Choice(i)
@@ -3531,6 +3667,21 @@ fn sync_row(lang: Lang, d: &crate::sync::Diff) -> Choice {
         note: tr(lang, why).into(),
         lead: d.way.arrow().into(),
     }
+}
+
+/// A line of the columns' list: the column, its plugin, ticked when shown.
+fn column_row(title: &str, plugin: &str, on: bool) -> Choice {
+    Choice {
+        name: title.into(),
+        icon: String::new(),
+        id: String::new(),
+        note: plugin.into(),
+        lead: tick(on).into(),
+    }
+}
+
+fn tick(on: bool) -> &'static str {
+    if on { "✓" } else { "" }
 }
 
 /// The synchronizing dialog's question: how much goes each way.

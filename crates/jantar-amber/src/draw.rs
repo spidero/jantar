@@ -251,6 +251,8 @@ pub struct Scene<'a> {
     pub path_edit: Option<&'a PathEdit>,
     /// The folder of a path line under the pointer (panel, folder): underlined.
     pub crumb: Option<(usize, &'a Path)>,
+    /// Plugins' columns and their texts.
+    pub plugins: &'a crate::plugins::Plugins,
 }
 
 /// Where the drawn controls are, for the pointer.
@@ -997,7 +999,29 @@ fn draw_panel(
     let size_right = if show_date { date_x - dp(s, 16.0) } else { right };
     let icon_px = dp(s, 16.0);
     let name_x = b.x + pad + icon_px + dp(s, 8.0);
-    let name_w = size_right.saturating_sub(size_w + dp(s, 12.0) + name_x);
+    // Plugins' columns between the name and the size, while the name keeps room; the
+    // last ones give way first.
+    let names_end = size_right.saturating_sub(size_w + dp(s, 12.0));
+    let digit_w = text.measure("0", &style(look, lay.px, look.fg)).0.max(1);
+    let gap = dp(s, 12.0);
+    let mut columns: Vec<(&crate::plugins::Column, u32)> = scene
+        .plugins
+        .shown()
+        .iter()
+        .map(|c| (c, digit_w * c.width))
+        .collect();
+    let taken = |cols: &[(&crate::plugins::Column, u32)]| cols.iter().map(|(_, w)| w + gap).sum::<u32>();
+    while !columns.is_empty() && names_end.saturating_sub(taken(&columns)) < name_x + dp(s, 120.0) {
+        columns.pop();
+    }
+    let columns_x = names_end.saturating_sub(taken(&columns));
+    let mut placed = Vec::with_capacity(columns.len());
+    let mut cx = columns_x;
+    for (c, w) in columns {
+        placed.push((c, cx + gap, w));
+        cx += w + gap;
+    }
+    let name_w = columns_x.saturating_sub(name_x);
     let hy = (b.head_y + (b.rows_y - b.head_y).saturating_sub(line_height(small)) / 2) as i32;
     // The column sorted by carries an arrow (down: largest or newest first).
     let sort = panel.sort;
@@ -1026,6 +1050,10 @@ fn draw_panel(
         }
     };
     text.draw(pm, &name_head, pick(SortKey::Name), name_x as i32, hy, clip);
+    for (c, x, w) in &placed {
+        let label = text.ellipsize(&c.title, &hs, *w);
+        text.draw(pm, &label, &hs, *x as i32, hy, clip);
+    }
     let size_head = head(SortKey::Size, Msg::Size);
     let sw = text.measure(&size_head, &hs).0;
     text.draw(
@@ -1132,6 +1160,16 @@ fn draw_panel(
         };
         let name = text.ellipsize(&name, &st, name_w);
         text.draw(pm, &name, &st, name_x as i32, ty, clip);
+        if !entry.dir && panel.arc.is_none() && !placed.is_empty() {
+            let path = panel.dir.join(&entry.name);
+            let cs = style(look, lay.px, sub);
+            for (c, x, w) in &placed {
+                if let Some(cell) = scene.plugins.cell(&path, entry.mtime, &c.key) {
+                    let cell = text.ellipsize(cell, &cs, *w);
+                    text.draw(pm, &cell, &cs, *x as i32, ty, clip);
+                }
+            }
+        }
         let size = if entry.dir {
             String::new()
         } else {

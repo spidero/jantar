@@ -68,6 +68,8 @@ pub type Meta = Option<(u64, i64)>;
 #[derive(Debug)]
 pub enum Report {
     Progress(Progress),
+    /// A plugin answered (its columns' texts) or was turned off.
+    Plugin(crate::plugins::Answer),
     /// `target` exists: the thread waits for `Job::answer`.
     Conflict {
         source: PathBuf,

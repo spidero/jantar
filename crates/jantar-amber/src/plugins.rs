@@ -1,0 +1,600 @@
+//! amber's Lua plugins: columns in the panels (as Total Commander's content plugins).
+//!
+//! A plugin for amber has `places = ["amber"]` in its plugin.toml, the files it is for
+//! (`match`: MIME types or name masks) and its `[[columns]]`. A column shows only when
+//! `[amber] columns` names it (`"<plugin>.<column>"`, View > Columns), and a plugin runs
+//! only while one of its columns is shown: without them amber starts no Lua at all.
+//!
+//! Each running plugin has a thread of its own with a sandboxed engine (`jantar-lua`),
+//! so the window never waits for one. The window asks for the rows it shows; the thread
+//! calls `column(id, path, info)` for each and sends the texts back through the window's
+//! event loop. Answers are kept by path and modification time.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Instant;
+
+use jantar_config::plugin_manifest::{Manifest, Place};
+use jantar_config::{Config, Lang};
+use jantar_lua::mlua::{self, Value};
+use jantar_lua::{Done, Engine, Options};
+use smithay_client_toolkit::reexports::calloop::channel::Sender;
+
+use crate::ops::Report;
+
+/// Files asked for at once may wait for a busy plugin; more are dropped (asked again
+/// at the next drawing).
+const INBOX: usize = 16;
+/// The longest text of a cell (characters).
+const MAX_CELL: usize = 80;
+/// Answers kept; past this the cache starts over.
+const MAX_CACHED: usize = 20_000;
+
+/// A column a plugin adds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Column {
+    /// `"<plugin>.<id>"`, as `[amber] columns` names it.
+    pub key: String,
+    pub plugin: String,
+    pub id: String,
+    /// Its head in the interface language.
+    pub title: String,
+    /// Width in characters.
+    pub width: u32,
+}
+
+/// An installed plugin for amber.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Installed {
+    pub name: String,
+    /// Its name for people (the manifest's title, else the plugin's name).
+    pub title: String,
+    script: PathBuf,
+    matches: Vec<String>,
+    pub columns: Vec<Column>,
+    /// Its settings: the manifest's defaults under `[plugins.<name>]`.
+    settings: toml::Table,
+}
+
+impl Installed {
+    /// Whether the plugin is for file `name` of MIME type `mime`.
+    fn is_for(&self, name: &str, mime: Option<&str>) -> bool {
+        self.matches.is_empty() || self.matches.iter().any(|m| matches(m, name, mime))
+    }
+}
+
+/// One pattern of `match`: a MIME type (`image/png`, `image/*`) or a name mask (`*.md`).
+fn matches(pattern: &str, name: &str, mime: Option<&str>) -> bool {
+    if pattern.contains('/') {
+        let Some(mime) = mime else { return false };
+        match pattern.strip_suffix("/*") {
+            Some(group) => mime.split('/').next() == Some(group),
+            None => pattern.eq_ignore_ascii_case(mime),
+        }
+    } else {
+        crate::panel::matches_masks(pattern, name)
+    }
+}
+
+/// The installed plugins for amber, sorted by name.
+pub fn installed(config: &Config, lang: Lang) -> Vec<Installed> {
+    jantar_xdg::dirs::list_plugins()
+        .into_iter()
+        .filter_map(|name| {
+            let script = jantar_xdg::dirs::find_plugin(&name)?;
+            let file = jantar_xdg::dirs::plugin_manifest(&script)?;
+            let manifest = match std::fs::read_to_string(&file)
+                .map_err(|e| e.to_string())
+                .and_then(|text| Manifest::parse(&text))
+            {
+                Ok(m) => m,
+                Err(e) => {
+                    log::warn!("plugin {name}: {}: {e}", file.display());
+                    return None;
+                }
+            };
+            if !manifest.shows_on(Place::Amber) {
+                return None;
+            }
+            let own = config
+                .plugins
+                .get(&name)
+                .and_then(|v| v.as_table())
+                .cloned()
+                .unwrap_or_default();
+            let title = manifest.title.get(lang);
+            let columns = manifest
+                .columns
+                .iter()
+                .map(|c| Column {
+                    key: format!("{name}.{}", c.id),
+                    plugin: name.clone(),
+                    id: c.id.clone(),
+                    title: match c.title.get(lang) {
+                        "" => c.id.clone(),
+                        t => t.to_owned(),
+                    },
+                    width: c.width,
+                })
+                .collect();
+            Some(Installed {
+                title: if title.is_empty() {
+                    name.clone()
+                } else {
+                    title.to_owned()
+                },
+                settings: manifest.merged(&own),
+                matches: manifest.matches.clone(),
+                script,
+                columns,
+                name,
+            })
+        })
+        .collect()
+}
+
+/// A file a column's text is asked for.
+#[derive(Debug, Clone)]
+pub struct Ask {
+    pub path: PathBuf,
+    pub name: String,
+    pub size: u64,
+    pub mtime: i64,
+    pub mime: Option<String>,
+    /// The plugin's columns shown (their ids).
+    pub ids: Vec<String>,
+}
+
+/// What a plugin's thread tells the window.
+#[derive(Debug)]
+pub enum Answer {
+    /// The texts of `path` (as of `mtime`) for the plugin's columns: (id, text; empty
+    /// when the plugin had nothing to say).
+    Cells {
+        plugin: String,
+        path: PathBuf,
+        mtime: i64,
+        cells: Vec<(String, String)>,
+    },
+    /// The plugin was turned off (over a limit, or failing again and again).
+    Off { plugin: String },
+}
+
+enum Msg {
+    Ask(Vec<Ask>),
+    Ran(Done),
+    Stop,
+}
+
+/// A plugin's thread, as the window sees it.
+struct Running {
+    inbox: mpsc::SyncSender<Msg>,
+    stopped: Arc<AtomicBool>,
+    /// What it was started with: a change restarts it.
+    plugin: Installed,
+    off: bool,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Relaxed);
+        let _ = self.inbox.try_send(Msg::Stop);
+    }
+}
+
+/// The plugins' columns of the window: which are shown, the running plugins and their
+/// answers.
+pub struct Plugins {
+    lang: Lang,
+    installed: Vec<Installed>,
+    /// The columns shown, in `[amber] columns` order (installed ones only).
+    shown: Vec<Column>,
+    running: HashMap<String, Running>,
+    /// Answers: (path, mtime) → (column key → text).
+    cache: HashMap<(PathBuf, i64), HashMap<String, String>>,
+    /// Asked and not answered yet: (plugin, path, mtime).
+    pending: HashSet<(String, PathBuf, i64)>,
+    reports: Sender<Report>,
+}
+
+impl Plugins {
+    pub fn new(reports: Sender<Report>, lang: Lang) -> Self {
+        Self {
+            lang,
+            installed: Vec::new(),
+            shown: Vec::new(),
+            running: HashMap::new(),
+            cache: HashMap::new(),
+            pending: HashSet::new(),
+            reports,
+        }
+    }
+
+    /// Read the installed plugins again and follow `[amber] columns`: start the plugins
+    /// of the columns shown, stop the others.
+    pub fn configure(&mut self, config: &Config) {
+        self.installed = installed(config, self.lang);
+        let all: Vec<&Column> = self.installed.iter().flat_map(|p| &p.columns).collect();
+        self.shown = config
+            .amber
+            .columns
+            .iter()
+            .filter_map(|key| {
+                let found = all.iter().find(|c| c.key == *key);
+                if found.is_none() {
+                    log::warn!("[amber] columns: no installed plugin has the column {key:?}");
+                }
+                found.map(|c| (*c).clone())
+            })
+            .collect();
+        let wanted: Vec<&Installed> = self
+            .installed
+            .iter()
+            .filter(|p| self.shown.iter().any(|c| c.plugin == p.name))
+            .collect();
+        // Plugins stopped or started again: their answers are forgotten, the others'
+        // are kept.
+        let mut changed: Vec<String> = Vec::new();
+        self.running.retain(|name, r| {
+            // A plugin whose script or settings changed starts again.
+            let keep = wanted.iter().any(|p| p.name == *name && **p == r.plugin);
+            if !keep {
+                changed.push(name.clone());
+            }
+            keep
+        });
+        for p in wanted {
+            if !self.running.contains_key(&p.name) {
+                let r = start(p, self.lang, self.reports.clone());
+                self.running.insert(p.name.clone(), r);
+                changed.push(p.name.clone());
+            }
+        }
+        if !changed.is_empty() {
+            let of_changed = |key: &str| {
+                key.split_once('.')
+                    .is_some_and(|(plugin, _)| changed.iter().any(|c| c == plugin))
+            };
+            for cells in self.cache.values_mut() {
+                cells.retain(|key, _| !of_changed(key));
+            }
+            self.cache.retain(|_, cells| !cells.is_empty());
+            self.pending.retain(|(plugin, _, _)| !changed.contains(plugin));
+        }
+    }
+
+    /// Every column the installed plugins add (for View > Columns).
+    pub fn available(&self) -> impl Iterator<Item = (&Installed, &Column)> {
+        self.installed
+            .iter()
+            .flat_map(|p| p.columns.iter().map(move |c| (p, c)))
+    }
+
+    /// The columns shown, in order.
+    pub fn shown(&self) -> &[Column] {
+        &self.shown
+    }
+
+    /// The text of `column` for the file at `path` (as of `mtime`), once answered.
+    pub fn cell(&self, path: &Path, mtime: i64, column: &str) -> Option<&str> {
+        self.cache
+            .get(&(path.to_path_buf(), mtime))
+            .and_then(|cells| cells.get(column))
+            .map(String::as_str)
+    }
+
+    /// Ask for the cells of the files in `files` (path, name, size, mtime) that are
+    /// neither answered nor asked for already. `mime` gives a name's type.
+    pub fn ask<'a>(
+        &mut self,
+        files: impl Iterator<Item = (PathBuf, &'a str, u64, i64)>,
+        mime: impl Fn(&str) -> Option<String>,
+    ) {
+        if self.shown.is_empty() {
+            return;
+        }
+        let mut asks: HashMap<String, Vec<Ask>> = HashMap::new();
+        for (path, name, size, mtime) in files {
+            let cached = self.cache.get(&(path.clone(), mtime));
+            let type_of = mime(name);
+            for p in &self.installed {
+                let Some(r) = self.running.get(&p.name).filter(|r| !r.off) else {
+                    continue;
+                };
+                let ids: Vec<String> = self
+                    .shown
+                    .iter()
+                    .filter(|c| c.plugin == p.name)
+                    .filter(|c| !cached.is_some_and(|cells| cells.contains_key(&c.key)))
+                    .map(|c| c.id.clone())
+                    .collect();
+                let key = (p.name.clone(), path.clone(), mtime);
+                if ids.is_empty() || self.pending.contains(&key) || !r.plugin.is_for(name, type_of.as_deref())
+                {
+                    continue;
+                }
+                self.pending.insert(key);
+                asks.entry(p.name.clone()).or_default().push(Ask {
+                    path: path.clone(),
+                    name: name.to_owned(),
+                    size,
+                    mtime,
+                    mime: type_of.clone(),
+                    ids,
+                });
+            }
+        }
+        for (name, list) in asks {
+            let Some(r) = self.running.get(&name) else {
+                continue;
+            };
+            if r.inbox.try_send(Msg::Ask(list.clone())).is_err() {
+                // Busy: asked again at a later drawing.
+                for a in list {
+                    self.pending.remove(&(name.clone(), a.path, a.mtime));
+                }
+            }
+        }
+    }
+
+    /// A plugin answered; true when something shown may have changed.
+    pub fn answered(&mut self, answer: Answer) -> bool {
+        match answer {
+            Answer::Cells {
+                plugin,
+                path,
+                mtime,
+                cells,
+            } => {
+                if !self.running.contains_key(&plugin) {
+                    return false;
+                }
+                self.pending.remove(&(plugin.clone(), path.clone(), mtime));
+                if self.cache.len() >= MAX_CACHED {
+                    self.cache.clear();
+                }
+                let entry = self.cache.entry((path, mtime)).or_default();
+                for (id, text) in cells {
+                    entry.insert(format!("{plugin}.{id}"), text);
+                }
+                true
+            }
+            Answer::Off { plugin } => {
+                if let Some(r) = self.running.get_mut(&plugin) {
+                    r.off = true;
+                }
+                self.pending.retain(|(p, _, _)| *p != plugin);
+                true
+            }
+        }
+    }
+}
+
+/// Start `plugin` in a thread of its own.
+fn start(plugin: &Installed, lang: Lang, reports: Sender<Report>) -> Running {
+    let (inbox, rx) = mpsc::sync_channel(INBOX);
+    let stopped = Arc::new(AtomicBool::new(false));
+    let own = inbox.clone();
+    let (p, flag) = (plugin.clone(), stopped.clone());
+    let spawned = std::thread::Builder::new()
+        .name(format!("plugin {}", plugin.name))
+        .stack_size(jantar_lua::STACK)
+        .spawn(move || serve(p, lang, flag, own, &rx, &reports));
+    let off = match spawned {
+        Ok(_) => false,
+        Err(e) => {
+            log::error!("plugin {} turned off: no thread ({e})", plugin.name);
+            true
+        }
+    };
+    Running {
+        inbox,
+        stopped,
+        plugin: plugin.clone(),
+        off,
+    }
+}
+
+/// A plugin's thread: load it, then answer until stopped.
+fn serve(
+    plugin: Installed,
+    lang: Lang,
+    stopped: Arc<AtomicBool>,
+    own: mpsc::SyncSender<Msg>,
+    inbox: &mpsc::Receiver<Msg>,
+    reports: &Sender<Report>,
+) {
+    let name = plugin.name.clone();
+    let off = || {
+        let _ = reports.send(Report::Plugin(Answer::Off { plugin: name.clone() }));
+    };
+    let mut options = Options::new(&name, lang);
+    options.stopped = stopped;
+    // Programs a plugin starts are amber's children, through `sh -c`.
+    options.spawn = Some(Box::new(|command: String| {
+        if let Err(e) = std::process::Command::new("/bin/sh")
+            .args(["-c", &command])
+            .stdin(std::process::Stdio::null())
+            .spawn()
+        {
+            log::warn!("plugin command {command:?} did not start: {e}");
+        }
+    }));
+    options.done = Some(Arc::new(move |done| {
+        let _ = own.send(Msg::Ran(done));
+    }));
+    let mut engine = match Engine::new(options) {
+        Ok(e) => e,
+        Err(e) => {
+            log::error!("plugin {name} turned off: {e}");
+            off();
+            return;
+        }
+    };
+    let started = std::fs::read_to_string(&plugin.script)
+        .map_err(|e| format!("cannot read {}: {e}", plugin.script.display()))
+        .and_then(|code| engine.start(&code, &plugin.settings));
+    match started {
+        Ok(()) => log::info!("plugin {name} loaded"),
+        Err(e) => {
+            engine.fail(&e);
+            off();
+            return;
+        }
+    }
+    // An error that turned the plugin off is told once.
+    let after = |engine: &mut Engine, r: Result<(), String>| match r {
+        Ok(()) => engine.succeeded(),
+        Err(e) => {
+            if engine.error(&e) {
+                off();
+            }
+        }
+    };
+    loop {
+        let msg = match engine.next_timer() {
+            Some(t) => inbox.recv_timeout(t.saturating_duration_since(Instant::now())),
+            None => inbox.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+        };
+        match msg {
+            Ok(Msg::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(Msg::Ask(asks)) => {
+                for a in asks {
+                    if engine.failed() {
+                        break;
+                    }
+                    let cells = match cells(&mut engine, &a) {
+                        Ok(c) => {
+                            engine.succeeded();
+                            c
+                        }
+                        Err(e) => {
+                            after(&mut engine, Err(e));
+                            // Asked again later only if the plugin is still on.
+                            Vec::new()
+                        }
+                    };
+                    let _ = reports.send(Report::Plugin(Answer::Cells {
+                        plugin: name.clone(),
+                        path: a.path,
+                        mtime: a.mtime,
+                        cells,
+                    }));
+                }
+            }
+            Ok(Msg::Ran(done)) => {
+                if let Some(r) = engine.finish(done) {
+                    after(&mut engine, r);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        for f in engine.take_due(Instant::now()) {
+            if engine.failed() {
+                break;
+            }
+            let r = engine.invoke(&f, ());
+            after(&mut engine, r);
+        }
+    }
+    log::debug!("plugin {name} stopped");
+}
+
+/// `column(id, path, info)` for each column asked: (id, text).
+fn cells(engine: &mut Engine, a: &Ask) -> Result<Vec<(String, String)>, String> {
+    let info = info_table(engine.lua(), a).map_err(|e| e.to_string())?;
+    let path = a.path.to_string_lossy().into_owned();
+    let mut out = Vec::with_capacity(a.ids.len());
+    for id in &a.ids {
+        let v: Option<Value> = engine.call_with("column", (id.as_str(), path.as_str(), info.clone()))?;
+        out.push((id.clone(), cell_text(v.unwrap_or(Value::Nil))));
+    }
+    Ok(out)
+}
+
+/// The file as the plugin sees it: `{ name, size, mtime, mime }`.
+fn info_table(lua: &mlua::Lua, a: &Ask) -> mlua::Result<mlua::Table> {
+    let t = lua.create_table()?;
+    t.set("name", a.name.as_str())?;
+    t.set("size", a.size)?;
+    t.set("mtime", a.mtime)?;
+    t.set("mime", a.mime.as_deref())?;
+    Ok(t)
+}
+
+/// What `column` returned as a cell: a string or a number; anything else is empty.
+fn cell_text(v: Value) -> String {
+    let text = match v {
+        Value::String(s) => s.to_string_lossy(),
+        Value::Integer(i) => i.to_string(),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    };
+    // One line, not too long.
+    let line = text.lines().next().unwrap_or_default();
+    match line.char_indices().nth(MAX_CELL) {
+        Some((i, _)) => line[..i].to_owned(),
+        None => line.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn match_patterns() {
+        assert!(matches("image/*", "a.png", Some("image/png")));
+        assert!(matches("image/png", "a.png", Some("IMAGE/PNG")));
+        assert!(!matches("image/*", "a.txt", Some("text/plain")));
+        assert!(!matches("image/*", "a", None));
+        assert!(matches("*.MD", "readme.md", None));
+        assert!(!matches("*.md", "readme.txt", Some("text/plain")));
+    }
+
+    #[test]
+    fn cells_are_one_short_line() {
+        assert_eq!(cell_text(Value::Integer(42)), "42");
+        assert_eq!(cell_text(Value::Nil), "");
+        assert_eq!(cell_text(Value::Boolean(true)), "");
+        let lua = mlua::Lua::new();
+        let s = lua.create_string("first\nsecond").expect("string");
+        assert_eq!(cell_text(Value::String(s)), "first");
+        let long = lua.create_string("x".repeat(200)).expect("string");
+        assert_eq!(cell_text(Value::String(long)).chars().count(), MAX_CELL);
+    }
+
+    #[test]
+    fn a_plugin_answers_its_columns() {
+        let mut engine = Engine::new(Options::new("test", Lang::En)).expect("a Lua state");
+        engine
+            .start(
+                r#"return { column = function(id, path, info)
+                    if id == "len" then return #info.name end
+                    if id == "none" then return nil end
+                    return info.mime .. " " .. path .. " " .. info.size
+                end }"#,
+                &toml::Table::new(),
+            )
+            .expect("start");
+        let ask = Ask {
+            path: "/x/notes.txt".into(),
+            name: "notes.txt".into(),
+            size: 3,
+            mtime: 1,
+            mime: Some("text/plain".into()),
+            ids: vec!["len".into(), "type".into(), "none".into()],
+        };
+        let got = cells(&mut engine, &ask).expect("cells");
+        assert_eq!(
+            got,
+            vec![
+                ("len".into(), "9".into()),
+                ("type".into(), "text/plain /x/notes.txt 3".into()),
+                ("none".into(), String::new()),
+            ]
+        );
+    }
+}

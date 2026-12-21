@@ -11,7 +11,8 @@
 //! in threads of their own, with a time and an output limit.
 //!
 //! The `jantar` table gives `timer(seconds, fn)`, `run(command, fn(output, code))`,
-//! `fetch(url, fn(body, error))`, `spawn(command)`, `read(path)`, `list(dir)`,
+//! `fetch(url, fn(body, error))`, `spawn(command)`, `read(path)`,
+//! `read_bytes(path, offset, length)`, `list(dir)`,
 //! `json(text)`, `save(name, text)`, `load(name)`, `delete(name)`, `log(...)` and
 //! `lang()`. What the program shows (views, columns) is the owner's part: it calls the
 //! plugin's functions through [`Engine::call`] and [`Engine::call_with`].
@@ -541,6 +542,20 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
         })?,
     )?;
     t.set(
+        "read_bytes",
+        lua.create_function(|lua, (path, offset, len): (String, i64, i64)| {
+            if offset < 0 || !(1..=READ_LIMIT as i64).contains(&len) {
+                return Err(mlua::Error::runtime(
+                    "read_bytes: an offset from 0 and a length from 1 to 65536",
+                ));
+            }
+            Ok(match read_part(Path::new(&path), offset as u64, len as u64) {
+                Ok(buf) => (Some(lua.create_string(&buf)?), None),
+                Err(e) => (None, Some(e.to_string())),
+            })
+        })?,
+    )?;
+    t.set(
         "save",
         lua.create_function(|lua, (name, text): (String, mlua::LuaString)| {
             let text = text.as_bytes();
@@ -602,21 +617,30 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
 /// At most [`READ_LIMIT`] bytes of a regular file: checked before opening (opening a
 /// device can act), then opened without waiting and without becoming a terminal.
 fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
+    read_part(path, 0, READ_LIMIT)
+}
+
+/// `len` bytes of a regular file from `offset` (fewer at its end), as [`read_regular`].
+fn read_part(path: &Path, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{Seek, SeekFrom};
     use std::os::unix::fs::OpenOptionsExt;
     let not_regular = || std::io::Error::other("not a regular file");
     if !std::fs::metadata(path)?.is_file() {
         return Err(not_regular());
     }
     let flags = rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOCTTY;
-    let f = std::fs::OpenOptions::new()
+    let mut f = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(flags.bits() as i32)
         .open(path)?;
     if !f.metadata()?.is_file() {
         return Err(not_regular());
     }
+    if offset > 0 {
+        f.seek(SeekFrom::Start(offset))?;
+    }
     let mut buf = Vec::new();
-    f.take(READ_LIMIT).read_to_end(&mut buf)?;
+    f.take(len.min(READ_LIMIT)).read_to_end(&mut buf)?;
     Ok(buf)
 }
 
@@ -962,6 +986,34 @@ mod tests {
             e.call_with::<String>("got", ()).expect("call"),
             Some("hi\n2".into())
         );
+    }
+
+    #[test]
+    fn read_bytes_gives_binary_parts() {
+        let path = std::env::temp_dir().join(format!("jantar-lua-bytes-{}", std::process::id()));
+        std::fs::write(&path, [0u8, 1, 2, 0xff, 4, 5]).expect("write");
+        let mut e = engine(
+            r#"return { part = function(p, o, n)
+                local b, err = jantar.read_bytes(p, o, n)
+                if not b then return err end
+                local out = {}
+                for i = 1, #b do out[i] = tostring(b:byte(i)) end
+                return table.concat(out, ",")
+            end }"#,
+        );
+        let part = |e: &mut Engine, o: i64, n: i64| {
+            e.call_with::<String>("part", (path.to_string_lossy().into_owned(), o, n))
+        };
+        assert_eq!(part(&mut e, 2, 3).expect("call"), Some("2,255,4".into()));
+        assert_eq!(part(&mut e, 4, 100).expect("call"), Some("4,5".into()));
+        assert_eq!(part(&mut e, 10, 1).expect("call"), Some(String::new()));
+        assert!(part(&mut e, -1, 1).is_err());
+        assert!(part(&mut e, 0, 70_000).is_err());
+        assert_eq!(
+            e.call_with::<String>("part", ("/dev/null", 0, 1)).expect("call"),
+            Some("not a regular file".into())
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

@@ -14,6 +14,7 @@ mod ops;
 mod panel;
 mod pathbar;
 mod perms;
+mod plugins;
 mod rename;
 mod state;
 mod sync;

@@ -1207,6 +1207,8 @@ pub struct Amber {
     pub favourites: Vec<String>,
     /// The programs for 7z and RAR archives (ZIP and tar need none).
     pub archivers: AmberArchivers,
+    /// Plugins' columns shown in the panels, in order: `"<plugin>.<column>"`.
+    pub columns: Vec<String>,
 }
 
 /// `[amber.archivers]`: a program name looked up in PATH, or a path (`~/...` allowed).
@@ -1289,6 +1291,7 @@ impl Default for Amber {
             remember: true,
             favourites: Vec::new(),
             archivers: AmberArchivers::default(),
+            columns: Vec::new(),
         }
     }
 }

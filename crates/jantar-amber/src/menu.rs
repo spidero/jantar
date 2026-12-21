@@ -56,6 +56,8 @@ pub enum Cmd {
     SortSize,
     Hidden,
     Panels,
+    /// View > Columns…: which plugins' columns the panels show.
+    Columns,
     Menu,
     Keys,
     About,
@@ -151,6 +153,7 @@ pub const MENUS: [Menu; 5] = [
             None,
             item(Msg::HiddenFiles, "Ctrl+H", Cmd::Hidden),
             item(Msg::TwoPanels, "Ctrl+P", Cmd::Panels),
+            item(Msg::Columns, "", Cmd::Columns),
             None,
             item(Msg::Settings, "", Cmd::Settings),
         ],
