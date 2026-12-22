@@ -430,5 +430,6 @@
  "045d79ae": "Titel, Autor, Daten, Seiten oder Tabellenblätter eines Dokuments",
  "953e87a5": "die Dateien eines Archivs und ihre entpackte Größe, ohne es zu öffnen",
  "51e3ea14": "Repository, Branch und letzter Commit einer Datei darin",
- "38bd4168": "Der Katalog hat außerdem ebook-info, package-info, elf-info, cert-info, text-info, font-info und disk-image-info."
+ "38bd4168": "Der Katalog hat außerdem ebook-info, package-info, elf-info, cert-info, text-info, font-info und disk-image-info.",
+ "e84fef27": "Amber, die Dateiverwaltung"
 }

@@ -430,5 +430,6 @@
  "045d79ae": "dokumendi pealkiri, autor, kuupäevad, leheküljed või lehed",
  "953e87a5": "arhiivi failid ja nende lahtipakitud suurus, seda avamata",
  "51e3ea14": "hoidla, haru ja selles oleva faili viimane commit",
- "38bd4168": "Kataloogis on ka ebook-info, package-info, elf-info, cert-info, text-info, font-info ja disk-image-info."
+ "38bd4168": "Kataloogis on ka ebook-info, package-info, elf-info, cert-info, text-info, font-info ja disk-image-info.",
+ "e84fef27": "Amber, failihaldur"
 }

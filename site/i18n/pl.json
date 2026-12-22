@@ -430,5 +430,6 @@
  "045d79ae": "tytuł, autor, daty, strony lub arkusze dokumentu",
  "953e87a5": "pliki w archiwum i ich rozmiar po rozpakowaniu, bez otwierania",
  "51e3ea14": "repozytorium, gałąź i ostatni commit pliku, który w nim leży",
- "38bd4168": "W katalogu są też ebook-info, package-info, elf-info, cert-info, text-info, font-info i disk-image-info."
+ "38bd4168": "W katalogu są też ebook-info, package-info, elf-info, cert-info, text-info, font-info i disk-image-info.",
+ "e84fef27": "Amber, menedżer plików"
 }
