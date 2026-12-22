@@ -262,6 +262,7 @@ fn follow_pick(d: &mut Dialog) {
     if c.query != picked {
         c.query.clone_from(&picked);
         d.input = Some(picked);
+        d.caret = None;
     }
 }
 
@@ -4034,8 +4035,11 @@ impl App {
                 Keysym::Return | Keysym::KP_Enter => Key::Enter,
                 Keysym::Escape => Key::Escape,
                 Keysym::BackSpace => Key::Backspace,
+                Keysym::Delete | Keysym::KP_Delete => Key::Delete,
                 Keysym::Left | Keysym::KP_Left => Key::Left,
                 Keysym::Right | Keysym::KP_Right => Key::Right,
+                Keysym::Home | Keysym::KP_Home => Key::Home,
+                Keysym::End | Keysym::KP_End => Key::End,
                 Keysym::Tab | Keysym::ISO_Left_Tab => Key::Tab,
                 Keysym::Up | Keysym::KP_Up => Key::Up,
                 Keysym::Down | Keysym::KP_Down => Key::Down,
@@ -4341,6 +4345,12 @@ impl App {
                 Spot::Check => {
                     if let Some(d) = &mut self.dialog {
                         d.toggle_check();
+                    }
+                    None
+                }
+                Spot::Field(at) => {
+                    if let Some(d) = &mut self.dialog {
+                        d.set_caret(at);
                     }
                     None
                 }
@@ -4717,6 +4727,15 @@ impl App {
     fn update_shape(&mut self) {
         let (x, y) = self.device(self.pointer_at);
         let over = || {
+            if self.dialog.is_some()
+                && self
+                    .geo
+                    .field
+                    .as_ref()
+                    .is_some_and(|(r, _)| draw::inside(r, x, y))
+            {
+                return Shape::Text;
+            }
             if self.dialog.is_some() || self.menu.is_some() || self.popup.is_some() || self.viewer.is_some() {
                 return Shape::Default;
             }

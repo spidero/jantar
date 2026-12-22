@@ -361,6 +361,8 @@ pub struct Geometry {
     pub dialog: Option<Rect>,
     pub buttons: Vec<Rect>,
     pub check: Option<Rect>,
+    /// The dialog's line, and where each place for the caret is in it (x, byte).
+    pub field: Option<(Rect, Vec<(i32, usize)>)>,
     /// The lines of the dialog's list (rectangle, index).
     pub choices: Vec<(Rect, usize)>,
     /// Tabs (rectangle, panel, index).
@@ -391,6 +393,8 @@ pub enum Spot {
     Edge(usize),
     Button(usize),
     Check,
+    /// The dialog's line: the caret goes to the byte at that place.
+    Field(usize),
     /// A line of the dialog's list.
     Choice(usize),
     /// In the dialog, on nothing.
@@ -431,6 +435,15 @@ impl Geometry {
             }
             if self.check.as_ref().is_some_and(|r| inside(r, x, y)) {
                 return Spot::Check;
+            }
+            if let Some((r, stops)) = &self.field
+                && inside(r, x, y)
+            {
+                let at = stops
+                    .iter()
+                    .min_by_key(|(sx, _)| (sx - x).abs())
+                    .map_or(0, |&(_, b)| b);
+                return Spot::Field(at);
             }
             if let Some(&(_, i)) = self.choices.iter().find(|(r, _)| inside(r, x, y)) {
                 return Spot::Choice(i);
@@ -2058,37 +2071,51 @@ fn draw_dialog(
             mix(look.bg, look.fg, 0.25),
         );
         let fpad = dp(s, 8.0);
-        // The end of a long line stays in view (the caret is there).
-        let room = inner - 2 * fpad - dp(s, 2.0);
-        let dots;
-        let mut shown = if d.secret {
-            dots = "•".repeat(input.chars().count());
-            dots.as_str()
-        } else {
-            input.as_str()
-        };
-        while text.measure(shown, &st).0 > room && !shown.is_empty() {
-            let cut = shown.char_indices().nth(1).map_or(shown.len(), |(i, _)| i);
-            shown = &shown[cut..];
+        let room = (inner - 2 * fpad - dp(s, 2.0)) as i32;
+        // A password shows a dot for each character; the places for the caret are the
+        // line's own bytes either way.
+        let caret = d.caret();
+        let mut shown = String::new();
+        let mut stops = Vec::new();
+        let mut caret_x = 0;
+        for (b, c) in input.char_indices().chain(std::iter::once((input.len(), '\0'))) {
+            let w = text.measure(&shown, &st).0 as i32;
+            stops.push((w, b));
+            if b == caret {
+                caret_x = w;
+            }
+            if b < input.len() {
+                shown.push(if d.secret { '•' } else { c });
+            }
         }
+        // Scrolled so that the caret stays in the field.
+        let shift = (caret_x - room).max(0);
         let clip = Rect {
-            x: x + pad,
+            x: x + pad + dp(s, 2.0),
             y: fy,
-            w: inner,
+            w: inner.saturating_sub(dp(s, 4.0)),
             h: field_h,
         };
-        let ix = x + pad + fpad;
+        let ix = (x + pad + fpad) as i32 - shift;
         let iy = fy + (field_h - lay.lh) / 2;
-        text.draw(pm, shown, &st, ix as i32, iy as i32, clip);
-        let cw = text.measure(shown, &st).0;
+        text.draw(pm, &shown, &st, ix, iy as i32, clip);
         fill(
             pm,
-            ix + cw + dp(s, 1.0),
+            (ix + caret_x + dp(s, 1.0) as i32).max(clip.x as i32) as u32,
             iy,
             dp(s, 1.5).max(1),
             lay.lh,
             look.accent,
         );
+        geo.field = Some((
+            Rect {
+                x: x + pad,
+                y: fy,
+                w: inner,
+                h: field_h,
+            },
+            stops.into_iter().map(|(w, b)| (ix + w, b)).collect(),
+        ));
         ty += field_h;
     }
     if let Some(choices) = &d.choices {

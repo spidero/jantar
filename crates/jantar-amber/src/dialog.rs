@@ -115,6 +115,9 @@ pub struct Dialog {
     pub choices: Option<Choices>,
     /// The line is a password: shown as dots.
     pub secret: bool,
+    /// Where typing goes in the line, a byte offset; `None` (or one no longer in the
+    /// line) is its end.
+    pub caret: Option<usize>,
 }
 
 /// One line of a list: a program.
@@ -210,6 +213,7 @@ impl Dialog {
             wide: false,
             choices: None,
             secret: false,
+            caret: None,
         }
     }
 
@@ -239,6 +243,25 @@ impl Dialog {
         }
     }
 
+    /// The caret in the line (its end when not set or no longer valid).
+    pub fn caret(&self) -> usize {
+        let Some(t) = &self.input else { return 0 };
+        match self.caret {
+            Some(c) if c <= t.len() && t.is_char_boundary(c) => c,
+            _ => t.len(),
+        }
+    }
+
+    /// Put the caret at byte `at` of the line (a click on it).
+    pub fn set_caret(&mut self, at: usize) {
+        let Some(t) = &self.input else { return };
+        let mut at = at.min(t.len());
+        while !t.is_char_boundary(at) {
+            at -= 1;
+        }
+        self.caret = Some(at);
+    }
+
     pub fn toggle_check(&mut self) {
         if let Some((_, on)) = &mut self.check {
             *on = !*on;
@@ -246,11 +269,15 @@ impl Dialog {
     }
 
     /// Enter presses the focused button (accepts without buttons), Escape cancels;
-    /// Left, Right and Tab move between buttons. With a line, Backspace and typed text
-    /// edit it and Ctrl+U clears it; without one, Space toggles the check box, or closes
-    /// a message.
+    /// Tab moves between buttons, and so do Left and Right without a line. With a line,
+    /// Left, Right, Home and End move the caret, Backspace, Delete and typed text edit
+    /// it there and Ctrl+U clears it; without one, Space toggles the check box, or
+    /// closes a message.
     pub fn key(&mut self, key: Key<'_>) -> Outcome {
         let n = self.buttons.len();
+        if self.input.is_some() && self.edit(key) {
+            return Outcome::Open;
+        }
         match key {
             Key::Enter if n > 0 => self.press(self.focus),
             Key::Enter => Outcome::Accept(self.input.clone().unwrap_or_default()),
@@ -263,7 +290,7 @@ impl Dialog {
                 self.focus = (self.focus + 1) % n;
                 Outcome::Open
             }
-            Key::Left | Key::Right | Key::Tab => Outcome::Open,
+            Key::Left | Key::Right | Key::Tab | Key::Home | Key::End | Key::Delete => Outcome::Open,
             Key::Up | Key::Down => {
                 if let Some(c) = &mut self.choices {
                     c.step(if key == Key::Up { -1 } else { 1 });
@@ -277,21 +304,10 @@ impl Dialog {
                 }
                 Outcome::Open
             }
-            Key::Backspace => {
-                if let Some(t) = &mut self.input {
-                    t.pop();
-                }
-                Outcome::Open
-            }
-            Key::Clear => {
-                if let Some(t) = &mut self.input {
-                    t.clear();
-                }
-                Outcome::Open
-            }
+            Key::Backspace | Key::Clear => Outcome::Open,
             Key::Text(s) => {
-                match &mut self.input {
-                    Some(t) => t.extend(s.chars().filter(|c| !c.is_control())),
+                match &self.input {
+                    Some(_) => {}
                     None if s == " " && self.check.is_some() => self.toggle_check(),
                     None if s == " " && self.action == Action::Close => return Outcome::Cancel,
                     None => {}
@@ -302,14 +318,56 @@ impl Dialog {
     }
 }
 
+impl Dialog {
+    /// `key` as an edit of the line at the caret; whether it was one.
+    fn edit(&mut self, key: Key<'_>) -> bool {
+        let at = self.caret();
+        let Some(t) = &mut self.input else { return false };
+        let caret = match key {
+            Key::Text(s) => {
+                let s: String = s.chars().filter(|c| !c.is_control()).collect();
+                t.insert_str(at, &s);
+                at + s.len()
+            }
+            Key::Backspace => match t[..at].chars().next_back() {
+                Some(c) => {
+                    t.remove(at - c.len_utf8());
+                    at - c.len_utf8()
+                }
+                None => at,
+            },
+            Key::Delete => {
+                if at < t.len() {
+                    t.remove(at);
+                }
+                at
+            }
+            Key::Clear => {
+                t.clear();
+                0
+            }
+            Key::Left => t[..at].chars().next_back().map_or(at, |c| at - c.len_utf8()),
+            Key::Right => t[at..].chars().next().map_or(at, |c| at + c.len_utf8()),
+            Key::Home => 0,
+            Key::End => t.len(),
+            _ => return false,
+        };
+        self.caret = Some(caret);
+        true
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key<'a> {
     Enter,
     Escape,
     Backspace,
+    Delete,
     Clear,
     Left,
     Right,
+    Home,
+    End,
     Tab,
     Up,
     Down,
@@ -333,6 +391,36 @@ mod tests {
         assert_eq!(d.key(Key::Escape), Outcome::Cancel);
         let mut m = Dialog::message("Failed".into(), vec!["x".into()]);
         assert_eq!(m.key(Key::Text(" ")), Outcome::Cancel);
+    }
+
+    #[test]
+    fn editing_inside_the_line() {
+        let mut d = Dialog::input("Server".into(), "ola@hst".into(), Action::Connect);
+        d.buttons = vec![
+            ("Connect".into(), Press::Accept),
+            ("Cancel".into(), Press::Cancel),
+        ];
+        d.key(Key::Left);
+        d.key(Key::Left);
+        d.key(Key::Text("o"));
+        assert_eq!(d.input.as_deref(), Some("ola@host"));
+        assert_eq!(d.focus, 0, "the arrows move the caret, not the buttons");
+        d.key(Key::Home);
+        d.key(Key::Delete);
+        d.key(Key::Text("E"));
+        assert_eq!(d.input.as_deref(), Some("Ela@host"));
+        d.key(Key::End);
+        d.key(Key::Backspace);
+        assert_eq!(d.input.as_deref(), Some("Ela@hos"));
+        // A click puts the caret between characters, never inside one.
+        let mut z = Dialog::input("Name".into(), "żółw".into(), Action::NewFolder);
+        z.set_caret(1);
+        assert_eq!(z.caret(), 0);
+        z.set_caret(2);
+        z.key(Key::Text("-"));
+        assert_eq!(z.input.as_deref(), Some("ż-ółw"));
+        d.key(Key::Tab);
+        assert_eq!(d.focus, 1);
     }
 
     #[test]
