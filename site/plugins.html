@@ -150,10 +150,14 @@ return p</code></pre>
   </section>
 
   <section id="amber" aria-labelledby="h-amber">
-    <h2 id="h-amber">Columns and file views in amber</h2>
+    <h2 id="h-amber">Columns, details and file views in amber</h2>
     <p>Plugins work in amber, the file manager, too. A plugin can add a column to the panels, such as a
       picture's dimensions or the date a photo was taken, and show files its own way in the viewer (F3): Markdown
       with headings and lists, JSON indented. Tab in the viewer switches to the file as it is.</p>
+    <p>A plugin can also add lines to the details at the bottom of amber's sidebar: a song's artist and album, a
+      film's resolution and length, a PDF's pages, a photo's camera and lens, an archive's files, a certificate's
+      expiry date, the branch and last commit of a file in a Git repository. Plugins read the file themselves and
+      run no programs.</p>
     <p>Columns are off until you choose them, under <em>View &gt; Columns…</em> in amber or on the <em>Amber</em>
       page of the settings. amber asks a plugin only about the files on the screen, and starts no plugin at all
       while none of its columns is shown.</p>
@@ -162,7 +166,15 @@ return p</code></pre>
         file</td></tr>
       <tr><th>markdown</th><td>Markdown in the viewer: headings, paragraphs, lists, quotes, code and tables</td></tr>
       <tr><th>json</th><td>JSON in the viewer, indented, keys in the file's order</td></tr>
+      <tr><th>music-info</th><td>a song's artist, title, album, year, length and sound</td></tr>
+      <tr><th>video-info</th><td>a film's resolution, length, codecs, sound tracks and subtitles</td></tr>
+      <tr><th>pdf-info</th><td>a PDF's title, author, pages, page size and program</td></tr>
+      <tr><th>office-info</th><td>a document's title, author, dates, pages or sheets</td></tr>
+      <tr><th>archive-info</th><td>an archive's files and size unpacked, without opening it</td></tr>
+      <tr><th>git-info</th><td>the repository, branch and last commit of a file in one</td></tr>
     </table>
+    <p>The catalog also has ebook-info, package-info, elf-info, cert-info, text-info, font-info and
+      disk-image-info.</p>
   </section>
 
   <section id="limits" aria-labelledby="h-limits">

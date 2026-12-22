@@ -93,6 +93,31 @@ SH
     # The terminal's shell (every tab): a neutral prompt, no personal settings.
     printf '#!/bin/sh\ncd /tmp\nPS1="demo@jantar:\\w\\$ " exec bash --norc --noprofile\n' >"$SCRATCH/demo-shell"
     chmod +x "$SCRATCH/demo-shell"
+    # amber's sidebar shows the drives and the file's owner: run it where /mnt and /media are
+    # empty and this user is called demo (bubblewrap; without it amber runs as it is).
+    printf 'root:x:0:0::/root:/bin/sh\ndemo:x:%s:%s::/home/demo:/bin/sh\n' "$(id -u)" "$(id -g)" \
+        >"$SCRATCH/passwd"
+    printf 'root:x:0:\ndemo:x:%s:\n' "$(id -g)" >"$SCRATCH/group"
+    cat >"$SCRATCH/bin/demo-sandbox" <<SH
+#!/usr/bin/env bash
+command -v bwrap >/dev/null || exec "\$@"
+args=(--proc /proc --dev-bind /dev /dev --dir /mnt --dir /media)
+add() { if [[ -L \$1 ]]; then args+=(--symlink "\$(readlink "\$1")" "\$1"); else args+=(--bind "\$1" "\$1"); fi; }
+for e in /*; do
+    case \$e in /proc | /dev | /mnt | /media | /run) continue ;; esac
+    add "\$e"
+done
+# /run without the servers and portals mounted in the runtime folder.
+rt=/run/user/\$(id -u)
+for e in /run/*; do [[ \$e == /run/user ]] || add "\$e"; done
+args+=(--dir "\$rt")
+for e in "\$rt"/*; do
+    case \${e##*/} in jantar | gvfs | doc) continue ;; esac
+    add "\$e"
+done
+exec bwrap --die-with-parent "\${args[@]}" --ro-bind "$SCRATCH/passwd" /etc/passwd --ro-bind "$SCRATCH/group" /etc/group "\$@"
+SH
+    chmod +x "$SCRATCH/bin/demo-sandbox"
     if ((build)); then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-term \
             -p jantar-testinput -p jantar-settings -p jantar-lock -p jantar-amber || exit 1
@@ -208,7 +233,7 @@ shot "$OUT/terminal-quake.png"
 sleep 0.6
 
 # amber: the home folder on the left, the pictures on the right.
-HOME=$HOME_DEMO "$REL/jantar-amber" "$HOME_DEMO" "$HOME_DEMO/Pictures/Holidays" >>"$D/amber.log" 2>&1 &
+HOME=$HOME_DEMO demo-sandbox "$REL/jantar-amber" "$HOME_DEMO" "$HOME_DEMO/Pictures/Holidays" >>"$D/amber.log" 2>&1 &
 AP=$!
 sleep 2
 $TI key Shift_L sleep 400 key Down sleep 200 key Down sleep 200 key Insert sleep 200 key Insert sleep 400 \
