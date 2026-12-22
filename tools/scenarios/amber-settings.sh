@@ -26,6 +26,7 @@ color = "#3a5a7a"
 length = "100%"
 widgets = ["launcher", "spacer", "clock"]
 [amber]
+sidebar = false
 servers = ["sftp://ola@nas/srv", "smb://nas/foto"]
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
@@ -62,7 +63,7 @@ check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 keys() { $TI key Shift_L sleep 400 "$@" >>"$D/ti.log" 2>&1; }
 # Replace the file the way the settings do (a new file renamed over the old one).
 amber_toml() {
-    { sed '/^\[amber\]/,$d' "$TOML"; printf '[amber]\n%s\n' "$1"; } >"$TOML.new" && mv "$TOML.new" "$TOML"
+    { sed '/^\[amber\]/,$d' "$TOML"; printf '[amber]\nsidebar = false\n%s\n' "$1"; } >"$TOML.new" && mv "$TOML.new" "$TOML"
 }
 
 : >"$D/amber-settings.log"

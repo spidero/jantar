@@ -33,6 +33,7 @@ favourites = []            # favourite folders (Ctrl+D): "~/..." or absolute pat
 columns = []               # plugins' columns (View > Columns): "<plugin>.<column>"
 size_column = true         # the Size column
 date_column = true         # the Modified column (left out when a panel is too narrow)
+sidebar = true             # places, drives and the file's details on the left (Ctrl+B switches)
 servers = []               # servers connected to lately (Connect to a server…), no passwords
 # [amber.widths]            # columns' widths in characters, as dragged at their heads:
 # size = 9                  # "size", "date" or a plugin's "<plugin>.<column>"

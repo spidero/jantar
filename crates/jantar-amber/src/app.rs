@@ -189,6 +189,12 @@ pub struct App {
     prefs: Amber,
     /// Watches the folder of `jantar.toml`.
     config_watch: Option<Watch>,
+    /// The sidebar's places (read again every [`PLACES_EVERY`]), and the one under the
+    /// pointer.
+    places: Vec<Option<PopItem>>,
+    place_hover: Option<usize>,
+    /// What the sidebar tells of the entry under the active panel's cursor.
+    info: Option<draw::Info>,
     /// The programs for 7z and RAR (`[amber.archivers]`).
     tools: archive::Tools,
     /// Plugins' columns (`[amber] columns`) and the plugins running for them.
@@ -224,6 +230,9 @@ fn home() -> Option<PathBuf> {
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
 }
+
+/// How often the sidebar's places (drives, servers, the Trash) are read again.
+const PLACES_EVERY: Duration = Duration::from_secs(2);
 
 /// Files of a panel sorted by a plugin's column the plugin is asked about.
 const MAX_SORTED: usize = 5000;
@@ -502,7 +511,7 @@ pub fn run(start: Start) -> Result<(), String> {
         home: home(),
         text: Text::new(),
         icons: IconCache::new(),
-        layout: Layout::new(0, 0, 1.0, 14.0, &[0, 1], false, 0.5),
+        layout: Layout::new(0, 0, 1.0, 14.0, &[0, 1], false, 0.5, false),
         tabs,
         tab,
         panels,
@@ -544,6 +553,9 @@ pub fn run(start: Start) -> Result<(), String> {
         watch,
         prefs,
         config_watch,
+        places: Vec::new(),
+        place_hover: None,
+        info: None,
         tools,
         plugins,
         opening: None,
@@ -565,6 +577,17 @@ pub fn run(start: Start) -> Result<(), String> {
         apps: Vec::new(),
         exit: false,
     };
+    app.places = app.side_places();
+    // Drives come and go: the sidebar looks again now and then.
+    let watched = app
+        .handle
+        .insert_source(Timer::from_duration(PLACES_EVERY), |_, _, app| {
+            app.refresh_places();
+            TimeoutAction::ToDuration(PLACES_EVERY)
+        });
+    if let Err(e) = watched {
+        log::warn!("cannot follow the drives: {e}");
+    }
     // The xdg shell must live as long as its windows.
     let _xdg = xdg;
     while !app.exit {
@@ -638,6 +661,7 @@ impl App {
         };
         self.look = look_of(&config);
         self.plugins.configure(&config);
+        self.places = self.side_places_with(&config.amber);
         if config.amber != self.prefs {
             log::debug!("[amber] changed: {:?}", config.amber);
         }
@@ -792,6 +816,7 @@ impl App {
             &self.visible(),
             tabs_shown,
             self.split,
+            self.prefs.sidebar,
         );
         let rows = self.layout.rows();
         self.follow_plugin_sort();
@@ -840,10 +865,22 @@ impl App {
     }
 
     fn draw_scene(&mut self, pixmap: &mut Pixmap) {
+        if self.layout.side.is_some() {
+            self.follow_info();
+        }
         let tabs = [self.tab_labels(0), self.tab_labels(1)];
         let (panels, active, single, busy) = (&self.panels, self.active, self.single, self.job.is_some());
         let tab_count = self.tabs[active].len();
-        let state = |cmd| state_of(panels, active, single, busy, tab_count, cmd);
+        let sidebar = self.prefs.sidebar;
+        let state = |cmd| {
+            if cmd == Cmd::Sidebar {
+                return menu::State {
+                    enabled: true,
+                    checked: Some(sidebar),
+                };
+            }
+            state_of(panels, active, single, busy, tab_count, cmd)
+        };
         let scene = Scene {
             panels: [&self.panels[0], &self.panels[1]],
             active: self.active,
@@ -865,6 +902,9 @@ impl App {
             size_column: self.prefs.size_column,
             date_column: self.prefs.date_column,
             widths: &self.prefs.widths,
+            places: &self.places,
+            place_hover: self.place_hover,
+            info: self.info.as_ref(),
         };
         self.geo = draw::draw(
             pixmap,
@@ -1502,6 +1542,7 @@ impl App {
                 self.reload();
             }
             Cmd::Panels => self.single = !self.single,
+            Cmd::Sidebar => self.toggle_sidebar(),
             Cmd::Menu => {
                 let (panels, single, busy) = (&self.panels, self.single, self.job.is_some());
                 self.menu = Some(menu::Open::new(0, true, |c| {
@@ -2501,6 +2542,267 @@ impl App {
             .iter()
             .find(|b| b.index == side)
             .map_or((0, 0), |b| (b.x + (4.0 * self.layout.s) as u32, b.head_y))
+    }
+
+    /// Ctrl+B: the sidebar shown or not, kept in `[amber] sidebar`.
+    fn toggle_sidebar(&mut self) {
+        let show = !self.prefs.sidebar;
+        self.prefs.sidebar = show;
+        self.place_hover = None;
+        if show {
+            self.places = self.side_places();
+        }
+        let Some(path) = jantar_config::default_path() else {
+            return;
+        };
+        log::info!("sidebar shown: {show}");
+        let result = jantar_config::edit::ConfigDoc::load(&path)
+            .and_then(|mut doc| doc.change(|d| d.set(&["amber", "sidebar"], show)));
+        if let Err(e) = result {
+            self.show_error(e, Vec::new());
+        }
+    }
+
+    /// A click on line `i` of the sidebar: the active panel goes there.
+    fn place_act(&mut self, i: usize) {
+        match self.places.get(i).cloned().flatten().map(|it| it.act) {
+            Some(PopAct::Go(dir)) => {
+                log::info!("sidebar: {}", dir.display());
+                self.popup = None;
+                self.path_edit = None;
+                self.go(&dir);
+            }
+            Some(PopAct::Connect(address)) => self.connect(&address),
+            Some(PopAct::Cmd(cmd)) => self.cmd(cmd),
+            None => {}
+        }
+    }
+
+    /// Read the places again; drawn again when they changed (a drive came or went).
+    fn refresh_places(&mut self) {
+        if !self.prefs.sidebar {
+            return;
+        }
+        let places = self.side_places();
+        if places != self.places {
+            self.places = places;
+            self.redraw();
+        }
+    }
+
+    fn side_places(&self) -> Vec<Option<PopItem>> {
+        self.side_places_with(&self.prefs)
+    }
+
+    /// The sidebar's lines: the home folder and its usual folders, the Trash, the
+    /// file system, favourites, drives (with their free space) and servers.
+    fn side_places_with(&self, prefs: &Amber) -> Vec<Option<PopItem>> {
+        let lang = self.lang;
+        let go = |label: String, icon, dir: PathBuf, key: String| {
+            Some(PopItem {
+                label,
+                key,
+                icon: Some(icon),
+                enabled: true,
+                act: PopAct::Go(dir),
+            })
+        };
+        let named = |dir: &Path| {
+            dir.file_name()
+                .map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned())
+        };
+        let mut items = Vec::new();
+        if let Some(home) = &self.home {
+            items.push(go(
+                tr(lang, Msg::HomeDir).into(),
+                "user-home",
+                home.clone(),
+                String::new(),
+            ));
+            const USUAL: [(&str, &str, &str); 6] = [
+                ("XDG_DESKTOP_DIR", "Desktop", "user-desktop"),
+                ("XDG_DOCUMENTS_DIR", "Documents", "folder-documents"),
+                ("XDG_DOWNLOAD_DIR", "Downloads", "folder-download"),
+                ("XDG_MUSIC_DIR", "Music", "folder-music"),
+                ("XDG_PICTURES_DIR", "Pictures", "folder-pictures"),
+                ("XDG_VIDEOS_DIR", "Videos", "folder-videos"),
+            ];
+            for (key, fallback, icon) in USUAL {
+                if let Some(dir) = jantar_config::xdg_user_dir(key, fallback)
+                    && dir != *home
+                    && dir.is_dir()
+                {
+                    items.push(go(named(&dir), icon, dir, String::new()));
+                }
+            }
+        }
+        if let Some(trash) = jantar_xdg::trash::files_dir() {
+            let icon = if jantar_xdg::trash::is_empty() {
+                "user-trash"
+            } else {
+                "user-trash-full"
+            };
+            items.push(go(tr(lang, Msg::Trash).into(), icon, trash, String::new()));
+        }
+        items.push(None);
+        let root = PathBuf::from("/");
+        let free = free_space(&root).map(|f| tr::size(lang, f)).unwrap_or_default();
+        items.push(go(tr(lang, Msg::RootFs).into(), "drive-harddisk", root, free));
+        // Read every few seconds: a network share that stopped answering would hang
+        // the window, so only local drives tell their free space.
+        let remote = network_mounts();
+        for dir in mounted_drives() {
+            let free = if remote.contains(&dir) {
+                String::new()
+            } else {
+                free_space(&dir).map(|f| tr::size(lang, f)).unwrap_or_default()
+            };
+            let icon = if remote.contains(&dir) {
+                "folder-remote"
+            } else {
+                "drive-removable-media"
+            };
+            items.push(go(named(&dir), icon, dir, free));
+        }
+        let base = jantar_config::config_dir().unwrap_or_default();
+        let favourites: Vec<PathBuf> = prefs
+            .favourites
+            .iter()
+            .filter_map(|f| jantar_config::resolve_path(f.trim(), &base))
+            .collect();
+        if !favourites.is_empty() {
+            items.push(None);
+        }
+        for dir in favourites {
+            items.push(go(named(&dir), "folder", dir, String::new()));
+        }
+        let mounted = servers::mounted();
+        if !mounted.is_empty() {
+            items.push(None);
+        }
+        for (label, dir) in mounted {
+            items.push(go(label, "network-server", dir, String::new()));
+        }
+        items
+    }
+
+    /// The entry under the active panel's cursor, for the sidebar: read again only when
+    /// it is another one or it changed.
+    fn follow_info(&mut self) {
+        let p = &self.panels[self.active];
+        let Some(e) = p.current() else {
+            self.info = None;
+            return;
+        };
+        let in_arc = p.arc.is_some();
+        let path = if e.is_parent() {
+            p.dir.clone()
+        } else {
+            p.dir.join(&e.name)
+        };
+        if self
+            .info
+            .as_ref()
+            .is_some_and(|i| i.path == path && i.size == e.size && i.mtime == e.mtime && i.arc == in_arc)
+        {
+            return;
+        }
+        let info = self.info_of(&path, e, in_arc);
+        log::debug!("details: {} {:?}", info.path.display(), info.rows);
+        self.info = Some(info);
+    }
+
+    fn info_of(&self, path: &Path, e: &Entry, in_arc: bool) -> draw::Info {
+        use std::os::unix::fs::MetadataExt;
+        let lang = self.lang;
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let dir = e.dir || e.is_parent();
+        let mut rows = Vec::new();
+        let kind = if dir {
+            tr(lang, Msg::FolderKind).to_string()
+        } else {
+            self.icons
+                .mime_of(&name)
+                .unwrap_or("application/octet-stream")
+                .to_string()
+        };
+        rows.push((Msg::Type, kind));
+        if dir {
+            // Counted only on this computer: a server's folder can take long.
+            if !in_arc
+                && servers::root_of(path).is_none()
+                && let Ok(read) = std::fs::read_dir(path)
+            {
+                let (mut files, mut folders) = (0usize, 0usize);
+                for d in read.flatten().take(100_000) {
+                    if d.file_type().is_ok_and(|t| t.is_dir()) {
+                        folders += 1;
+                    } else {
+                        files += 1;
+                    }
+                }
+                rows.push((
+                    Msg::Contents,
+                    format!(
+                        "{}: {folders} · {}: {files}",
+                        tr(lang, Msg::Folders),
+                        capitalized(tr(lang, Msg::Files))
+                    ),
+                ));
+            }
+        } else {
+            rows.push((Msg::Size, tr::size(lang, e.size)));
+        }
+        let meta = (!in_arc).then(|| std::fs::metadata(path).ok()).flatten();
+        if let Some(meta) = &meta {
+            let mode = meta.mode();
+            rows.push((
+                Msg::Permissions,
+                format!("{} ({})", perms::rwx(mode), perms::octal(mode)),
+            ));
+            rows.push((
+                Msg::Owner,
+                format!(
+                    "{}:{}",
+                    id_name("/etc/passwd", meta.uid()),
+                    id_name("/etc/group", meta.gid())
+                ),
+            ));
+        }
+        // ".." has no time of its own: the folder's, from the disk.
+        let mtime = meta
+            .as_ref()
+            .filter(|_| e.mtime <= 0)
+            .map_or(e.mtime, MetadataExt::mtime);
+        if mtime > 0 {
+            rows.push((Msg::Modified, draw::date(mtime)));
+        }
+        if e.link
+            && let Ok(to) = std::fs::read_link(path)
+        {
+            rows.push((Msg::LinkTo, to.display().to_string()));
+        }
+        // ".." tells of the folder shown, with a folder's icon.
+        let entry = if e.is_parent() {
+            Entry {
+                name: name.clone(),
+                ..e.clone()
+            }
+        } else {
+            e.clone()
+        };
+        draw::Info {
+            path: path.to_path_buf(),
+            name,
+            entry,
+            size: e.size,
+            mtime: e.mtime,
+            arc: in_arc,
+            rows,
+        }
     }
 
     /// The favourite folders of `[amber]`: as written there, and where they are.
@@ -3693,6 +3995,7 @@ impl App {
             Keysym::F10 => self.cmd(Cmd::Quit),
             Keysym::h | Keysym::H if ctrl => self.cmd(Cmd::Hidden),
             Keysym::p | Keysym::P if ctrl => self.cmd(Cmd::Panels),
+            Keysym::b | Keysym::B if ctrl => self.cmd(Cmd::Sidebar),
             Keysym::q | Keysym::Q if ctrl => self.cmd(Cmd::Quit),
             Keysym::r | Keysym::R if ctrl => self.cmd(Cmd::Reload),
             Keysym::l | Keysym::L if ctrl => self.cmd(Cmd::Goto),
@@ -4025,6 +4328,12 @@ impl App {
                 self.redraw();
                 return;
             }
+            Spot::Place(i) => {
+                self.search.clear();
+                self.place_act(i);
+                self.redraw();
+                return;
+            }
             _ => {}
         }
         self.search.clear();
@@ -4082,7 +4391,7 @@ impl App {
                     self.resizing = true;
                 }
             }
-            Hit::Menu | Hit::Nothing => {}
+            Hit::Menu | Hit::Side | Hit::Nothing => {}
         }
         self.redraw();
     }
@@ -4233,7 +4542,8 @@ impl App {
     /// The pointer moved with the line between the panels held.
     fn resize(&mut self) {
         let (x, _) = self.device(self.pointer_at);
-        let w = self.layout.w.max(1) as f32;
+        let w = self.layout.area_w.max(1) as f32;
+        let x = x - self.layout.area_x as i32;
         let split = (x as f32 / w).clamp(draw::SPLIT_MIN, 1.0 - draw::SPLIT_MIN);
         if (split - self.split).abs() > f32::EPSILON {
             self.split = split;
@@ -4255,6 +4565,7 @@ impl App {
                 Hit::Divider => Shape::ColResize,
                 Hit::Path(_) if self.geo.crumb(x, y).is_some() => Shape::Pointer,
                 Hit::Path(_) => Shape::Text,
+                Hit::Side if self.geo.places.iter().any(|(r, _)| draw::inside(r, x, y)) => Shape::Pointer,
                 _ => Shape::Default,
             }
         };
@@ -4279,6 +4590,19 @@ impl App {
         } else {
             None
         };
+        let place = if self.dialog.is_none() && self.menu.is_none() && self.popup.is_none() {
+            self.geo
+                .places
+                .iter()
+                .find(|(r, _)| draw::inside(r, x, y))
+                .map(|(_, i)| *i)
+        } else {
+            None
+        };
+        if place != self.place_hover {
+            self.place_hover = place;
+            self.redraw();
+        }
         if crumb != self.crumb {
             self.crumb = crumb;
             self.redraw();
@@ -4719,6 +5043,39 @@ fn mounted_drives() -> Vec<PathBuf> {
     out
 }
 
+/// Mount points of network file systems (NFS, SMB, sshfs, …), from mountinfo.
+fn network_mounts() -> std::collections::HashSet<PathBuf> {
+    let Ok(text) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        return Default::default();
+    };
+    network_in(&text)
+}
+
+fn network_in(mountinfo: &str) -> std::collections::HashSet<PathBuf> {
+    const NETWORK: [&str; 9] = [
+        "nfs",
+        "nfs4",
+        "cifs",
+        "smb3",
+        "smbfs",
+        "fuse.sshfs",
+        "fuse.rclone",
+        "9p",
+        "ceph",
+    ];
+    mountinfo
+        .lines()
+        .filter_map(|l| {
+            let point = l.split(' ').nth(4)?;
+            // The file system's type comes after the " - " separator.
+            let kind = l.split(" - ").nth(1)?.split(' ').next()?;
+            NETWORK
+                .contains(&kind)
+                .then(|| PathBuf::from(unescape_mount(point)))
+        })
+        .collect()
+}
+
 /// Mount points in mountinfo have spaces and such as octal escapes (`\040`).
 pub(crate) fn unescape_mount(s: &str) -> String {
     let b = s.as_bytes();
@@ -4737,6 +5094,14 @@ pub(crate) fn unescape_mount(s: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `s` with its first letter in upper case.
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 /// The name of user or group `id` from `/etc/passwd` or `/etc/group`, else the number.
@@ -5277,6 +5642,17 @@ fn tidy(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_mounts_by_their_type() {
+        let info = "36 35 8:17 / /media/ola/PENDRIVE rw,nosuid shared:1 - vfat /dev/sdb1 rw\n\
+                    40 35 0:52 / /mnt/nas\\040foto rw shared:2 - cifs //nas/foto rw\n\
+                    41 35 0:53 / /mnt/kopie rw shared:3 - fuse.sshfs ola@host:/ rw\n";
+        let remote = network_in(info);
+        assert!(remote.contains(Path::new("/mnt/nas foto")));
+        assert!(remote.contains(Path::new("/mnt/kopie")));
+        assert!(!remote.contains(Path::new("/media/ola/PENDRIVE")));
+    }
 
     #[test]
     fn typed_paths_tidied() {

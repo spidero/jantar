@@ -57,6 +57,7 @@ pub enum Message {
     Font(FontChoice),
     ConfirmTrash(bool),
     Remember(bool),
+    Sidebar(bool),
     SevenZip(String),
     Unrar(String),
     Rar(String),
@@ -151,6 +152,7 @@ impl AmberPage {
             Message::Font(c) => Write::Int(&["amber", "font_size"], i64::from(c.size)),
             Message::ConfirmTrash(on) => Write::Bool(&["amber", "confirm_trash"], on),
             Message::Remember(on) => Write::Bool(&["amber", "remember"], on),
+            Message::Sidebar(on) => Write::Bool(&["amber", "sidebar"], on),
             Message::SevenZip(v) => Write::Str(&["amber", "archivers", "sevenzip"], v),
             Message::Unrar(v) => Write::Str(&["amber", "archivers", "unrar"], v),
             Message::Rar(v) => Write::Str(&["amber", "archivers", "rar"], v),
@@ -254,6 +256,9 @@ impl AmberPage {
             checkbox(a.remember)
                 .label(t(Msg::AmberRemember))
                 .on_toggle(Message::Remember),
+            checkbox(a.sidebar)
+                .label(t(Msg::AmberSidebar))
+                .on_toggle(Message::Sidebar),
             rule::horizontal(1),
             text(t(Msg::AmberColumnsTitle)).size(18),
             checkbox(a.size_column)

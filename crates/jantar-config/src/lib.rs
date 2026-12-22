@@ -242,7 +242,9 @@ pub fn download_dir() -> Option<PathBuf> {
     xdg_user_dir("XDG_DOWNLOAD_DIR", "Downloads")
 }
 
-fn xdg_user_dir(key: &str, fallback: &str) -> Option<PathBuf> {
+/// A folder of `user-dirs.dirs` by its key (`XDG_MUSIC_DIR`, …), from the environment
+/// or that file, else `~/<fallback>`.
+pub fn xdg_user_dir(key: &str, fallback: &str) -> Option<PathBuf> {
     let home = home_dir()?;
     if let Some(dir) = std::env::var_os(key).filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(dir));

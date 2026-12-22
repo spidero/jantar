@@ -60,6 +60,8 @@ pub enum Cmd {
     SortSize,
     Hidden,
     Panels,
+    /// The sidebar on the left (`[amber] sidebar`).
+    Sidebar,
     /// View > Columns…: which plugins' columns the panels show.
     Columns,
     Menu,
@@ -159,6 +161,7 @@ pub const MENUS: [Menu; 5] = [
             item(Msg::HiddenFiles, "Ctrl+H", Cmd::Hidden),
             item(Msg::TwoPanels, "Ctrl+P", Cmd::Panels),
             item(Msg::Columns, "", Cmd::Columns),
+            item(Msg::Sidebar, "Ctrl+B", Cmd::Sidebar),
             None,
             item(Msg::Settings, "", Cmd::Settings),
         ],

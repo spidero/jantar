@@ -29,6 +29,8 @@ color = "#3a5a7a"
 [panel]
 length = "100%"
 widgets = ["launcher", "spacer", "clock"]
+[amber]
+sidebar = false         # the clicks below are measured without it
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     P=$SCRATCH/data/jantar/plugins

@@ -10,7 +10,7 @@ use jantar_xdg::{icons::Icons, mime::MimeDb};
 use tiny_skia::{Paint, Pixmap, PixmapPaint, Transform};
 
 use crate::dialog::{Dialog, Press};
-use crate::menu::{self, Cmd, MENUS, Popup};
+use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
 use crate::ops::{Job, Kind};
 use crate::panel::{Entry, Panel, SortKey};
 use crate::pathbar::{self, PathEdit};
@@ -74,7 +74,16 @@ pub struct Layout {
     pub panels: Vec<PanelBox>,
     /// Where the line between two panels can be dragged (a little wider than it).
     pub divider: Option<Rect>,
+    /// The sidebar on the left (`[amber] sidebar`), from the menu bar down to the key bar.
+    pub side: Option<Rect>,
+    /// Where the panels are: from `area_x`, `area_w` wide.
+    pub area_x: u32,
+    pub area_w: u32,
 }
+
+/// The sidebar's width, and the narrowest window that has one (logical pixels).
+pub const SIDEBAR_W: f32 = 210.0;
+pub const SIDEBAR_LEAST: f32 = 640.0;
 
 /// How far each panel can be narrowed: a share of the width.
 pub const SPLIT_MIN: f32 = 0.15;
@@ -91,6 +100,8 @@ pub enum Hit {
     Path(usize),
     /// The line between the panels.
     Divider,
+    /// The sidebar (what is on it: [`Geometry`]).
+    Side,
     /// Elsewhere on a panel.
     Panel(usize),
     Key(Cmd),
@@ -106,7 +117,18 @@ fn dp(s: f32, v: f32) -> u32 {
 impl Layout {
     /// The layout of a `w`×`h` buffer at scale `s`, showing panels `visible`, with a
     /// tab row when `tabs`; two panels share the width at `split` (the left one's part).
-    pub fn new(w: u32, h: u32, s: f32, font_px: f32, visible: &[usize], tabs: bool, split: f32) -> Self {
+    /// With `sidebar` (and room for it) the sidebar is on the left.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        w: u32,
+        h: u32,
+        s: f32,
+        font_px: f32,
+        visible: &[usize],
+        tabs: bool,
+        split: f32,
+        sidebar: bool,
+    ) -> Self {
         let px = font_px * s;
         let lh = line_height(px);
         let path_h = lh + dp(s, 12.0);
@@ -133,8 +155,16 @@ impl Layout {
             h: bar_h,
         };
         let gap = dp(s, 1.0).max(1);
+        let side = (sidebar && w >= dp(s, SIDEBAR_LEAST)).then(|| Rect {
+            x: 0,
+            y: menu_h,
+            w: dp(s, SIDEBAR_W),
+            h: bar.y.saturating_sub(menu_h),
+        });
+        let area_x = side.map_or(0, |r| r.w + gap);
+        let area_w = w.saturating_sub(area_x);
         let n = visible.len().max(1) as u32;
-        let room = w.saturating_sub(gap * (n - 1));
+        let room = area_w.saturating_sub(gap * (n - 1));
         let first = if n == 2 {
             (room as f32 * split.clamp(SPLIT_MIN, 1.0 - SPLIT_MIN)).round() as u32
         } else {
@@ -150,7 +180,7 @@ impl Layout {
             .iter()
             .enumerate()
             .map(|(i, &index)| {
-                let x = if i == 0 { 0 } else { first + gap };
+                let x = area_x + if i == 0 { 0 } else { first + gap };
                 PanelBox {
                     index,
                     x,
@@ -166,7 +196,7 @@ impl Layout {
             .collect();
         let grab = dp(s, 4.0);
         let divider = (n == 2).then(|| Rect {
-            x: first.saturating_sub(grab),
+            x: (area_x + first).saturating_sub(grab),
             y: menu_h,
             w: gap + 2 * grab,
             h: bar.y.saturating_sub(menu_h),
@@ -184,6 +214,9 @@ impl Layout {
             bar,
             panels,
             divider,
+            side,
+            area_x,
+            area_w,
         }
     }
 
@@ -208,6 +241,9 @@ impl Layout {
             .is_some_and(|d| inside(d, x as i32, y as i32))
         {
             return Hit::Divider;
+        }
+        if self.side.as_ref().is_some_and(|r| inside(r, x as i32, y as i32)) {
+            return Hit::Side;
         }
         for p in &self.panels {
             if x >= p.x && x < p.x + p.w {
@@ -258,6 +294,25 @@ pub struct Scene<'a> {
     pub date_column: bool,
     /// Columns' widths in characters (`[amber] widths`).
     pub widths: &'a std::collections::BTreeMap<String, u32>,
+    /// The sidebar's lines (`None`: a separator) and the one under the pointer.
+    pub places: &'a [Option<PopItem>],
+    pub place_hover: Option<usize>,
+    /// What the sidebar tells of the entry under the active panel's cursor.
+    pub info: Option<&'a Info>,
+}
+
+/// The entry under the active panel's cursor, as the sidebar tells of it.
+#[derive(Debug, Clone)]
+pub struct Info {
+    pub path: PathBuf,
+    pub name: String,
+    pub entry: Entry,
+    /// What it was read with: read again when they change.
+    pub size: u64,
+    pub mtime: i64,
+    pub arc: bool,
+    /// Its type, size, permissions, …: (what, the text).
+    pub rows: Vec<(Msg, String)>,
 }
 
 /// The line before a column's head, dragged to make the column wider or narrower.
@@ -316,6 +371,8 @@ pub struct Geometry {
     pub sugg_box: Option<Rect>,
     /// The folders of the path lines a click goes to (rectangle, panel, folder).
     pub crumbs: Vec<(Rect, usize, PathBuf)>,
+    /// The sidebar's places (rectangle, index in [`Scene::places`]).
+    pub places: Vec<(Rect, usize)>,
 }
 
 /// A spot of [`Geometry`] under the pointer.
@@ -344,6 +401,8 @@ pub enum Spot {
     Pop(usize),
     /// In the popup, not on a usable line.
     PopBox,
+    /// A place on the sidebar (index in [`Scene::places`]).
+    Place(usize),
     /// None of these: the layout says what is there.
     Other,
 }
@@ -396,6 +455,9 @@ impl Geometry {
         }
         if let Some(&(_, p, i)) = self.tabs.iter().find(|(r, _, _)| inside(r, x, y)) {
             return Spot::Tab(p, i);
+        }
+        if let Some(&(_, i)) = self.places.iter().find(|(r, _)| inside(r, x, y)) {
+            return Spot::Place(i);
         }
         if let Some(&(_, i)) = self.items.iter().find(|(r, _)| inside(r, x, y)) {
             return Spot::Item(i);
@@ -657,6 +719,9 @@ pub fn draw(
     for b in &lay.panels {
         draw_panel(pm, text, icons, look, lay, b, scene, &mut geo);
     }
+    if let Some(side) = lay.side {
+        draw_sidebar(pm, text, icons, look, lay, side, scene, &mut geo);
+    }
     if let Some(e) = scene.path_edit
         && let Some(b) = lay.panels.iter().find(|b| b.index == e.side)
     {
@@ -865,6 +930,158 @@ fn draw_tabs(
         text.draw(pm, &label, &style(look, small, fg), (x + pad) as i32, ty, clip);
         geo.tabs.push((clip, b.index, i));
         x += w + gap;
+    }
+}
+
+/// The sidebar: places to go to, and at the bottom what the entry under the active
+/// panel's cursor is.
+#[allow(clippy::too_many_arguments)]
+fn draw_sidebar(
+    pm: &mut Pixmap,
+    text: &mut Text,
+    icons: &mut IconCache,
+    look: &Look,
+    lay: &Layout,
+    side: Rect,
+    scene: &Scene,
+    geo: &mut Geometry,
+) {
+    let s = lay.s;
+    let bg = mix(look.bg, look.fg, 0.04);
+    fill(pm, side.x, side.y, side.w, side.h, bg);
+    let pad = dp(s, 8.0);
+    let line = dp(s, 1.0).max(1);
+    let small = lay.px * 0.86;
+    let small_lh = line_height(small);
+    let muted = mix(look.fg, bg, 0.45);
+    let bottom = side.y + side.h;
+
+    // The details first, from the bottom up, so the places know their room.
+    let mut places_end = bottom;
+    if let Some(info) = scene.info {
+        let icon_px = dp(s, 32.0);
+        let head_h = icon_px + 2 * pad;
+        let rows_h = info.rows.len() as u32 * (2 * small_lh + dp(s, 4.0));
+        let h = head_h + rows_h + pad;
+        // On a short window the places come first.
+        if h + dp(s, 120.0) <= side.h {
+            let top = bottom - h;
+            places_end = top;
+            fill(pm, side.x, top, side.w, line, mix(bg, look.fg, 0.15));
+            let clip = Rect {
+                x: side.x,
+                y: top,
+                w: side.w,
+                h,
+            };
+            let ix = side.x + pad;
+            let iy = top + pad;
+            if let Some(icon) = icons.get(info.path.parent().unwrap_or(Path::new("/")), &info.entry, icon_px)
+            {
+                pm.draw_pixmap(
+                    ix as i32,
+                    iy as i32,
+                    icon.as_ref(),
+                    &PixmapPaint::default(),
+                    Transform::identity(),
+                    None,
+                );
+            }
+            let nx = ix + icon_px + pad;
+            let st = style(look, lay.px, look.fg);
+            let name = text.ellipsize(&info.name, &st, (side.x + side.w).saturating_sub(nx + pad));
+            let ny = iy + icon_px.saturating_sub(lay.lh) / 2;
+            text.draw(pm, &name, &st, nx as i32, ny as i32, clip);
+            let mut y = top + head_h;
+            let width = side.w.saturating_sub(2 * pad);
+            for (what, value) in &info.rows {
+                let ls = style(look, small, muted);
+                text.draw(pm, tr(scene.lang, *what), &ls, ix as i32, y as i32, clip);
+                y += small_lh;
+                let vs = style(look, small, look.fg);
+                let value = text.ellipsize(value, &vs, width);
+                text.draw(pm, &value, &vs, ix as i32, y as i32, clip);
+                y += small_lh + dp(s, 4.0);
+            }
+        }
+    }
+
+    // The places: the one the active panel is in marked.
+    let here = &scene.panels[scene.active].dir;
+    let row_h = lay.row_h;
+    let icon_px = dp(s, 16.0);
+    let sep_h = dp(s, 9.0);
+    let clip = Rect {
+        x: side.x,
+        y: side.y,
+        w: side.w,
+        h: places_end.saturating_sub(side.y),
+    };
+    let mut y = side.y + dp(s, 4.0);
+    for (i, item) in scene.places.iter().enumerate() {
+        let Some(item) = item else {
+            if y + sep_h > places_end {
+                break;
+            }
+            fill(
+                pm,
+                side.x + pad,
+                y + sep_h / 2,
+                side.w.saturating_sub(2 * pad),
+                line,
+                mix(bg, look.fg, 0.15),
+            );
+            y += sep_h;
+            continue;
+        };
+        if y + row_h > places_end {
+            break;
+        }
+        let r = Rect {
+            x: side.x + dp(s, 4.0),
+            y,
+            w: side.w.saturating_sub(dp(s, 8.0)),
+            h: row_h,
+        };
+        let current = matches!(&item.act, PopAct::Go(d) if d == here);
+        let fg = if current {
+            fill(pm, r.x, r.y, r.w, r.h, look.accent);
+            on(look.accent)
+        } else {
+            if scene.place_hover == Some(i) {
+                fill(pm, r.x, r.y, r.w, r.h, mix(bg, look.fg, 0.1));
+            }
+            look.fg
+        };
+        let mut x = r.x + pad;
+        if let Some(icon) = item.icon.and_then(|n| icons.named(n, icon_px)) {
+            pm.draw_pixmap(
+                x as i32,
+                (y + row_h.saturating_sub(icon_px) / 2) as i32,
+                icon.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        x += icon_px + pad;
+        let mut right = r.x + r.w - pad;
+        if !item.key.is_empty() {
+            let ks = style(look, small, if current { fg } else { muted });
+            let kw = text.measure(&item.key, &ks).0;
+            right = right.saturating_sub(kw);
+            let ky = y + row_h.saturating_sub(small_lh) / 2;
+            text.draw(pm, &item.key, &ks, right as i32, ky as i32, clip);
+            right = right.saturating_sub(dp(s, 6.0));
+        }
+        let st = style(look, lay.px, fg);
+        let label = text.ellipsize(&item.label, &st, right.saturating_sub(x));
+        let ty = y + row_h.saturating_sub(lay.lh) / 2;
+        text.draw(pm, &label, &st, x as i32, ty as i32, clip);
+        if item.enabled {
+            geo.places.push((r, i));
+        }
+        y += row_h;
     }
 }
 
@@ -2070,7 +2287,7 @@ mod tests {
 
     #[test]
     fn hits() {
-        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5);
+        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5, false);
         assert_eq!(lay.panels.len(), 2);
         let p1 = lay.panels[1];
         assert_eq!(
@@ -2087,18 +2304,36 @@ mod tests {
         assert_eq!(lay.hit(1, lay.bar.y as i32 + 2), Hit::Key(Cmd::Keys));
         assert_eq!(lay.hit(5, 3), Hit::Menu);
         assert_eq!(lay.hit(999, lay.bar.y as i32 + 2), Hit::Key(Cmd::Quit));
-        let wide = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.7);
+        let wide = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.7, false);
         assert_eq!(
             (wide.panels[0].w, wide.panels[1].x, wide.panels[1].w),
             (699, 700, 300)
         );
-        let narrow = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.01);
+        let narrow = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.01, false);
         assert_eq!(narrow.panels[0].w, (999.0 * SPLIT_MIN).round() as u32);
-        let one = Layout::new(1000, 600, 1.0, 14.0, &[1], true, 0.7);
+        let one = Layout::new(1000, 600, 1.0, 14.0, &[1], true, 0.7, false);
         assert_eq!(one.panels[0].w, 1000);
         assert!(one.divider.is_none());
         assert_eq!(one.hit(900, one.panels[0].head_y as i32 + 2), Hit::Panel(1));
         assert!(one.tab_h > 0 && one.panels[0].top_y == one.menu.h + one.tab_h);
+    }
+
+    #[test]
+    fn the_sidebar_moves_the_panels_right() {
+        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5, true);
+        let side = lay.side.expect("a sidebar");
+        assert_eq!((side.x, side.w), (0, SIDEBAR_W as u32));
+        assert_eq!(lay.panels[0].x, side.w + 1);
+        assert_eq!(lay.panels[1].x + lay.panels[1].w, 1000);
+        assert_eq!(lay.hit(10, lay.panels[0].head_y as i32), Hit::Side);
+        // The line between the panels is in the middle of what they share.
+        let d = lay.divider.expect("a divider");
+        let middle = lay.area_x + lay.area_w / 2;
+        assert!(d.x < middle && middle < d.x + d.w);
+        // A narrow window has no room for it.
+        let narrow = Layout::new(600, 600, 1.0, 14.0, &[0, 1], false, 0.5, true);
+        assert!(narrow.side.is_none());
+        assert_eq!(narrow.panels[0].x, 0);
     }
 
     #[test]

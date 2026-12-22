@@ -1216,6 +1216,9 @@ pub struct Amber {
     /// Column widths in characters, as dragged at their heads: `size`, `date` or a
     /// plugin's `"<plugin>.<column>"`; a column not here has its usual width.
     pub widths: std::collections::BTreeMap<String, u32>,
+    /// The sidebar on the left: places, drives and what the file under the cursor is
+    /// (Ctrl+B switches).
+    pub sidebar: bool,
     /// Servers connected to lately, newest first (`sftp://user@host/path`, …); amber
     /// keeps them (never passwords), at most [`AMBER_SERVERS`].
     pub servers: Vec<String>,
@@ -1312,6 +1315,7 @@ impl Default for Amber {
             size_column: true,
             date_column: true,
             widths: std::collections::BTreeMap::new(),
+            sidebar: true,
             servers: Vec::new(),
         }
     }
