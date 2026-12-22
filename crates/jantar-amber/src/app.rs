@@ -1037,7 +1037,7 @@ impl App {
             ],
         );
         d.action = Action::About;
-        d.icon = Some("system-file-manager");
+        d.icon = Some("jantar-amber");
         d.buttons = vec![
             (tr(lang, Msg::Homepage).into(), Press::Accept),
             (tr(lang, Msg::Close).into(), Press::Cancel),
@@ -4778,6 +4778,13 @@ fn write_image(path: &Path) {
 }
 
 /// Start `program` and leave it running (reaped in a thread).
+/// Whether Jantar's settings are installed: amber also runs on its own (in another
+/// desktop), where View > Settings has nothing to open.
+fn settings_installed() -> bool {
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| jantar_config::find_program("jantar-settings", &["jantar-settings"]).is_some())
+}
+
 fn spawn_detached(program: &str, args: &[&str]) {
     match std::process::Command::new(program).args(args).spawn() {
         Ok(mut child) => {
@@ -5284,6 +5291,7 @@ fn state_of(
         Cmd::SortSize => (true, sorted(SortKey::Size)),
         Cmd::Hidden => (true, Some(p.show_hidden)),
         Cmd::Panels => (true, Some(!single)),
+        Cmd::Settings => (settings_installed(), None),
         _ => (true, None),
     };
     menu::State { enabled, checked }

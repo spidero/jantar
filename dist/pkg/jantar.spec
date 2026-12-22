@@ -78,4 +78,5 @@ cp -a %{staging}/. %{buildroot}/
 %license /usr/share/licenses/jantar-amber/LICENSE
 /usr/bin/jantar-amber
 /usr/share/applications/jantar-amber.desktop
+/usr/share/icons/hicolor/scalable/apps/jantar-amber.svg
 /usr/share/applications/jantar-mimeapps.list

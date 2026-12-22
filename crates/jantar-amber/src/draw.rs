@@ -481,6 +481,9 @@ impl Geometry {
     }
 }
 
+/// amber's icon (installed as `jantar-amber` in the hicolor theme).
+const OWN_ICON: &[u8] = include_bytes!("../../../dist/icons/jantar-amber.svg");
+
 /// File type icons, rendered once per size.
 pub struct IconCache {
     icons: Icons,
@@ -528,6 +531,13 @@ impl IconCache {
         self.size(px);
         let key = format!("#{name}");
         if !self.map.contains_key(&key) {
+            // amber's own icon is built in: a theme looking for it falls back to
+            // "jantar" (the name cut at its dash), Jantar's logo.
+            if name == "jantar-amber" {
+                let icon = jantar_xdg::icons::render_svg_data(OWN_ICON, px);
+                self.map.insert(key.clone(), icon);
+                return self.map.get(&key).and_then(Option::as_ref);
+            }
             // Some themes (Adwaita) have only the symbolic one.
             let found = self.icons.lookup_any(&[name, &format!("{name}-symbolic")], px, 1);
             let symbolic = found

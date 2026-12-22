@@ -46,7 +46,8 @@ Jantar runs on the [labwc](https://labwc.github.io/) compositor and is made of:
 - **jantar-settings:** the settings application.
 - **jantar-term:** a terminal with tabs, a drop-down mode and color schemes ([more](docs/terminal.md)).
 - **jantar-lock:** the screen locker; a matching login screen for SDDM.
-- **amber:** a two-panel file manager in the spirit of Total Commander (package `jantar-amber`).
+- **amber:** a two-panel file manager in the spirit of Total Commander (package `jantar-amber`). It also runs on
+  its own in another Wayland desktop (KDE Plasma, GNOME, Sway): install only `jantar-amber`.
 
 It is under active development; a compositor of our own (**jantar-wm**, on Smithay) is planned.
 
