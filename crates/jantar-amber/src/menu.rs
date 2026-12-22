@@ -131,7 +131,7 @@ pub const MENUS: [Menu; 5] = [
         &[
             item(Msg::Goto, "Ctrl+L", Cmd::Goto),
             item(Msg::Places, "Alt+F1", Cmd::Places),
-            item(Msg::Connect, "", Cmd::Connect),
+            item(Msg::Connect, "Ctrl+N", Cmd::Connect),
             item(Msg::Search, "Alt+F7", Cmd::Search),
             item(Msg::Sync, "", Cmd::Sync),
             item(Msg::Favourites, "Ctrl+D", Cmd::Favourites),

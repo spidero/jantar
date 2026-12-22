@@ -3231,7 +3231,8 @@ impl App {
         let mut d = Dialog::input(tr(lang, Msg::ConnectAsk).into(), first.clone(), Action::Connect);
         d.lines = lines;
         // The server in a window of its own: both panels on it, as if amber ran there.
-        d.check = Some((tr(lang, Msg::OpenInWindow).into(), self.connect_window));
+        // Unticked each time, so Ctrl+N connects in the active tab, as in Total Commander.
+        d.check = Some((tr(lang, Msg::OpenInWindow).into(), false));
         d.icon = Some("network-server");
         if !recent.is_empty() {
             // Up and Down pick one of the servers connected to lately.
@@ -4096,6 +4097,7 @@ impl App {
             Keysym::h | Keysym::H if ctrl => self.cmd(Cmd::Hidden),
             Keysym::p | Keysym::P if ctrl => self.cmd(Cmd::Panels),
             Keysym::b | Keysym::B if ctrl => self.cmd(Cmd::Sidebar),
+            Keysym::n | Keysym::N if ctrl => self.cmd(Cmd::Connect),
             Keysym::q | Keysym::Q if ctrl => self.cmd(Cmd::Quit),
             Keysym::r | Keysym::R if ctrl => self.cmd(Cmd::Reload),
             Keysym::l | Keysym::L if ctrl => self.cmd(Cmd::Goto),

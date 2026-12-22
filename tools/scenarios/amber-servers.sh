@@ -144,8 +144,9 @@ check "a wrong address is not connected to" '! grep -q "server: connecting" "$AL
 shot "$D/amber-servers-1-bad.png"
 keys key Return sleep 300
 
-# The dialog lists what the system has; the address of the test server.
-connect
+# The dialog lists what the system has; the address of the test server. Ctrl+N opens it
+# (as in Total Commander) and the server goes to the active panel, the other stays here.
+keys key ctrl+n sleep 600
 shot "$D/amber-servers-2-dialog.png"
 keys key ctrl+u type "sftp://test-server$SSHD/srv" sleep 200 key Return sleep 2500
 check "connecting with sshfs" 'grep -q "server: connecting to sftp://test-server/.* (Sshfs)" "$AL"'
