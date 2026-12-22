@@ -430,5 +430,6 @@
  "045d79ae": "título, autor, fechas, páginas u hojas de un documento",
  "953e87a5": "los archivos de un comprimido y su tamaño descomprimido, sin abrirlo",
  "51e3ea14": "el repositorio, la rama y el último commit de un archivo que está en él",
- "38bd4168": "El catálogo tiene también ebook-info, package-info, elf-info, cert-info, text-info, font-info y disk-image-info."
+ "38bd4168": "El catálogo tiene también ebook-info, package-info, elf-info, cert-info, text-info, font-info y disk-image-info.",
+ "e84fef27": "Amber, el gestor de archivos"
 }

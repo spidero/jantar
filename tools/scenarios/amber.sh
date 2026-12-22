@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # amber, the two-panel file manager, in headless labwc: both panels, marks, F5 copy to
-# the other panel, F7 new folder, F8 to the Trash (confirmed), one panel (Ctrl+P), F6 move,
+# the other panel, F7 new folder (the caret moved by arrows and a click), F8 to the Trash (confirmed), one panel (Ctrl+P), F6 move,
 # and the Trash opened from the desktop (in amber, one panel). Works only in a scratch folder.
 #
 #   tools/scenarios/amber.sh [--no-build]
@@ -82,6 +82,7 @@ H=$SCRATCH/home
 pass() { echo "PASS $1" >>"$RESULT"; }
 fail() { echo "FAIL $1" >>"$RESULT"; }
 check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
+ti() { $TI "$@" >>"$D/ti.log" 2>&1; }
 keys() { $TI key Shift_L sleep 400 "$@" >>"$D/ti.log" 2>&1; }
 
 $TI move 5 5 sleep 300 >>"$D/ti.log" 2>&1 # warm up the virtual pointer
@@ -106,13 +107,17 @@ keys key Return sleep 800
 check "copied to the other panel" '[[ -f $SCRATCH/kopie/skrypt.sh && -f $SCRATCH/kopie/zdjecie-gory.jpg ]]'
 check "originals stay" '[[ -f $H/skrypt.sh ]]'
 
-# F7: a new folder, typed in one call (the virtual keyboard goes away after it).
-keys key F7 sleep 300 type "Nowy" sleep 300 &
+# F7: a new folder, typed in one call (the virtual keyboard goes away after it); the
+# arrows move the caret in the line ("Nwy", two to the left, "o").
+keys key F7 sleep 300 type "Nwy" key Left key Left type "o" sleep 300 &
 K=$!
 sleep 1.1
 shot "$D/amber-4-newfolder.png"
 wait $K
-keys key Return sleep 500
+# A click at the line's start puts the caret there: Delete takes the "N", typed again
+# (with the caret still after "No" it would make "NoNy").
+ti move 360 267 sleep 200 click left sleep 300
+keys key Delete type "N" key Return sleep 500
 check "new folder" '[[ -d $H/Nowy ]]'
 
 # F8 on the new folder: asks first, Enter moves it to the Trash.

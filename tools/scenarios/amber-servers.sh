@@ -224,6 +224,17 @@ keys key Return sleep 3000
 check "a server picked from the list connects" 'grep -q "server: connecting to sftp://test-server$SSHD/srv (Sshfs)" "$AL" && mounted'
 keys key alt+F1 sleep 600 key Up sleep 200 key Return sleep 1500
 
+# Without a folder in the address: mounted from the server's root, shown in the home
+# folder there; ".." goes on up the server (not out to this computer).
+HOMEDIR=$(getent passwd "$(id -un)" | cut -d: -f6)
+connect
+keys key ctrl+u type "sftp://test-server" sleep 200 key Return sleep 3000
+check "no folder: the home folder" 'grep -q "server test-server: home folder $HOMEDIR$" "$AL"'
+keys key Home sleep 200 key Return sleep 1200
+check ".. goes up on the server" 'grep -q "panel 0: reading $RT/jantar/servers/test-server_$(dirname "$HOMEDIR")$" "$AL"'
+shot "$D/amber-servers-7b-home-up.png"
+keys key alt+F1 sleep 600 key Up sleep 200 key Return sleep 1500
+
 # WebDAV through gvfs: the login asked in amber's dialogs (the password as dots).
 connect
 keys key ctrl+u type "dav://127.0.0.1:$DAV_PORT/" sleep 200 key Return sleep 2500
@@ -247,7 +258,7 @@ check "the places disconnect it" '! dav_mounted'
 connect
 keys key ctrl+u type "sftp://test-server$SSHD/srv" sleep 300
 shot "$D/amber-servers-12-window-ask.png"
-$TI move 364 470 sleep 200 click left sleep 400 >>"$D/ti.log" 2>&1
+$TI move 364 496 sleep 200 click left sleep 400 >>"$D/ti.log" 2>&1
 keys key Return sleep 3500
 check "the server opens in a new window" 'grep -q "new window: $RT/jantar/servers/test-server" "$AL"'
 W=$(pgrep -f -- "jantar-amber --no-remember $RT/jantar/servers/")

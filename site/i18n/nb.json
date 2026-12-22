@@ -430,5 +430,6 @@
  "045d79ae": "tittel, forfatter, datoer, sider eller ark for et dokument",
  "953e87a5": "filene i et arkiv og størrelsen utpakket, uten å åpne det",
  "51e3ea14": "depotet, grenen og siste commit for en fil i det",
- "38bd4168": "Katalogen har også ebook-info, package-info, elf-info, cert-info, text-info, font-info og disk-image-info."
+ "38bd4168": "Katalogen har også ebook-info, package-info, elf-info, cert-info, text-info, font-info og disk-image-info.",
+ "e84fef27": "Amber, filbehandleren"
 }

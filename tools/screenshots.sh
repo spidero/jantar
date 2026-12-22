@@ -115,7 +115,7 @@ for e in "\$rt"/*; do
     case \${e##*/} in jantar | gvfs | doc) continue ;; esac
     add "\$e"
 done
-exec bwrap --die-with-parent "\${args[@]}" --ro-bind "$SCRATCH/passwd" /etc/passwd --ro-bind "$SCRATCH/group" /etc/group "\$@"
+exec bwrap --die-with-parent --unshare-pid "\${args[@]}" --ro-bind "$SCRATCH/passwd" /etc/passwd --ro-bind "$SCRATCH/group" /etc/group "\$@"
 SH
     chmod +x "$SCRATCH/bin/demo-sandbox"
     if ((build)); then
@@ -239,8 +239,11 @@ sleep 2
 $TI key Shift_L sleep 400 key Down sleep 200 key Down sleep 200 key Insert sleep 200 key Insert sleep 400 \
     >>"$D/ti.log" 2>&1
 shot "$OUT/amber.png"
+# amber must be gone before the next shots (the sandbox's processes end with it; the
+# demo folder in its arguments finds a straggler, never another amber).
 kill "$AP" 2>/dev/null
 wait "$AP" 2>/dev/null
+pkill -f -- "$HOME_DEMO/Pictures/Holidays" 2>/dev/null
 sleep 0.5
 
 # Settings pages.
