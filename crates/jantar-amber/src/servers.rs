@@ -963,7 +963,55 @@ fn mount_name(address: &Address) -> String {
         .collect()
 }
 
+/// An SFTP server without a folder in its address is mounted from its root and shown
+/// in the home folder there, so ".." goes on up the server instead of out of it.
 fn sshfs(address: &Address, tools: &Tools, talk: &Talk) -> Result<PathBuf, Option<String>> {
+    if !address.path.is_empty() {
+        return sshfs_mount(address, tools, talk);
+    }
+    let root = Address {
+        path: "/".to_owned(),
+        ..address.clone()
+    };
+    let point = sshfs_mount(&root, tools, talk)?;
+    Ok(home_on(&root, &point, &talk.stop).unwrap_or(point))
+}
+
+/// The home folder on the server mounted at `point` (from its root), asked of `sftp`
+/// through the mount's shared connection (it works on accounts limited to SFTP too).
+fn home_on(address: &Address, point: &Path, stop: &AtomicBool) -> Option<PathBuf> {
+    let socket = control_path(point).filter(|s| s.exists())?;
+    let user = address.user.as_ref().map(|u| format!("{u}@")).unwrap_or_default();
+    let mut cmd = Command::new("sftp");
+    cmd.args(ssh_config())
+        .args(["-q", "-b", "-", "-o", "ControlMaster=no", "-o", "BatchMode=yes"])
+        .arg("-o")
+        .arg(format!("ControlPath={}", socket.display()));
+    if let Some(p) = address.port {
+        cmd.args(["-P", &p.to_string()]);
+    }
+    let host = if address.host.contains(':') {
+        format!("[{}]", address.host)
+    } else {
+        address.host.clone()
+    };
+    cmd.arg("--").arg(format!("{user}{host}"));
+    let (ok, out, _) = run_for(cmd, Some("pwd\n"), stop, Some(Duration::from_secs(15))).ok()?;
+    let home = home_in(&out).filter(|_| ok)?;
+    let dir = point.join(home.trim_start_matches('/'));
+    log::info!("server {}: home folder {home}", address.label());
+    dir.is_dir().then_some(dir)
+}
+
+/// The folder in sftp's answer to `pwd` ("Remote working directory: /home/ola").
+fn home_in(out: &str) -> Option<&str> {
+    out.lines()
+        .find_map(|l| l.trim().strip_prefix("Remote working directory: "))
+        .map(str::trim)
+        .filter(|h| h.starts_with('/'))
+}
+
+fn sshfs_mount(address: &Address, tools: &Tools, talk: &Talk) -> Result<PathBuf, Option<String>> {
     let base = mounts_dir().ok_or_else(|| Some("XDG_RUNTIME_DIR".to_owned()))?;
     let point = base.join(mount_name(address));
     let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
@@ -1448,6 +1496,11 @@ mod tests {
         assert_eq!(Address::parse("sftp://ola@nas/~").expect("address").path, "");
         assert_eq!(Address::parse("smb://nas/~x").expect("address").path, "/~x");
         // Two folders of one server are two mounts.
+        assert_eq!(
+            home_in("sftp> pwd\nRemote working directory: /home/ola\n"),
+            Some("/home/ola")
+        );
+        assert_eq!(home_in("Connection closed"), None);
         let a = Address::parse("sftp://nas/srv/www").expect("address");
         let b = Address::parse("sftp://nas/home/ola").expect("address");
         assert_ne!(mount_name(&a), mount_name(&b));

@@ -3452,6 +3452,7 @@ impl App {
     /// Read the server's folder `dir` for panel `side` in a thread, then do `then`; after
     /// a moment "Reading…" shows, with a button that stops waiting.
     fn load(&mut self, side: usize, dir: PathBuf, then: Then) {
+        log::debug!("panel {side}: reading {}", dir.display());
         // A panel reads one folder at a time; the other panel's reading goes on.
         if let Some(old) = self.loading[side].take() {
             old.stop.store(true, Ordering::Relaxed);
