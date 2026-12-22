@@ -1174,7 +1174,8 @@ impl App {
             return;
         }
         if d.action == Action::Connect {
-            self.connect_window = d.check.as_ref().is_some_and(|c| c.1);
+            self.connect_window =
+                matches!(outcome, Outcome::Accept(_)) && d.check.as_ref().is_some_and(|c| c.1);
         }
         if d.action == Action::Quit {
             if matches!(outcome, Outcome::Accept(_)) {
@@ -2839,6 +2840,9 @@ impl App {
             |n| n.to_string_lossy().into_owned(),
         );
         let dir = e.dir || e.is_parent();
+        // Nothing is read from a server or a network share here, on the window's
+        // thread: one that stopped answering would hang it.
+        let far = in_arc || servers::root_of(path).is_some() || on_network(path);
         let mut rows = Vec::new();
         let kind = if dir {
             tr(lang, Msg::FolderKind).to_string()
@@ -2851,10 +2855,7 @@ impl App {
         rows.push((Msg::Type, kind));
         if dir {
             // Counted only on this computer: a server's folder can take long.
-            if !in_arc
-                && servers::root_of(path).is_none()
-                && let Ok(read) = std::fs::read_dir(path)
-            {
+            if !far && let Ok(read) = std::fs::read_dir(path) {
                 let (mut files, mut folders) = (0usize, 0usize);
                 for d in read.flatten().take(100_000) {
                     if d.file_type().is_ok_and(|t| t.is_dir()) {
@@ -2875,7 +2876,7 @@ impl App {
         } else {
             rows.push((Msg::Size, tr::size(lang, e.size)));
         }
-        let meta = (!in_arc).then(|| std::fs::metadata(path).ok()).flatten();
+        let meta = (!far).then(|| std::fs::metadata(path).ok()).flatten();
         if let Some(meta) = &meta {
             let mode = meta.mode();
             rows.push((
@@ -2900,6 +2901,7 @@ impl App {
             rows.push((Msg::Modified, draw::date(mtime)));
         }
         if e.link
+            && !far
             && let Ok(to) = std::fs::read_link(path)
         {
             rows.push((Msg::LinkTo, to.display().to_string()));
@@ -3313,6 +3315,9 @@ impl App {
     /// Mount the server at `line` in a thread; the active panel shows it once mounted.
     fn connect(&mut self, line: &str) {
         let lang = self.lang;
+        // "Open in a new window" is for the connection the dialog asked for, not for a
+        // later one from the places or "Connect again".
+        let window = std::mem::take(&mut self.connect_window);
         if line.trim().is_empty() {
             return;
         }
@@ -3356,7 +3361,7 @@ impl App {
             stop: stop.clone(),
             name: address.label(),
             side: self.active,
-            window: self.connect_window,
+            window,
         });
         servers::connect(
             address,
@@ -5231,28 +5236,52 @@ fn network_mounts() -> std::collections::HashSet<PathBuf> {
 }
 
 fn network_in(mountinfo: &str) -> std::collections::HashSet<PathBuf> {
-    const NETWORK: [&str; 9] = [
-        "nfs",
-        "nfs4",
-        "cifs",
-        "smb3",
-        "smbfs",
-        "fuse.sshfs",
-        "fuse.rclone",
-        "9p",
-        "ceph",
-    ];
+    mounts_in(mountinfo)
+        .into_iter()
+        .filter(|(_, kind)| !local_kind(kind))
+        .map(|(point, _)| point)
+        .collect()
+}
+
+/// Mount points and their file systems' types, from mountinfo.
+fn mounts_in(mountinfo: &str) -> Vec<(PathBuf, String)> {
     mountinfo
         .lines()
         .filter_map(|l| {
             let point = l.split(' ').nth(4)?;
             // The file system's type comes after the " - " separator.
             let kind = l.split(" - ").nth(1)?.split(' ').next()?;
-            NETWORK
-                .contains(&kind)
-                .then(|| PathBuf::from(unescape_mount(point)))
+            Some((PathBuf::from(unescape_mount(point)), kind.to_owned()))
         })
         .collect()
+}
+
+/// File systems on this computer's own disks or memory. Any other type (NFS, SMB,
+/// sshfs, s3fs, davfs, …) may hang when its server stops answering, so amber reads
+/// nothing there on the window's thread.
+fn local_kind(kind: &str) -> bool {
+    const LOCAL: [&str; 29] = [
+        "ext2", "ext3", "ext4", "xfs", "btrfs", "bcachefs", "f2fs", "jfs", "reiserfs", "nilfs2", "zfs",
+        "vfat", "msdos", "exfat", "ntfs", "ntfs3", "fuseblk", "hfs", "hfsplus", "apfs", "udf", "iso9660",
+        "squashfs", "erofs", "overlay", "tmpfs", "ramfs", "devtmpfs", "proc",
+    ];
+    LOCAL.contains(&kind)
+}
+
+/// Whether `path` lies on a file system that is not local (see [`local_kind`]).
+fn on_network(path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        return false;
+    };
+    on_network_in(&text, path)
+}
+
+fn on_network_in(mountinfo: &str, path: &Path) -> bool {
+    mounts_in(mountinfo)
+        .into_iter()
+        .filter(|(point, _)| path.starts_with(point))
+        .max_by_key(|(point, _)| point.as_os_str().len())
+        .is_some_and(|(_, kind)| !local_kind(&kind))
 }
 
 /// Mount points in mountinfo have spaces and such as octal escapes (`\040`).
@@ -5832,6 +5861,20 @@ mod tests {
         assert!(remote.contains(Path::new("/mnt/nas foto")));
         assert!(remote.contains(Path::new("/mnt/kopie")));
         assert!(!remote.contains(Path::new("/media/ola/PENDRIVE")));
+        // Types not known to be local count as remote too.
+        let more = "50 35 0:60 / /mnt/s3 rw shared:4 - fuse.s3fs s3fs rw\n";
+        assert!(network_in(more).contains(Path::new("/mnt/s3")));
+    }
+
+    #[test]
+    fn a_path_is_on_the_mount_nearest_to_it() {
+        let info = "1 0 8:2 / / rw shared:1 - ext4 /dev/sda2 rw\n\
+                    2 1 0:40 / /mnt/nas rw shared:2 - nfs4 nas:/srv rw\n\
+                    3 2 8:17 / /mnt/nas/usb rw shared:3 - vfat /dev/sdb1 rw\n";
+        assert!(!on_network_in(info, Path::new("/home/ola/a.txt")));
+        assert!(on_network_in(info, Path::new("/mnt/nas/photos")));
+        assert!(!on_network_in(info, Path::new("/mnt/nas/usb/x")));
+        assert!(!on_network_in(info, Path::new("/mnt/nasty")));
     }
 
     #[test]

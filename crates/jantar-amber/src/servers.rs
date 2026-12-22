@@ -510,7 +510,15 @@ impl Remote {
         };
         let stop = AtomicBool::new(false);
         let (ok, _, _) = run(remote.ssh(&["-O", "check"]), None, &stop).ok()?;
-        ok.then_some(remote)
+        if !ok {
+            return None;
+        }
+        // An account that may only use SFTP (ForceCommand internal-sftp) answers every
+        // command with success and runs none: asked to say a word, it says nothing.
+        let mut probe = remote.ssh(&["-T"]);
+        probe.arg("echo jantar-shell-ok");
+        let (ok, out, _) = run_for(probe, None, &stop, Some(Duration::from_secs(10))).ok()?;
+        (ok && out.contains("jantar-shell-ok")).then_some(remote)
     }
 
     fn ssh(&self, extra: &[&str]) -> Command {
@@ -519,6 +527,8 @@ impl Remote {
             .arg("-S")
             .arg(&self.socket)
             .args(["-o", "ControlMaster=no", "-o", "BatchMode=yes"])
+            // The command is amber's own, whatever ~/.ssh/config asks to run there.
+            .args(["-o", "RemoteCommand=none"])
             .args(extra)
             .args(["--", &self.target]);
         cmd
@@ -545,17 +555,22 @@ impl Remote {
     /// until done or `stop`.
     pub fn run(&self, words: &[&str], stop: &AtomicBool) -> std::io::Result<()> {
         let line = words.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ");
-        let mut cmd = self.ssh(&[]);
+        // In a terminal of its own there: when amber stops waiting (Stop), the
+        // connection's end hangs the terminal up and the command ends with it, instead
+        // of copying or deleting on to the end.
+        let mut cmd = self.ssh(&["-tt", "-q"]);
         cmd.arg(&line);
         log::info!("on the server {}: {line}", self.target);
-        let (ok, _, err) = run_for(cmd, None, stop, None)?;
+        let (ok, out, err) = run_for(cmd, None, stop, None)?;
         if stop.load(Ordering::Relaxed) {
             return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
         }
         if ok {
             Ok(())
         } else {
-            Err(std::io::Error::other(last_line(&err)))
+            // The terminal brings the command's errors on its output.
+            let said = if err.trim().is_empty() { &out } else { &err };
+            Err(std::io::Error::other(last_line(said)))
         }
     }
 }

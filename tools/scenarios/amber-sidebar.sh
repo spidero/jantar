@@ -3,7 +3,7 @@
 # takes the active panel there; a folder is added by the right button and taken off the
 # same way; at the bottom what the file under the cursor is (type, size, permissions,
 # owner), and what a plugin with details adds; Ctrl+B hides it and keeps that in
-# [amber] sidebar. Works only in a scratch folder.
+# [amber] sidebar; a menu's item over it runs. Works only in a scratch folder.
 #
 #   tools/scenarios/amber-sidebar.sh [--no-build]
 #
@@ -134,5 +134,13 @@ check "no place without the sidebar" '[ "$(grep -c "sidebar: " "$AL")" = 2 ]'
 keys key ctrl+b
 sleep 0.8
 check "Ctrl+B shows it again" 'grep -q "^sidebar = true" "$CONF"'
+# An open menu lies over the sidebar: a click on its item runs the item, not the place
+# under it (File > New folder, over the file system's row).
+ti move 175 56 sleep 200 click left sleep 600
+shot "$D/amber-sidebar-8-menu.png"
+ti move 220 304 sleep 200 click left sleep 600
+keys type z-menu key Return
+sleep 0.8
+check "a menu's item over the sidebar runs" '[ -d "$H/Dokumenty/projekt/z-menu" ]'
 check "amber still runs" 'kill -0 $A 2>/dev/null'
 kill $A 2>/dev/null

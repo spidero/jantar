@@ -458,14 +458,15 @@ impl Geometry {
         if let Some(&(_, p, i)) = self.tabs.iter().find(|(r, _, _)| inside(r, x, y)) {
             return Spot::Tab(p, i);
         }
-        if let Some(&(_, i)) = self.places.iter().find(|(r, _)| inside(r, x, y)) {
-            return Spot::Place(i);
-        }
+        // An open menu lies over the sidebar: its items come first.
         if let Some(&(_, i)) = self.items.iter().find(|(r, _)| inside(r, x, y)) {
             return Spot::Item(i);
         }
         if self.dropdown.as_ref().is_some_and(|r| inside(r, x, y)) {
             return Spot::Dropdown;
+        }
+        if let Some(&(_, i)) = self.places.iter().find(|(r, _)| inside(r, x, y)) {
+            return Spot::Place(i);
         }
         if let Some(i) = self.titles.iter().position(|r| inside(r, x, y)) {
             return Spot::Title(i);
@@ -1438,7 +1439,7 @@ fn draw_panel(
         let half = dp(s, 4.0);
         Edge {
             rect: Rect {
-                x: (left - before).saturating_sub(half),
+                x: left.saturating_sub(before).saturating_sub(half),
                 y: b.head_y,
                 w: 2 * half,
                 h: b.rows_y - b.head_y,
