@@ -352,5 +352,10 @@ return p
 The catalog has `image-info` (dimensions and the date taken; in the details also the
 camera, lens, exposure and GPS place), `music-info` (a song's tags, length and sound),
 `pdf-info` (title, author, pages, page size, program), `video-info` (resolution, length,
-codecs, sound tracks, subtitles), `markdown` and `json`.
+codecs, sound tracks, subtitles), `office-info` (documents), `ebook-info`, `archive-info`
+(files and sizes without unpacking), `package-info` (DEB, RPM, AppImage), `elf-info`
+(programs and libraries), `cert-info` (certificates and when they expire), `text-info`
+(lines, words, encoding), `git-info` (the repository, branch and last commit of any file
+in one), `font-info`, `disk-image-info` (ISO, partitions, file systems, qcow2), `markdown`
+and `json`.
 
