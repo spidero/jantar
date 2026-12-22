@@ -144,9 +144,9 @@ check "the Amber page runs" 'kill -0 $SP 2>/dev/null'
 # The plugins' columns are at the bottom of the page.
 $TI move 700 400 sleep 200 scroll 10 sleep 600 >>"$D/ti.log" 2>&1
 shot "$D/plugins-7b-amber-page-columns.png"
-click 483 148 # Taken — Image information
+click 483 185 # Taken — Image information
 check "the Amber page adds a column after the others" 'grep -q "^columns = \[\"image-info.size\", \"image-info.taken\"\]" "$TOML"'
-click 483 117 # Dimensions — Image information
+click 483 154 # Dimensions — Image information
 check "and hides one" 'grep -q "^columns = \[\"image-info.taken\"\]" "$TOML"'
 shot "$D/plugins-8-amber-page-ticked.png"
 rm -rf "$PLUGINS/image-info"

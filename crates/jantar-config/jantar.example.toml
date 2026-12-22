@@ -28,6 +28,7 @@ sort = "name"              # name | ext | size | date
 sort_reverse = false
 font_size = 0              # points; 0 = [theme] font_size
 confirm_trash = true       # ask before moving files to the Trash
+confirm_quit = true        # ask before quitting (F10, Ctrl+Q)
 remember = true            # open the tabs and folders of the last session
 favourites = []            # favourite folders (Ctrl+D): "~/..." or absolute paths
 columns = []               # plugins' columns (View > Columns): "<plugin>.<column>"

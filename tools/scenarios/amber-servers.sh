@@ -52,6 +52,7 @@ length = "100%"
 widgets = ["launcher", "spacer", "clock"]
 [amber]
 sidebar = false         # the clicks below are measured without it
+confirm_quit = false    # F10 quits at once
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     # The server: sshd as the user on a free port, key login only.

@@ -1201,6 +1201,8 @@ pub struct Amber {
     pub font_size: Bounded<0, 72>,
     /// Ask before moving files to the Trash (F8, Delete).
     pub confirm_trash: bool,
+    /// Ask before quitting (F10, Ctrl+Q); the question's "Do not ask again" turns it off.
+    pub confirm_quit: bool,
     /// Open the tabs and folders of the last session (kept in `~/.local/state/jantar/`).
     pub remember: bool,
     /// Favourite folders (Ctrl+D), in order: `~/...` or absolute paths.
@@ -1308,6 +1310,7 @@ impl Default for Amber {
             sort_reverse: false,
             font_size: Bounded::new(0),
             confirm_trash: true,
+            confirm_quit: true,
             remember: true,
             favourites: Vec::new(),
             archivers: AmberArchivers::default(),

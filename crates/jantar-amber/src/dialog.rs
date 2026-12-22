@@ -20,6 +20,8 @@ pub enum Action {
     Conflict,
     /// About: its first button opens the home page.
     About,
+    /// Quit amber (its box: do not ask again).
+    Quit,
     /// Mark (true) or unmark the files matching the typed masks.
     Mask(bool),
     /// The properties of this entry (its size is counted while it is open).

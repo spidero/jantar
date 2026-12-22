@@ -56,6 +56,7 @@ pub enum Message {
     Reverse(bool),
     Font(FontChoice),
     ConfirmTrash(bool),
+    ConfirmQuit(bool),
     Remember(bool),
     Sidebar(bool),
     SevenZip(String),
@@ -151,6 +152,7 @@ impl AmberPage {
             Message::Reverse(on) => Write::Bool(&["amber", "sort_reverse"], on),
             Message::Font(c) => Write::Int(&["amber", "font_size"], i64::from(c.size)),
             Message::ConfirmTrash(on) => Write::Bool(&["amber", "confirm_trash"], on),
+            Message::ConfirmQuit(on) => Write::Bool(&["amber", "confirm_quit"], on),
             Message::Remember(on) => Write::Bool(&["amber", "remember"], on),
             Message::Sidebar(on) => Write::Bool(&["amber", "sidebar"], on),
             Message::SevenZip(v) => Write::Str(&["amber", "archivers", "sevenzip"], v),
@@ -253,6 +255,9 @@ impl AmberPage {
             checkbox(a.confirm_trash)
                 .label(t(Msg::AmberConfirmTrash))
                 .on_toggle(Message::ConfirmTrash),
+            checkbox(a.confirm_quit)
+                .label(t(Msg::AmberConfirmQuit))
+                .on_toggle(Message::ConfirmQuit),
             checkbox(a.remember)
                 .label(t(Msg::AmberRemember))
                 .on_toggle(Message::Remember),

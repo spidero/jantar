@@ -1176,6 +1176,12 @@ impl App {
         if d.action == Action::Connect {
             self.connect_window = d.check.as_ref().is_some_and(|c| c.1);
         }
+        if d.action == Action::Quit {
+            if matches!(outcome, Outcome::Accept(_)) {
+                self.quit_answered(d.check.as_ref().is_some_and(|c| c.1));
+            }
+            return;
+        }
         if d.action == Action::Connecting {
             if let Some(c) = self.connecting.take() {
                 c.stop.store(true, Ordering::Relaxed);
@@ -1589,7 +1595,7 @@ impl App {
                 let dir = self.panels[a].dir.clone();
                 self.clip_paste(dir);
             }
-            Cmd::Quit => self.exit = true,
+            Cmd::Quit => self.quit(),
         }
     }
 
@@ -1697,6 +1703,7 @@ impl App {
             | Action::Gone { .. }
             | Action::Comparing
             | Action::OpenWith { .. }
+            | Action::Quit
             | Action::Close => {}
         }
     }
@@ -2573,6 +2580,40 @@ impl App {
     }
 
     /// Ctrl+B: the sidebar shown or not, kept in `[amber] sidebar`.
+    /// F10: quit, after asking when [amber] confirm_quit says so.
+    fn quit(&mut self) {
+        if !self.prefs.confirm_quit {
+            self.exit = true;
+            return;
+        }
+        let lang = self.lang;
+        let mut d = Dialog::ask(
+            tr(lang, Msg::QuitAsk).into(),
+            Action::Quit,
+            tr(lang, Msg::Quit),
+            tr(lang, Msg::Cancel),
+        );
+        d.check = Some((tr(lang, Msg::DontAskAgain).into(), false));
+        d.icon = Some("dialog-question");
+        self.dialog = Some(d);
+    }
+
+    /// The quit question answered yes; its box ticked: never asked again.
+    fn quit_answered(&mut self, never_again: bool) {
+        if never_again {
+            self.prefs.confirm_quit = false;
+            log::info!("quit asked no more");
+            if let Some(path) = jantar_config::default_path() {
+                let result = jantar_config::edit::ConfigDoc::load(&path)
+                    .and_then(|mut doc| doc.change(|d| d.set(&["amber", "confirm_quit"], false)));
+                if let Err(e) = result {
+                    log::warn!("cannot keep [amber] confirm_quit: {e}");
+                }
+            }
+        }
+        self.exit = true;
+    }
+
     fn toggle_sidebar(&mut self) {
         let show = !self.prefs.sidebar;
         self.prefs.sidebar = show;
