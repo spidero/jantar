@@ -2765,16 +2765,29 @@ impl App {
         } else {
             p.dir.join(&e.name)
         };
-        if self
+        if !self
             .info
             .as_ref()
             .is_some_and(|i| i.path == path && i.size == e.size && i.mtime == e.mtime && i.arc == in_arc)
         {
+            let info = self.info_of(&path, e, in_arc);
+            log::debug!("details: {} {:?}", info.path.display(), info.rows);
+            self.info = Some(info);
+        }
+        // Plugins tell more about a file of the disk (they answer later: asked again at
+        // each drawing until then).
+        let Some(info) = self.info.as_mut() else { return };
+        if info.arc || info.entry.dir || info.entry.is_parent() {
             return;
         }
-        let info = self.info_of(&path, e, in_arc);
-        log::debug!("details: {} {:?}", info.path.display(), info.rows);
-        self.info = Some(info);
+        let mime = self.icons.mime_of(&info.name).map(str::to_owned);
+        let extra = self
+            .plugins
+            .details(&info.path, &info.name, info.size, info.mtime, mime);
+        if extra != info.extra {
+            log::debug!("details from plugins: {} {:?}", info.path.display(), extra);
+            info.extra = extra;
+        }
     }
 
     fn info_of(&self, path: &Path, e: &Entry, in_arc: bool) -> draw::Info {
@@ -2867,6 +2880,7 @@ impl App {
             mtime: e.mtime,
             arc: in_arc,
             rows,
+            extra: Vec::new(),
         }
     }
 

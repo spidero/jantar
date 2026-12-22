@@ -263,9 +263,10 @@ user. Install plugins only from sources you trust, as with any program.
 ## Plugins for amber
 
 A plugin can add **columns** to amber's panels (like the content plugins of Total
-Commander: a picture's dimensions, the date a photo was taken) and show files its own
-way in amber's **viewer** (F3: Markdown with headings, JSON indented). Its
-`plugin.toml` says so:
+Commander: a picture's dimensions, the date a photo was taken), show files its own
+way in amber's **viewer** (F3: Markdown with headings, JSON indented) and add
+**details** under the sidebar's (a song's artist and album, a PDF's pages, a photo's
+camera). Its `plugin.toml` says so:
 
 ```toml
 version = "1.0.0"
@@ -274,6 +275,7 @@ places = ["amber"]
 category = "images"
 match = ["image/*", "*.png", "*.jpg"]   # MIME types or name masks; none: every file
 preview = true                          # it has a view for the viewer
+details = true                          # it adds lines to the sidebar's details
 
 [[columns]]
 id = "size"                             # letters, digits, '-' and '_'
@@ -306,6 +308,11 @@ function p.preview(path, info)
   }
 end
 
+-- The sidebar's details of the file under the cursor: { what, text } pairs, or nil.
+function p.details(path, info)
+  return { { "Dimensions", "1920 × 1080" }, { "Camera", "Canon EOS R6" } }
+end
+
 return p
 ```
 
@@ -327,12 +334,23 @@ return p
   returns a string or a list of lines: strings and `{ text = …, style = … }` tables with
   the styles `head`, `muted` and `code` (anything else is plain text); at most 20000
   lines. Tab switches between the plugin's view and the file as it is.
-- amber starts a plugin only when one of its columns is shown, or when F3 first opens
-  one of its files: without plugins for amber, amber runs no Lua at all. The functions,
+- **Details** (Jantar 0.14.1): the sidebar's box at the bottom, about the file under the
+  active panel's cursor, gets the lines of every plugin with `details = true` whose
+  `match` fits, under amber's own (type, size, permissions…), in the plugins' order.
+  `details` returns `{ what, text }` pairs (at most 30; a pair with an empty text is
+  left out), in the interface language (`jantar.lang()`). amber asks once for each file
+  and its modification time, and only for files on disk (not folders, not files inside
+  archives); the answer comes a moment later. When the window is too short, the last
+  lines are left out.
+- amber starts a plugin only when one of its columns is shown, when F3 first opens
+  one of its files, or when its details are first wanted: without plugins for amber, amber runs no Lua at all. The functions,
   libraries and limits are the shell's (above); a plugin over a limit is turned off,
   amber goes on without its column or view and writes why in its log.
 - Each running plugin takes about 1 MB of memory (measured with `image-info` and
   `markdown`).
 
-The catalog has `image-info` (dimensions and the date taken), `markdown` and `json`.
+The catalog has `image-info` (dimensions and the date taken; in the details also the
+camera, lens, exposure and GPS place), `music-info` (a song's tags, length and sound),
+`pdf-info` (title, author, pages, page size, program), `video-info` (resolution, length,
+codecs, sound tracks, subtitles), `markdown` and `json`.
 

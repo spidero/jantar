@@ -653,7 +653,8 @@ impl PluginsPage {
         let mut card = column![head, row![space().width(ICON_GAP), places]].spacing(8);
         // amber: a switch for each column, and a word on the viewer.
         let columns = crate::amber_page::columns_of(&r.name, m, lang);
-        if !columns.is_empty() || (m.preview && m.shows_on(Place::Amber)) {
+        let amber_too = m.shows_on(Place::Amber);
+        if !columns.is_empty() || ((m.preview || m.details) && amber_too) {
             let mut amber = column![].spacing(8);
             for c in columns {
                 let key = c.key.clone();
@@ -664,8 +665,11 @@ impl PluginsPage {
                         .on_toggle(move |on| Message::AmberColumn(key.clone(), on)),
                 );
             }
-            if m.preview && m.shows_on(Place::Amber) {
+            if m.preview && amber_too {
                 amber = amber.push(text(t(Msg::AmberPreviewNote)).size(12).style(text::secondary));
+            }
+            if m.details && amber_too {
+                amber = amber.push(text(t(Msg::AmberDetailsNote)).size(12).style(text::secondary));
             }
             card = card.push(row![space().width(ICON_GAP), amber]);
         }

@@ -9,6 +9,9 @@
 //! asked `preview(path, info)`: nil leaves the file to the viewer, else the lines to
 //! show (a string, or a list of strings and `{ text = …, style = "head" }`; styles:
 //! head, muted, code).
+//! A plugin with `details = true` starts when the file under the cursor is one of its
+//! files and is asked `details(path, info)`: the lines it adds to the sidebar's details,
+//! a list of `{ "what", "text" }` pairs (nil or an empty list: nothing).
 //!
 //! Each running plugin has a thread of its own with a sandboxed engine (`jantar-lua`),
 //! so the window never waits for one. The window asks for the rows it shows; the thread
@@ -41,6 +44,13 @@ const MAX_CACHED: usize = 20_000;
 const MAX_PREVIEW_LINES: usize = 20_000;
 /// Characters of a line of a plugin's view kept.
 const MAX_PREVIEW_LINE: usize = 4000;
+/// Lines a plugin adds to the details kept.
+const MAX_DETAILS: usize = 30;
+/// Files whose details are kept; past this the cache starts over.
+const MAX_DETAILS_CACHED: usize = 200;
+
+/// Lines of the details: (what, the text).
+type Rows = Vec<(String, String)>;
 
 /// A column a plugin adds.
 #[derive(Debug, Clone, PartialEq)]
@@ -66,6 +76,8 @@ pub struct Installed {
     pub columns: Vec<Column>,
     /// It shows its files in the viewer.
     pub preview: bool,
+    /// It adds lines to the sidebar's details of its files.
+    pub details: bool,
     /// Its settings: the manifest's defaults under `[plugins.<name>]`.
     settings: toml::Table,
 }
@@ -140,6 +152,7 @@ pub fn installed(config: &Config, lang: Lang) -> Vec<Installed> {
                 settings: manifest.merged(&own),
                 matches: manifest.matches.clone(),
                 preview: manifest.preview,
+                details: manifest.details,
                 script,
                 columns,
                 name,
@@ -177,6 +190,13 @@ pub enum Answer {
         path: PathBuf,
         lines: Option<Vec<Line>>,
     },
+    /// The lines the plugin adds to the details of `path` (as of `mtime`): (what, text).
+    Details {
+        plugin: String,
+        path: PathBuf,
+        mtime: i64,
+        rows: Vec<(String, String)>,
+    },
     /// The plugin was turned off (over a limit, or failing again and again).
     Off { plugin: String },
 }
@@ -184,6 +204,7 @@ pub enum Answer {
 enum Msg {
     Ask(Vec<Ask>),
     Preview(Ask),
+    Details(Ask),
     Ran(Done),
     Stop,
 }
@@ -216,6 +237,10 @@ pub struct Plugins {
     cache: HashMap<(PathBuf, i64), HashMap<String, String>>,
     /// Asked and not answered yet: (plugin, path, mtime).
     pending: HashSet<(String, PathBuf, i64)>,
+    /// The details plugins added: (path, mtime) → (plugin → its lines).
+    details: HashMap<(PathBuf, i64), HashMap<String, Rows>>,
+    /// Details asked for and not answered yet: (plugin, path, mtime).
+    details_pending: HashSet<(String, PathBuf, i64)>,
     reports: Sender<Report>,
 }
 
@@ -228,6 +253,8 @@ impl Plugins {
             running: HashMap::new(),
             cache: HashMap::new(),
             pending: HashSet::new(),
+            details: HashMap::new(),
+            details_pending: HashSet::new(),
             reports,
         }
     }
@@ -262,7 +289,8 @@ impl Plugins {
             // A plugin whose script or settings changed starts again; one started for
             // the viewer stays while it is the same.
             let same = |p: &&Installed| p.name == *name && **p == r.plugin;
-            let keep = wanted.iter().any(same) || installed.iter().any(|p| p.preview && same(&p));
+            let keep =
+                wanted.iter().any(same) || installed.iter().any(|p| (p.preview || p.details) && same(&p));
             if !keep {
                 changed.push(name.clone());
             }
@@ -285,6 +313,11 @@ impl Plugins {
             }
             self.cache.retain(|_, cells| !cells.is_empty());
             self.pending.retain(|(plugin, _, _)| !changed.contains(plugin));
+            for lines in self.details.values_mut() {
+                lines.retain(|plugin, _| !changed.contains(plugin));
+            }
+            self.details_pending
+                .retain(|(plugin, _, _)| !changed.contains(plugin));
         }
     }
 
@@ -393,6 +426,54 @@ impl Plugins {
         Some((p.name.clone(), p.title.clone()))
     }
 
+    /// The lines plugins added to the details of the file at `path` (as of `mtime`), in
+    /// the plugins' order; plugins with such files are asked (started when they are not
+    /// running) the first time.
+    pub fn details(
+        &mut self,
+        path: &Path,
+        name: &str,
+        size: u64,
+        mtime: i64,
+        mime: Option<String>,
+    ) -> Vec<(String, String)> {
+        let key = (path.to_path_buf(), mtime);
+        let mut out = Vec::new();
+        for p in &self.installed {
+            if !p.details || !p.is_for(name, mime.as_deref()) {
+                continue;
+            }
+            if let Some(lines) = self.details.get(&key).and_then(|d| d.get(&p.name)) {
+                out.extend(lines.iter().cloned());
+                continue;
+            }
+            let asked = (p.name.clone(), key.0.clone(), mtime);
+            if self.details_pending.contains(&asked) || self.running.get(&p.name).is_some_and(|r| r.off) {
+                continue;
+            }
+            if !self.running.contains_key(&p.name) {
+                let r = start(p, self.lang, self.reports.clone());
+                self.running.insert(p.name.clone(), r);
+            }
+            let Some(r) = self.running.get(&p.name) else {
+                continue;
+            };
+            let ask = Ask {
+                path: key.0.clone(),
+                name: name.to_owned(),
+                size,
+                mtime,
+                mime: mime.clone(),
+                ids: Vec::new(),
+            };
+            // Busy: asked again at a later drawing.
+            if r.inbox.try_send(Msg::Details(ask)).is_ok() {
+                self.details_pending.insert(asked);
+            }
+        }
+        out
+    }
+
     /// A plugin answered; true when something shown may have changed.
     pub fn answered(&mut self, answer: Answer) -> bool {
         match answer {
@@ -416,11 +497,33 @@ impl Plugins {
                 true
             }
             Answer::Preview { .. } => true,
+            Answer::Details {
+                plugin,
+                path,
+                mtime,
+                rows,
+            } => {
+                if !self
+                    .details_pending
+                    .remove(&(plugin.clone(), path.clone(), mtime))
+                {
+                    return false;
+                }
+                if self.details.len() >= MAX_DETAILS_CACHED {
+                    self.details.clear();
+                }
+                self.details
+                    .entry((path, mtime))
+                    .or_default()
+                    .insert(plugin, rows);
+                true
+            }
             Answer::Off { plugin } => {
                 if let Some(r) = self.running.get_mut(&plugin) {
                     r.off = true;
                 }
                 self.pending.retain(|(p, _, _)| *p != plugin);
+                self.details_pending.retain(|(p, _, _)| *p != plugin);
                 true
             }
         }
@@ -569,6 +672,28 @@ fn serve(
                     lines,
                 }));
             }
+            Ok(Msg::Details(a)) => {
+                let rows = if engine.failed() {
+                    Vec::new()
+                } else {
+                    match details(&mut engine, &a) {
+                        Ok(rows) => {
+                            engine.succeeded();
+                            rows
+                        }
+                        Err(e) => {
+                            after(&mut engine, Err(e));
+                            Vec::new()
+                        }
+                    }
+                };
+                let _ = reports.send(Report::Plugin(Answer::Details {
+                    plugin: name.clone(),
+                    path: a.path,
+                    mtime: a.mtime,
+                    rows,
+                }));
+            }
             Ok(Msg::Ran(done)) => {
                 if let Some(r) = engine.finish(done) {
                     after(&mut engine, r);
@@ -605,6 +730,41 @@ fn preview(engine: &mut Engine, a: &Ask) -> Result<Option<Vec<Line>>, String> {
     let path = a.path.to_string_lossy().into_owned();
     let v: Option<Value> = engine.call_with("preview", (path.as_str(), info))?;
     preview_lines(v.unwrap_or(Value::Nil))
+}
+
+/// `details(path, info)`: the lines added to the details, (what, text).
+fn details(engine: &mut Engine, a: &Ask) -> Result<Vec<(String, String)>, String> {
+    let info = info_table(engine.lua(), a).map_err(|e| e.to_string())?;
+    let path = a.path.to_string_lossy().into_owned();
+    let v: Option<Value> = engine.call_with("details", (path.as_str(), info))?;
+    details_rows(v.unwrap_or(Value::Nil))
+}
+
+/// What `details` returned as lines: nil, or a list of `{ what, text }` pairs; a pair
+/// with an empty text is left out.
+fn details_rows(v: Value) -> Result<Vec<(String, String)>, String> {
+    let t = match v {
+        Value::Nil => return Ok(Vec::new()),
+        Value::Table(t) => t,
+        other => {
+            return Err(format!(
+                "details: a list of pairs or nil, not {}",
+                other.type_name()
+            ));
+        }
+    };
+    let mut rows = Vec::new();
+    for item in t.sequence_values::<Value>() {
+        let Value::Table(pair) = item.map_err(|e| e.to_string())? else {
+            return Err("details: each line is a { what, text } pair".into());
+        };
+        let what = cell_text(pair.get(1).map_err(|e| e.to_string())?);
+        let text = cell_text(pair.get(2).map_err(|e| e.to_string())?);
+        if !text.is_empty() && rows.len() < MAX_DETAILS {
+            rows.push((what, text));
+        }
+    }
+    Ok(rows)
 }
 
 /// What `preview` returned as lines: nil → None; a string; a list of strings and
@@ -735,6 +895,36 @@ mod tests {
         );
         assert_eq!(preview(&mut engine, &ask("none.md")).expect("nil"), None);
         assert!(preview(&mut engine, &ask("bad.md")).is_err());
+    }
+
+    #[test]
+    fn a_plugin_tells_details() {
+        let mut engine = Engine::new(Options::new("test", Lang::En)).expect("a Lua state");
+        engine
+            .start(
+                r#"return { details = function(path, info)
+                    if info.name == "none.mp3" then return nil end
+                    if info.name == "bad.mp3" then return { "not a pair" } end
+                    return { { "Artist", "Ola" }, { "Empty", "" }, { "Year", 1999 }, { "Two\nlines", "a\nb" } }
+                end }"#,
+                &toml::Table::new(),
+            )
+            .expect("start");
+        let ask = |name: &str| Ask {
+            path: format!("/x/{name}").into(),
+            name: name.into(),
+            size: 3,
+            mtime: 1,
+            mime: None,
+            ids: Vec::new(),
+        };
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        assert_eq!(
+            details(&mut engine, &ask("a.mp3")).expect("lines"),
+            vec![pair("Artist", "Ola"), pair("Year", "1999"), pair("Two", "a")]
+        );
+        assert_eq!(details(&mut engine, &ask("none.mp3")).expect("nil"), Vec::new());
+        assert!(details(&mut engine, &ask("bad.mp3")).is_err());
     }
 
     #[test]

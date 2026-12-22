@@ -2,8 +2,8 @@
 # amber's sidebar: the home folder, its usual folders and the Trash on the left, a click
 # takes the active panel there; a folder is added by the right button and taken off the
 # same way; at the bottom what the file under the cursor is (type, size, permissions,
-# owner); Ctrl+B hides it and keeps that in [amber] sidebar. Works only in a scratch
-# folder.
+# owner), and what a plugin with details adds; Ctrl+B hides it and keeps that in
+# [amber] sidebar. Works only in a scratch folder.
 #
 #   tools/scenarios/amber-sidebar.sh [--no-build]
 #
@@ -38,6 +38,21 @@ DIRS
     printf 'hello\n' >"$H/a.txt"
     chmod 640 "$H/a.txt"
     printf 'report\n' >"$H/Dokumenty/raport.txt"
+    # A plugin with details of text files: its lines under amber's own.
+    P=$SCRATCH/data/jantar/plugins/about
+    mkdir -p "$P"
+    cat >"$P/plugin.toml" <<'TOML'
+version = "1.0.0"
+places = ["amber"]
+match = ["*.txt"]
+details = true
+TOML
+    cat >"$P/plugin.lua" <<'LUA'
+return { details = function(path, info)
+  local text = jantar.read_bytes(path, 0, 100) or ""
+  return { { "Words", select(2, text:gsub("%S+", "")) }, { "First", text:match("^%S*") } }
+end }
+LUA
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput \
             -p jantar-amber || exit 1
@@ -79,6 +94,7 @@ check "the home folder's details" 'grep -q "details: $H \[.*Katalogi: 4 · Pliki
 keys key Down key Down key Down key Down key Down
 sleep 0.5
 check "a file's details" 'grep -q "details: $H/a.txt \[(Type, \"[^\"]*\"), (Size, \"6 B\"), (Permissions, \"-rw-r----- (640)\")" "$AL"'
+check "a plugin adds its details" 'grep -q "details from plugins: $H/a.txt \[(\"Words\", \"1\"), (\"First\", \"hello\")\]" "$AL"'
 shot "$D/amber-sidebar-2-file.png"
 
 # A click on Dokumenty (the third place) takes the active panel there.

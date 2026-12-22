@@ -313,6 +313,8 @@ pub struct Info {
     pub arc: bool,
     /// Its type, size, permissions, …: (what, the text).
     pub rows: Vec<(Msg, String)>,
+    /// What plugins add (an album's title, a document's pages, …): (what, the text).
+    pub extra: Vec<(String, String)>,
 }
 
 /// The line before a column's head, dragged to make the column wider or narrower.
@@ -999,10 +1001,23 @@ fn draw_sidebar(
     if let Some(info) = scene.info {
         let icon_px = dp(s, 32.0);
         let head_h = icon_px + 2 * pad;
-        let rows_h = info.rows.len() as u32 * (2 * small_lh + dp(s, 4.0));
-        let h = head_h + rows_h + pad;
-        // On a short window the places come first.
-        if h + dp(s, 120.0) <= side.h {
+        let row_h = 2 * small_lh + dp(s, 4.0);
+        let room = side.h.saturating_sub(dp(s, 120.0) + head_h + pad);
+        // On a short window the places come first; plugins' lines that do not fit are
+        // left out.
+        let rows: Vec<(&str, &str)> = info
+            .rows
+            .iter()
+            .map(|(what, value)| (tr(scene.lang, *what), value.as_str()))
+            .chain(
+                info.extra
+                    .iter()
+                    .map(|(what, value)| (what.as_str(), value.as_str())),
+            )
+            .take((room / row_h.max(1)) as usize)
+            .collect();
+        let h = head_h + rows.len() as u32 * row_h + pad;
+        if rows.len() >= info.rows.len() {
             let top = bottom - h;
             places_end = top;
             fill(pm, side.x, top, side.w, line, mix(bg, look.fg, 0.15));
@@ -1032,9 +1047,9 @@ fn draw_sidebar(
             text.draw(pm, &name, &st, nx as i32, ny as i32, clip);
             let mut y = top + head_h;
             let width = side.w.saturating_sub(2 * pad);
-            for (what, value) in &info.rows {
+            for (what, value) in rows {
                 let ls = style(look, small, muted);
-                text.draw(pm, tr(scene.lang, *what), &ls, ix as i32, y as i32, clip);
+                text.draw(pm, what, &ls, ix as i32, y as i32, clip);
                 y += small_lh;
                 let vs = style(look, small, look.fg);
                 let value = text.ellipsize(value, &vs, width);
