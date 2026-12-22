@@ -155,6 +155,7 @@ version = "1.0"
 title = { en = "Weather", pl = "Pogoda" }
 description = { en = "Temperature from open-meteo.com", pl = "Temperatura z open-meteo.com" }
 places = ["panel", "desktop"]
+category = "information"   # where the settings and the website list it
 
 [[settings]]
 key = "city"
@@ -164,6 +165,12 @@ label = { en = "City", pl = "Miasto" }
 ```
 
 `init` then gets the defaults with your `[plugins.<name>]` values over them.
+
+`category` groups the plugin in the lists of the settings' Plugins page and of the website:
+`system` (the computer itself), `information` (weather, rates, calendars), `tools`, `media`,
+and for amber `images` and `documents`. Without one, or with a name Jantar does not know,
+the plugin is listed under Other. The lists are split in two as well: plugins for the panel
+and the desktop, and plugins for amber, by `places`.
 
 The script returns a table of functions. All of them are optional:
 
@@ -264,6 +271,7 @@ way in amber's **viewer** (F3: Markdown with headings, JSON indented). Its
 version = "1.0.0"
 title = { en = "Image information", pl = "Informacje o obrazach" }
 places = ["amber"]
+category = "images"
 match = ["image/*", "*.png", "*.jpg"]   # MIME types or name masks; none: every file
 preview = true                          # it has a view for the viewer
 

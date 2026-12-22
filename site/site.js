@@ -79,18 +79,46 @@ if (catalog && here && "fetch" in window) {
     .then((index) => {
       const plugins = (index.plugins || []).slice().sort((a, b) => say(a.title).localeCompare(say(b.title), lang));
       if (!plugins.length) return;
-      const list = document.createElement("ul");
-      list.className = "catalog-list";
-      for (const plugin of plugins) {
-        const item = document.createElement("li");
-        const title = document.createElement("strong");
-        title.textContent = say(plugin.title) || plugin.name;
-        const name = document.createElement("code");
-        name.textContent = `${plugin.name} ${plugin.version}`;
-        const text = document.createElement("p");
-        text.textContent = say(plugin.description);
-        item.append(title, name, text);
-        list.append(item);
+      // Labels in the page's language (translated with the page), by name.
+      const label = (name) => {
+        const li = document.querySelector(`[data-catalog-labels] [data-label="${name}"]`);
+        return li ? li.textContent : name;
+      };
+      // Two sections, panel and desktop then amber, each under its categories' headings;
+      // the order of jantar-config's Category, an unknown category under Other.
+      const categories = ["system", "information", "tools", "media", "images", "documents", "other"];
+      const sections = [
+        ["desktop", (p) => (p.places || []).some((x) => x === "panel" || x === "desktop")],
+        ["amber", (p) => (p.places || []).includes("amber")],
+      ];
+      const list = document.createElement("div");
+      list.className = "catalog";
+      for (const [section, holds] of sections) {
+        const mine = plugins.filter(holds);
+        if (!mine.length) continue;
+        const heading = document.createElement("h3");
+        heading.textContent = label(section);
+        list.append(heading);
+        for (const category of categories) {
+          const group = mine.filter((p) => (categories.includes(p.category) ? p.category : "other") === category);
+          if (!group.length) continue;
+          const name = document.createElement("h4");
+          name.textContent = label(category);
+          const items = document.createElement("ul");
+          items.className = "catalog-list";
+          for (const plugin of group) {
+            const item = document.createElement("li");
+            const title = document.createElement("strong");
+            title.textContent = say(plugin.title) || plugin.name;
+            const code = document.createElement("code");
+            code.textContent = `${plugin.name} ${plugin.version}`;
+            const text = document.createElement("p");
+            text.textContent = say(plugin.description);
+            item.append(title, code, text);
+            items.append(item);
+          }
+          list.append(name, items);
+        }
       }
       catalog.replaceWith(list);
     })

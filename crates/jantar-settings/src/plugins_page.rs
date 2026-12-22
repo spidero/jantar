@@ -16,7 +16,7 @@ use iced::widget::{
 };
 use iced::{Element, Length, Task};
 use jantar_config::edit::ConfigDoc;
-use jantar_config::plugin_manifest::{Manifest, Place, Setting, SettingKind};
+use jantar_config::plugin_manifest::{Category, Manifest, Place, Setting, SettingKind};
 use jantar_config::{Config, Lang, Tile, TileSize};
 use jantar_xdg::catalog::{self, Catalog, Entry, Index, Origin};
 use jantar_xdg::icons::Icons;
@@ -139,6 +139,68 @@ impl Filter {
             Filter::Amber => places.any(|p| p == "amber"),
         }
     }
+}
+
+impl Filter {
+    /// The sections the lists are split into: panel and desktop, then amber.
+    fn sections(self) -> &'static [Filter] {
+        match self {
+            Filter::All => &[Filter::Desktop, Filter::Amber],
+            Filter::Desktop => &[Filter::Desktop],
+            Filter::Amber => &[Filter::Amber],
+        }
+    }
+
+    fn title(self) -> Msg {
+        match self {
+            Filter::All => Msg::PluginsFilterAll,
+            Filter::Desktop => Msg::PluginsFilterDesktop,
+            Filter::Amber => Msg::PluginsSectionAmber,
+        }
+    }
+}
+
+fn category_name(c: Category) -> Msg {
+    match c {
+        Category::System => Msg::CategorySystem,
+        Category::Information => Msg::CategoryInformation,
+        Category::Tools => Msg::CategoryTools,
+        Category::Media => Msg::CategoryMedia,
+        Category::Images => Msg::CategoryImages,
+        Category::Documents => Msg::CategoryDocuments,
+        Category::Other => Msg::CategoryOther,
+    }
+}
+
+/// Plugins of one section under their categories' headings, in the categories' order
+/// (by title within one); none: None.
+fn grouped<'a>(
+    mut items: Vec<(Category, String, Element<'a, Message>)>,
+    lang: Lang,
+) -> Option<Element<'a, Message>> {
+    if items.is_empty() {
+        return None;
+    }
+    items.sort_by_key(|a| (a.0, a.1.to_lowercase()));
+    let mut list = column![].spacing(14);
+    let mut last = None;
+    for (c, _, item) in items {
+        if last != Some(c) {
+            last = Some(c);
+            list = list.push(
+                text(tr(lang, category_name(c)).to_uppercase())
+                    .size(11)
+                    .style(text::secondary),
+            );
+        }
+        list = list.push(item);
+    }
+    Some(list.into())
+}
+
+/// A section's heading (panel and desktop, or amber) when both are shown.
+fn section_heading<'a>(section: Filter, filter: Filter, lang: Lang) -> Option<Element<'a, Message>> {
+    (filter == Filter::All).then(|| text(tr(lang, section.title())).size(14).into())
 }
 
 fn place_name(p: Place) -> &'static str {
@@ -446,21 +508,38 @@ impl PluginsPage {
             .spacing(8),
         );
         page = page.push(heading(t(Msg::PluginsInstalled)));
-        let mut list = column![].spacing(14);
-        for r in loaded.rows.iter().filter(|r| {
-            self.filter
-                .passes(r.manifest.places.iter().map(|p| place_name(*p)))
-        }) {
-            let icon = r
-                .manifest
-                .icon
-                .as_ref()
-                .and_then(|i| loaded.icons.get(i))
-                .cloned()
-                .flatten();
-            list = list.push(self.installed_view(r, icon, config, lang));
+        for &section in self.filter.sections() {
+            let items = loaded
+                .rows
+                .iter()
+                .filter(|r| section.passes(r.manifest.places.iter().map(|p| place_name(*p))))
+                .map(|r| {
+                    let icon = r
+                        .manifest
+                        .icon
+                        .as_ref()
+                        .and_then(|i| loaded.icons.get(i))
+                        .cloned()
+                        .flatten();
+                    let title = match r.manifest.title.get(lang) {
+                        "" => r.name.clone(),
+                        s => s.to_owned(),
+                    };
+                    // An older copy without a category takes the catalog's.
+                    let category = match (r.manifest.category, self.index().and_then(|i| i.get(&r.name))) {
+                        (Category::Other, Some(e)) => Category::from_name(&e.category),
+                        (c, _) => c,
+                    };
+                    (category, title, self.installed_view(r, icon, config, lang))
+                })
+                .collect();
+            if let Some(list) = grouped(items, lang) {
+                if let Some(h) = section_heading(section, self.filter, lang) {
+                    page = page.push(h);
+                }
+                page = page.push(list);
+            }
         }
-        page = page.push(list);
 
         page = page.push(heading(t(Msg::PluginsAvailable)));
         page = page.push(self.catalog_view(loaded, lang));
@@ -701,16 +780,29 @@ impl PluginsPage {
             CatalogState::Ready(index) => index,
         };
         let have: HashSet<&str> = loaded.rows.iter().map(|r| r.name.as_str()).collect();
-        let mut list = column![].spacing(14);
+        let mut list = column![].spacing(16);
         let mut any = false;
-        for e in index
-            .plugins
-            .iter()
-            .filter(|e| !have.contains(e.name.as_str()))
-            .filter(|e| self.filter.passes(e.places.iter().map(String::as_str)))
-        {
-            any = true;
-            list = list.push(self.entry_view(e, lang));
+        for &section in self.filter.sections() {
+            let items = index
+                .plugins
+                .iter()
+                .filter(|e| !have.contains(e.name.as_str()))
+                .filter(|e| section.passes(e.places.iter().map(String::as_str)))
+                .map(|e| {
+                    let title = match catalog::text(&e.title, lang.code()) {
+                        "" => e.name.clone(),
+                        s => s.to_owned(),
+                    };
+                    (Category::from_name(&e.category), title, self.entry_view(e, lang))
+                })
+                .collect();
+            if let Some(group) = grouped(items, lang) {
+                any = true;
+                if let Some(h) = section_heading(section, self.filter, lang) {
+                    list = list.push(h);
+                }
+                list = list.push(group);
+            }
         }
         if !any {
             let m = if self.filter == Filter::All {
@@ -931,6 +1023,7 @@ const TEMPLATE_TOML: &str = r#"version = "0.1.0"
 title = "@NAME@"
 description = "My own plugin."
 places = ["panel", "desktop"]
+category = "other"
 
 [[settings]]
 key = "text"

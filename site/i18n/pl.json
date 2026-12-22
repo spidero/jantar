@@ -406,5 +406,13 @@
  "ec3380fe": "System Jantar",
  "7cff8b77": "Zainstalowany system nazywa się Jantar i ma nowsze jądro, firmware i sterowniki grafiki dla nowych laptopów i kart graficznych.",
  "ea03af3e": "Instalator nazywa się Zainstaluj Jantar, a komputer dostaje własną nazwę.",
- "43a5089e": "Nowa strona <a href=\"system.html\">System</a> mówi, co w nim jest; pytania kieruj do <a href=\"https://github.com/spidero/jantar/discussions\">wsparcia</a>."
+ "43a5089e": "Nowa strona <a href=\"system.html\">System</a> mówi, co w nim jest; pytania kieruj do <a href=\"https://github.com/spidero/jantar/discussions\">wsparcia</a>.",
+ "fa371c85": "Na pasek i pulpit",
+ "f09dc218": "Do Ambera, menedżera plików",
+ "0eb5ed50": "Informacje",
+ "4fa8cc86": "Narzędzia",
+ "0c77aeec": "Multimedia",
+ "09e871c9": "Obrazy",
+ "687c8286": "Dokumenty",
+ "6e6a6f20": "Inne"
 }

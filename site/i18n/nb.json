@@ -406,5 +406,13 @@
  "ec3380fe": "Jantar-systemet",
  "7cff8b77": "Det installerte systemet kaller seg Jantar og har nyere kjerne, fastvare og grafikkdrivere for nye bærbare og grafikkort.",
  "ea03af3e": "Installasjonsprogrammet heter Installer Jantar, og datamaskinen får et eget navn.",
- "43a5089e": "En ny side, <a href=\"system.html\">System</a>, forteller hva som er i det; spørsmål går til <a href=\"https://github.com/spidero/jantar/discussions\">støtte</a>."
+ "43a5089e": "En ny side, <a href=\"system.html\">System</a>, forteller hva som er i det; spørsmål går til <a href=\"https://github.com/spidero/jantar/discussions\">støtte</a>.",
+ "fa371c85": "For panelet og skrivebordet",
+ "f09dc218": "For Amber, filbehandleren",
+ "0eb5ed50": "Informasjon",
+ "4fa8cc86": "Verktøy",
+ "0c77aeec": "Medier",
+ "09e871c9": "Bilder",
+ "687c8286": "Dokumenter",
+ "6e6a6f20": "Annet"
 }

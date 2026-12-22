@@ -406,5 +406,13 @@
  "ec3380fe": "Le système Jantar",
  "7cff8b77": "Le système installé s’appelle Jantar et a un noyau, des firmwares et des pilotes graphiques plus récents pour les portables et cartes graphiques récents.",
  "ea03af3e": "L’installateur s’appelle Installer Jantar, et l’ordinateur reçoit un nom à lui.",
- "43a5089e": "Une nouvelle page, <a href=\"system.html\">Système</a>, dit ce qu’il contient ; les questions vont à l’<a href=\"https://github.com/spidero/jantar/discussions\">assistance</a>."
+ "43a5089e": "Une nouvelle page, <a href=\"system.html\">Système</a>, dit ce qu’il contient ; les questions vont à l’<a href=\"https://github.com/spidero/jantar/discussions\">assistance</a>.",
+ "fa371c85": "Pour le panneau et le bureau",
+ "f09dc218": "Pour Amber, le gestionnaire de fichiers",
+ "0eb5ed50": "Informations",
+ "4fa8cc86": "Outils",
+ "0c77aeec": "Multimédia",
+ "09e871c9": "Images",
+ "687c8286": "Documents",
+ "6e6a6f20": "Autres"
 }

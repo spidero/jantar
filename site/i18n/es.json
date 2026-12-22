@@ -406,5 +406,13 @@
  "ec3380fe": "El sistema Jantar",
  "7cff8b77": "El sistema instalado se llama Jantar y tiene un núcleo, firmware y controladores gráficos más nuevos para portátiles y tarjetas gráficas recientes.",
  "ea03af3e": "El instalador se llama Instalar Jantar, y el ordenador recibe un nombre propio.",
- "43a5089e": "Una nueva página, <a href=\"system.html\">Sistema</a>, cuenta lo que contiene; las preguntas van a <a href=\"https://github.com/spidero/jantar/discussions\">Soporte</a>."
+ "43a5089e": "Una nueva página, <a href=\"system.html\">Sistema</a>, cuenta lo que contiene; las preguntas van a <a href=\"https://github.com/spidero/jantar/discussions\">Soporte</a>.",
+ "fa371c85": "Para el panel y el escritorio",
+ "f09dc218": "Para Amber, el gestor de archivos",
+ "0eb5ed50": "Información",
+ "4fa8cc86": "Herramientas",
+ "0c77aeec": "Multimedia",
+ "09e871c9": "Imágenes",
+ "687c8286": "Documentos",
+ "6e6a6f20": "Otros"
 }

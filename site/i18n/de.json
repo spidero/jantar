@@ -406,5 +406,13 @@
  "ec3380fe": "Das System Jantar",
  "7cff8b77": "Das installierte System nennt sich Jantar und hat einen neueren Kernel, neuere Firmware und Grafiktreiber für aktuelle Laptops und Grafikkarten.",
  "ea03af3e": "Das Installationsprogramm heißt Jantar installieren, und der Computer bekommt einen eigenen Namen.",
- "43a5089e": "Eine neue Seite <a href=\"system.html\">System</a> sagt, was darin ist; Fragen gehören in den <a href=\"https://github.com/spidero/jantar/discussions\">Support</a>."
+ "43a5089e": "Eine neue Seite <a href=\"system.html\">System</a> sagt, was darin ist; Fragen gehören in den <a href=\"https://github.com/spidero/jantar/discussions\">Support</a>.",
+ "fa371c85": "Für die Leiste und die Arbeitsfläche",
+ "f09dc218": "Für Amber, die Dateiverwaltung",
+ "0eb5ed50": "Informationen",
+ "4fa8cc86": "Werkzeuge",
+ "0c77aeec": "Medien",
+ "09e871c9": "Bilder",
+ "687c8286": "Dokumente",
+ "6e6a6f20": "Sonstige"
 }

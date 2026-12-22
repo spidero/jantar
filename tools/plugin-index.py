@@ -28,6 +28,8 @@ FILE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$")
 MAX_FILE = 1 << 20
 MAX_FILES = 16
 PLACES = {"panel", "desktop", "amber"}
+# The groups lists show plugins under (jantar-config's Category).
+CATEGORIES = {"system", "information", "tools", "media", "images", "documents", "other"}
 MAX_COLUMN_WIDTH = 40
 
 
@@ -102,6 +104,9 @@ def plugin(d):
     if multiple and "desktop" not in places:
         fail(f"{name}: multiple needs \"desktop\" in places")
     amber = amber_fields(name, m, "amber" in places)
+    category = m.get("category", "other")
+    if category not in CATEGORIES:
+        fail(f"{name}: category is one of " + ", ".join(sorted(CATEGORIES)))
     requires = m.get("requires", [])
     if not isinstance(requires, list) or not all(isinstance(r, str) and FILE.match(r) for r in requires):
         fail(f"{name}: requires is a list of program names")
@@ -128,6 +133,7 @@ def plugin(d):
         "author": str(m.get("author", "")),
         "license": str(m.get("license", "")),
         "places": places,
+        "category": category,
         "requires": requires,
         "files": files,
     }
