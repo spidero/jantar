@@ -22,6 +22,10 @@ pub enum Scheme {
     Sftp,
     Smb,
     Ftp,
+    /// FTP with TLS asked for after connecting (AUTH TLS, port 21).
+    Ftps,
+    /// FTP over TLS from the start (port 990).
+    Ftpis,
     Dav,
     Davs,
 }
@@ -32,6 +36,8 @@ impl Scheme {
             "sftp" | "ssh" => Self::Sftp,
             "smb" | "cifs" => Self::Smb,
             "ftp" => Self::Ftp,
+            "ftps" | "ftpes" => Self::Ftps,
+            "ftpis" => Self::Ftpis,
             "dav" | "webdav" => Self::Dav,
             "davs" | "webdavs" => Self::Davs,
             _ => return None,
@@ -43,6 +49,8 @@ impl Scheme {
             Self::Sftp => "sftp",
             Self::Smb => "smb",
             Self::Ftp => "ftp",
+            Self::Ftps => "ftps",
+            Self::Ftpis => "ftpis",
             Self::Dav => "dav",
             Self::Davs => "davs",
         }
@@ -53,7 +61,7 @@ impl Scheme {
         match self {
             Self::Sftp => "sftp",
             Self::Smb => "smb",
-            Self::Ftp => "ftp",
+            Self::Ftp | Self::Ftps | Self::Ftpis => "ftp",
             Self::Dav | Self::Davs => "dav",
         }
     }
@@ -64,6 +72,7 @@ impl Scheme {
             Self::Sftp => "SFTP",
             Self::Smb => "SMB",
             Self::Ftp => "FTP",
+            Self::Ftps | Self::Ftpis => "FTPS",
             Self::Dav | Self::Davs => "WebDAV",
         }
     }
@@ -329,7 +338,7 @@ impl Tools {
         out.push(Need {
             name: "gvfsd-ftp, gvfsd-dav",
             package: other_pkg,
-            serves: "FTP, WebDAV".into(),
+            serves: "FTP, FTPS, WebDAV".into(),
             found: backend("ftp") && backend("dav"),
         });
         out

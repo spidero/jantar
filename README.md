@@ -87,7 +87,7 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   folders** compares the two panels and copies what you choose, never deleting anything. The path line can be
   typed in, with folders and recent places offered, and its folders are links. Columns are made wider or
   narrower by dragging the line before their heads, and Size or Modified can be hidden. Open with… picks the
-  program for a file. **Servers:** Connect to a server… (Ctrl+N; Commands, Alt+F1) shows an SFTP, SMB, FTP or WebDAV server in the active panel as a
+  program for a file. **Servers:** Connect to a server… (Ctrl+N; Commands, Alt+F1) shows an SFTP, SMB, FTP, FTPS or WebDAV server in the active panel as a
   folder, mounted by the system (sshfs, gvfs; the dialog says what is installed); passwords are not kept. An SFTP
   server can open in a window of its own, both panels on it, as if amber ran there (the server needs only SSH):
   copies within the server and deleting are done on the server itself (`cp`, `rm` over the same connection,
