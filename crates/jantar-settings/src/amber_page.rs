@@ -62,6 +62,11 @@ pub enum Message {
     Rar(String),
     /// A plugin's column (`"<plugin>.<column>"`) shown or hidden.
     Column(String, bool),
+    /// The Size and Modified columns shown or hidden.
+    SizeColumn(bool),
+    DateColumn(bool),
+    /// Every column back to its usual width (`[amber] widths` removed).
+    ResetWidths,
     /// Forget a server connected to lately (`[amber] servers`).
     Forget(String),
     /// Show the default applications page (handled by the window).
@@ -149,6 +154,9 @@ impl AmberPage {
             Message::SevenZip(v) => Write::Str(&["amber", "archivers", "sevenzip"], v),
             Message::Unrar(v) => Write::Str(&["amber", "archivers", "unrar"], v),
             Message::Rar(v) => Write::Str(&["amber", "archivers", "rar"], v),
+            Message::SizeColumn(on) => Write::Bool(&["amber", "size_column"], on),
+            Message::DateColumn(on) => Write::Bool(&["amber", "date_column"], on),
+            Message::ResetWidths => Write::Remove(&["amber", "widths"]),
             Message::Column(key, on) => {
                 Write::List(&["amber", "columns"], toggled(&config.amber.columns, &key, on))
             }
@@ -247,7 +255,18 @@ impl AmberPage {
                 .label(t(Msg::AmberRemember))
                 .on_toggle(Message::Remember),
             rule::horizontal(1),
-            text(t(Msg::AmberColumns)).size(18),
+            text(t(Msg::AmberColumnsTitle)).size(18),
+            checkbox(a.size_column)
+                .label(t(Msg::AmberSizeColumn))
+                .on_toggle(Message::SizeColumn),
+            checkbox(a.date_column)
+                .label(t(Msg::AmberDateColumn))
+                .on_toggle(Message::DateColumn),
+            text(t(Msg::AmberWidthsHelp)).size(12).style(text::secondary),
+            button(text(t(Msg::AmberResetWidths)))
+                .style(button::secondary)
+                .on_press_maybe((!a.widths.is_empty()).then_some(Message::ResetWidths)),
+            text(t(Msg::AmberColumns)).size(15),
             self.columns_view(config, lang),
             rule::horizontal(1),
             text(t(Msg::AmberDefaultsHelp)).size(12).style(text::secondary),

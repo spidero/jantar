@@ -312,7 +312,9 @@ return p
 - **Columns** are off until chosen: in amber under *View > Columns…*, or on the *Amber*
   page of the settings (also the switches on the *Plugins* page). They are kept in
   `[amber] columns = ["<plugin>.<column>"]`. A column stands between the name and the
-  size; when the window is narrow, the last columns give way to the name.
+  size; when the window is narrow, the last columns give way to the name. Dragging the
+  line before a column's head changes its width (kept in `[amber.widths]`, in
+  characters, over the plugin's `width`); a double click on the line gives it back.
 - amber asks a plugin only for the files on the screen that match `match`, once for
   each file and its modification time; folders and files inside archives get none. A
   cell is one line of at most 80 characters.

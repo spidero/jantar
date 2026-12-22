@@ -253,6 +253,38 @@ pub struct Scene<'a> {
     pub crumb: Option<(usize, &'a Path)>,
     /// Plugins' columns and their texts.
     pub plugins: &'a crate::plugins::Plugins,
+    /// The Size and Modified columns shown (`[amber] size_column`, `date_column`).
+    pub size_column: bool,
+    pub date_column: bool,
+    /// Columns' widths in characters (`[amber] widths`).
+    pub widths: &'a std::collections::BTreeMap<String, u32>,
+}
+
+/// The line before a column's head, dragged to make the column wider or narrower.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edge {
+    pub rect: Rect,
+    pub panel: usize,
+    /// `size`, `date` or a plugin's `"<plugin>.<column>"`.
+    pub key: String,
+    /// The column's right end, and the line's distance before its left end (device pixels).
+    pub right: u32,
+    pub before: u32,
+    /// A character's width.
+    pub unit: u32,
+    /// The widest it may be made, in characters (the names keep their room).
+    pub most: u32,
+}
+
+impl Edge {
+    /// The width, in characters, the column gets with the line at `x`.
+    pub fn width_at(&self, x: i32) -> u32 {
+        let px = self.right as f64 - x as f64 - self.before as f64;
+        let most = self
+            .most
+            .clamp(jantar_config::AMBER_WIDTH_MIN, jantar_config::AMBER_WIDTH_MAX);
+        ((px / self.unit.max(1) as f64).round().max(0.0) as u32).clamp(jantar_config::AMBER_WIDTH_MIN, most)
+    }
 }
 
 /// Where the drawn controls are, for the pointer.
@@ -267,6 +299,8 @@ pub struct Geometry {
     pub heads: Vec<(Rect, usize, SortKey)>,
     /// Plugins' column heads (rectangle, panel, index in the columns shown).
     pub columns: Vec<(Rect, usize, usize)>,
+    /// The lines between column heads that change a column's width.
+    pub edges: Vec<Edge>,
     pub dialog: Option<Rect>,
     pub buttons: Vec<Rect>,
     pub check: Option<Rect>,
@@ -294,6 +328,8 @@ pub enum Spot {
     Head(usize, SortKey),
     /// A plugin's column head (panel, index in the columns shown).
     Column(usize, usize),
+    /// The line before a column's head (index in [`Geometry::edges`]).
+    Edge(usize),
     Button(usize),
     Check,
     /// A line of the dialog's list.
@@ -322,7 +358,7 @@ impl Geometry {
     }
 }
 
-fn inside(r: &Rect, x: i32, y: i32) -> bool {
+pub fn inside(r: &Rect, x: i32, y: i32) -> bool {
     x >= r.x as i32 && y >= r.y as i32 && x < (r.x + r.w) as i32 && y < (r.y + r.h) as i32
 }
 
@@ -369,6 +405,9 @@ impl Geometry {
         }
         if let Some(i) = self.titles.iter().position(|r| inside(r, x, y)) {
             return Spot::Title(i);
+        }
+        if let Some(i) = self.edges.iter().position(|e| inside(&e.rect, x, y)) {
+            return Spot::Edge(i);
         }
         if let Some(&(_, p, i)) = self.columns.iter().find(|(r, _, _)| inside(r, x, y)) {
             return Spot::Column(p, i);
@@ -1032,24 +1071,43 @@ fn draw_panel(
     // Column heads.
     let small = lay.px * 0.86;
     let hs = style(look, small, muted);
-    let size_w = text.measure("999,9 MB", &style(look, lay.px, look.fg)).0;
-    let date_w = text.measure("2026-12-31 23:59", &style(look, lay.px, look.fg)).0;
-    let show_date = b.w > 3 * (size_w + date_w) / 2 + dp(s, 160.0);
+    let digit_w = text.measure("0", &style(look, lay.px, look.fg)).0.max(1);
+    // A width dragged at a column's head, in characters, else `usual`.
+    let width_of = |key: &str, usual: u32| {
+        scene.widths.get(key).map_or(usual, |w| {
+            digit_w * (*w).clamp(jantar_config::AMBER_WIDTH_MIN, jantar_config::AMBER_WIDTH_MAX)
+        })
+    };
+    let size_w = width_of("size", text.measure("999,9 MB", &style(look, lay.px, look.fg)).0);
+    let date_w = width_of(
+        "date",
+        text.measure("2026-12-31 23:59", &style(look, lay.px, look.fg)).0,
+    );
+    let show_size = scene.size_column;
+    let shown_size_w = if show_size { size_w + dp(s, 12.0) } else { 0 };
     let right = b.x + b.w - pad;
     let date_x = right.saturating_sub(date_w);
-    let size_right = if show_date { date_x - dp(s, 16.0) } else { right };
     let icon_px = dp(s, 16.0);
     let name_x = b.x + pad + icon_px + dp(s, 8.0);
+    // The names keep at least this much; Modified gives way first, and a column's line
+    // is not dragged into it.
+    let name_least = dp(s, 150.0);
+    let show_date = scene.date_column
+        && (date_x.saturating_sub(dp(s, 16.0) + shown_size_w)).saturating_sub(name_x) >= name_least;
+    let size_right = if show_date { date_x - dp(s, 16.0) } else { right };
     // Plugins' columns between the name and the size, while the name keeps room; the
     // last ones give way first.
-    let names_end = size_right.saturating_sub(size_w + dp(s, 12.0));
-    let digit_w = text.measure("0", &style(look, lay.px, look.fg)).0.max(1);
+    let names_end = if show_size {
+        size_right.saturating_sub(size_w + dp(s, 12.0))
+    } else {
+        size_right
+    };
     let gap = dp(s, 12.0);
     let mut columns: Vec<(&crate::plugins::Column, u32)> = scene
         .plugins
         .shown()
         .iter()
-        .map(|c| (c, digit_w * c.width))
+        .map(|c| (c, width_of(&c.key, digit_w * c.width)))
         .collect();
     let taken = |cols: &[(&crate::plugins::Column, u32)]| cols.iter().map(|(_, w)| w + gap).sum::<u32>();
     while !columns.is_empty() && names_end.saturating_sub(taken(&columns)) < name_x + dp(s, 120.0) {
@@ -1103,29 +1161,69 @@ fn draw_panel(
         geo.columns
             .push((head_rect(x.saturating_sub(gap / 2), x + w + gap / 2), b.index, i));
     }
-    let size_head = head(SortKey::Size, Msg::Size);
-    let sw = text.measure(&size_head, &hs).0;
-    text.draw(
-        pm,
-        &size_head,
-        pick(SortKey::Size),
-        size_right.saturating_sub(sw) as i32,
-        hy,
-        clip,
-    );
-    let size_left = size_right.saturating_sub(size_w.max(sw) + dp(s, 6.0));
+    // The lines before the columns of a set width: dragged, they change it, as far as
+    // the names keep their room.
+    let spare = name_w.saturating_sub(name_least);
+    let edge = |key: &str, left: u32, right: u32, before: u32| {
+        let half = dp(s, 4.0);
+        Edge {
+            rect: Rect {
+                x: (left - before).saturating_sub(half),
+                y: b.head_y,
+                w: 2 * half,
+                h: b.rows_y - b.head_y,
+            },
+            panel: b.index,
+            key: key.to_string(),
+            right,
+            before,
+            unit: digit_w,
+            most: (right - left + spare) / digit_w,
+        }
+    };
+    for (c, x, w) in &placed {
+        geo.edges.push(edge(&c.key, *x, x + w, gap / 2));
+    }
+    let names_head_end = if show_size {
+        let size_head = head(SortKey::Size, Msg::Size);
+        let sw = text.measure(&size_head, &hs).0;
+        let size_head = text.ellipsize(&size_head, pick(SortKey::Size), size_w);
+        let shown_w = text.measure(&size_head, &hs).0;
+        text.draw(
+            pm,
+            &size_head,
+            pick(SortKey::Size),
+            size_right.saturating_sub(shown_w) as i32,
+            hy,
+            clip,
+        );
+        let size_left = size_right.saturating_sub(size_w.max(sw.min(size_w)) + dp(s, 6.0));
+        geo.heads.push((
+            head_rect(size_left, size_right + dp(s, 8.0)),
+            b.index,
+            SortKey::Size,
+        ));
+        geo.edges.push(edge(
+            "size",
+            size_right.saturating_sub(size_w),
+            size_right,
+            dp(s, 6.0),
+        ));
+        size_left
+    } else if show_date {
+        date_x - dp(s, 6.0)
+    } else {
+        b.x + b.w
+    };
     geo.heads
-        .push((head_rect(b.x, size_left), b.index, SortKey::Name));
-    geo.heads.push((
-        head_rect(size_left, size_right + dp(s, 8.0)),
-        b.index,
-        SortKey::Size,
-    ));
+        .push((head_rect(b.x, names_head_end), b.index, SortKey::Name));
     if show_date {
         let date_head = head(SortKey::Date, Msg::Modified);
+        let date_head = text.ellipsize(&date_head, pick(SortKey::Date), date_w);
         text.draw(pm, &date_head, pick(SortKey::Date), date_x as i32, hy, clip);
         geo.heads
             .push((head_rect(date_x - dp(s, 6.0), b.x + b.w), b.index, SortKey::Date));
+        geo.edges.push(edge("date", date_x, right, dp(s, 8.0)));
     }
     fill(
         pm,
@@ -1219,17 +1317,16 @@ fn draw_panel(
                 }
             }
         }
-        let size = if entry.dir {
-            String::new()
-        } else {
-            tr::size(scene.lang, entry.size)
-        };
         let ss = style(look, lay.px, sub);
-        let w = text.measure(&size, &ss).0;
-        text.draw(pm, &size, &ss, size_right.saturating_sub(w) as i32, ty, clip);
+        if show_size && !entry.dir {
+            let size = text.ellipsize(&tr::size(scene.lang, entry.size), &ss, size_w);
+            let w = text.measure(&size, &ss).0;
+            text.draw(pm, &size, &ss, size_right.saturating_sub(w) as i32, ty, clip);
+        }
         // mtime 0: unknown (a folder only implied inside an archive).
         if show_date && !entry.is_parent() && entry.mtime != 0 {
-            text.draw(pm, &date(entry.mtime), &ss, date_x as i32, ty, clip);
+            let when = text.ellipsize(&date(entry.mtime), &ss, date_w);
+            text.draw(pm, &when, &ss, date_x as i32, ty, clip);
         }
     }
 
@@ -2002,5 +2099,32 @@ mod tests {
         assert!(one.divider.is_none());
         assert_eq!(one.hit(900, one.panels[0].head_y as i32 + 2), Hit::Panel(1));
         assert!(one.tab_h > 0 && one.panels[0].top_y == one.menu.h + one.tab_h);
+    }
+
+    #[test]
+    fn a_column_edge_gives_widths_in_characters() {
+        let e = Edge {
+            rect: Rect {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 0,
+            },
+            panel: 0,
+            key: "size".into(),
+            right: 500,
+            before: 6,
+            unit: 10,
+            most: 40,
+        };
+        // The line where it is: 100 px, 10 characters.
+        assert_eq!(e.width_at(394), 10);
+        assert_eq!(e.width_at(300), 19);
+        // Never narrower or wider than the bounds.
+        assert_eq!(e.width_at(490), jantar_config::AMBER_WIDTH_MIN);
+        // Nor wider than the names allow.
+        assert_eq!(e.width_at(-5000), 40);
+        let roomy = Edge { most: 1000, ..e };
+        assert_eq!(roomy.width_at(-5000), jantar_config::AMBER_WIDTH_MAX);
     }
 }

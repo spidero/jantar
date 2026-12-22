@@ -135,6 +135,10 @@ pub struct App {
     split: f32,
     resizing: bool,
     last_divider: Option<Instant>,
+    /// A column's width being dragged at its head (the line held), and the last click
+    /// on such a line (a double click gives the column its usual width).
+    widening: Option<draw::Edge>,
+    last_edge: Option<(String, Instant)>,
     /// The serial of the pointer's enter and the cursor shape set.
     enter_serial: u32,
     shape: Shape,
@@ -507,6 +511,8 @@ pub fn run(start: Start) -> Result<(), String> {
         split,
         resizing: false,
         last_divider: None,
+        widening: None,
+        last_edge: None,
         enter_serial: 0,
         shape: Shape::Default,
         path_edit: None,
@@ -856,6 +862,9 @@ impl App {
             path_edit: self.path_edit.as_ref(),
             crumb: self.crumb.as_ref().map(|(side, p)| (*side, p.as_path())),
             plugins: &self.plugins,
+            size_column: self.prefs.size_column,
+            date_column: self.prefs.date_column,
+            widths: &self.prefs.widths,
         };
         self.geo = draw::draw(
             pixmap,
@@ -2147,30 +2156,24 @@ impl App {
         self.dialog = Some(d);
     }
 
-    /// View > Columns…: the plugins' columns, the shown ones ticked.
+    /// View > Columns…: Size and Modified, then the plugins' columns, the shown ones ticked.
     fn columns_dialog(&mut self) {
         let lang = self.lang;
         let shown: Vec<&str> = self.plugins.shown().iter().map(|c| c.key.as_str()).collect();
-        let list: Vec<(String, bool)> = self
-            .plugins
-            .available()
-            .map(|(_, c)| (c.key.clone(), shown.contains(&c.key.as_str())))
-            .collect();
-        if list.is_empty() {
-            let mut d = Dialog::message(
-                tr(lang, Msg::NoColumns).into(),
-                vec![tr(lang, Msg::NoColumnsHint).into()],
-            );
-            d.icon = Some("view-list-details");
-            self.dialog = Some(d);
-            return;
+        let mut list: Vec<(String, bool)> = vec![
+            (BUILTIN_SIZE.into(), self.prefs.size_column),
+            (BUILTIN_DATE.into(), self.prefs.date_column),
+        ];
+        let mut rows = vec![
+            column_row(tr(lang, Msg::Size), "", self.prefs.size_column),
+            column_row(tr(lang, Msg::Modified), "", self.prefs.date_column),
+        ];
+        for (p, c) in self.plugins.available() {
+            let on = shown.contains(&c.key.as_str());
+            list.push((c.key.clone(), on));
+            rows.push(column_row(&c.title, &p.title, on));
         }
-        let rows = self
-            .plugins
-            .available()
-            .zip(&list)
-            .map(|((p, c), (_, on))| column_row(&c.title, &p.title, *on))
-            .collect();
+        let plugins = list.len() > 2;
         let mut choices = Choices::new(rows);
         choices.shown = list.len().clamp(3, CHOICE_ROWS);
         let mut d = Dialog::ask(
@@ -2180,6 +2183,10 @@ impl App {
             tr(lang, Msg::Cancel),
         );
         d.lines = vec![tr(lang, Msg::ColumnsKeys).into()];
+        if !plugins {
+            // Where more columns come from.
+            d.lines.push(tr(lang, Msg::NoColumnsHint).into());
+        }
         d.icon = Some("view-list-details");
         d.choices = Some(choices);
         self.dialog = Some(d);
@@ -2205,26 +2212,35 @@ impl App {
         }
     }
 
-    /// Keep the columns shown in `[amber] columns`: those shown before keep their
-    /// order, newly ticked ones come after them.
+    /// Keep the columns shown: Size and Modified in `[amber] size_column` and
+    /// `date_column`, plugins' in `[amber] columns` (those shown before keep their
+    /// order, newly ticked ones come after them).
     fn save_columns(&mut self, list: &[(String, bool)]) {
-        let on = |key: &String| list.iter().any(|(k, shown)| k == key && *shown);
-        let mut keys: Vec<String> = self.prefs.columns.iter().filter(|k| on(k)).cloned().collect();
-        for (k, shown) in list {
-            if *shown && !keys.contains(k) {
+        let builtin = |key: &String| key == BUILTIN_SIZE || key == BUILTIN_DATE;
+        let shown = |key: &str| list.iter().any(|(k, on)| k == key && *on);
+        let mut keys: Vec<String> = self.prefs.columns.iter().filter(|k| shown(k)).cloned().collect();
+        for (k, on) in list {
+            if *on && !builtin(k) && !keys.contains(k) {
                 keys.push(k.clone());
             }
         }
+        let (size, date) = (shown(BUILTIN_SIZE), shown(BUILTIN_DATE));
         let Some(path) = jantar_config::default_path() else {
             return;
         };
-        match jantar_config::edit::ConfigDoc::load(&path)
-            .and_then(|mut doc| doc.change(|d| d.set_strings(&["amber", "columns"], &keys)))
-        {
+        match jantar_config::edit::ConfigDoc::load(&path).and_then(|mut doc| {
+            doc.change(|d| {
+                d.set_strings(&["amber", "columns"], &keys);
+                d.set(&["amber", "size_column"], size);
+                d.set(&["amber", "date_column"], date);
+            })
+        }) {
             Ok(config) => {
-                log::info!("columns: {keys:?}");
+                log::info!("columns: size {size}, date {date}, {keys:?}");
                 self.plugins.configure(&config);
                 self.prefs.columns = config.amber.columns;
+                self.prefs.size_column = config.amber.size_column;
+                self.prefs.date_column = config.amber.date_column;
             }
             Err(e) => self.show_error(e, Vec::new()),
         }
@@ -3982,6 +3998,26 @@ impl App {
                 self.redraw();
                 return;
             }
+            Spot::Edge(i) => {
+                let Some(edge) = self.geo.edges.get(i).cloned() else {
+                    return;
+                };
+                let now = Instant::now();
+                let double = self
+                    .last_edge
+                    .as_ref()
+                    .is_some_and(|(k, t)| *k == edge.key && now - *t < DOUBLE_CLICK);
+                if double {
+                    self.last_edge = None;
+                    self.prefs.widths.remove(&edge.key);
+                    self.save_widths();
+                } else {
+                    self.last_edge = Some((edge.key.clone(), now));
+                    self.widening = Some(edge);
+                }
+                self.redraw();
+                return;
+            }
             Spot::Tab(panel, i) => {
                 self.search.clear();
                 self.active = panel;
@@ -4160,6 +4196,40 @@ impl App {
         }
     }
 
+    /// The pointer moved with the line before a column's head held.
+    fn widen(&mut self) {
+        let Some(edge) = &self.widening else { return };
+        let (x, _) = self.device(self.pointer_at);
+        let w = edge.width_at(x);
+        if self.prefs.widths.get(&edge.key) != Some(&w) {
+            self.prefs.widths.insert(edge.key.clone(), w);
+            self.redraw();
+        }
+    }
+
+    /// Keep the columns' widths in `[amber] widths` (the whole table, as it is now).
+    fn save_widths(&mut self) {
+        let Some(path) = jantar_config::default_path() else {
+            return;
+        };
+        let widths = self.prefs.widths.clone();
+        let result = jantar_config::edit::ConfigDoc::load(&path).and_then(|mut doc| {
+            doc.change(|d| {
+                d.remove(&["amber", "widths"]);
+                for (key, w) in &widths {
+                    d.set(&["amber", "widths", key], i64::from(*w));
+                }
+            })
+        });
+        match result {
+            Ok(config) => {
+                log::info!("column widths: {:?}", config.amber.widths);
+                self.prefs.widths = config.amber.widths;
+            }
+            Err(e) => self.show_error(e, Vec::new()),
+        }
+    }
+
     /// The pointer moved with the line between the panels held.
     fn resize(&mut self) {
         let (x, _) = self.device(self.pointer_at);
@@ -4178,6 +4248,9 @@ impl App {
             if self.dialog.is_some() || self.menu.is_some() || self.popup.is_some() || self.viewer.is_some() {
                 return Shape::Default;
             }
+            if self.geo.edges.iter().any(|e| draw::inside(&e.rect, x, y)) {
+                return Shape::ColResize;
+            }
             match self.layout.hit(x, y) {
                 Hit::Divider => Shape::ColResize,
                 Hit::Path(_) if self.geo.crumb(x, y).is_some() => Shape::Pointer,
@@ -4185,7 +4258,11 @@ impl App {
                 _ => Shape::Default,
             }
         };
-        let shape = if self.resizing { Shape::ColResize } else { over() };
+        let shape = if self.resizing || self.widening.is_some() {
+            Shape::ColResize
+        } else {
+            over()
+        };
         if shape != self.shape
             && let Some(device) = &self.shape_device
         {
@@ -4432,6 +4509,10 @@ fn sync_row(lang: Lang, d: &crate::sync::Diff) -> Choice {
 }
 
 /// A line of the columns' list: the column, its plugin, ticked when shown.
+/// The Size and Modified columns in the columns' list (no plugin's key has no dot).
+const BUILTIN_SIZE: &str = "size";
+const BUILTIN_DATE: &str = "date";
+
 fn column_row(title: &str, plugin: &str, on: bool) -> Choice {
     Choice {
         name: title.into(),
@@ -5086,19 +5167,24 @@ impl PointerHandler for App {
                 PointerEventKind::Press { button, serial, .. } if *button == BTN_LEFT => {
                     self.dnd.serial = *serial;
                     self.click();
-                    if !self.resizing {
+                    if !self.resizing && self.widening.is_none() {
                         self.press_row(*serial);
                     }
                 }
                 PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                     self.pressed = None;
                     self.resizing = false;
+                    if self.widening.take().is_some() {
+                        self.save_widths();
+                    }
                     self.update_shape();
                 }
                 PointerEventKind::Press { button, .. } if *button == BTN_RIGHT => self.right_click(),
                 PointerEventKind::Motion { .. } => {
                     if self.resizing {
                         self.resize();
+                    } else if self.widening.is_some() {
+                        self.widen();
                     } else {
                         self.drag_maybe();
                         self.hover();
@@ -5108,6 +5194,9 @@ impl PointerHandler for App {
                 PointerEventKind::Leave { .. } => {
                     self.pressed = None;
                     self.resizing = false;
+                    if self.widening.take().is_some() {
+                        self.save_widths();
+                    }
                 }
                 PointerEventKind::Axis { vertical, .. } => {
                     let steps = if vertical.discrete != 0 {

@@ -1209,6 +1209,13 @@ pub struct Amber {
     pub archivers: AmberArchivers,
     /// Plugins' columns shown in the panels, in order: `"<plugin>.<column>"`.
     pub columns: Vec<String>,
+    /// The Size column.
+    pub size_column: bool,
+    /// The Modified column (left out anyway when a panel is too narrow for it).
+    pub date_column: bool,
+    /// Column widths in characters, as dragged at their heads: `size`, `date` or a
+    /// plugin's `"<plugin>.<column>"`; a column not here has its usual width.
+    pub widths: std::collections::BTreeMap<String, u32>,
     /// Servers connected to lately, newest first (`sftp://user@host/path`, …); amber
     /// keeps them (never passwords), at most [`AMBER_SERVERS`].
     pub servers: Vec<String>,
@@ -1216,6 +1223,10 @@ pub struct Amber {
 
 /// How many servers `[amber] servers` keeps.
 pub const AMBER_SERVERS: usize = 10;
+
+/// The narrowest and widest a column of `[amber] widths` is drawn, in characters.
+pub const AMBER_WIDTH_MIN: u32 = 3;
+pub const AMBER_WIDTH_MAX: u32 = 60;
 
 /// `[amber.archivers]`: a program name looked up in PATH, or a path (`~/...` allowed).
 /// Empty = the usual names.
@@ -1298,6 +1309,9 @@ impl Default for Amber {
             favourites: Vec::new(),
             archivers: AmberArchivers::default(),
             columns: Vec::new(),
+            size_column: true,
+            date_column: true,
+            widths: std::collections::BTreeMap::new(),
             servers: Vec::new(),
         }
     }

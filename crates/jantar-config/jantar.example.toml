@@ -31,7 +31,11 @@ confirm_trash = true       # ask before moving files to the Trash
 remember = true            # open the tabs and folders of the last session
 favourites = []            # favourite folders (Ctrl+D): "~/..." or absolute paths
 columns = []               # plugins' columns (View > Columns): "<plugin>.<column>"
+size_column = true         # the Size column
+date_column = true         # the Modified column (left out when a panel is too narrow)
 servers = []               # servers connected to lately (Connect to a server…), no passwords
+# [amber.widths]            # columns' widths in characters, as dragged at their heads:
+# size = 9                  # "size", "date" or a plugin's "<plugin>.<column>"
 
 [amber.archivers]          # ZIP and tar are built in; these programs add 7z and RAR
 sevenzip = "7z"            # a name in PATH or a path ("~/..."); reads .rar too without unrar

@@ -82,8 +82,9 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   other programs and dragging both ways. **Archives built in**: zip and tar open like folders (7z and RAR through
   the system's programs), files are taken out, added and deleted, and folders packed and unpacked. **Synchronize
   folders** compares the two panels and copies what you choose, never deleting anything. The path line can be
-  typed in, with folders and recent places offered, and its folders are links. Open with… picks the program
-  for a file. **Servers:** Connect to a server… (Commands, Alt+F1) shows an SFTP, SMB, FTP or WebDAV server as a
+  typed in, with folders and recent places offered, and its folders are links. Columns are made wider or
+  narrower by dragging the line before their heads, and Size or Modified can be hidden. Open with… picks the
+  program for a file. **Servers:** Connect to a server… (Commands, Alt+F1) shows an SFTP, SMB, FTP or WebDAV server as a
   folder, mounted by the system (sshfs, gvfs; the dialog says what is installed); passwords are not kept. Its
   settings are on the Amber page.
 - **Clipboard history:** a panel widget keeps the last 10 copied texts (in memory only, never written to disk;
