@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # amber's sidebar: the home folder, its usual folders and the Trash on the left, a click
-# takes the active panel there; at the bottom what the file under the cursor is (type,
-# size, permissions, owner); Ctrl+B hides it and keeps that in [amber] sidebar. Works
-# only in a scratch folder.
+# takes the active panel there; a folder is added by the right button and taken off the
+# same way; at the bottom what the file under the cursor is (type, size, permissions,
+# owner); Ctrl+B hides it and keeps that in [amber] sidebar. Works only in a scratch
+# folder.
 #
 #   tools/scenarios/amber-sidebar.sh [--no-build]
 #
@@ -86,14 +87,33 @@ check "a place is gone to" 'grep -q "sidebar: $H/Dokumenty$" "$AL"'
 check "the panel shows it" 'grep -q "details: $H/Dokumenty \[" "$AL"'
 shot "$D/amber-sidebar-3-documents.png"
 
+# The right button on a folder adds it (the menu's last line, Up from the first).
+ti move 420 163 sleep 200 click right sleep 500
+keys key Up key Return
+sleep 0.8
+check "a folder is added to the sidebar" 'grep -q "^favourites = \[\"~/Dokumenty/projekt\"\]" "$CONF"'
+shot "$D/amber-sidebar-4-added.png"
+# It is under the Trash (y 252), the line adding folders under it: a click goes there, the right button takes it off.
+ti move 226 252 sleep 200 click left sleep 800
+check "the added folder is gone to" 'grep -q "sidebar: $H/Dokumenty/projekt$" "$AL"'
+ti move 226 252 sleep 200 click right sleep 500
+shot "$D/amber-sidebar-5-remove.png"
+keys key Return
+sleep 0.8
+check "and is taken off" 'grep -q "^favourites = \[\]" "$CONF"'
+# Without own folders the adding line is right under the Trash: it adds the panel's folder.
+ti move 226 252 sleep 200 click left sleep 800
+check "the adding line adds the folder shown" 'grep -q "^favourites = \[\"~/Dokumenty/projekt\"\]" "$CONF"'
+shot "$D/amber-sidebar-6-own.png"
+
 # Ctrl+B hides the sidebar and keeps that; again shows it.
 keys key ctrl+b
 sleep 0.8
 check "Ctrl+B hides the sidebar" 'grep -q "^sidebar = false" "$CONF"'
-shot "$D/amber-sidebar-4-hidden.png"
+shot "$D/amber-sidebar-7-hidden.png"
 # Without it the left panel starts at the window's edge: the place's spot is a row now.
 ti move 226 139 sleep 200 click left sleep 500
-check "no place without the sidebar" '[ "$(grep -c "sidebar: " "$AL")" = 1 ]'
+check "no place without the sidebar" '[ "$(grep -c "sidebar: " "$AL")" = 2 ]'
 keys key ctrl+b
 sleep 0.8
 check "Ctrl+B shows it again" 'grep -q "^sidebar = true" "$CONF"'

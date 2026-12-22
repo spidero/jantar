@@ -239,6 +239,9 @@ pub enum PopAct {
     Go(std::path::PathBuf),
     /// Connect to the server at this address (and show it in the popup's panel).
     Connect(String),
+    /// Add this folder to the sidebar (`[amber] favourites`), or take it off.
+    Pin(std::path::PathBuf),
+    Unpin(std::path::PathBuf),
 }
 
 /// One line of a [`Popup`].

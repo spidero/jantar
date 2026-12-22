@@ -487,6 +487,9 @@ pub struct IconCache {
     mime: MimeDb,
     px: u32,
     map: HashMap<String, Option<Pixmap>>,
+    /// The text's color: symbolic icons (drawn in black) are drawn in it, so they show
+    /// on a dark theme too.
+    fg: Color,
 }
 
 impl IconCache {
@@ -496,6 +499,15 @@ impl IconCache {
             mime: MimeDb::load(),
             px: 0,
             map: HashMap::new(),
+            fg: Color::rgb(0, 0, 0),
+        }
+    }
+
+    /// Symbolic icons in color `fg` from now on.
+    pub fn set_fg(&mut self, fg: Color) {
+        if fg != self.fg {
+            self.fg = fg;
+            self.map.retain(|k, _| !k.starts_with('#'));
         }
     }
 
@@ -516,11 +528,15 @@ impl IconCache {
         self.size(px);
         let key = format!("#{name}");
         if !self.map.contains_key(&key) {
-            let icon = self
-                .icons
-                // Some themes (Adwaita) have only the symbolic one.
-                .lookup_any(&[name, &format!("{name}-symbolic")], px, 1)
-                .and_then(|p| jantar_xdg::icons::render(&p, px));
+            // Some themes (Adwaita) have only the symbolic one.
+            let found = self.icons.lookup_any(&[name, &format!("{name}-symbolic")], px, 1);
+            let symbolic = found
+                .as_ref()
+                .is_some_and(|p| p.to_string_lossy().contains("-symbolic"));
+            let mut icon = found.and_then(|p| jantar_xdg::icons::render(&p, px));
+            if symbolic && let Some(icon) = &mut icon {
+                tint(icon, self.fg);
+            }
             self.map.insert(key.clone(), icon);
         }
         self.map.get(&key).and_then(Option::as_ref)
@@ -545,6 +561,17 @@ impl IconCache {
             self.map.insert(key.clone(), icon);
         }
         self.map.get(&key).and_then(Option::as_ref)
+    }
+}
+
+/// Every pixel in color `c`, keeping its coverage.
+fn tint(img: &mut Pixmap, c: Color) {
+    for px in img.pixels_mut() {
+        let a = px.alpha();
+        let m = |v: u8| ((u16::from(v) * u16::from(a) + 127) / 255) as u8;
+        if let Some(p) = tiny_skia::PremultipliedColorU8::from_rgba(m(c.r), m(c.g), m(c.b), a) {
+            *px = p;
+        }
     }
 }
 
@@ -713,6 +740,7 @@ pub fn draw(
     scene: &Scene,
 ) -> Geometry {
     let mut geo = Geometry::default();
+    icons.set_fg(look.fg);
     pm.fill(tiny_skia::Color::from_rgba8(look.bg.r, look.bg.g, look.bg.b, 255));
     let divider = mix(look.bg, look.fg, 0.15);
     fill(pm, 0, 0, lay.w, lay.bar.y, divider);

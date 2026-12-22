@@ -2574,6 +2574,8 @@ impl App {
             }
             Some(PopAct::Connect(address)) => self.connect(&address),
             Some(PopAct::Cmd(cmd)) => self.cmd(cmd),
+            Some(PopAct::Pin(dir)) => self.pin(dir, true),
+            Some(PopAct::Unpin(dir)) => self.pin(dir, false),
             None => {}
         }
     }
@@ -2644,6 +2646,24 @@ impl App {
             };
             items.push(go(tr(lang, Msg::Trash).into(), icon, trash, String::new()));
         }
+        let base = jantar_config::config_dir().unwrap_or_default();
+        let favourites: Vec<PathBuf> = prefs
+            .favourites
+            .iter()
+            .filter_map(|f| jantar_config::resolve_path(f.trim(), &base))
+            .collect();
+        // The user's own folders, under the usual ones.
+        items.push(None);
+        for dir in favourites {
+            items.push(go(named(&dir), "folder", dir, String::new()));
+        }
+        items.push(Some(PopItem {
+            label: tr(lang, Msg::AddThisFolder).into(),
+            key: String::new(),
+            icon: Some("list-add"),
+            enabled: true,
+            act: PopAct::Cmd(Cmd::AddFavourite),
+        }));
         items.push(None);
         let root = PathBuf::from("/");
         let free = free_space(&root).map(|f| tr::size(lang, f)).unwrap_or_default();
@@ -2664,18 +2684,6 @@ impl App {
             };
             items.push(go(named(&dir), icon, dir, free));
         }
-        let base = jantar_config::config_dir().unwrap_or_default();
-        let favourites: Vec<PathBuf> = prefs
-            .favourites
-            .iter()
-            .filter_map(|f| jantar_config::resolve_path(f.trim(), &base))
-            .collect();
-        if !favourites.is_empty() {
-            items.push(None);
-        }
-        for dir in favourites {
-            items.push(go(named(&dir), "folder", dir, String::new()));
-        }
         let mounted = servers::mounted();
         if !mounted.is_empty() {
             items.push(None);
@@ -2684,6 +2692,29 @@ impl App {
             items.push(go(label, "network-server", dir, String::new()));
         }
         items
+    }
+
+    /// The right button on line `i` of the sidebar: a favourite can be taken off.
+    fn place_menu(&mut self, at: (u32, u32), i: usize) {
+        let Some(Some(PopItem {
+            act: PopAct::Go(dir), ..
+        })) = self.places.get(i)
+        else {
+            self.popup = None;
+            return;
+        };
+        if !self.favourites().iter().any(|(_, p)| p == dir) {
+            self.popup = None;
+            return;
+        }
+        let items = vec![Some(PopItem {
+            label: tr(self.lang, Msg::RemoveFromSidebar).into(),
+            key: String::new(),
+            icon: Some("list-remove"),
+            enabled: true,
+            act: PopAct::Unpin(dir.clone()),
+        })];
+        self.popup = Some(Popup::new(at, self.active, items));
     }
 
     /// The entry under the active panel's cursor, for the sidebar: read again only when
@@ -2856,6 +2887,11 @@ impl App {
     /// in `jantar.toml`.
     fn set_favourite(&mut self, add: bool) {
         let dir = self.panels[self.active].dir.clone();
+        self.pin(dir, add);
+    }
+
+    /// Folder `dir` added to the favourites (and the sidebar) or taken off them.
+    fn pin(&mut self, dir: PathBuf, add: bool) {
         let mut list: Vec<String> = self
             .favourites()
             .into_iter()
@@ -2881,6 +2917,7 @@ impl App {
             Ok(config) => {
                 log::info!("favourites: {list:?}");
                 self.prefs.favourites = config.amber.favourites;
+                self.places = self.side_places();
             }
             Err(e) => self.show_error(e, Vec::new()),
         }
@@ -2956,6 +2993,24 @@ impl App {
                 );
                 items.insert(at, write);
             }
+            // A folder on this computer can be added to the sidebar.
+            let p = &self.panels[panel];
+            if !trash
+                && p.arc.is_none()
+                && let Some(e) = p.current().filter(|e| e.dir)
+            {
+                let dir = p.dir.join(&e.name);
+                if !self.favourites().iter().any(|(_, f)| *f == dir) {
+                    items.push(None);
+                    items.push(Some(PopItem {
+                        label: tr(lang, Msg::AddToSidebar).into(),
+                        key: String::new(),
+                        icon: Some("list-add"),
+                        enabled: true,
+                        act: PopAct::Pin(dir),
+                    }));
+                }
+            }
             if trash || self.panels[panel].arc.is_some() {
                 items.retain(|it| it.as_ref().is_none_or(|it| it.enabled));
             }
@@ -2982,6 +3037,8 @@ impl App {
             Some(PopAct::Cmd(cmd)) => self.cmd(cmd),
             Some(PopAct::Go(dir)) => self.go(&dir),
             Some(PopAct::Connect(address)) => self.connect(&address),
+            Some(PopAct::Pin(dir)) => self.pin(dir, true),
+            Some(PopAct::Unpin(dir)) => self.pin(dir, false),
             None => self.popup = Some(popup),
         }
     }
@@ -4656,6 +4713,10 @@ impl App {
                 self.context_menu(at, panel, Some(index));
             }
             Hit::Panel(panel) => self.context_menu(at, panel, None),
+            Hit::Side => match self.geo.at(x, y) {
+                Spot::Place(i) => self.place_menu(at, i),
+                _ => self.popup = None,
+            },
             _ => self.popup = None,
         }
         self.redraw();
