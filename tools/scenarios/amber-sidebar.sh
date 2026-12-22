@@ -98,7 +98,8 @@ ti move 226 252 sleep 200 click left sleep 800
 check "the added folder is gone to" 'grep -q "sidebar: $H/Dokumenty/projekt$" "$AL"'
 ti move 226 252 sleep 200 click right sleep 500
 shot "$D/amber-sidebar-5-remove.png"
-keys key Return
+# (its first line opens the folder in a new window, the last one takes it off)
+keys key Up key Return
 sleep 0.8
 check "and is taken off" 'grep -q "^favourites = \[\]" "$CONF"'
 # Without own folders the adding line is right under the Trash: it adds the panel's folder.

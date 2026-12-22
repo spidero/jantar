@@ -26,7 +26,7 @@ mod watch;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: jantar-amber [--single] [PATH|file://URI|trash:/// [PATH2]]";
+const USAGE: &str = "usage: jantar-amber [--single] [--no-remember] [PATH|file://URI|trash:/// [PATH2]]";
 
 /// A command line path: (folder, is the Trash).
 fn parse_path(arg: &str) -> (PathBuf, bool) {
@@ -70,6 +70,7 @@ fn percent_decode(s: &str) -> String {
 fn main() -> ExitCode {
     jantar_config::logger::init();
     let mut single = false;
+    let mut remember = true;
     let mut paths = Vec::new();
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
@@ -82,6 +83,8 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "--single" | "-1" => single = true,
+            // Another window (a server's): its folders are not kept for the next start.
+            "--no-remember" => remember = false,
             a if a.starts_with('-') && a.len() > 1 => {
                 eprintln!("jantar-amber: unknown option {a}\n{USAGE}");
                 return ExitCode::from(2);
@@ -110,6 +113,7 @@ fn main() -> ExitCode {
         trash: [first.1, second.1],
         single,
         given,
+        remember,
     };
     match app::run(start) {
         Ok(()) => ExitCode::SUCCESS,

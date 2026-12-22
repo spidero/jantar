@@ -454,6 +454,129 @@ pub fn mounts_dir() -> Option<PathBuf> {
         .map(|d| PathBuf::from(d).join("jantar/servers"))
 }
 
+/// The socket of the ssh connection an sshfs mount at `point` shares (short: socket
+/// paths are limited to about 100 bytes).
+pub fn control_path(point: &Path) -> Option<PathBuf> {
+    // FNV-1a of the mount point: the same folder, the same socket, in every amber.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in point.as_os_str().as_encoded_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    Some(mounts_dir()?.parent()?.join(format!("ssh/{h:016x}")))
+}
+
+/// A server mounted with sshfs whose connection amber shares: commands run there, on
+/// the server's own disk (a copy within the server does not go through this computer).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remote {
+    /// The mount point and the server's folder it shows (`""`: the home folder).
+    pub point: PathBuf,
+    base: String,
+    /// `user@host`, as ssh takes it.
+    target: String,
+    socket: PathBuf,
+}
+
+impl Remote {
+    /// The server `path` is on, when its connection can be shared (else `None`: the
+    /// work goes through the mount as anywhere else).
+    pub fn of(path: &Path) -> Option<Self> {
+        let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+        let dir = mounts_dir()?;
+        let (point, source) = sshfs_mounts(&mountinfo)
+            .into_iter()
+            .filter(|(p, _)| p.starts_with(&dir) && path.starts_with(p))
+            .max_by_key(|(p, _)| p.as_os_str().len())?;
+        let socket = control_path(&point)?;
+        if !socket.exists() {
+            return None;
+        }
+        let (host, base) = split_source(&source);
+        let remote = Self {
+            point,
+            base: base.to_owned(),
+            target: host.replace(['[', ']'], ""),
+            socket,
+        };
+        let stop = AtomicBool::new(false);
+        let (ok, _, _) = run(remote.ssh(&["-O", "check"]), None, &stop).ok()?;
+        ok.then_some(remote)
+    }
+
+    fn ssh(&self, extra: &[&str]) -> Command {
+        let mut cmd = Command::new("ssh");
+        cmd.args(ssh_config())
+            .arg("-S")
+            .arg(&self.socket)
+            .args(["-o", "ControlMaster=no", "-o", "BatchMode=yes"])
+            .args(extra)
+            .args(["--", &self.target]);
+        cmd
+    }
+
+    /// `local` (under the mount point) as the server names it.
+    pub fn path(&self, local: &Path) -> Option<String> {
+        let rest = local.strip_prefix(&self.point).ok()?.to_str()?;
+        let base = match self.base.trim_end_matches('/') {
+            // "/" is the root, "" the home folder.
+            "" if !self.base.is_empty() => "/",
+            b => b,
+        };
+        Some(match (base, rest) {
+            ("", "") => ".".to_owned(),
+            ("", r) => r.to_owned(),
+            (b, "") => b.to_owned(),
+            ("/", r) => format!("/{r}"),
+            (b, r) => format!("{b}/{r}"),
+        })
+    }
+
+    /// Run `words` (a program and its arguments, quoted for the server's shell) there,
+    /// until done or `stop`.
+    pub fn run(&self, words: &[&str], stop: &AtomicBool) -> std::io::Result<()> {
+        let line = words.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ");
+        let mut cmd = self.ssh(&[]);
+        cmd.arg(&line);
+        log::info!("on the server {}: {line}", self.target);
+        let (ok, _, err) = run_for(cmd, None, stop, None)?;
+        if stop.load(Ordering::Relaxed) {
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
+        }
+        if ok {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(last_line(&err)))
+        }
+    }
+}
+
+/// `user@host:path` → (`user@host`, `path`); the host's own `:` are in brackets.
+fn split_source(source: &str) -> (&str, &str) {
+    let cut = match source.find("]:") {
+        Some(i) => Some(i + 1),
+        None => source.find(':'),
+    };
+    match cut {
+        Some(i) => (&source[..i], &source[i + 1..]),
+        None => (source, ""),
+    }
+}
+
+/// `word` for a POSIX shell: in single quotes, its own quotes escaped.
+fn quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
+/// sshfs keeps folders' contents for a while: something made or removed in `dir` on
+/// the server's side shows only after a change through the mount, made here.
+pub fn refresh(dir: &Path) {
+    let probe = dir.join(format!(".jantar-refresh-{}", std::process::id()));
+    if std::fs::File::create(&probe).is_ok() {
+        let _ = std::fs::remove_file(&probe);
+    }
+}
+
 /// gvfs' folder of mounts.
 fn gvfs_dir() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR")
@@ -511,14 +634,7 @@ pub fn root_of(path: &Path) -> Option<(PathBuf, String)> {
 /// `sftp://ola@host/~/docs`.
 fn sshfs_label(source: &str) -> String {
     // "[fe80::1]:/srv": the host's own ':' are in brackets.
-    let cut = match source.find("]:") {
-        Some(i) => Some(i + 1),
-        None => source.find(':'),
-    };
-    let (host, path) = match cut {
-        Some(i) => (&source[..i], &source[i + 1..]),
-        None => (source, ""),
-    };
+    let (host, path) = split_source(source);
     let path = match path {
         "" => "/~".to_owned(),
         p if p.starts_with('/') => p.trim_end_matches('/').to_owned(),
@@ -650,7 +766,17 @@ fn gvfs_label(name: &str) -> String {
 
 /// Run `cmd` (C locale) with `input` written to it, stopping it when `stop` is set or
 /// after [`TIMEOUT`]: (exit status success, standard output, standard error).
-fn run(mut cmd: Command, input: Option<&str>, stop: &AtomicBool) -> std::io::Result<(bool, String, String)> {
+fn run(cmd: Command, input: Option<&str>, stop: &AtomicBool) -> std::io::Result<(bool, String, String)> {
+    run_for(cmd, input, stop, Some(TIMEOUT))
+}
+
+/// [`run`] for as long as `limit`, or until done or stopped (`None`).
+fn run_for(
+    mut cmd: Command,
+    input: Option<&str>,
+    stop: &AtomicBool,
+    limit: Option<Duration>,
+) -> std::io::Result<(bool, String, String)> {
     cmd.env("LC_ALL", "C")
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -665,7 +791,7 @@ fn run(mut cmd: Command, input: Option<&str>, stop: &AtomicBool) -> std::io::Res
     }
     let out = drain(child.stdout.take());
     let err = drain(child.stderr.take());
-    let status = wait(&mut child, stop)?;
+    let status = wait(&mut child, stop, limit)?;
     let out = out.join().unwrap_or_default();
     let err = err.join().unwrap_or_default();
     Ok((status, out, err))
@@ -684,13 +810,13 @@ fn drain(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<St
 }
 
 /// Wait for `child`, killing it when stopped or too slow; whether it succeeded.
-fn wait(child: &mut Child, stop: &AtomicBool) -> std::io::Result<bool> {
+fn wait(child: &mut Child, stop: &AtomicBool, limit: Option<Duration>) -> std::io::Result<bool> {
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status.success());
         }
-        if stop.load(Ordering::Relaxed) || start.elapsed() > TIMEOUT {
+        if stop.load(Ordering::Relaxed) || limit.is_some_and(|l| start.elapsed() > l) {
             let _ = child.kill();
             let _ = child.wait();
             return Ok(false);
@@ -878,6 +1004,17 @@ fn sshfs(address: &Address, tools: &Tools, talk: &Talk) -> Result<PathBuf, Optio
             .arg(&point)
             .args(["-o", "reconnect,ServerAliveInterval=15,ServerAliveCountMax=3"])
             .args(["-o", "ConnectTimeout=15"]);
+        // The connection is shared: amber runs commands on the server through it
+        // (copies there, deleting), without logging in again.
+        if let Some(socket) = control_path(&point) {
+            if let Some(dir) = socket.parent() {
+                let _ = std::fs::create_dir_all(dir);
+                let _ = std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+            }
+            cmd.args(["-o", "ControlMaster=auto"])
+                .arg("-o")
+                .arg(format!("ControlPath={}", socket.display()));
+        }
         if accept_new {
             cmd.args(["-o", "StrictHostKeyChecking=accept-new"]);
         }
@@ -1074,6 +1211,35 @@ fn gio(address: &Address, tools: &Tools, talk: &Talk) -> Result<PathBuf, Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_quoted_for_the_server() {
+        assert_eq!(quote("a b"), "'a b'");
+        assert_eq!(quote("it's"), "'it'\\''s'");
+        assert_eq!(quote("$(rm -rf ~)"), "'$(rm -rf ~)'");
+    }
+
+    #[test]
+    fn server_paths_of_a_mount() {
+        assert_eq!(split_source("ola@host:/srv"), ("ola@host", "/srv"));
+        assert_eq!(split_source("[fe80::1]:docs"), ("[fe80::1]", "docs"));
+        assert_eq!(split_source("host:"), ("host", ""));
+        let r = |base: &str| Remote {
+            point: PathBuf::from("/run/m"),
+            base: base.into(),
+            target: "host".into(),
+            socket: PathBuf::from("/run/s"),
+        };
+        assert_eq!(
+            r("/srv").path(Path::new("/run/m/a b/c")).as_deref(),
+            Some("/srv/a b/c")
+        );
+        assert_eq!(r("/srv/").path(Path::new("/run/m")).as_deref(), Some("/srv"));
+        assert_eq!(r("").path(Path::new("/run/m/docs")).as_deref(), Some("docs"));
+        assert_eq!(r("").path(Path::new("/run/m")).as_deref(), Some("."));
+        assert_eq!(r("/").path(Path::new("/run/m/etc")).as_deref(), Some("/etc"));
+        assert_eq!(r("/srv").path(Path::new("/elsewhere")), None);
+    }
 
     #[test]
     fn addresses() {

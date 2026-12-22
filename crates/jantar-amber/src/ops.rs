@@ -360,6 +360,12 @@ pub fn start(
             last_sent: None,
             always: None,
             errors: Vec::new(),
+            // Copies within a server are made there (asked once, in this thread: it
+            // checks the connection).
+            remote: dest
+                .as_deref()
+                .filter(|_| kind == Kind::Copy)
+                .and_then(crate::servers::Remote::of),
         };
         w.run(&items, dest.as_deref());
         let errors = w.errors;
@@ -401,6 +407,7 @@ pub fn start_task(
             last_sent: None,
             always: None,
             errors: Vec::new(),
+            remote: None,
         };
         w.tick(true);
         work(&mut w);
@@ -438,6 +445,8 @@ pub(crate) struct Worker<'a> {
     /// The answer chosen "for all".
     always: Option<Answer>,
     errors: Vec<String>,
+    /// The server a copy goes to, when it can run commands there.
+    remote: Option<crate::servers::Remote>,
 }
 
 impl Worker<'_> {
@@ -467,8 +476,10 @@ impl Worker<'_> {
     fn run(&mut self, items: &[PathBuf], dest: Option<&Path>) {
         let single = items.len() == 1;
         // Bytes that will be copied: everything for a copy, a move only across disks.
+        let on_server = |item: &Path| self.remote.as_ref().is_some_and(|r| item.starts_with(&r.point));
         let copies = |item: &Path| match (self.kind, dest) {
-            (Kind::Copy, _) => true,
+            // Within a server the server copies: no bytes come here.
+            (Kind::Copy, _) => !on_server(item),
             (Kind::Move, Some(d)) => !jantar_xdg::files::same_device(item, d),
             _ => false,
         };
@@ -503,7 +514,7 @@ impl Worker<'_> {
                     Err(io::Error::new(io::ErrorKind::InvalidInput, "no target"))
                 }
                 (Kind::Trash, _) => jantar_xdg::trash::put(item).map(|_| ()),
-                (Kind::Delete, _) => delete(item),
+                (Kind::Delete, _) => delete(item, self.cancel),
                 // Archives run through `start_task`.
                 (Kind::Extract | Kind::Pack | Kind::Update, _) => {
                     Err(io::Error::new(io::ErrorKind::Unsupported, "archive work"))
@@ -666,6 +677,20 @@ impl Worker<'_> {
     fn copy_item(&mut self, from: &Path, to: &Path) -> io::Result<()> {
         if self.cancelled() {
             return Err(interrupted());
+        }
+        // Within a server, to a free name: copied there (`cp -a`), not through here.
+        if let Some(r) = &self.remote
+            && from.starts_with(&r.point)
+            && to.starts_with(&r.point)
+            && to.symlink_metadata().is_err()
+            && let (Some(a), Some(b)) = (r.path(from), r.path(to))
+        {
+            let r = r.clone();
+            r.run(&["cp", "-a", "--", &a, &b], self.cancel)?;
+            if let Some(parent) = to.parent() {
+                crate::servers::refresh(parent);
+            }
+            return Ok(());
         }
         let meta = from.symlink_metadata()?;
         let mut to = to.to_path_buf();
@@ -895,9 +920,20 @@ pub(crate) fn tree_size(path: &Path, cancel: &AtomicBool) -> u64 {
     sum
 }
 
-/// Delete for good (only offered in the Trash): an item of the Trash with its info, or
-/// something inside one of its folders.
-fn delete(item: &Path) -> io::Result<()> {
+/// Delete for good: an item of the Trash with its info, something inside one of its
+/// folders, or something on a server (which has no Trash), removed there when amber
+/// can run commands on it.
+fn delete(item: &Path, cancel: &AtomicBool) -> io::Result<()> {
+    if let Some(r) = crate::servers::Remote::of(item)
+        && item != r.point
+        && let Some(path) = r.path(item)
+    {
+        r.run(&["rm", "-rf", "--", &path], cancel)?;
+        if let Some(parent) = item.parent() {
+            crate::servers::refresh(parent);
+        }
+        return Ok(());
+    }
     let root = jantar_xdg::trash::files_dir();
     if let (Some(root), Some(name)) = (root, item.file_name())
         && item.parent() == Some(root.as_path())

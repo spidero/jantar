@@ -88,7 +88,10 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   typed in, with folders and recent places offered, and its folders are links. Columns are made wider or
   narrower by dragging the line before their heads, and Size or Modified can be hidden. Open with… picks the
   program for a file. **Servers:** Connect to a server… (Commands, Alt+F1) shows an SFTP, SMB, FTP or WebDAV server as a
-  folder, mounted by the system (sshfs, gvfs; the dialog says what is installed); passwords are not kept. Its
+  folder, mounted by the system (sshfs, gvfs; the dialog says what is installed); passwords are not kept. An SFTP
+  server can open in a window of its own, both panels on it, as if amber ran there (the server needs only SSH):
+  copies within the server and deleting are done on the server itself (`cp`, `rm` over the same connection,
+  no second login), so large files do not travel through your computer. Its
   settings are on the Amber page.
 - **Clipboard history:** a panel widget keeps the last 10 copied texts (in memory only, never written to disk;
   password managers' copies are skipped); a click on one puts it on the clipboard again.

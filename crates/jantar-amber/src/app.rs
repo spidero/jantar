@@ -95,6 +95,8 @@ pub struct Start {
     pub single: bool,
     /// Folders were named on the command line (else the last session's tabs may open).
     pub given: bool,
+    /// The tabs and folders are kept at the end (not in another window, a server's).
+    pub remember: bool,
 }
 
 pub struct App {
@@ -182,6 +184,8 @@ pub struct App {
     server_addresses: HashMap<PathBuf, String>,
     /// The server address typed last.
     last_server: String,
+    /// "Open in a new window" ticked when connecting last.
+    connect_window: bool,
     /// The names and the text looked for last.
     last_search: (String, String),
     watch: Option<Watch>,
@@ -293,6 +297,8 @@ struct Connecting {
     name: String,
     /// The panel that shows it once mounted.
     side: usize,
+    /// Shown in a new window instead (both panels on it).
+    window: bool,
 }
 
 /// The sorting `[amber]` asks for.
@@ -391,6 +397,7 @@ fn free_space(dir: &Path) -> Option<u64> {
 }
 
 pub fn run(start: Start) -> Result<(), String> {
+    let start_remember = start.remember;
     let conn =
         Connection::connect_to_env().map_err(|e| format!("cannot connect to the Wayland compositor: {e}"))?;
     let (globals, queue) = registry_queue_init::<App>(&conn).map_err(|e| format!("Wayland globals: {e}"))?;
@@ -549,6 +556,7 @@ pub fn run(start: Start) -> Result<(), String> {
         loading_id: 0,
         server_addresses: HashMap::new(),
         last_server: String::new(),
+        connect_window: false,
         last_search: ("*".into(), String::new()),
         watch,
         prefs,
@@ -599,8 +607,10 @@ pub fn run(start: Start) -> Result<(), String> {
         job.stop();
     }
     let _ = std::fs::remove_dir_all(temp_dir(TEMP_VIEW, std::process::id()));
-    let saved = app.prefs.remember.then(|| app.saved());
-    crate::state::store(saved.as_ref());
+    if start_remember {
+        let saved = app.prefs.remember.then(|| app.saved());
+        crate::state::store(saved.as_ref());
+    }
     Ok(())
 }
 
@@ -1163,6 +1173,9 @@ impl App {
             }
             return;
         }
+        if d.action == Action::Connect {
+            self.connect_window = d.check.as_ref().is_some_and(|c| c.1);
+        }
         if d.action == Action::Connecting {
             if let Some(c) = self.connecting.take() {
                 c.stop.store(true, Ordering::Relaxed);
@@ -1420,6 +1433,21 @@ impl App {
                 self.ask(prompt, Action::ArcDelete(remove), names);
             }
             Cmd::Trash if self.panels[a].in_trash() => self.cmd(Cmd::Delete),
+            Cmd::Trash
+                if self.panels[a]
+                    .targets()
+                    .iter()
+                    .any(|i| servers::root_of(i).is_some()) =>
+            {
+                // A server has no Trash: deleted there for good, after asking.
+                let items = self.panels[a].targets();
+                let names = Self::names(&items);
+                self.ask(
+                    tr(lang, Msg::DeleteOnServerAsk).into(),
+                    Action::Delete(items),
+                    names,
+                );
+            }
             Cmd::Trash => {
                 let items = self.panels[a].targets();
                 let prompt = tr(lang, Msg::TrashAsk).replace("{n}", &items.len().to_string());
@@ -2576,6 +2604,7 @@ impl App {
             Some(PopAct::Cmd(cmd)) => self.cmd(cmd),
             Some(PopAct::Pin(dir)) => self.pin(dir, true),
             Some(PopAct::Unpin(dir)) => self.pin(dir, false),
+            Some(PopAct::Window(dir)) => open_window(&dir),
             None => {}
         }
     }
@@ -2703,17 +2732,22 @@ impl App {
             self.popup = None;
             return;
         };
-        if !self.favourites().iter().any(|(_, p)| p == dir) {
-            self.popup = None;
-            return;
-        }
-        let items = vec![Some(PopItem {
-            label: tr(self.lang, Msg::RemoveFromSidebar).into(),
+        let mut items = vec![Some(PopItem {
+            label: tr(self.lang, Msg::OpenInWindow).into(),
             key: String::new(),
-            icon: Some("list-remove"),
+            icon: Some("window-new"),
             enabled: true,
-            act: PopAct::Unpin(dir.clone()),
+            act: PopAct::Window(dir.clone()),
         })];
+        if self.favourites().iter().any(|(_, p)| p == dir) {
+            items.push(Some(PopItem {
+                label: tr(self.lang, Msg::RemoveFromSidebar).into(),
+                key: String::new(),
+                icon: Some("list-remove"),
+                enabled: true,
+                act: PopAct::Unpin(dir.clone()),
+            }));
+        }
         self.popup = Some(Popup::new(at, self.active, items));
     }
 
@@ -3039,6 +3073,7 @@ impl App {
             Some(PopAct::Connect(address)) => self.connect(&address),
             Some(PopAct::Pin(dir)) => self.pin(dir, true),
             Some(PopAct::Unpin(dir)) => self.pin(dir, false),
+            Some(PopAct::Window(dir)) => open_window(&dir),
             None => self.popup = Some(popup),
         }
     }
@@ -3195,6 +3230,8 @@ impl App {
         };
         let mut d = Dialog::input(tr(lang, Msg::ConnectAsk).into(), first.clone(), Action::Connect);
         d.lines = lines;
+        // The server in a window of its own: both panels on it, as if amber ran there.
+        d.check = Some((tr(lang, Msg::OpenInWindow).into(), self.connect_window));
         d.icon = Some("network-server");
         if !recent.is_empty() {
             // Up and Down pick one of the servers connected to lately.
@@ -3263,6 +3300,7 @@ impl App {
             stop: stop.clone(),
             name: address.label(),
             side: self.active,
+            window: self.connect_window,
         });
         servers::connect(
             address,
@@ -3576,6 +3614,11 @@ impl App {
                 };
                 closing(self);
                 match result {
+                    Ok(dir) if c.window => {
+                        self.server_addresses.insert(dir.clone(), c.address.clone());
+                        open_window(&dir);
+                        self.remember_server(&c.address);
+                    }
                     Ok(dir) => {
                         self.active = c.side;
                         self.server_addresses.insert(dir.clone(), c.address.clone());
@@ -4778,6 +4821,17 @@ fn write_image(path: &Path) {
 }
 
 /// Start `program` and leave it running (reaped in a thread).
+/// Another amber showing `dir` in both panels (a server's: as if amber ran there).
+fn open_window(dir: &Path) {
+    let me = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("jantar-amber"));
+    log::info!("new window: {}", dir.display());
+    let (me, dir) = (
+        me.to_string_lossy().into_owned(),
+        dir.to_string_lossy().into_owned(),
+    );
+    spawn_detached(&me, &["--no-remember", &dir, &dir]);
+}
+
 /// Whether Jantar's settings are installed: amber also runs on its own (in another
 /// desktop), where View > Settings has nothing to open.
 fn settings_installed() -> bool {

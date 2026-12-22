@@ -242,6 +242,8 @@ pub enum PopAct {
     /// Add this folder to the sidebar (`[amber] favourites`), or take it off.
     Pin(std::path::PathBuf),
     Unpin(std::path::PathBuf),
+    /// Show this folder in a new window.
+    Window(std::path::PathBuf),
 }
 
 /// One line of a [`Popup`].
