@@ -603,4 +603,17 @@ image = \"~/a.jpg\"
         assert_eq!(d.text(), "version = 1\n");
         assert!(d.config().is_ok());
     }
+
+    #[test]
+    fn amber_widths_with_dotted_keys() {
+        let mut d = doc("[amber]\nsingle = false\n");
+        d.set(&["amber", "widths", "size"], 12_i64);
+        d.set(&["amber", "widths", "image-info.size"], 14_i64);
+        let config = d.config().expect("valid");
+        assert_eq!(config.amber.widths.get("size"), Some(&12));
+        assert_eq!(config.amber.widths.get("image-info.size"), Some(&14));
+        assert!(d.text().contains("\"image-info.size\" = 14"), "{}", d.text());
+        d.remove(&["amber", "widths"]);
+        assert!(d.config().expect("valid").amber.widths.is_empty());
+    }
 }

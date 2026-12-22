@@ -53,6 +53,8 @@ pub enum Write {
     Float(&'static [&'static str], f64),
     Bool(&'static [&'static str], bool),
     List(&'static [&'static str], Vec<String>),
+    /// Take a key (and a table, with all in it) out of the file.
+    Remove(&'static [&'static str]),
     /// Several strings in one write (values that belong together).
     Strs(Vec<(&'static [&'static str], String)>),
     /// Several writes of any kind at once.
@@ -86,6 +88,7 @@ impl Write {
             Write::Float(k, v) => d.set(&refs(&keys(k)), v),
             Write::Bool(k, v) => d.set(&refs(&keys(k)), v),
             Write::List(k, v) => d.set_strings(&refs(&keys(k)), &v),
+            Write::Remove(k) => d.remove(&refs(&keys(k))),
             Write::Batch(list) => {
                 for w in list {
                     w.apply_at(d, at);

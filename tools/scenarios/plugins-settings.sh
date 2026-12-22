@@ -92,35 +92,35 @@ check "page runs" 'kill -0 $SP 2>/dev/null'
 
 # Layout of the page at 1280x720 (tied to its spacing): the filter, Installed (battery),
 # then the catalog: cpu, memory.
-click 937 403 # cpu: Install
+click 937 614 # cpu: Install
 sleep 1
 check "install from the page" '[[ -f $PLUGINS/cpu/plugin.lua && -f $PLUGINS/cpu/.catalog ]]'
 check "the shell is told" 'grep -q "ipc: Plugins" "$LOG"'
 shot "$D/plugins-2-installed.png"
 
 # The cpu row (second): its switches and buttons.
-click 530 440 # On the panel
+click 530 503 # On the panel
 check "on the panel" 'grep -q "^widgets = .*\"cpu\", \"clock\"" "$TOML"'
-click 656 440 # On the desktop
+click 656 503 # On the desktop
 check "on the desktop" 'grep -A1 "^\[\[desktop.tiles\]\]" "$TOML" | grep -q "plugin = \"cpu\""'
 sleep 2
 check "the shell runs it" 'grep -q "plugin cpu loaded" "$LOG"'
-click 879 363 # Settings
+click 879 426 # Settings
 shot "$D/plugins-3-settings.png"
 check "a new tile stands at the right edge" 'grep -A2 "plugin = \"cpu\"" "$TOML" | grep -q "^x = 10000"'
 
 # The form: "Refresh every (seconds)" (1-60), then "Chart on the panel".
-click 865 476
+click 865 539
 keys key End type 5 sleep 600
 check "a number is written" 'grep -q "^interval = 25" "$TOML"'
 keys key End type 0 sleep 600
 check "a number out of range is not" 'grep -q "^interval = 25" "$TOML"'
 shot "$D/plugins-4-bad-number.png"
-click 959 516 # the chart switch
+click 959 579 # the chart switch
 check "a switch is written" 'grep -q "^graph = true" "$TOML"'
-click 579 548 # Restore defaults
+click 579 611 # Restore defaults
 check "defaults remove [plugins.cpu]" '! grep -q "^\[plugins.cpu\]" "$TOML"'
-click 950 363 # Remove
+click 950 426 # Remove
 sleep 1
 check "remove deletes the plugin" '[[ ! -e $PLUGINS/cpu ]]'
 check "and takes it off the panel and desktop" '! grep -q "cpu" "$TOML"'
@@ -132,7 +132,7 @@ click 942 80 # Refresh
 sleep 1
 click 702 189 # the Amber filter
 shot "$D/plugins-6-amber.png"
-click 531 319 # Column in amber: Dimensions
+click 531 348 # Column in amber: Dimensions
 check "a column switch writes [amber] columns" 'grep -q "^columns = \[\"image-info.size\"\]" "$TOML"'
 kill "$SP" 2>/dev/null
 wait "$SP" 2>/dev/null || true
@@ -141,9 +141,12 @@ SP=$!
 sleep 2
 shot "$D/plugins-7-amber-page.png"
 check "the Amber page runs" 'kill -0 $SP 2>/dev/null'
-click 483 508 # Taken — Image information
+# The plugins' columns are at the bottom of the page.
+$TI move 700 400 sleep 200 scroll 10 sleep 600 >>"$D/ti.log" 2>&1
+shot "$D/plugins-7b-amber-page-columns.png"
+click 483 185 # Taken — Image information
 check "the Amber page adds a column after the others" 'grep -q "^columns = \[\"image-info.size\", \"image-info.taken\"\]" "$TOML"'
-click 483 478 # Dimensions — Image information
+click 483 154 # Dimensions — Image information
 check "and hides one" 'grep -q "^columns = \[\"image-info.taken\"\]" "$TOML"'
 shot "$D/plugins-8-amber-page-ticked.png"
 rm -rf "$PLUGINS/image-info"

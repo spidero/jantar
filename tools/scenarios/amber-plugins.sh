@@ -29,6 +29,9 @@ color = "#3a5a7a"
 [panel]
 length = "100%"
 widgets = ["launcher", "spacer", "clock"]
+[amber]
+sidebar = false         # the clicks below are measured without it
+confirm_quit = false    # F10 quits at once
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     P=$SCRATCH/data/jantar/plugins
@@ -137,10 +140,11 @@ sleep 2
 check "amber runs" 'kill -0 $A 2>/dev/null'
 check "no plugin runs without its columns shown" '! grep -q "plugin .* loaded" "$AL"'
 
-# View > Columns…: both plugins' columns, none ticked; Space ticks the first (Lengths).
+# View > Columns…: Size and Modified (ticked), then both plugins' columns, none ticked;
+# Space ticks the third line (Lengths).
 columns
 shot "$D/amber-plugins-1-dialog.png"
-keys key space sleep 300
+keys key Down key Down sleep 200 key space sleep 300
 shot "$D/amber-plugins-2-ticked.png"
 keys key Return sleep 1200
 check "the ticked column is kept in [amber] columns" 'grep -q "^columns = \[\"lengths.chars\"\]" "$CONF"'
@@ -169,7 +173,7 @@ check "a second click turns it around" \
 
 # The endless plugin too: turned off, amber keeps working.
 columns
-keys key Down sleep 200 key space sleep 200 key Return sleep 2500
+keys key Down key Down key Down sleep 200 key space sleep 200 key Return sleep 2500
 check "both columns kept" 'grep -q "^columns = \[\"lengths.chars\", \"spin.x\"\]" "$CONF"'
 check "the stuck plugin is turned off" 'grep -q "plugin spin turned off: .*plugin took too long" "$AL"'
 check "the other plugin's answers are kept" '[[ $(grep -c "column chars a.txt" "$AL") == 1 ]]'
@@ -181,7 +185,7 @@ shot "$D/amber-plugins-4-both.png"
 
 # Both columns hidden: the plugins stop.
 columns
-keys key space sleep 200 key Down sleep 200 key space sleep 200 key Return sleep 1000
+keys key Down key Down sleep 200 key space sleep 200 key Down sleep 200 key space sleep 200 key Return sleep 1000
 check "no columns kept" 'grep -q "^columns = \[\]" "$CONF"'
 check "the plugins stop" 'grep -q "plugin lengths stopped" "$AL"'
 check "the panel is sorted by name again" 'grep -q "column lengths.chars no longer shown: sorted by name" "$AL"'

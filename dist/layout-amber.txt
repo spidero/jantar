@@ -1,4 +1,5 @@
 # What the jantar-amber package (amber, the file manager) installs; same format as layout.txt.
 755 target/release/jantar-amber       bin/jantar-amber
 644 dist/jantar-amber.desktop         share/applications/jantar-amber.desktop
+644 dist/icons/jantar-amber.svg       share/icons/hicolor/scalable/apps/jantar-amber.svg
 644 dist/jantar-mimeapps.list         share/applications/jantar-mimeapps.list

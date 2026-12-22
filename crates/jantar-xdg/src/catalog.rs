@@ -68,8 +68,10 @@ pub struct Entry {
     pub author: String,
     pub license: String,
     pub icon: Option<String>,
-    /// "panel", "desktop".
+    /// "panel", "desktop", "amber".
     pub places: Vec<String>,
+    /// The group lists show it under ("system", "information", …); empty: none.
+    pub category: String,
     /// Programs it runs.
     pub requires: Vec<String>,
     pub files: Vec<File>,
@@ -372,6 +374,7 @@ fn entry(v: &Json) -> Result<Entry, String> {
         license: s("license"),
         icon: v.get("icon").and_then(Json::as_str).map(str::to_owned),
         places: strings(v.get("places")),
+        category: s("category"),
         requires: strings(v.get("requires")),
         files,
     })
@@ -505,7 +508,7 @@ mod tests {
     fn an_index_is_read_and_checked() {
         let good = format!(
             r#"{{"name": "memory", "version": "1.0.0", "title": {{"en": "Memory", "pl": "Pamięć"}},
-                "places": ["panel", "desktop"], "requires": [], "files": [{}, {}]}}"#,
+                "places": ["panel", "desktop"], "category": "system", "requires": [], "files": [{}, {}]}}"#,
             file("plugin.lua"),
             file("plugin.toml")
         );
@@ -542,6 +545,7 @@ mod tests {
         assert_eq!(text_of(m, "pl"), "Pamięć");
         assert_eq!(text_of(m, "de"), "Memory");
         assert_eq!(m.places, ["panel", "desktop"]);
+        assert_eq!(m.category, "system");
         assert!(parse_index(r#"{"format": 2, "plugins": []}"#).is_err());
         assert!(parse_index(r#"{"plugins": []}"#).is_err());
     }

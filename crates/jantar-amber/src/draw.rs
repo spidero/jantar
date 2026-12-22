@@ -10,7 +10,7 @@ use jantar_xdg::{icons::Icons, mime::MimeDb};
 use tiny_skia::{Paint, Pixmap, PixmapPaint, Transform};
 
 use crate::dialog::{Dialog, Press};
-use crate::menu::{self, Cmd, MENUS, Popup};
+use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
 use crate::ops::{Job, Kind};
 use crate::panel::{Entry, Panel, SortKey};
 use crate::pathbar::{self, PathEdit};
@@ -74,7 +74,16 @@ pub struct Layout {
     pub panels: Vec<PanelBox>,
     /// Where the line between two panels can be dragged (a little wider than it).
     pub divider: Option<Rect>,
+    /// The sidebar on the left (`[amber] sidebar`), from the menu bar down to the key bar.
+    pub side: Option<Rect>,
+    /// Where the panels are: from `area_x`, `area_w` wide.
+    pub area_x: u32,
+    pub area_w: u32,
 }
+
+/// The sidebar's width, and the narrowest window that has one (logical pixels).
+pub const SIDEBAR_W: f32 = 210.0;
+pub const SIDEBAR_LEAST: f32 = 640.0;
 
 /// How far each panel can be narrowed: a share of the width.
 pub const SPLIT_MIN: f32 = 0.15;
@@ -91,6 +100,8 @@ pub enum Hit {
     Path(usize),
     /// The line between the panels.
     Divider,
+    /// The sidebar (what is on it: [`Geometry`]).
+    Side,
     /// Elsewhere on a panel.
     Panel(usize),
     Key(Cmd),
@@ -106,7 +117,18 @@ fn dp(s: f32, v: f32) -> u32 {
 impl Layout {
     /// The layout of a `w`×`h` buffer at scale `s`, showing panels `visible`, with a
     /// tab row when `tabs`; two panels share the width at `split` (the left one's part).
-    pub fn new(w: u32, h: u32, s: f32, font_px: f32, visible: &[usize], tabs: bool, split: f32) -> Self {
+    /// With `sidebar` (and room for it) the sidebar is on the left.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        w: u32,
+        h: u32,
+        s: f32,
+        font_px: f32,
+        visible: &[usize],
+        tabs: bool,
+        split: f32,
+        sidebar: bool,
+    ) -> Self {
         let px = font_px * s;
         let lh = line_height(px);
         let path_h = lh + dp(s, 12.0);
@@ -133,8 +155,16 @@ impl Layout {
             h: bar_h,
         };
         let gap = dp(s, 1.0).max(1);
+        let side = (sidebar && w >= dp(s, SIDEBAR_LEAST)).then(|| Rect {
+            x: 0,
+            y: menu_h,
+            w: dp(s, SIDEBAR_W),
+            h: bar.y.saturating_sub(menu_h),
+        });
+        let area_x = side.map_or(0, |r| r.w + gap);
+        let area_w = w.saturating_sub(area_x);
         let n = visible.len().max(1) as u32;
-        let room = w.saturating_sub(gap * (n - 1));
+        let room = area_w.saturating_sub(gap * (n - 1));
         let first = if n == 2 {
             (room as f32 * split.clamp(SPLIT_MIN, 1.0 - SPLIT_MIN)).round() as u32
         } else {
@@ -150,7 +180,7 @@ impl Layout {
             .iter()
             .enumerate()
             .map(|(i, &index)| {
-                let x = if i == 0 { 0 } else { first + gap };
+                let x = area_x + if i == 0 { 0 } else { first + gap };
                 PanelBox {
                     index,
                     x,
@@ -166,7 +196,7 @@ impl Layout {
             .collect();
         let grab = dp(s, 4.0);
         let divider = (n == 2).then(|| Rect {
-            x: first.saturating_sub(grab),
+            x: (area_x + first).saturating_sub(grab),
             y: menu_h,
             w: gap + 2 * grab,
             h: bar.y.saturating_sub(menu_h),
@@ -184,6 +214,9 @@ impl Layout {
             bar,
             panels,
             divider,
+            side,
+            area_x,
+            area_w,
         }
     }
 
@@ -208,6 +241,9 @@ impl Layout {
             .is_some_and(|d| inside(d, x as i32, y as i32))
         {
             return Hit::Divider;
+        }
+        if self.side.as_ref().is_some_and(|r| inside(r, x as i32, y as i32)) {
+            return Hit::Side;
         }
         for p in &self.panels {
             if x >= p.x && x < p.x + p.w {
@@ -253,6 +289,59 @@ pub struct Scene<'a> {
     pub crumb: Option<(usize, &'a Path)>,
     /// Plugins' columns and their texts.
     pub plugins: &'a crate::plugins::Plugins,
+    /// The Size and Modified columns shown (`[amber] size_column`, `date_column`).
+    pub size_column: bool,
+    pub date_column: bool,
+    /// Columns' widths in characters (`[amber] widths`).
+    pub widths: &'a std::collections::BTreeMap<String, u32>,
+    /// The sidebar's lines (`None`: a separator) and the one under the pointer.
+    pub places: &'a [Option<PopItem>],
+    pub place_hover: Option<usize>,
+    /// What the sidebar tells of the entry under the active panel's cursor.
+    pub info: Option<&'a Info>,
+}
+
+/// The entry under the active panel's cursor, as the sidebar tells of it.
+#[derive(Debug, Clone)]
+pub struct Info {
+    pub path: PathBuf,
+    pub name: String,
+    pub entry: Entry,
+    /// What it was read with: read again when they change.
+    pub size: u64,
+    pub mtime: i64,
+    pub arc: bool,
+    /// Its type, size, permissions, …: (what, the text).
+    pub rows: Vec<(Msg, String)>,
+    /// What plugins add (an album's title, a document's pages, …): (what, the text).
+    pub extra: Vec<(String, String)>,
+}
+
+/// The line before a column's head, dragged to make the column wider or narrower.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edge {
+    pub rect: Rect,
+    pub panel: usize,
+    /// `size`, `date` or a plugin's `"<plugin>.<column>"`.
+    pub key: String,
+    /// The column's right end, and the line's distance before its left end (device pixels).
+    pub right: u32,
+    pub before: u32,
+    /// A character's width.
+    pub unit: u32,
+    /// The widest it may be made, in characters (the names keep their room).
+    pub most: u32,
+}
+
+impl Edge {
+    /// The width, in characters, the column gets with the line at `x`.
+    pub fn width_at(&self, x: i32) -> u32 {
+        let px = self.right as f64 - x as f64 - self.before as f64;
+        let most = self
+            .most
+            .clamp(jantar_config::AMBER_WIDTH_MIN, jantar_config::AMBER_WIDTH_MAX);
+        ((px / self.unit.max(1) as f64).round().max(0.0) as u32).clamp(jantar_config::AMBER_WIDTH_MIN, most)
+    }
 }
 
 /// Where the drawn controls are, for the pointer.
@@ -267,6 +356,8 @@ pub struct Geometry {
     pub heads: Vec<(Rect, usize, SortKey)>,
     /// Plugins' column heads (rectangle, panel, index in the columns shown).
     pub columns: Vec<(Rect, usize, usize)>,
+    /// The lines between column heads that change a column's width.
+    pub edges: Vec<Edge>,
     pub dialog: Option<Rect>,
     pub buttons: Vec<Rect>,
     pub check: Option<Rect>,
@@ -282,6 +373,8 @@ pub struct Geometry {
     pub sugg_box: Option<Rect>,
     /// The folders of the path lines a click goes to (rectangle, panel, folder).
     pub crumbs: Vec<(Rect, usize, PathBuf)>,
+    /// The sidebar's places (rectangle, index in [`Scene::places`]).
+    pub places: Vec<(Rect, usize)>,
 }
 
 /// A spot of [`Geometry`] under the pointer.
@@ -294,6 +387,8 @@ pub enum Spot {
     Head(usize, SortKey),
     /// A plugin's column head (panel, index in the columns shown).
     Column(usize, usize),
+    /// The line before a column's head (index in [`Geometry::edges`]).
+    Edge(usize),
     Button(usize),
     Check,
     /// A line of the dialog's list.
@@ -308,6 +403,8 @@ pub enum Spot {
     Pop(usize),
     /// In the popup, not on a usable line.
     PopBox,
+    /// A place on the sidebar (index in [`Scene::places`]).
+    Place(usize),
     /// None of these: the layout says what is there.
     Other,
 }
@@ -322,7 +419,7 @@ impl Geometry {
     }
 }
 
-fn inside(r: &Rect, x: i32, y: i32) -> bool {
+pub fn inside(r: &Rect, x: i32, y: i32) -> bool {
     x >= r.x as i32 && y >= r.y as i32 && x < (r.x + r.w) as i32 && y < (r.y + r.h) as i32
 }
 
@@ -361,14 +458,21 @@ impl Geometry {
         if let Some(&(_, p, i)) = self.tabs.iter().find(|(r, _, _)| inside(r, x, y)) {
             return Spot::Tab(p, i);
         }
+        // An open menu lies over the sidebar: its items come first.
         if let Some(&(_, i)) = self.items.iter().find(|(r, _)| inside(r, x, y)) {
             return Spot::Item(i);
         }
         if self.dropdown.as_ref().is_some_and(|r| inside(r, x, y)) {
             return Spot::Dropdown;
         }
+        if let Some(&(_, i)) = self.places.iter().find(|(r, _)| inside(r, x, y)) {
+            return Spot::Place(i);
+        }
         if let Some(i) = self.titles.iter().position(|r| inside(r, x, y)) {
             return Spot::Title(i);
+        }
+        if let Some(i) = self.edges.iter().position(|e| inside(&e.rect, x, y)) {
+            return Spot::Edge(i);
         }
         if let Some(&(_, p, i)) = self.columns.iter().find(|(r, _, _)| inside(r, x, y)) {
             return Spot::Column(p, i);
@@ -380,12 +484,18 @@ impl Geometry {
     }
 }
 
+/// amber's icon (installed as `jantar-amber` in the hicolor theme).
+const OWN_ICON: &[u8] = include_bytes!("../../../dist/icons/jantar-amber.svg");
+
 /// File type icons, rendered once per size.
 pub struct IconCache {
     icons: Icons,
     mime: MimeDb,
     px: u32,
     map: HashMap<String, Option<Pixmap>>,
+    /// The text's color: symbolic icons (drawn in black) are drawn in it, so they show
+    /// on a dark theme too.
+    fg: Color,
 }
 
 impl IconCache {
@@ -395,6 +505,15 @@ impl IconCache {
             mime: MimeDb::load(),
             px: 0,
             map: HashMap::new(),
+            fg: Color::rgb(0, 0, 0),
+        }
+    }
+
+    /// Symbolic icons in color `fg` from now on.
+    pub fn set_fg(&mut self, fg: Color) {
+        if fg != self.fg {
+            self.fg = fg;
+            self.map.retain(|k, _| !k.starts_with('#'));
         }
     }
 
@@ -415,11 +534,22 @@ impl IconCache {
         self.size(px);
         let key = format!("#{name}");
         if !self.map.contains_key(&key) {
-            let icon = self
-                .icons
-                // Some themes (Adwaita) have only the symbolic one.
-                .lookup_any(&[name, &format!("{name}-symbolic")], px, 1)
-                .and_then(|p| jantar_xdg::icons::render(&p, px));
+            // amber's own icon is built in: a theme looking for it falls back to
+            // "jantar" (the name cut at its dash), Jantar's logo.
+            if name == "jantar-amber" {
+                let icon = jantar_xdg::icons::render_svg_data(OWN_ICON, px);
+                self.map.insert(key.clone(), icon);
+                return self.map.get(&key).and_then(Option::as_ref);
+            }
+            // Some themes (Adwaita) have only the symbolic one.
+            let found = self.icons.lookup_any(&[name, &format!("{name}-symbolic")], px, 1);
+            let symbolic = found
+                .as_ref()
+                .is_some_and(|p| p.to_string_lossy().contains("-symbolic"));
+            let mut icon = found.and_then(|p| jantar_xdg::icons::render(&p, px));
+            if symbolic && let Some(icon) = &mut icon {
+                tint(icon, self.fg);
+            }
             self.map.insert(key.clone(), icon);
         }
         self.map.get(&key).and_then(Option::as_ref)
@@ -444,6 +574,17 @@ impl IconCache {
             self.map.insert(key.clone(), icon);
         }
         self.map.get(&key).and_then(Option::as_ref)
+    }
+}
+
+/// Every pixel in color `c`, keeping its coverage.
+fn tint(img: &mut Pixmap, c: Color) {
+    for px in img.pixels_mut() {
+        let a = px.alpha();
+        let m = |v: u8| ((u16::from(v) * u16::from(a) + 127) / 255) as u8;
+        if let Some(p) = tiny_skia::PremultipliedColorU8::from_rgba(m(c.r), m(c.g), m(c.b), a) {
+            *px = p;
+        }
     }
 }
 
@@ -612,11 +753,15 @@ pub fn draw(
     scene: &Scene,
 ) -> Geometry {
     let mut geo = Geometry::default();
+    icons.set_fg(look.fg);
     pm.fill(tiny_skia::Color::from_rgba8(look.bg.r, look.bg.g, look.bg.b, 255));
     let divider = mix(look.bg, look.fg, 0.15);
     fill(pm, 0, 0, lay.w, lay.bar.y, divider);
     for b in &lay.panels {
         draw_panel(pm, text, icons, look, lay, b, scene, &mut geo);
+    }
+    if let Some(side) = lay.side {
+        draw_sidebar(pm, text, icons, look, lay, side, scene, &mut geo);
     }
     if let Some(e) = scene.path_edit
         && let Some(b) = lay.panels.iter().find(|b| b.index == e.side)
@@ -829,6 +974,171 @@ fn draw_tabs(
     }
 }
 
+/// The sidebar: places to go to, and at the bottom what the entry under the active
+/// panel's cursor is.
+#[allow(clippy::too_many_arguments)]
+fn draw_sidebar(
+    pm: &mut Pixmap,
+    text: &mut Text,
+    icons: &mut IconCache,
+    look: &Look,
+    lay: &Layout,
+    side: Rect,
+    scene: &Scene,
+    geo: &mut Geometry,
+) {
+    let s = lay.s;
+    let bg = mix(look.bg, look.fg, 0.04);
+    fill(pm, side.x, side.y, side.w, side.h, bg);
+    let pad = dp(s, 8.0);
+    let line = dp(s, 1.0).max(1);
+    let small = lay.px * 0.86;
+    let small_lh = line_height(small);
+    let muted = mix(look.fg, bg, 0.45);
+    let bottom = side.y + side.h;
+
+    // The details first, from the bottom up, so the places know their room.
+    let mut places_end = bottom;
+    if let Some(info) = scene.info {
+        let icon_px = dp(s, 32.0);
+        let head_h = icon_px + 2 * pad;
+        let row_h = 2 * small_lh + dp(s, 4.0);
+        let room = side.h.saturating_sub(dp(s, 120.0) + head_h + pad);
+        // On a short window the places come first; plugins' lines that do not fit are
+        // left out.
+        let rows: Vec<(&str, &str)> = info
+            .rows
+            .iter()
+            .map(|(what, value)| (tr(scene.lang, *what), value.as_str()))
+            .chain(
+                info.extra
+                    .iter()
+                    .map(|(what, value)| (what.as_str(), value.as_str())),
+            )
+            .take((room / row_h.max(1)) as usize)
+            .collect();
+        let h = head_h + rows.len() as u32 * row_h + pad;
+        if rows.len() >= info.rows.len() {
+            let top = bottom - h;
+            places_end = top;
+            fill(pm, side.x, top, side.w, line, mix(bg, look.fg, 0.15));
+            let clip = Rect {
+                x: side.x,
+                y: top,
+                w: side.w,
+                h,
+            };
+            let ix = side.x + pad;
+            let iy = top + pad;
+            if let Some(icon) = icons.get(info.path.parent().unwrap_or(Path::new("/")), &info.entry, icon_px)
+            {
+                pm.draw_pixmap(
+                    ix as i32,
+                    iy as i32,
+                    icon.as_ref(),
+                    &PixmapPaint::default(),
+                    Transform::identity(),
+                    None,
+                );
+            }
+            let nx = ix + icon_px + pad;
+            let st = style(look, lay.px, look.fg);
+            let name = text.ellipsize(&info.name, &st, (side.x + side.w).saturating_sub(nx + pad));
+            let ny = iy + icon_px.saturating_sub(lay.lh) / 2;
+            text.draw(pm, &name, &st, nx as i32, ny as i32, clip);
+            let mut y = top + head_h;
+            let width = side.w.saturating_sub(2 * pad);
+            for (what, value) in rows {
+                let ls = style(look, small, muted);
+                text.draw(pm, what, &ls, ix as i32, y as i32, clip);
+                y += small_lh;
+                let vs = style(look, small, look.fg);
+                let value = text.ellipsize(value, &vs, width);
+                text.draw(pm, &value, &vs, ix as i32, y as i32, clip);
+                y += small_lh + dp(s, 4.0);
+            }
+        }
+    }
+
+    // The places: the one the active panel is in marked.
+    let here = &scene.panels[scene.active].dir;
+    let row_h = lay.row_h;
+    let icon_px = dp(s, 16.0);
+    let sep_h = dp(s, 9.0);
+    let clip = Rect {
+        x: side.x,
+        y: side.y,
+        w: side.w,
+        h: places_end.saturating_sub(side.y),
+    };
+    let mut y = side.y + dp(s, 4.0);
+    for (i, item) in scene.places.iter().enumerate() {
+        let Some(item) = item else {
+            if y + sep_h > places_end {
+                break;
+            }
+            fill(
+                pm,
+                side.x + pad,
+                y + sep_h / 2,
+                side.w.saturating_sub(2 * pad),
+                line,
+                mix(bg, look.fg, 0.15),
+            );
+            y += sep_h;
+            continue;
+        };
+        if y + row_h > places_end {
+            break;
+        }
+        let r = Rect {
+            x: side.x + dp(s, 4.0),
+            y,
+            w: side.w.saturating_sub(dp(s, 8.0)),
+            h: row_h,
+        };
+        let current = matches!(&item.act, PopAct::Go(d) if d == here);
+        let fg = if current {
+            fill(pm, r.x, r.y, r.w, r.h, look.accent);
+            on(look.accent)
+        } else {
+            if scene.place_hover == Some(i) {
+                fill(pm, r.x, r.y, r.w, r.h, mix(bg, look.fg, 0.1));
+            }
+            look.fg
+        };
+        let mut x = r.x + pad;
+        if let Some(icon) = item.icon.and_then(|n| icons.named(n, icon_px)) {
+            pm.draw_pixmap(
+                x as i32,
+                (y + row_h.saturating_sub(icon_px) / 2) as i32,
+                icon.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        x += icon_px + pad;
+        let mut right = r.x + r.w - pad;
+        if !item.key.is_empty() {
+            let ks = style(look, small, if current { fg } else { muted });
+            let kw = text.measure(&item.key, &ks).0;
+            right = right.saturating_sub(kw);
+            let ky = y + row_h.saturating_sub(small_lh) / 2;
+            text.draw(pm, &item.key, &ks, right as i32, ky as i32, clip);
+            right = right.saturating_sub(dp(s, 6.0));
+        }
+        let st = style(look, lay.px, fg);
+        let label = text.ellipsize(&item.label, &st, right.saturating_sub(x));
+        let ty = y + row_h.saturating_sub(lay.lh) / 2;
+        text.draw(pm, &label, &st, x as i32, ty as i32, clip);
+        if item.enabled {
+            geo.places.push((r, i));
+        }
+        y += row_h;
+    }
+}
+
 /// A popup menu: the context menu of an entry, the drives and places.
 fn draw_popup(
     pm: &mut Pixmap,
@@ -1032,24 +1342,43 @@ fn draw_panel(
     // Column heads.
     let small = lay.px * 0.86;
     let hs = style(look, small, muted);
-    let size_w = text.measure("999,9 MB", &style(look, lay.px, look.fg)).0;
-    let date_w = text.measure("2026-12-31 23:59", &style(look, lay.px, look.fg)).0;
-    let show_date = b.w > 3 * (size_w + date_w) / 2 + dp(s, 160.0);
+    let digit_w = text.measure("0", &style(look, lay.px, look.fg)).0.max(1);
+    // A width dragged at a column's head, in characters, else `usual`.
+    let width_of = |key: &str, usual: u32| {
+        scene.widths.get(key).map_or(usual, |w| {
+            digit_w * (*w).clamp(jantar_config::AMBER_WIDTH_MIN, jantar_config::AMBER_WIDTH_MAX)
+        })
+    };
+    let size_w = width_of("size", text.measure("999,9 MB", &style(look, lay.px, look.fg)).0);
+    let date_w = width_of(
+        "date",
+        text.measure("2026-12-31 23:59", &style(look, lay.px, look.fg)).0,
+    );
+    let show_size = scene.size_column;
+    let shown_size_w = if show_size { size_w + dp(s, 12.0) } else { 0 };
     let right = b.x + b.w - pad;
     let date_x = right.saturating_sub(date_w);
-    let size_right = if show_date { date_x - dp(s, 16.0) } else { right };
     let icon_px = dp(s, 16.0);
     let name_x = b.x + pad + icon_px + dp(s, 8.0);
+    // The names keep at least this much; Modified gives way first, and a column's line
+    // is not dragged into it.
+    let name_least = dp(s, 150.0);
+    let show_date = scene.date_column
+        && (date_x.saturating_sub(dp(s, 16.0) + shown_size_w)).saturating_sub(name_x) >= name_least;
+    let size_right = if show_date { date_x - dp(s, 16.0) } else { right };
     // Plugins' columns between the name and the size, while the name keeps room; the
     // last ones give way first.
-    let names_end = size_right.saturating_sub(size_w + dp(s, 12.0));
-    let digit_w = text.measure("0", &style(look, lay.px, look.fg)).0.max(1);
+    let names_end = if show_size {
+        size_right.saturating_sub(size_w + dp(s, 12.0))
+    } else {
+        size_right
+    };
     let gap = dp(s, 12.0);
     let mut columns: Vec<(&crate::plugins::Column, u32)> = scene
         .plugins
         .shown()
         .iter()
-        .map(|c| (c, digit_w * c.width))
+        .map(|c| (c, width_of(&c.key, digit_w * c.width)))
         .collect();
     let taken = |cols: &[(&crate::plugins::Column, u32)]| cols.iter().map(|(_, w)| w + gap).sum::<u32>();
     while !columns.is_empty() && names_end.saturating_sub(taken(&columns)) < name_x + dp(s, 120.0) {
@@ -1103,29 +1432,69 @@ fn draw_panel(
         geo.columns
             .push((head_rect(x.saturating_sub(gap / 2), x + w + gap / 2), b.index, i));
     }
-    let size_head = head(SortKey::Size, Msg::Size);
-    let sw = text.measure(&size_head, &hs).0;
-    text.draw(
-        pm,
-        &size_head,
-        pick(SortKey::Size),
-        size_right.saturating_sub(sw) as i32,
-        hy,
-        clip,
-    );
-    let size_left = size_right.saturating_sub(size_w.max(sw) + dp(s, 6.0));
+    // The lines before the columns of a set width: dragged, they change it, as far as
+    // the names keep their room.
+    let spare = name_w.saturating_sub(name_least);
+    let edge = |key: &str, left: u32, right: u32, before: u32| {
+        let half = dp(s, 4.0);
+        Edge {
+            rect: Rect {
+                x: left.saturating_sub(before).saturating_sub(half),
+                y: b.head_y,
+                w: 2 * half,
+                h: b.rows_y - b.head_y,
+            },
+            panel: b.index,
+            key: key.to_string(),
+            right,
+            before,
+            unit: digit_w,
+            most: (right - left + spare) / digit_w,
+        }
+    };
+    for (c, x, w) in &placed {
+        geo.edges.push(edge(&c.key, *x, x + w, gap / 2));
+    }
+    let names_head_end = if show_size {
+        let size_head = head(SortKey::Size, Msg::Size);
+        let sw = text.measure(&size_head, &hs).0;
+        let size_head = text.ellipsize(&size_head, pick(SortKey::Size), size_w);
+        let shown_w = text.measure(&size_head, &hs).0;
+        text.draw(
+            pm,
+            &size_head,
+            pick(SortKey::Size),
+            size_right.saturating_sub(shown_w) as i32,
+            hy,
+            clip,
+        );
+        let size_left = size_right.saturating_sub(size_w.max(sw.min(size_w)) + dp(s, 6.0));
+        geo.heads.push((
+            head_rect(size_left, size_right + dp(s, 8.0)),
+            b.index,
+            SortKey::Size,
+        ));
+        geo.edges.push(edge(
+            "size",
+            size_right.saturating_sub(size_w),
+            size_right,
+            dp(s, 6.0),
+        ));
+        size_left
+    } else if show_date {
+        date_x - dp(s, 6.0)
+    } else {
+        b.x + b.w
+    };
     geo.heads
-        .push((head_rect(b.x, size_left), b.index, SortKey::Name));
-    geo.heads.push((
-        head_rect(size_left, size_right + dp(s, 8.0)),
-        b.index,
-        SortKey::Size,
-    ));
+        .push((head_rect(b.x, names_head_end), b.index, SortKey::Name));
     if show_date {
         let date_head = head(SortKey::Date, Msg::Modified);
+        let date_head = text.ellipsize(&date_head, pick(SortKey::Date), date_w);
         text.draw(pm, &date_head, pick(SortKey::Date), date_x as i32, hy, clip);
         geo.heads
             .push((head_rect(date_x - dp(s, 6.0), b.x + b.w), b.index, SortKey::Date));
+        geo.edges.push(edge("date", date_x, right, dp(s, 8.0)));
     }
     fill(
         pm,
@@ -1219,17 +1588,16 @@ fn draw_panel(
                 }
             }
         }
-        let size = if entry.dir {
-            String::new()
-        } else {
-            tr::size(scene.lang, entry.size)
-        };
         let ss = style(look, lay.px, sub);
-        let w = text.measure(&size, &ss).0;
-        text.draw(pm, &size, &ss, size_right.saturating_sub(w) as i32, ty, clip);
+        if show_size && !entry.dir {
+            let size = text.ellipsize(&tr::size(scene.lang, entry.size), &ss, size_w);
+            let w = text.measure(&size, &ss).0;
+            text.draw(pm, &size, &ss, size_right.saturating_sub(w) as i32, ty, clip);
+        }
         // mtime 0: unknown (a folder only implied inside an archive).
         if show_date && !entry.is_parent() && entry.mtime != 0 {
-            text.draw(pm, &date(entry.mtime), &ss, date_x as i32, ty, clip);
+            let when = text.ellipsize(&date(entry.mtime), &ss, date_w);
+            text.draw(pm, &when, &ss, date_x as i32, ty, clip);
         }
     }
 
@@ -1973,7 +2341,7 @@ mod tests {
 
     #[test]
     fn hits() {
-        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5);
+        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5, false);
         assert_eq!(lay.panels.len(), 2);
         let p1 = lay.panels[1];
         assert_eq!(
@@ -1990,17 +2358,62 @@ mod tests {
         assert_eq!(lay.hit(1, lay.bar.y as i32 + 2), Hit::Key(Cmd::Keys));
         assert_eq!(lay.hit(5, 3), Hit::Menu);
         assert_eq!(lay.hit(999, lay.bar.y as i32 + 2), Hit::Key(Cmd::Quit));
-        let wide = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.7);
+        let wide = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.7, false);
         assert_eq!(
             (wide.panels[0].w, wide.panels[1].x, wide.panels[1].w),
             (699, 700, 300)
         );
-        let narrow = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.01);
+        let narrow = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.01, false);
         assert_eq!(narrow.panels[0].w, (999.0 * SPLIT_MIN).round() as u32);
-        let one = Layout::new(1000, 600, 1.0, 14.0, &[1], true, 0.7);
+        let one = Layout::new(1000, 600, 1.0, 14.0, &[1], true, 0.7, false);
         assert_eq!(one.panels[0].w, 1000);
         assert!(one.divider.is_none());
         assert_eq!(one.hit(900, one.panels[0].head_y as i32 + 2), Hit::Panel(1));
         assert!(one.tab_h > 0 && one.panels[0].top_y == one.menu.h + one.tab_h);
+    }
+
+    #[test]
+    fn the_sidebar_moves_the_panels_right() {
+        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5, true);
+        let side = lay.side.expect("a sidebar");
+        assert_eq!((side.x, side.w), (0, SIDEBAR_W as u32));
+        assert_eq!(lay.panels[0].x, side.w + 1);
+        assert_eq!(lay.panels[1].x + lay.panels[1].w, 1000);
+        assert_eq!(lay.hit(10, lay.panels[0].head_y as i32), Hit::Side);
+        // The line between the panels is in the middle of what they share.
+        let d = lay.divider.expect("a divider");
+        let middle = lay.area_x + lay.area_w / 2;
+        assert!(d.x < middle && middle < d.x + d.w);
+        // A narrow window has no room for it.
+        let narrow = Layout::new(600, 600, 1.0, 14.0, &[0, 1], false, 0.5, true);
+        assert!(narrow.side.is_none());
+        assert_eq!(narrow.panels[0].x, 0);
+    }
+
+    #[test]
+    fn a_column_edge_gives_widths_in_characters() {
+        let e = Edge {
+            rect: Rect {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 0,
+            },
+            panel: 0,
+            key: "size".into(),
+            right: 500,
+            before: 6,
+            unit: 10,
+            most: 40,
+        };
+        // The line where it is: 100 px, 10 characters.
+        assert_eq!(e.width_at(394), 10);
+        assert_eq!(e.width_at(300), 19);
+        // Never narrower or wider than the bounds.
+        assert_eq!(e.width_at(490), jantar_config::AMBER_WIDTH_MIN);
+        // Nor wider than the names allow.
+        assert_eq!(e.width_at(-5000), 40);
+        let roomy = Edge { most: 1000, ..e };
+        assert_eq!(roomy.width_at(-5000), jantar_config::AMBER_WIDTH_MAX);
     }
 }

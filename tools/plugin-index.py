@@ -28,6 +28,8 @@ FILE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$")
 MAX_FILE = 1 << 20
 MAX_FILES = 16
 PLACES = {"panel", "desktop", "amber"}
+# The groups lists show plugins under (jantar-config's Category).
+CATEGORIES = {"system", "information", "tools", "media", "images", "documents", "other"}
 MAX_COLUMN_WIDTH = 40
 
 
@@ -46,14 +48,17 @@ def texts(value, where):
 
 
 def amber_fields(name, m, for_amber):
-    """amber's keys (match, columns, preview), checked as Jantar's manifest does."""
+    """amber's keys (match, columns, preview, details), checked as Jantar's manifest does."""
     matches = m.get("match", [])
     columns = m.get("columns", [])
     preview = m.get("preview", False)
+    details = m.get("details", False)
     if not isinstance(matches, list) or not all(isinstance(x, str) and x for x in matches):
         fail(f"{name}: match is a list of MIME types and name masks")
     if not isinstance(preview, bool):
         fail(f"{name}: preview is true or false")
+    if not isinstance(details, bool):
+        fail(f"{name}: details is true or false")
     if not isinstance(columns, list) or not all(isinstance(c, dict) for c in columns):
         fail(f"{name}: columns is a list of [[columns]] tables")
     out = []
@@ -67,15 +72,17 @@ def amber_fields(name, m, for_amber):
         if not isinstance(width, int) or isinstance(width, bool) or not 1 <= width <= MAX_COLUMN_WIDTH:
             fail(f"{name}: column {cid}: width from 1 to {MAX_COLUMN_WIDTH}")
         out.append({"id": cid, "title": texts(c.get("title"), f"{name}: column {cid}: title"), "width": width})
-    if (matches or out or preview) and not for_amber:
-        fail(f"{name}: match, columns and preview are for amber: \"amber\" in places")
-    if for_amber and not (out or preview):
-        fail(f"{name}: a plugin for amber adds columns or a preview")
+    if (matches or out or preview or details) and not for_amber:
+        fail(f"{name}: match, columns, preview and details are for amber: \"amber\" in places")
+    if for_amber and not (out or preview or details):
+        fail(f"{name}: a plugin for amber adds columns, a preview or details")
     if not for_amber:
         return {}
     fields = {"match": matches, "columns": out}
     if preview:
         fields["preview"] = True
+    if details:
+        fields["details"] = True
     return fields
 
 
@@ -102,6 +109,9 @@ def plugin(d):
     if multiple and "desktop" not in places:
         fail(f"{name}: multiple needs \"desktop\" in places")
     amber = amber_fields(name, m, "amber" in places)
+    category = m.get("category", "other")
+    if category not in CATEGORIES:
+        fail(f"{name}: category is one of " + ", ".join(sorted(CATEGORIES)))
     requires = m.get("requires", [])
     if not isinstance(requires, list) or not all(isinstance(r, str) and FILE.match(r) for r in requires):
         fail(f"{name}: requires is a list of program names")
@@ -128,6 +138,7 @@ def plugin(d):
         "author": str(m.get("author", "")),
         "license": str(m.get("license", "")),
         "places": places,
+        "category": category,
         "requires": requires,
         "files": files,
     }

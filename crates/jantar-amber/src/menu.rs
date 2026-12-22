@@ -60,6 +60,8 @@ pub enum Cmd {
     SortSize,
     Hidden,
     Panels,
+    /// The sidebar on the left (`[amber] sidebar`).
+    Sidebar,
     /// View > Columns…: which plugins' columns the panels show.
     Columns,
     Menu,
@@ -129,7 +131,7 @@ pub const MENUS: [Menu; 5] = [
         &[
             item(Msg::Goto, "Ctrl+L", Cmd::Goto),
             item(Msg::Places, "Alt+F1", Cmd::Places),
-            item(Msg::Connect, "", Cmd::Connect),
+            item(Msg::Connect, "Ctrl+N", Cmd::Connect),
             item(Msg::Search, "Alt+F7", Cmd::Search),
             item(Msg::Sync, "", Cmd::Sync),
             item(Msg::Favourites, "Ctrl+D", Cmd::Favourites),
@@ -159,6 +161,7 @@ pub const MENUS: [Menu; 5] = [
             item(Msg::HiddenFiles, "Ctrl+H", Cmd::Hidden),
             item(Msg::TwoPanels, "Ctrl+P", Cmd::Panels),
             item(Msg::Columns, "", Cmd::Columns),
+            item(Msg::Sidebar, "Ctrl+B", Cmd::Sidebar),
             None,
             item(Msg::Settings, "", Cmd::Settings),
         ],
@@ -236,6 +239,11 @@ pub enum PopAct {
     Go(std::path::PathBuf),
     /// Connect to the server at this address (and show it in the popup's panel).
     Connect(String),
+    /// Add this folder to the sidebar (`[amber] favourites`), or take it off.
+    Pin(std::path::PathBuf),
+    Unpin(std::path::PathBuf),
+    /// Show this folder in a new window.
+    Window(std::path::PathBuf),
 }
 
 /// One line of a [`Popup`].

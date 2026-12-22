@@ -26,6 +26,8 @@ color = "#3a5a7a"
 [panel]
 length = "100%"
 widgets = ["launcher", "spacer", "clock"]
+[amber]
+sidebar = false         # the clicks below are measured without it
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     H=$SCRATCH/home
@@ -227,9 +229,16 @@ keys key Escape key Tab
 $TI move 300 240 click right sleep 400 >>"$D/ti.log" 2>&1
 sleep 0.3
 shot "$D/amber-21-context.png"
-keys key Escape key F10 sleep 300
+# F10 asks first; Escape keeps amber; ticking "Do not ask again" (Ctrl+Space) and
+# Return quits and keeps [amber] confirm_quit = false.
+keys key Escape key F10 sleep 500
+shot "$D/amber-22-quit-ask.png"
+keys key Escape sleep 300
+check "F10 asks before quitting" 'kill -0 $A 2>/dev/null'
+keys key F10 sleep 400 key ctrl+space sleep 200 key Return sleep 300
 sleep 0.5
 check "F10 quits" '! kill -0 $A 2>/dev/null'
+check "and asks no more" 'grep -q "^confirm_quit = false" "$SCRATCH/config/jantar/jantar.toml"'
 
 # The Trash on the desktop (the second icon of the first column): a double click opens it
 # in amber (no mimeapps.list names another file manager), in one panel.

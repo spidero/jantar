@@ -2,7 +2,9 @@
 # amber's servers: Commands > Connect to a server… lists what the system has for
 # servers (ssh, sshfs, gvfs); an SFTP address is mounted with sshfs: an unknown host
 # key is shown and asked about, then the panel shows the server's folder, where F5
-# copies as anywhere else; the places (Alt+F1) list the server and disconnect it. A
+# copies as anywhere else, within the server the server copies and deletes (over the
+# shared ssh connection); a server can open in a new window; the places (Alt+F1) list
+# the server and disconnect it. A
 # wrong address is said so. A WebDAV address goes through gvfs, its login asked in
 # amber's dialogs. Servers connected to are kept in [amber] servers and offered
 # again. Runs its own sshd (as the user, on a free port, with keys of its own), a
@@ -36,7 +38,7 @@ if [[ -z ${RESULT:-} ]]; then
     }
     trap cleanup EXIT
     mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/data" "$SCRATCH/state" "$SCRATCH/desk" \
-        "$SCRATCH/home/Kopie" "$SSHD/srv/docs" "$SCRATCH/rt" "$SCRATCH/dav/docs"
+        "$SCRATCH/home/Kopie" "$SSHD/srv/docs" "$SSHD/srv/archiwum" "$SCRATCH/rt" "$SCRATCH/dav/docs"
     chmod 700 "$SCRATCH/rt"
     cat >"$SCRATCH/config/jantar/jantar.toml" <<'TOML'
 version = 1
@@ -48,6 +50,9 @@ color = "#3a5a7a"
 [panel]
 length = "100%"
 widgets = ["launcher", "spacer", "clock"]
+[amber]
+sidebar = false         # the clicks below are measured without it
+confirm_quit = false    # F10 quits at once
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     # The server: sshd as the user on a free port, key login only.
@@ -140,8 +145,9 @@ check "a wrong address is not connected to" '! grep -q "server: connecting" "$AL
 shot "$D/amber-servers-1-bad.png"
 keys key Return sleep 300
 
-# The dialog lists what the system has; the address of the test server.
-connect
+# The dialog lists what the system has; the address of the test server. Ctrl+N opens it
+# (as in Total Commander) and the server goes to the active panel, the other stays here.
+keys key ctrl+n sleep 600
 shot "$D/amber-servers-2-dialog.png"
 keys key ctrl+u type "sftp://test-server$SSHD/srv" sleep 200 key Return sleep 2500
 check "connecting with sshfs" 'grep -q "server: connecting to sftp://test-server/.* (Sshfs)" "$AL"'
@@ -158,6 +164,24 @@ shot "$D/amber-servers-4-mounted.png"
 # Its files as anywhere: the panel lists .., docs, raport.txt; F5 copies to Kopie.
 keys key End sleep 300 key F5 sleep 600 key Return sleep 1500
 check "F5 copies a file from the server" '[[ $(cat "$H/Kopie/raport.txt" 2>/dev/null) == "raport z serwera" ]]'
+
+# Within the server the server copies: the right panel on its archiwum (Ctrl+L; docs
+# stays unread for later), F5 runs cp there through the shared connection; F8 deletes
+# there (a server has no Trash).
+MP=$(grep -o "mounted at [^ ]*" "$AL" | head -1 | cut -d' ' -f3)
+check "the connection is shared" '[[ -S $RT/jantar/ssh/$(ls "$RT/jantar/ssh" | head -1) ]]'
+keys key Tab sleep 200 key ctrl+l sleep 300 key ctrl+a type "$MP/archiwum" sleep 200 key Return sleep 1500
+keys key Tab sleep 200 key End sleep 300 key F5 sleep 600 key Return sleep 2000
+check "a copy within the server is made there" 'grep -q "on the server test-server: .cp. .-a. .--." "$AL"'
+check "the copy is on the server" '[[ $(cat "$SSHD/srv/archiwum/raport.txt" 2>/dev/null) == "raport z serwera" ]]'
+shot "$D/amber-servers-4c-copied-there.png"
+keys key Tab sleep 200 key End sleep 300 key F8 sleep 600
+shot "$D/amber-servers-4d-delete-ask.png"
+keys key Return sleep 2000
+check "F8 on the server deletes there" 'grep -q "on the server test-server: .rm. .-rf." "$AL" && [[ ! -e $SSHD/srv/archiwum/raport.txt ]]'
+shot "$D/amber-servers-4e-deleted.png"
+# The right panel back home, the left one active on raport.txt again.
+keys key ctrl+l sleep 300 key ctrl+a type "$H/Kopie" sleep 200 key Return sleep 800 key Tab sleep 200 key End
 
 # The server goes away (sshd and its sessions stopped): entering a folder says the
 # connection is gone; with the server back, "Connect again" mounts it anew.
@@ -217,6 +241,21 @@ keys key alt+F1 sleep 600
 shot "$D/amber-servers-11-places.png"
 keys key Up sleep 200 key Return sleep 2000
 check "the places disconnect it" '! dav_mounted'
+
+# "Open in a new window" (the box under the line): another amber with both panels on
+# the server, sharing the connection; its folders are not kept for the next start.
+connect
+keys key ctrl+u type "sftp://test-server$SSHD/srv" sleep 300
+shot "$D/amber-servers-12-window-ask.png"
+$TI move 364 470 sleep 200 click left sleep 400 >>"$D/ti.log" 2>&1
+keys key Return sleep 3500
+check "the server opens in a new window" 'grep -q "new window: $RT/jantar/servers/test-server" "$AL"'
+W=$(pgrep -f -- "jantar-amber --no-remember $RT/jantar/servers/")
+check "a second amber shows it" '[[ -n $W ]]'
+shot "$D/amber-servers-13-window.png"
+[[ -n $W ]] && kill $W 2>/dev/null
+sleep 0.5
+check "the first amber still runs" 'kill -0 $A 2>/dev/null'
 
 keys key F10 sleep 500
 grep -iE 'panic' "$AL" >>"$RESULT" && fail "panic" || pass "no panics"

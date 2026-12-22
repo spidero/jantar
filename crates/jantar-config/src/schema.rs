@@ -1201,6 +1201,8 @@ pub struct Amber {
     pub font_size: Bounded<0, 72>,
     /// Ask before moving files to the Trash (F8, Delete).
     pub confirm_trash: bool,
+    /// Ask before quitting (F10, Ctrl+Q); the question's "Do not ask again" turns it off.
+    pub confirm_quit: bool,
     /// Open the tabs and folders of the last session (kept in `~/.local/state/jantar/`).
     pub remember: bool,
     /// Favourite folders (Ctrl+D), in order: `~/...` or absolute paths.
@@ -1209,6 +1211,16 @@ pub struct Amber {
     pub archivers: AmberArchivers,
     /// Plugins' columns shown in the panels, in order: `"<plugin>.<column>"`.
     pub columns: Vec<String>,
+    /// The Size column.
+    pub size_column: bool,
+    /// The Modified column (left out anyway when a panel is too narrow for it).
+    pub date_column: bool,
+    /// Column widths in characters, as dragged at their heads: `size`, `date` or a
+    /// plugin's `"<plugin>.<column>"`; a column not here has its usual width.
+    pub widths: std::collections::BTreeMap<String, u32>,
+    /// The sidebar on the left: places, drives and what the file under the cursor is
+    /// (Ctrl+B switches).
+    pub sidebar: bool,
     /// Servers connected to lately, newest first (`sftp://user@host/path`, …); amber
     /// keeps them (never passwords), at most [`AMBER_SERVERS`].
     pub servers: Vec<String>,
@@ -1216,6 +1228,10 @@ pub struct Amber {
 
 /// How many servers `[amber] servers` keeps.
 pub const AMBER_SERVERS: usize = 10;
+
+/// The narrowest and widest a column of `[amber] widths` is drawn, in characters.
+pub const AMBER_WIDTH_MIN: u32 = 3;
+pub const AMBER_WIDTH_MAX: u32 = 60;
 
 /// `[amber.archivers]`: a program name looked up in PATH, or a path (`~/...` allowed).
 /// Empty = the usual names.
@@ -1294,10 +1310,15 @@ impl Default for Amber {
             sort_reverse: false,
             font_size: Bounded::new(0),
             confirm_trash: true,
+            confirm_quit: true,
             remember: true,
             favourites: Vec::new(),
             archivers: AmberArchivers::default(),
             columns: Vec::new(),
+            size_column: true,
+            date_column: true,
+            widths: std::collections::BTreeMap::new(),
+            sidebar: true,
             servers: Vec::new(),
         }
     }

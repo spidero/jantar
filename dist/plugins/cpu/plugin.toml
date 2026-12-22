@@ -5,6 +5,7 @@ author = "Jantar"
 license = "GPL-3.0-or-later"
 icon = "cpu"
 places = ["panel", "desktop"]
+category = "system"
 
 [[settings]]
 key = "interval"

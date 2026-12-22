@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+  <!-- Amber, the file manager of Jantar: a floppy disk seen from the front, an amber
+       drop on its label. Drawn by hand to stay readable at 16 px. -->
+  <path d="M9 5 h39 l11 11 v39 a3 3 0 0 1 -3 3 h-47 a3 3 0 0 1 -3 -3 v-47 a3 3 0 0 1 3 -3 z"
+        fill="#ffffff" stroke="#9f2925" stroke-width="3.5" stroke-linejoin="round"/>
+  <rect x="17" y="5" width="26" height="16" rx="1" fill="#9f2925"/>
+  <rect x="33" y="8.5" width="6" height="9" fill="#ffffff"/>
+  <rect x="12" y="29" width="40" height="26" rx="2" fill="none" stroke="#9f2925" stroke-width="3"/>
+  <path d="M32 33.5 C35.5 37.5 38.5 41 38.5 44.5 A6.5 6.5 0 0 1 25.5 44.5 C25.5 41 28.5 37.5 32 33.5 Z"
+        fill="#f29a3a" stroke="#9f2925" stroke-width="2.8" stroke-linejoin="round"/>
+</svg>
