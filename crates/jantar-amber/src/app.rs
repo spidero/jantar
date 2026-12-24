@@ -3550,11 +3550,12 @@ impl App {
             return;
         };
         log::info!("server {name}: connection gone ({e})");
+        // The address connected to: its folder may be anywhere on the mount.
         let address = self
             .server_addresses
-            .get(&root)
-            .cloned()
-            .unwrap_or_else(|| name.clone());
+            .iter()
+            .find(|(dir, _)| dir.starts_with(&root))
+            .map_or_else(|| name.clone(), |(_, a)| a.clone());
         let mut d = Dialog::message(
             tr(lang, Msg::ConnectionGone).replace("{name}", &name),
             vec![e.to_string()],

@@ -112,7 +112,10 @@ impl Address {
             };
             (host.to_owned(), None, path)
         } else {
-            let (hostport, path) = rest.split_once('/').unwrap_or((rest, ""));
+            let (hostport, path, slash) = match rest.split_once('/') {
+                Some((hostport, path)) => (hostport, path, true),
+                None => (rest, "", false),
+            };
             let (host, port) = if let Some(v6) = hostport.strip_prefix('[') {
                 let (host, after) = v6.split_once(']')?;
                 (host, after.strip_prefix(':'))
@@ -126,14 +129,16 @@ impl Address {
                 Some(p) => Some(p.parse::<u16>().ok().filter(|&p| p > 0)?),
                 None => None,
             };
-            // A path in an address is from the root (`sftp://host/srv`); none: the
-            // server's start folder (the home folder over SFTP).
+            // A path in an address is from the root (`sftp://host/srv`, over SFTP
+            // `sftp://host/` too); none: the server's start folder (the home folder
+            // over SFTP).
             let path = path.trim_end_matches('/');
             let path = match path.strip_prefix('~') {
                 // `/~/docs`, as amber names a mount of the home folder: from the home folder.
                 Some(home) if scheme == Scheme::Sftp && (home.is_empty() || home.starts_with('/')) => {
                     home.trim_start_matches('/').to_owned()
                 }
+                _ if path.is_empty() && slash && scheme == Scheme::Sftp => "/".to_owned(),
                 _ if path.is_empty() => String::new(),
                 _ => format!("/{path}"),
             };
@@ -447,6 +452,8 @@ pub fn connect(
             How::Gio => gio(&address, &tools, &talk),
         };
         let result = if talk.stopped() { Err(None) } else { result };
+        // The new mount's folder is a server's root at once (its ".." hidden).
+        forget_roots();
         match &result {
             Ok(dir) => log::info!("server {} mounted at {}", address.label(), dir.display()),
             Err(Some(e)) => log::info!("server {}: {e}", address.label()),
@@ -618,9 +625,7 @@ pub fn mounted() -> Vec<(String, PathBuf)> {
 /// The servers' folders and their names as addresses (`sftp://host/srv`, `smb://nas/foto`),
 /// the longest first; read again at most once a second.
 pub fn roots() -> Vec<(PathBuf, String)> {
-    type Roots = Vec<(PathBuf, String)>;
-    static CACHE: std::sync::Mutex<Option<(Instant, Roots)>> = std::sync::Mutex::new(None);
-    let Ok(mut cache) = CACHE.lock() else {
+    let Ok(mut cache) = ROOTS.lock() else {
         return Vec::new();
     };
     if let Some((at, roots)) = cache.as_ref()
@@ -647,6 +652,16 @@ pub fn roots() -> Vec<(PathBuf, String)> {
     roots.sort_by_key(|(p, _)| std::cmp::Reverse(p.as_os_str().len()));
     *cache = Some((Instant::now(), roots.clone()));
     roots
+}
+
+type Roots = Vec<(PathBuf, String)>;
+static ROOTS: std::sync::Mutex<Option<(Instant, Roots)>> = std::sync::Mutex::new(None);
+
+/// Read the servers' folders anew next time (a server was just mounted).
+fn forget_roots() {
+    if let Ok(mut cache) = ROOTS.lock() {
+        *cache = None;
+    }
 }
 
 /// The server folder `path` is in: (its folder, its name).
@@ -963,18 +978,29 @@ fn mount_name(address: &Address) -> String {
         .collect()
 }
 
-/// An SFTP server without a folder in its address is mounted from its root and shown
-/// in the home folder there, so ".." goes on up the server instead of out of it.
+/// An SFTP server is mounted from its root and shown in the folder of its address
+/// there (the home folder without one), so ".." goes on up the server instead of out
+/// of it; two folders of one server share the mount.
 fn sshfs(address: &Address, tools: &Tools, talk: &Talk) -> Result<PathBuf, Option<String>> {
-    if !address.path.is_empty() {
-        return sshfs_mount(address, tools, talk);
-    }
     let root = Address {
         path: "/".to_owned(),
         ..address.clone()
     };
     let point = sshfs_mount(&root, tools, talk)?;
-    Ok(home_on(&root, &point, &talk.stop).unwrap_or(point))
+    let dir = match address.path.as_str() {
+        "/" => point.clone(),
+        abs if abs.starts_with('/') => point.join(abs.trim_start_matches('/')),
+        rel => {
+            let home = home_on(&root, &point, &talk.stop).unwrap_or_else(|| point.clone());
+            if rel.is_empty() { home } else { home.join(rel) }
+        }
+    };
+    // A folder that is not there: the nearest one above it that is.
+    Ok(dir
+        .ancestors()
+        .take_while(|d| d.starts_with(&point))
+        .find(|d| d.is_dir())
+        .map_or(point.clone(), Path::to_path_buf))
 }
 
 /// The home folder on the server mounted at `point` (from its root), asked of `sftp`
@@ -1333,6 +1359,15 @@ mod tests {
         let v6 = Address::parse("sftp://[::1]:22/").expect("v6");
         assert_eq!((v6.host.as_str(), v6.port), ("::1", Some(22)));
         assert_eq!(v6.uri(), "sftp://[::1]:22/");
+        // Over SFTP a bare "/" is the root, no slash the home folder; elsewhere both
+        // are the server's start folder.
+        assert_eq!(v6.path, "/");
+        assert_eq!(Address::parse("sftp://nas").map(|a| a.path), Some(String::new()));
+        assert_eq!(
+            Address::parse("sftp://nas/~/").map(|a| a.path),
+            Some(String::new())
+        );
+        assert_eq!(Address::parse("smb://nas/").map(|a| a.path), Some(String::new()));
         assert_eq!(Address::parse("ssh://h").map(|a| a.scheme), Some(Scheme::Sftp));
         assert_eq!(
             Address::parse("webdavs://h/x").map(|a| a.scheme),
