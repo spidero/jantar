@@ -47,6 +47,7 @@ mod timechange;
 mod toplevels;
 mod tr;
 mod tray;
+mod vm_screen;
 mod volume;
 mod volume_popup;
 mod wallpaper;

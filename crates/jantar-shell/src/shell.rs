@@ -492,6 +492,23 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         }
         Err(e) => log::warn!("network: no route change events ({e})"),
     }
+    // In a virtual machine the screen follows the size of the machine's window.
+    match crate::vm_screen::hotplug_socket() {
+        Some(Ok(fd)) => {
+            let source = Generic::new(fd, Interest::READ, Mode::Level);
+            event_loop
+                .handle()
+                .insert_source(source, |_, fd, shell: &mut Shell| {
+                    if crate::vm_screen::drain(&**fd) {
+                        crate::vm_screen::follow(&shell.config);
+                    }
+                    Ok(PostAction::Continue)
+                })
+                .map_err(|e| StartError(format!("cannot watch the VM screen: {e}")))?;
+        }
+        Some(Err(e)) => log::warn!("VM screen: no device events ({e})"),
+        None => {}
+    }
 
     let (notes_tx, notes_rx) = channel::channel::<notifications::Event>();
     event_loop
