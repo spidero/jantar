@@ -18,6 +18,7 @@ use jantar_config::{Color, Config, Fit, Lang, Scheme, Transition, WallpaperMode}
 use crate::accent;
 use crate::amber_page::{self, AmberPage};
 use crate::autostart_page::{self, AutostartPage};
+use crate::cursor_page::{self, CursorPage};
 use crate::datetime_page::{self, DateTime};
 use crate::defaults_page::{self, DefaultsPage};
 use crate::desktops_page::{self, DesktopsPage};
@@ -95,6 +96,7 @@ pub struct App {
     panel: PanelPage,
     term: TermPage,
     windows: WindowsPage,
+    cursor: CursorPage,
     amber: AmberPage,
     power: PowerPage,
     night: NightPage,
@@ -215,6 +217,7 @@ pub enum Message {
     Panel(panel_page::Message),
     Term(term_page::Message),
     Windows(windows_page::Message),
+    Cursor(cursor_page::Message),
     Amber(amber_page::Message),
     /// The "Saved" message of this save has been shown long enough.
     SavedShown(u64),
@@ -371,6 +374,7 @@ impl App {
             panel: PanelPage::default(),
             term: TermPage::default(),
             windows: WindowsPage::default(),
+            cursor: CursorPage::default(),
             amber: AmberPage::default(),
             power: PowerPage::default(),
             night: NightPage::default(),
@@ -744,6 +748,11 @@ impl App {
             }
             Message::Windows(m) => {
                 if let Some(w) = self.windows.update(m) {
+                    self.write(|d| w.apply(d));
+                }
+            }
+            Message::Cursor(m) => {
+                if let Some(w) = self.cursor.update(m) {
                     self.write(|d| w.apply(d));
                 }
             }
@@ -1686,6 +1695,8 @@ impl App {
             text(t(Msg::AccentHelp)).size(12).style(text::secondary),
             rule::horizontal(1),
             self.windows.view(&self.config, lang).map(Message::Windows),
+            rule::horizontal(1),
+            self.cursor.view(&self.config, lang).map(Message::Cursor),
             space().height(Length::Fill),
             self.status_line(),
             text(self.doc.path().display().to_string())

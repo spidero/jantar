@@ -421,9 +421,20 @@ fn xml_escape(s: &str) -> String {
     out
 }
 
-/// labwc's `environment`: the xkb settings. Unset ones are the system's, which
-/// jantar-session keeps in `JANTAR_SYSTEM_XKB_*` (labwc expands `$VARIABLE`).
+/// The cursor theme of `[cursor]` if it is installed (else labwc and the programs keep
+/// their own default).
+pub fn cursor_theme(config: &Config) -> Option<&str> {
+    let name = config.cursor.theme.as_str();
+    jantar_xdg::dirs::cursor_theme_installed(name).then_some(name)
+}
+
+/// labwc's `environment`: the xkb settings and the cursor. Unset xkb settings are the
+/// system's, which jantar-session keeps in `JANTAR_SYSTEM_XKB_*` (labwc expands `$VARIABLE`).
 fn render_environment(config: &Config) -> String {
+    environment_text(config, cursor_theme(config))
+}
+
+fn environment_text(config: &Config, cursor_theme: Option<&str>) -> String {
     let k = &config.keyboard;
     let value = |own: &str, system: &str| {
         if own.is_empty() {
@@ -441,13 +452,18 @@ fn render_environment(config: &Config) -> String {
     } else {
         (k.layout.as_str().to_owned(), k.variant.as_str().to_owned())
     };
-    format!(
-        "# Written by jantar-shell from jantar.toml ([keyboard]); changes here are lost.\n\
+    let mut text = format!(
+        "# Written by jantar-shell from jantar.toml ([keyboard], [cursor]); changes here are lost.\n\
          XKB_DEFAULT_LAYOUT={layout}\n\
          XKB_DEFAULT_VARIANT={variant}\n\
          XKB_DEFAULT_OPTIONS={}\n",
         value(k.options.as_str(), "JANTAR_SYSTEM_XKB_OPTIONS"),
-    )
+    );
+    if let Some(theme) = cursor_theme {
+        text.push_str(&format!("XCURSOR_THEME={theme}\n"));
+    }
+    text.push_str(&format!("XCURSOR_SIZE={}\n", config.cursor.size.get()));
+    text
 }
 
 #[cfg(test)]
@@ -616,6 +632,21 @@ mod tests {
         assert!(env.contains("XKB_DEFAULT_LAYOUT=pl,us\n"));
         assert!(env.contains("XKB_DEFAULT_VARIANT=\n"));
         assert!(env.contains("XKB_DEFAULT_OPTIONS=grp:alt_shift_toggle\n"));
+    }
+
+    #[test]
+    fn environment_has_the_cursor() {
+        let c = config("[cursor]\ntheme = \"Adwaita\"\nsize = 32\n");
+        let env = environment_text(&c, Some("Adwaita"));
+        assert!(env.contains("XCURSOR_THEME=Adwaita\n"));
+        assert!(env.contains("XCURSOR_SIZE=32\n"));
+        // A theme that is not installed is left out; the size stays.
+        let env = environment_text(&Config::default(), None);
+        assert!(!env.contains("XCURSOR_THEME"));
+        assert!(env.contains("XCURSOR_SIZE=24\n"));
+        assert!(jantar_config::parse("[cursor]\ntheme = \"a\\nb\"\n").is_err());
+        assert!(jantar_config::parse("[cursor]\ntheme = \"../x\"\n").is_err());
+        assert!(jantar_config::parse("[cursor]\nsize = 8\n").is_err());
     }
 
     #[test]

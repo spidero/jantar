@@ -119,3 +119,40 @@ pub(crate) fn is_plugin_name(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
+
+/// Directories searched for cursor themes, as libXcursor does: `~/.local/share/icons`,
+/// `~/.icons`, then `<data dir>/icons` and `/usr/share/pixmaps`.
+fn cursor_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = data_home().into_iter().map(|d| d.join("icons")).collect();
+    roots.extend(home_icons());
+    roots.extend(data_dirs().into_iter().map(|d| d.join("icons")));
+    roots.push("/usr/share/pixmaps".into());
+    roots
+}
+
+/// Names of the installed cursor themes (icon themes with a `cursors` folder), sorted.
+pub fn cursor_themes() -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for root in cursor_roots() {
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.path().join("cursors").is_dir()
+                && let Some(name) = entry.file_name().to_str()
+            {
+                names.insert(name.to_owned());
+            }
+        }
+    }
+    names.into_iter().collect()
+}
+
+/// A cursor theme of this name is installed.
+pub fn cursor_theme_installed(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('/')
+        && cursor_roots()
+            .iter()
+            .any(|r| r.join(name).join("cursors").is_dir())
+}

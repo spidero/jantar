@@ -12,6 +12,7 @@ mod accent;
 mod amber_page;
 mod app;
 mod autostart_page;
+mod cursor_page;
 mod datetime_page;
 mod defaults_page;
 mod desktops_page;

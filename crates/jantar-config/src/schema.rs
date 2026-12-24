@@ -4,8 +4,8 @@
 use serde::Deserialize;
 
 use crate::values::{
-    Bounded, Color, DayTime, DesktopName, Fraction, Interval, KeyCombo, Latitude, Length, Longitude, Opacity,
-    Scale, ScrollFactor, Speed, TimeFormat, XkbNames,
+    Bounded, Color, CursorThemeName, DayTime, DesktopName, Fraction, Interval, KeyCombo, Latitude, Length,
+    Longitude, Opacity, Scale, ScrollFactor, Speed, TimeFormat, XkbNames,
 };
 use crate::{BUILTIN_WIDGETS, SCHEMA_VERSION};
 
@@ -32,6 +32,8 @@ pub struct Config {
     pub input: Input,
     pub desktops: Desktops,
     pub windows: Windows,
+    /// `[cursor]`: the mouse pointer's theme and size (labwc, GTK, programs started later).
+    pub cursor: Cursor,
     /// `[amber]`: the file manager.
     pub amber: Amber,
     /// `[keys]`: the keyboard shortcuts of the session (written into labwc's configuration).
@@ -277,6 +279,7 @@ impl Default for Config {
             input: Input::default(),
             desktops: Desktops::default(),
             windows: Windows::default(),
+            cursor: Cursor::default(),
             amber: Amber::default(),
             keys: Keys::default(),
             displays: Vec::new(),
@@ -1132,6 +1135,30 @@ impl Windows {
     /// The look is made from `[theme]`.
     pub fn follows_theme(&self) -> bool {
         self.theme == WINDOWS_THEME_JANTAR || self.theme.is_empty()
+    }
+}
+
+/// `[cursor]`: one pointer for labwc (its own and the shapes it draws for programs), GTK
+/// (gsettings) and the programs started afterwards (`XCURSOR_THEME`, `XCURSOR_SIZE`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Cursor {
+    /// An installed cursor theme (`/usr/share/icons/<name>/cursors`); empty or not installed:
+    /// labwc's and the programs' own default.
+    pub theme: CursorThemeName,
+    /// Size in logical pixels.
+    pub size: Bounded<16, 128>,
+}
+
+/// The default cursor theme: Breeze's, white, as KDE's and Qt's programs show it.
+pub const CURSOR_THEME_DEFAULT: &str = "breeze_cursors";
+
+impl Default for Cursor {
+    fn default() -> Self {
+        Self {
+            theme: CursorThemeName::try_from(CURSOR_THEME_DEFAULT.to_owned()).unwrap_or_default(),
+            size: Bounded::new(24),
+        }
     }
 }
 

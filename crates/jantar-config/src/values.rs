@@ -199,6 +199,41 @@ impl TryFrom<String> for XkbNames {
     }
 }
 
+/// The name of a cursor theme (a folder under `icons`): up to 100 characters, no control
+/// characters, slashes, `$`, backslashes or quotes (it goes into labwc's `environment`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct CursorThemeName(String);
+
+impl CursorThemeName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl TryFrom<String> for CursorThemeName {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        let s = s.trim().to_owned();
+        let ok = s.chars().count() <= 100
+            && !s.chars().any(|c| c.is_control() || "/$\\\"'`".contains(c))
+            && s != "."
+            && s != "..";
+        if ok {
+            Ok(Self(s))
+        } else {
+            Err(format!(
+                "invalid cursor theme name \"{s}\" (e.g. \"breeze_cursors\" or \"Adwaita\")"
+            ))
+        }
+    }
+}
+
 /// The name of a virtual desktop: up to 32 characters, no control characters (it goes into
 /// labwc's rc.xml, escaped).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
