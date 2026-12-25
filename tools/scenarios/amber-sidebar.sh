@@ -36,6 +36,9 @@ XDG_MUSIC_DIR="$HOME/Muzyka"
 XDG_PICTURES_DIR="$HOME/Obrazy"
 DIRS
     printf 'hello\n' >"$H/a.txt"
+    # Packed for the plugin's jantar.unpack (in Dokumenty: the home folder's count stays).
+    mkdir -p "$H/Dokumenty"
+    printf 'xz-ok' | xz >"$H/Dokumenty/.packed.xz"
     chmod 640 "$H/a.txt"
     printf 'report\n' >"$H/Dokumenty/raport.txt"
     # A plugin with details of text files: its lines under amber's own.
@@ -48,8 +51,13 @@ match = ["*.txt"]
 details = true
 TOML
     cat >"$P/plugin.lua" <<'LUA'
-return { details = function(path, info)
+return { details = function(path, info, more)
   local text = jantar.read_bytes(path, 0, 100) or ""
+  -- Later lines (more) once a command has ended, with something unpacked from xz.
+  jantar.run("echo later", function(out)
+    local packed = jantar.read_bytes(path:gsub("[^/]*$", "Dokumenty/.packed.xz"), 0, 1000) or ""
+    more({ { "Later", out:match("%S+") }, { "Unpacked", jantar.unpack(packed, "xz") or "none" } })
+  end)
   return { { "Words", select(2, text:gsub("%S+", "")) }, { "First", text:match("^%S*") } }
 end }
 LUA
@@ -94,7 +102,10 @@ check "the home folder's details" 'grep -q "details: $H \[.*Katalogi: 4 · Pliki
 keys key Down key Down key Down key Down key Down
 sleep 0.5
 check "a file's details" 'grep -q "details: $H/a.txt \[(Type, \"[^\"]*\"), (Size, \"6 B\"), (Permissions, \"-rw-r----- (640)\")" "$AL"'
-check "a plugin adds its details" 'grep -q "details from plugins: $H/a.txt \[(\"Words\", \"1\"), (\"First\", \"hello\")\]" "$AL"'
+# (Its later lines may come with the first ones: one log line then.)
+check "a plugin adds its details" 'grep -q "details from plugins: $H/a.txt \[(\"Words\", \"1\"), (\"First\", \"hello\")" "$AL"'
+sleep 0.5
+check "a plugin adds details later, unpacked from xz" 'grep -q "details from plugins: $H/a.txt \[(\"Words\", \"1\"), (\"First\", \"hello\"), (\"Later\", \"later\"), (\"Unpacked\", \"xz-ok\")\]" "$AL"'
 shot "$D/amber-sidebar-2-file.png"
 
 # A click on Dokumenty (the third place) takes the active panel there.
