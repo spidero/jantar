@@ -3420,6 +3420,7 @@ impl App {
                 let _ = p.go(&home, None);
             }
         }
+        self.server_addresses.retain(|d, _| !d.starts_with(dir));
         let tx = self.reports.clone();
         let (name, dir) = (name.to_owned(), dir.to_path_buf());
         std::thread::spawn(move || {
@@ -3550,11 +3551,19 @@ impl App {
             return;
         };
         log::info!("server {name}: connection gone ({e})");
-        let address = self
+        // The address connected to: the one whose folder is nearest above `dir` (two
+        // folders of one server share a mount), else the shortest one on the mount.
+        let on_mount: Vec<_> = self
             .server_addresses
-            .get(&root)
-            .cloned()
-            .unwrap_or_else(|| name.clone());
+            .iter()
+            .filter(|(d, _)| d.starts_with(&root))
+            .collect();
+        let address = on_mount
+            .iter()
+            .filter(|(d, _)| dir.starts_with(d))
+            .max_by_key(|(d, _)| d.components().count())
+            .or_else(|| on_mount.iter().min_by_key(|(d, a)| (d.components().count(), *a)))
+            .map_or_else(|| name.clone(), |(_, a)| (*a).clone());
         let mut d = Dialog::message(
             tr(lang, Msg::ConnectionGone).replace("{name}", &name),
             vec![e.to_string()],

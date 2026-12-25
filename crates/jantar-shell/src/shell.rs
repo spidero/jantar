@@ -492,6 +492,23 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         }
         Err(e) => log::warn!("network: no route change events ({e})"),
     }
+    // In a virtual machine the screen follows the size of the machine's window.
+    match crate::vm_screen::hotplug_socket() {
+        Some(Ok(fd)) => {
+            let source = Generic::new(fd, Interest::READ, Mode::Level);
+            event_loop
+                .handle()
+                .insert_source(source, |_, fd, shell: &mut Shell| {
+                    if crate::vm_screen::drain(&**fd) {
+                        crate::vm_screen::follow(&shell.config);
+                    }
+                    Ok(PostAction::Continue)
+                })
+                .map_err(|e| StartError(format!("cannot watch the VM screen: {e}")))?;
+        }
+        Some(Err(e)) => log::warn!("VM screen: no device events ({e})"),
+        None => {}
+    }
 
     let (notes_tx, notes_rx) = channel::channel::<notifications::Event>();
     event_loop
@@ -732,6 +749,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     // After a restart with a changed jantar.toml, or an update of the shipped rc.xml.
     shell.sync_labwc();
     shell.tell_toolkits();
+    shell.tell_cursor();
     shell.autostart_terminal();
     shell.sync_volume();
     shell.sync_bluetooth();
@@ -1516,8 +1534,12 @@ impl Shell {
             || old.input != self.config.input
             || old.windows != self.config.windows
             || old.theme != self.config.theme
+            || old.cursor != self.config.cursor
         {
             self.sync_labwc();
+        }
+        if old.cursor != self.config.cursor {
+            self.tell_cursor();
         }
         if old.night_light != self.config.night_light {
             self.night_place = crate::night::place(&self.config.night_light);
@@ -2393,6 +2415,26 @@ impl Shell {
         let args = ["set", "org.gnome.desktop.interface", "color-scheme", value];
         if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("gsettings"), &args) {
             log::debug!("gsettings color-scheme {value}: {e}");
+        }
+    }
+
+    /// The cursor of `[cursor]` for GTK (gsettings, running programs follow it) and for the
+    /// programs the shell starts from now on. labwc gets it from its `environment` file.
+    fn tell_cursor(&self) {
+        let theme = crate::labwc::cursor_theme(&self.config);
+        let size = self.config.cursor.size.get();
+        crate::spawn::set_cursor(theme, size);
+        let size = size.to_string();
+        // Without a theme GTK goes back to its own default.
+        let theme_args = match theme {
+            Some(theme) => vec!["set", "org.gnome.desktop.interface", "cursor-theme", theme],
+            None => vec!["reset", "org.gnome.desktop.interface", "cursor-theme"],
+        };
+        let size_args = vec!["set", "org.gnome.desktop.interface", "cursor-size", size.as_str()];
+        for args in [size_args, theme_args] {
+            if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("gsettings"), &args) {
+                log::debug!("gsettings {}: {e}", args[1..].join(" "));
+            }
         }
     }
 

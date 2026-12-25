@@ -431,5 +431,10 @@
  "953e87a5": "arhīva faili un to izmērs pēc atpakošanas, to neatverot",
  "51e3ea14": "repozitorijs, zars un pēdējais commit failam, kas tajā atrodas",
  "38bd4168": "Katalogā ir arī ebook-info, package-info, elf-info, cert-info, text-info, font-info un disk-image-info.",
- "e84fef27": "Amber, failu pārvaldnieks"
+ "e84fef27": "Amber, failu pārvaldnieks",
+ "fa295a3b": "0.14.2 <time datetime=\"2026-12-25\">2026. gada 25. decembris</time>",
+ "152326cd": "<strong>Viens peles rādītājs visur</strong>: Jantar darbvirsmai un visām programmām dod vienu un to pašu rādītāju – Breeze, 24 pikseļus lielu. Citu motīvu un izmēru var izvēlēties iestatījumu lapā “Izskats”.",
+ "f43bda2a": "Virtuālajā mašīnā ekrāns pielāgojas mašīnas loga izmēram.",
+ "510728e5": "SFTP serverī “..” no jebkuras mapes ved augšup pa serveri, un adrese, kas beidzas ar “/”, atver servera augstāko mapi.",
+ "12a100a3": "Amber dialoglodziņu teksta laukiem ir kursors: to pārvieto ar bultiņām, Home un End vai klikšķi, un tekstu labo tā vietā."
 }

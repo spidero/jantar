@@ -98,7 +98,7 @@ EOF
         HOME=$SCRATCH/home JANTAR_SSH_CONFIG=$SSHD/ssh_config \
         JANTAR_LABWC_SHIPPED=$ROOT/tools/labwc JANTAR_LABWC_DIR=$SCRATCH/labwc
     "$ROOT/target/release/jantar-shell" labwc-config >/dev/null || exit 1
-    "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 90 --labwc "$SCRATCH/labwc" \
+    "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 120 --labwc "$SCRATCH/labwc" \
         --script "$ROOT/tools/scenarios/amber-servers.sh"
     ! grep -q '^FAIL' "$ROOT/target/run-nested/result.txt"
     exit
@@ -191,7 +191,7 @@ kill "$L" $(descendants "$L") 2>/dev/null
 sleep 0.5
 # (a folder not read yet: sshfs keeps listings it read for a while)
 keys key Up sleep 200 key Return sleep 1500
-check "a gone connection is said so" 'grep -q "server sftp://test-server$SSHD/srv: connection gone" "$AL"'
+check "a gone connection is said so" 'grep -q "server sftp://test-server: connection gone" "$AL"'
 shot "$D/amber-servers-4b-gone.png"
 /usr/sbin/sshd -f "$SSHD/sshd_config" -E "$SSHD/sshd.log"
 sleep 0.5
@@ -203,7 +203,7 @@ keys key alt+F1 sleep 600
 shot "$D/amber-servers-5-places.png"
 keys key Up sleep 200 key Return sleep 1500
 check "the places disconnect it" '! mounted'
-check "the panel leaves it" 'grep -q "server sftp://test-server$SSHD/srv disconnected" "$AL"'
+check "the panel leaves it" 'grep -q "server sftp://test-server disconnected" "$AL"'
 check "amber still runs" 'kill -0 $A 2>/dev/null'
 
 # Again: the key is known, no question.
@@ -267,6 +267,17 @@ shot "$D/amber-servers-13-window.png"
 [[ -n $W ]] && kill $W 2>/dev/null
 sleep 0.5
 check "the first amber still runs" 'kill -0 $A 2>/dev/null'
+
+# "sftp://host/": the server's root, which has no ".." (the first line is a folder
+# there, not the way out to this computer).
+connect
+keys key ctrl+u type "sftp://test-server/" sleep 200 key Return sleep 3000
+check "a slash alone: the root" 'grep -q "server test-server mounted at $RT/jantar/servers/test-server_$" "$AL"'
+keys key Home sleep 200 key Return sleep 1200
+check "the root has no .." \
+    '[[ $(grep "panel 0: reading" "$AL" | tail -1) == *"reading $RT/jantar/servers/test-server_/"?* ]]'
+shot "$D/amber-servers-7c-root.png"
+keys key alt+F1 sleep 600 key Up sleep 200 key Return sleep 1500
 
 keys key F10 sleep 500
 grep -iE 'panic' "$AL" >>"$RESULT" && fail "panic" || pass "no panics"

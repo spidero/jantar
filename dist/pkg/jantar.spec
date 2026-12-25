@@ -21,6 +21,7 @@ Recommends:     xdg-utils
 Recommends:     grim
 Recommends:     wl-clipboard
 Recommends:     udisks2
+Recommends:     breeze-cursor-theme
 Recommends:     xdg-desktop-portal-wlr
 Recommends:     xdg-desktop-portal-gtk
 # A polkit agent asks for the administrator password; any of these (jantar-shell autostart).

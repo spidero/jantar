@@ -18,6 +18,7 @@ optdepends=(
     'grim: screenshots (Print)'
     'wl-clipboard: screenshots to the clipboard'
     'udisks2: disks in the panel'
+    'breeze: the default mouse pointer (breeze_cursors)'
     'xdg-desktop-portal-wlr: screen sharing, screenshots for other programs'
     'xdg-desktop-portal-gtk: file dialogs'
     'polkit-gnome: asks for the administrator password (or mate-polkit, lxqt-policykit, polkit-kde-agent)'

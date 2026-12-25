@@ -138,7 +138,7 @@ Architecture: $DEB_ARCH
 Maintainer: Piotr Skwarna <piotr@skwarna.eu>
 Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
 Depends: jantar-amber (= $VERSION), labwc, libc6 (>= $glibc), libxkbcommon0, libpam0g, curl, gpgv
-Recommends: xdg-utils, grim, wl-clipboard, udisks2, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, mate-polkit | lxqt-policykit | polkit-kde-agent-1, jantar-wallpapers-amber
+Recommends: xdg-utils, grim, wl-clipboard, udisks2, breeze-cursor-theme, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, mate-polkit | lxqt-policykit | polkit-kde-agent-1, jantar-wallpapers-amber
 Suggests: qml6-module-qtquick-controls, qml6-module-qtquick-layouts, jantar-wallpapers-all, jantar-wallpapers-resin, jantar-wallpapers-mountains, jantar-wallpapers-baltic, jantar-wallpapers-minimal, jantar-wallpapers-atlas, jantar-wallpapers-antiqua, jantar-wallpapers-caelum, jantar-wallpapers-montes, jantar-wallpapers-urbes
 Section: x11
 Priority: optional

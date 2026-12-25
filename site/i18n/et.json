@@ -431,5 +431,10 @@
  "953e87a5": "arhiivi failid ja nende lahtipakitud suurus, seda avamata",
  "51e3ea14": "hoidla, haru ja selles oleva faili viimane commit",
  "38bd4168": "Kataloogis on ka ebook-info, package-info, elf-info, cert-info, text-info, font-info ja disk-image-info.",
- "e84fef27": "Amber, failihaldur"
+ "e84fef27": "Amber, failihaldur",
+ "fa295a3b": "0.14.2 <time datetime=\"2026-12-25\">25. detsember 2026</time>",
+ "152326cd": "<strong>Üks hiirekursor kõikjal</strong>: Jantar annab töölauale ja kõigile programmidele sama kursori, 24-pikslise Breeze’i. Teise teema ja suuruse saab valida seadete lehel Välimus.",
+ "f43bda2a": "Virtuaalmasinas järgib ekraan masina akna suurust.",
+ "510728e5": "SFTP-serveris viib „..“ igast kaustast serveris ülespoole ja „/“-ga lõppev aadress avab serveri ülemise kausta.",
+ "12a100a3": "Amberi dialoogide tekstikastides on kursor: seda liigutatakse nooleklahvide, Home’i ja End’iga või klõpsuga ning tekst muudetakse selle kohal."
 }

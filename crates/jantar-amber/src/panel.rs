@@ -446,8 +446,12 @@ impl Panel {
         entries
     }
 
+    /// Whether `dir` has a ".." to go up to: not the Trash's top, and not a server's
+    /// root, whose parent is a folder of this computer.
     fn has_parent(&self, dir: &Path) -> bool {
-        dir.parent().is_some() && self.trash_root.as_deref() != Some(dir)
+        dir.parent().is_some()
+            && self.trash_root.as_deref() != Some(dir)
+            && !crate::servers::root_of(dir).is_some_and(|(root, _)| root == dir)
     }
 
     /// Read the directory again; the cursor stays on the same name when it is still there.

@@ -431,5 +431,10 @@
  "953e87a5": "los archivos de un comprimido y su tamaño descomprimido, sin abrirlo",
  "51e3ea14": "el repositorio, la rama y el último commit de un archivo que está en él",
  "38bd4168": "El catálogo tiene también ebook-info, package-info, elf-info, cert-info, text-info, font-info y disk-image-info.",
- "e84fef27": "Amber, el gestor de archivos"
+ "e84fef27": "Amber, el gestor de archivos",
+ "fa295a3b": "0.14.2 <time datetime=\"2026-12-25\">25 de diciembre de 2026</time>",
+ "152326cd": "<strong>Un mismo puntero en todas partes</strong>: Jantar da al escritorio y a todos los programas el mismo puntero, Breeze de 24 píxeles. Se puede elegir otro tema y otro tamaño en la página Apariencia de la configuración.",
+ "f43bda2a": "En una máquina virtual la pantalla sigue el tamaño de la ventana de la máquina.",
+ "510728e5": "En un servidor SFTP, «..» sube por el servidor desde cualquier carpeta, y una dirección que termina en «/» abre la carpeta superior del servidor.",
+ "12a100a3": "Los cuadros de texto de los diálogos de Amber tienen un cursor: se mueve con las flechas, Inicio y Fin o con un clic, y el texto se edita donde está."
 }

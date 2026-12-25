@@ -431,5 +431,10 @@
  "953e87a5": "die Dateien eines Archivs und ihre entpackte Größe, ohne es zu öffnen",
  "51e3ea14": "Repository, Branch und letzter Commit einer Datei darin",
  "38bd4168": "Der Katalog hat außerdem ebook-info, package-info, elf-info, cert-info, text-info, font-info und disk-image-info.",
- "e84fef27": "Amber, die Dateiverwaltung"
+ "e84fef27": "Amber, die Dateiverwaltung",
+ "fa295a3b": "0.14.2 <time datetime=\"2026-12-25\">25. Dezember 2026</time>",
+ "152326cd": "<strong>Ein Mauszeiger überall</strong>: Jantar gibt dem Desktop und jedem Programm denselben Zeiger, Breeze in 24 Pixeln. Ein anderes Design und eine andere Größe lassen sich auf der Seite Aussehen der Einstellungen wählen.",
+ "f43bda2a": "In einer virtuellen Maschine folgt der Bildschirm der Größe ihres Fensters.",
+ "510728e5": "Auf einem SFTP-Server führt „..“ aus jedem Ordner weiter nach oben auf dem Server, und eine Adresse, die auf „/“ endet, öffnet den obersten Ordner des Servers.",
+ "12a100a3": "Die Textfelder in Ambers Dialogen haben eine Schreibmarke: Sie lässt sich mit den Pfeiltasten, Pos1 und Ende oder einem Klick bewegen, und der Text wird an ihrer Stelle bearbeitet."
 }
