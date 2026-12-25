@@ -436,5 +436,6 @@
  "152326cd": "<strong>Jeden wskaźnik myszy wszędzie</strong>: Jantar daje pulpitowi i wszystkim programom ten sam wskaźnik, Breeze w rozmiarze 24 pikseli. Inny motyw i rozmiar można wybrać na stronie Wygląd w ustawieniach.",
  "f43bda2a": "W maszynie wirtualnej ekran dopasowuje się do rozmiaru jej okna.",
  "510728e5": "Na serwerze SFTP „..” prowadzi w górę serwera z każdego folderu, a adres zakończony „/” otwiera najwyższy folder serwera.",
- "12a100a3": "Pola tekstowe w oknach dialogowych Ambera mają kursor: przesuwa się go strzałkami, Home i End albo kliknięciem i poprawia tekst w tym miejscu."
+ "12a100a3": "Pola tekstowe w oknach dialogowych Ambera mają kursor: przesuwa się go strzałkami, Home i End albo kliknięciem i poprawia tekst w tym miejscu.",
+ "ea43e9ee": "<strong>VPN</strong>: to samo okienko pokazuje połączenia VPN, każde z przełącznikiem; kliknięcie w jedno pozwala ustawić, by łączyło się automatycznie, albo je usunąć. <em>Dodaj z pliku…</em> dodaje konfigurację WireGuard (<code>.conf</code>)."
 }

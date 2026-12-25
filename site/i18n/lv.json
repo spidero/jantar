@@ -436,5 +436,6 @@
  "152326cd": "<strong>Viens peles rādītājs visur</strong>: Jantar darbvirsmai un visām programmām dod vienu un to pašu rādītāju – Breeze, 24 pikseļus lielu. Citu motīvu un izmēru var izvēlēties iestatījumu lapā “Izskats”.",
  "f43bda2a": "Virtuālajā mašīnā ekrāns pielāgojas mašīnas loga izmēram.",
  "510728e5": "SFTP serverī “..” no jebkuras mapes ved augšup pa serveri, un adrese, kas beidzas ar “/”, atver servera augstāko mapi.",
- "12a100a3": "Amber dialoglodziņu teksta laukiem ir kursors: to pārvieto ar bultiņām, Home un End vai klikšķi, un tekstu labo tā vietā."
+ "12a100a3": "Amber dialoglodziņu teksta laukiem ir kursors: to pārvieto ar bultiņām, Home un End vai klikšķi, un tekstu labo tā vietā.",
+ "ea43e9ee": "<strong>VPN</strong>: tajā pašā logā ir VPN savienojumi, katrs ar slēdzi; noklikšķinot uz viena, to var iestatīt savienot automātiski vai noņemt. <em>Pievienot no faila…</em> pievieno WireGuard konfigurāciju (<code>.conf</code>)."
 }

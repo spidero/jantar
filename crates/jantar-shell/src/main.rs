@@ -54,6 +54,7 @@ mod wallpaper;
 mod widgets;
 mod wifi;
 mod wifi_popup;
+mod wireguard;
 mod workspaces;
 mod x11icon;
 

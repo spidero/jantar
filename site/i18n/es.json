@@ -436,5 +436,6 @@
  "152326cd": "<strong>Un mismo puntero en todas partes</strong>: Jantar da al escritorio y a todos los programas el mismo puntero, Breeze de 24 píxeles. Se puede elegir otro tema y otro tamaño en la página Apariencia de la configuración.",
  "f43bda2a": "En una máquina virtual la pantalla sigue el tamaño de la ventana de la máquina.",
  "510728e5": "En un servidor SFTP, «..» sube por el servidor desde cualquier carpeta, y una dirección que termina en «/» abre la carpeta superior del servidor.",
- "12a100a3": "Los cuadros de texto de los diálogos de Amber tienen un cursor: se mueve con las flechas, Inicio y Fin o con un clic, y el texto se edita donde está."
+ "12a100a3": "Los cuadros de texto de los diálogos de Amber tienen un cursor: se mueve con las flechas, Inicio y Fin o con un clic, y el texto se edita donde está.",
+ "ea43e9ee": "<strong>VPN</strong>: la misma ventana lista las conexiones VPN, cada una con un interruptor; un clic en una permite que se conecte automáticamente o eliminarla. <em>Añadir desde archivo…</em> añade una configuración de WireGuard (<code>.conf</code>)."
 }
