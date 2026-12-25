@@ -459,9 +459,9 @@ fn environment_text(config: &Config, cursor_theme: Option<&str>) -> String {
          XKB_DEFAULT_OPTIONS={}\n",
         value(k.options.as_str(), "JANTAR_SYSTEM_XKB_OPTIONS"),
     );
-    if let Some(theme) = cursor_theme {
-        text.push_str(&format!("XCURSOR_THEME={theme}\n"));
-    }
+    // Without a theme, "default" (what libXcursor takes when none is set): a line left
+    // out would keep the theme labwc already has.
+    text.push_str(&format!("XCURSOR_THEME={}\n", cursor_theme.unwrap_or("default")));
     text.push_str(&format!("XCURSOR_SIZE={}\n", config.cursor.size.get()));
     text
 }
@@ -640,9 +640,9 @@ mod tests {
         let env = environment_text(&c, Some("Adwaita"));
         assert!(env.contains("XCURSOR_THEME=Adwaita\n"));
         assert!(env.contains("XCURSOR_SIZE=32\n"));
-        // A theme that is not installed is left out; the size stays.
+        // No theme (or one that is not installed): the default one; the size stays.
         let env = environment_text(&Config::default(), None);
-        assert!(!env.contains("XCURSOR_THEME"));
+        assert!(env.contains("XCURSOR_THEME=default\n"));
         assert!(env.contains("XCURSOR_SIZE=24\n"));
         assert!(jantar_config::parse("[cursor]\ntheme = \"a\\nb\"\n").is_err());
         assert!(jantar_config::parse("[cursor]\ntheme = \"../x\"\n").is_err());

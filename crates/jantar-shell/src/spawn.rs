@@ -12,16 +12,18 @@ use smithay_client_toolkit::reexports::calloop::{Interest, LoopHandle, Mode, Pos
 
 use crate::shell::Shell;
 
-/// Variables set for every program started from now on (the cursor of `[cursor]`, which
-/// may have changed since the session started; labwc's environment reached the shell then).
-static EXTRA_ENV: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+/// Variables set (or, with `None`, removed) for every program started from now on (the
+/// cursor of `[cursor]`, which may have changed since the session started; labwc's
+/// environment reached the shell then).
+static EXTRA_ENV: std::sync::Mutex<Vec<(String, Option<String>)>> = std::sync::Mutex::new(Vec::new());
 
-/// The cursor theme and size programs started from now on get.
+/// The cursor theme and size programs started from now on get; without a theme the
+/// session's one is taken away, so they use their own default.
 pub fn set_cursor(theme: Option<&str>, size: u32) {
-    let mut env = vec![("XCURSOR_SIZE".to_owned(), size.to_string())];
-    if let Some(theme) = theme {
-        env.push(("XCURSOR_THEME".to_owned(), theme.to_owned()));
-    }
+    let env = vec![
+        ("XCURSOR_SIZE".to_owned(), Some(size.to_string())),
+        ("XCURSOR_THEME".to_owned(), theme.map(str::to_owned)),
+    ];
     if let Ok(mut extra) = EXTRA_ENV.lock() {
         *extra = env;
     }
@@ -70,7 +72,12 @@ fn start<S: AsRef<std::ffi::OsStr>>(
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).process_group(0);
     if let Ok(extra) = EXTRA_ENV.lock() {
-        cmd.envs(extra.iter().map(|(k, v)| (k, v)));
+        for (key, value) in extra.iter() {
+            match value {
+                Some(value) => cmd.env(key, value),
+                None => cmd.env_remove(key),
+            };
+        }
     }
     if let Some(dir) = dir.filter(|d| d.is_dir()) {
         cmd.current_dir(dir);

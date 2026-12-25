@@ -152,28 +152,32 @@ fn resize() {
         return;
     }
     let result = Displays::connect().and_then(|mut displays| {
-        let changes: Vec<Setting> = displays
+        let mut changed = false;
+        let mut settings: Vec<Setting> = displays
             .list()
             .iter()
             .filter(|d| d.enabled)
-            .filter_map(|d| {
-                let (_, size) = monitors.iter().find(|(name, _)| *name == d.name)?;
-                let (w, h) = (*size)?;
-                let now = d.current_mode?;
-                if (now.width, now.height) == (w, h) {
-                    return None;
+            .map(|d| {
+                let mut setting = Setting::current(d);
+                let wanted = monitors
+                    .iter()
+                    .find(|(name, _)| *name == d.name)
+                    .and_then(|(_, size)| *size);
+                if let (Some((w, h)), Some(now)) = (wanted, d.current_mode)
+                    && (now.width, now.height) != (w, h)
+                {
+                    log::info!("VM screen: {} {}x{} → {w}x{h}", d.name, now.width, now.height);
+                    setting.mode = Some((w, h, 0));
+                    changed = true;
                 }
-                log::info!("VM screen: {} {}x{} → {w}x{h}", d.name, now.width, now.height);
-                Some(Setting {
-                    mode: Some((w, h, 0)),
-                    ..Setting::current(d)
-                })
+                setting
             })
             .collect();
-        if changes.is_empty() {
+        if !changed {
             return Ok(Outcome::Succeeded);
         }
-        displays.configure(&changes, true)
+        side_by_side(&mut settings);
+        displays.configure(&settings, true)
     });
     match result {
         Ok(Outcome::Succeeded) => {}
@@ -182,9 +186,46 @@ fn resize() {
     }
 }
 
+/// Several screens of a VM, one of them resized: lay them out again left to right in
+/// the order they stood, at their new sizes, so that none covers another or leaves a gap.
+fn side_by_side(settings: &mut [Setting]) {
+    if settings.len() < 2 {
+        return;
+    }
+    settings.sort_by_key(|s| s.position);
+    let mut x = 0;
+    for s in settings.iter_mut() {
+        s.position = Some((x, 0));
+        x += s.logical_size().map_or(0, |(w, _)| w);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screens_side_by_side() {
+        let screen = |name: &str, w, x| Setting {
+            name: name.to_owned(),
+            enabled: true,
+            mode: Some((w, 768, 0)),
+            position: Some((x, 0)),
+            transform: None,
+            scale: Some(1.0),
+        };
+        // Virtual-1 grew from 1024 to 1600 px: Virtual-2 moves to its new edge.
+        let mut settings = vec![screen("Virtual-2", 1024, 1024), screen("Virtual-1", 1600, 0)];
+        side_by_side(&mut settings);
+        let at: Vec<_> = settings.iter().map(|s| (s.name.as_str(), s.position)).collect();
+        assert_eq!(
+            at,
+            vec![("Virtual-1", Some((0, 0))), ("Virtual-2", Some((1600, 0)))]
+        );
+        let mut one = vec![screen("Virtual-1", 800, 40)];
+        side_by_side(&mut one);
+        assert_eq!(one[0].position, Some((40, 0)));
+    }
 
     #[test]
     fn hotplug_events() {

@@ -2425,14 +2425,15 @@ impl Shell {
         let size = self.config.cursor.size.get();
         crate::spawn::set_cursor(theme, size);
         let size = size.to_string();
-        let mut settings = vec![("cursor-size", size.as_str())];
-        if let Some(theme) = theme {
-            settings.push(("cursor-theme", theme));
-        }
-        for (key, value) in settings {
-            let args = ["set", "org.gnome.desktop.interface", key, value];
+        // Without a theme GTK goes back to its own default.
+        let theme_args = match theme {
+            Some(theme) => vec!["set", "org.gnome.desktop.interface", "cursor-theme", theme],
+            None => vec!["reset", "org.gnome.desktop.interface", "cursor-theme"],
+        };
+        let size_args = vec!["set", "org.gnome.desktop.interface", "cursor-size", size.as_str()];
+        for args in [size_args, theme_args] {
             if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("gsettings"), &args) {
-                log::debug!("gsettings {key} {value}: {e}");
+                log::debug!("gsettings {}: {e}", args[1..].join(" "));
             }
         }
     }
