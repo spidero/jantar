@@ -109,7 +109,8 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   (urgent ones still show; the list is kept in memory only).
 - **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
   wallpaper. Window title bars, borders, labwc's menus and the window switcher take the same colors
-  (or an installed labwc/Openbox theme), with rounded corners and shadows.
+  (or an installed labwc/Openbox theme), with rounded corners and shadows. One mouse pointer theme and size
+  (Breeze at 24 pixels by default) for the desktop and every program.
 - **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins and the file manager.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.

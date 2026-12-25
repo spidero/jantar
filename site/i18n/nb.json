@@ -431,5 +431,10 @@
  "953e87a5": "filene i et arkiv og størrelsen utpakket, uten å åpne det",
  "51e3ea14": "depotet, grenen og siste commit for en fil i det",
  "38bd4168": "Katalogen har også ebook-info, package-info, elf-info, cert-info, text-info, font-info og disk-image-info.",
- "e84fef27": "Amber, filbehandleren"
+ "e84fef27": "Amber, filbehandleren",
+ "fa295a3b": "0.14.2 <time datetime=\"2026-12-25\">25. desember 2026</time>",
+ "152326cd": "<strong>Én musepeker overalt</strong>: Jantar gir skrivebordet og alle programmer samme peker, Breeze på 24 piksler. Et annet tema og en annen størrelse kan velges på siden Utseende i innstillingene.",
+ "f43bda2a": "I en virtuell maskin følger skjermen størrelsen på maskinens vindu.",
+ "510728e5": "På en SFTP-server går «..» videre oppover på serveren fra hvilken som helst mappe, og en adresse som slutter med «/» åpner serverens øverste mappe.",
+ "12a100a3": "Tekstfeltene i Ambers dialoger har en markør: flytt den med piltastene, Home og End eller et klikk, og rediger teksten der den står."
 }
