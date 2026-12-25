@@ -178,6 +178,13 @@ pub fn parse(text: &str) -> Result<WgConfig, WgError> {
     if c.peers.is_empty() {
         return Err(WgError::NoPeer);
     }
+    // NetworkManager takes DNS servers only for a family the tunnel has an address of:
+    // the others are left out (and named).
+    let families: Vec<bool> = c.addresses.iter().map(|(a, _)| a.is_ipv6()).collect();
+    let (kept, dropped): (Vec<IpAddr>, Vec<IpAddr>) =
+        c.dns.iter().partition(|d| families.contains(&d.is_ipv6()));
+    c.dns = kept;
+    c.ignored.extend(dropped.iter().map(|d| format!("DNS {d}")));
     Ok(c)
 }
 
@@ -260,7 +267,19 @@ pub fn settings(c: &WgConfig, id: &str, ifname: &str, auto: bool) -> HashMap<&'s
             })
             .collect();
         let has_addresses = !addresses.is_empty();
-        let method = if !has_addresses { "disabled" } else { "manual" };
+        // Traffic of this family the peers take (e.g. "::/0" in a full tunnel).
+        let routed = c
+            .peers
+            .iter()
+            .flat_map(|p| &p.allowed_ips)
+            .any(|a| a.contains(':') == v6);
+        let method = match (has_addresses, v6 && routed) {
+            (true, _) => "manual",
+            // No IPv6 address, but IPv6 goes to the peer: keep IPv6 on the tunnel so
+            // its routes are there (as wg-quick does) and none of it leaks outside.
+            (false, true) => "link-local",
+            (false, false) => "disabled",
+        };
         ip.insert("method", owned(method));
         if has_addresses {
             ip.insert("address-data", owned(addresses));
@@ -274,7 +293,7 @@ pub fn settings(c: &WgConfig, id: &str, ifname: &str, auto: bool) -> HashMap<&'s
                     IpAddr::V4(_) => None,
                 })
                 .collect();
-            if !dns.is_empty() {
+            if !dns.is_empty() && has_addresses {
                 ip.insert("dns", owned(dns));
             }
         } else {
@@ -287,12 +306,31 @@ pub fn settings(c: &WgConfig, id: &str, ifname: &str, auto: bool) -> HashMap<&'s
                     IpAddr::V6(_) => None,
                 })
                 .collect();
-            if !dns.is_empty() {
+            if !dns.is_empty() && has_addresses {
                 ip.insert("dns", owned(dns));
             }
         }
-        if !c.dns_search.is_empty() && has_addresses {
-            ip.insert("dns-search", owned(c.dns_search.clone()));
+        let family_dns = has_addresses && c.dns.iter().any(|d| d.is_ipv6() == v6);
+        let mut search = if has_addresses {
+            c.dns_search.clone()
+        } else {
+            Vec::new()
+        };
+        if family_dns {
+            // The tunnel's servers come before the other links' (as NetworkManager's own
+            // import does); a full tunnel sends every lookup to them.
+            ip.insert("dns-priority", owned(-50i32));
+            let full = c
+                .peers
+                .iter()
+                .flat_map(|p| &p.allowed_ips)
+                .any(|a| a == "0.0.0.0/0" || a == "::/0");
+            if full {
+                search.push("~".to_owned());
+            }
+        }
+        if !search.is_empty() {
+            ip.insert("dns-search", owned(search));
         }
         out.insert(if v6 { "ipv6" } else { "ipv4" }, ip);
     }
@@ -386,11 +424,38 @@ mod tests {
         assert_eq!(s["ipv4"]["dns"], owned(vec![u32::from_ne_bytes([10, 8, 0, 1])]));
         assert!(get("ipv4", "address-data").is_some_and(|v| v.contains("10.8.0.2")));
         assert!(get("wireguard", "peers").is_some_and(|v| v.contains("vpn.example.org:51820")));
-        // No IPv6 address: IPv6 off on the tunnel.
+        // The tunnel's DNS first; every lookup through it in a full tunnel.
+        assert_eq!(s["ipv4"]["dns-priority"], owned(-50i32));
+        assert_eq!(
+            s["ipv4"]["dns-search"],
+            owned(vec!["vpn.example".to_owned(), "~".to_owned()])
+        );
+        // No IPv6 address but "::/0" to the peer: IPv6 stays on the tunnel (no leak).
         let mut v4 = c.clone();
         v4.addresses.retain(|(a, _)| a.is_ipv4());
         let s = settings(&v4, "x", "x", true);
-        assert_eq!(s["ipv6"]["method"], owned("disabled"));
+        assert_eq!(s["ipv6"]["method"], owned("link-local"));
         assert_eq!(s["connection"]["autoconnect"], owned(true));
+        // No IPv6 at all: off.
+        v4.peers[0].allowed_ips.retain(|a| !a.contains(':'));
+        let s = settings(&v4, "x", "x", true);
+        assert_eq!(s["ipv6"]["method"], owned("disabled"));
+        assert!(!s["ipv6"].contains_key("dns"));
+    }
+
+    #[test]
+    fn dns_of_a_family_without_address_is_left_out() {
+        let text = format!(
+            "[Interface]\nPrivateKey = {KEY_A}\nAddress = 10.8.0.2/24\nDNS = 10.8.0.1, fd00::1\n\
+             [Peer]\nPublicKey = {KEY_B}\nAllowedIPs = 10.8.0.0/24\n"
+        );
+        let c = parse(&text).expect("a configuration");
+        assert_eq!(c.dns, vec!["10.8.0.1".parse::<IpAddr>().expect("ip")]);
+        assert_eq!(c.ignored, vec!["DNS fd00::1"]);
+        let s = settings(&c, "x", "x", false);
+        assert!(!s["ipv6"].contains_key("dns"));
+        // A split tunnel: its servers first, but not for every lookup.
+        assert_eq!(s["ipv4"]["dns-priority"], owned(-50i32));
+        assert!(!s["ipv4"].contains_key("dns-search"));
     }
 }

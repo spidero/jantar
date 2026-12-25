@@ -274,6 +274,12 @@ async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Re
             Either::Left((None, _)) | Either::Right((None, _)) => return Ok(()),
             Either::Left((Some(cmd), _)) if is_vpn(&cmd) => {
                 vpn_failed = None;
+                // Stopped while connecting: a cancel, not a failure.
+                if let Cmd::VpnDown(path) | Cmd::VpnRemove(path) = &cmd
+                    && vpn_attempt.as_ref().is_some_and(|(p, _)| p == path)
+                {
+                    vpn_attempt = None;
+                }
                 match vpn_command(&conn, &mut known, cmd).await {
                     Ok(Some(started)) => vpn_attempt = Some(started),
                     Ok(None) => {}
@@ -958,13 +964,15 @@ mod tests {
         std::fs::write(
             &file,
             format!(
-                "[Interface]\nPrivateKey = {key}\nAddress = 10.99.0.2/32\nDNS = 10.99.0.1\n\n\
+                "[Interface]\nPrivateKey = {key}\nAddress = 10.99.0.2/32\nDNS = 10.99.0.1, fd00:99::1\n\n\
                  [Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\n\
-                 AllowedIPs = 10.99.0.0/24\nEndpoint = 192.0.2.1:51820\n"
+                 AllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = 192.0.2.1:51820\n"
             ),
         )
         .expect("the file written");
-        let (name, _) = import_wireguard(&file, false).expect("added");
+        // A full tunnel with only an IPv4 address: the IPv6 server is left out.
+        let (name, left_out) = import_wireguard(&file, false).expect("added");
+        assert_eq!(left_out, vec!["DNS fd00:99::1"]);
         std::fs::remove_dir_all(&dir).expect("the folder removed");
         zbus::block_on(async {
             let conn = Connection::system().await.expect("the system bus");
@@ -993,6 +1001,14 @@ mod tests {
                 .await;
             assert!(changed.is_ok());
             assert_eq!(vpn_of(&settings), Some((name.clone(), true, true)));
+            // IPv6 stays on the tunnel; its DNS server comes first, for every lookup.
+            let method = format!("{:?}", settings["ipv6"]["method"]);
+            assert!(method.contains("link-local"), "{method}");
+            assert_eq!(
+                format!("{:?}", settings["ipv4"]["dns-priority"]),
+                format!("{:?}", OwnedVariant::from(-50i32))
+            );
+            assert!(format!("{:?}", settings["ipv4"]["dns-search"]).contains('~'));
             let peers = format!("{:?}", settings["wireguard"]["peers"]);
             assert!(peers.contains("192.0.2.1:51820"), "{peers}");
             let kept = secrets

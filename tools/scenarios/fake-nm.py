@@ -5,6 +5,7 @@ on a private bus given to the shell as the system bus).
     fake-nm.py LOG
 
     fake-nm.py LOG --no-wifi   (no Wi-Fi device: only a wired link and the VPNs)
+    fake-nm.py LOG --demo      (for screenshots: also a WireGuard connection, connected)
 
 In range: "Home" (saved, connected at the start), "Cafe" (open), "Neighbour" (WPA2,
 password "correcthorse"), "Office" (802.1X) and a few weak ones. One VPN is saved at
@@ -18,6 +19,7 @@ from gi.repository import Gio, GLib
 
 LOG = sys.argv[1]
 WIFI = "--no-wifi" not in sys.argv[2:]
+DEMO = "--demo" in sys.argv[2:]
 BASE = "/org/freedesktop/NetworkManager"
 DEV = BASE + "/Devices/1"
 NM = "org.freedesktop.NetworkManager"
@@ -439,6 +441,11 @@ def on_bus(conn, _name):
         home = "no-wifi"
     add_vpn("Office VPN", "vpn", True, settings={"vpn": {
         "service-type": GLib.Variant("s", "org.freedesktop.NetworkManager.openvpn")}})
+    if DEMO:
+        wg = add_vpn("home-wg", "wireguard", False, key="demo")
+        active = new_path("ActiveConnection")
+        st["vpn_active"][active] = [wg, 2]
+        register(active, "Connection.Active")
     log("ready %s" % home)
 
 

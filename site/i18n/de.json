@@ -437,5 +437,9 @@
  "f43bda2a": "In einer virtuellen Maschine folgt der Bildschirm der Größe ihres Fensters.",
  "510728e5": "Auf einem SFTP-Server führt „..“ aus jedem Ordner weiter nach oben auf dem Server, und eine Adresse, die auf „/“ endet, öffnet den obersten Ordner des Servers.",
  "12a100a3": "Die Textfelder in Ambers Dialogen haben eine Schreibmarke: Sie lässt sich mit den Pfeiltasten, Pos1 und Ende oder einem Klick bewegen, und der Text wird an ihrer Stelle bearbeitet.",
- "ea43e9ee": "<strong>VPN</strong>: dasselbe Popup listet die VPN-Verbindungen, jede mit einem Schalter; ein Klick auf eine lässt sie automatisch verbinden oder entfernt sie. <em>Aus Datei hinzufügen…</em> fügt eine WireGuard-Konfiguration (<code>.conf</code>) hinzu."
+ "ea43e9ee": "<strong>VPN</strong>: dasselbe Popup listet die VPN-Verbindungen, jede mit einem Schalter; ein Klick auf eine lässt sie automatisch verbinden oder entfernt sie. <em>Aus Datei hinzufügen…</em> fügt eine WireGuard-Konfiguration (<code>.conf</code>) hinzu.",
+ "d6d749b9": "Das Netzwerk-Popup: WLAN-Netze, darunter ein verbundenes WireGuard-VPN und eine OpenVPN-Verbindung, jede mit einem Schalter",
+ "2d3c9f48": "WLAN und VPN in einem Popup",
+ "6d0026ff": "Ein Klick auf das Netzwerksymbol listet die WLAN-Netze und die VPN-Verbindungen. Ein Schalter schaltet ein VPN ein oder aus; ein Klick darauf lässt es automatisch verbinden oder entfernt es.",
+ "ff94c5b1": "<em>Aus Datei hinzufügen…</em> fügt die WireGuard-Datei (.conf) Ihres VPN-Anbieters hinzu. Ihr privater Schlüssel geht direkt an NetworkManager und wird vom Desktop nie gespeichert oder protokolliert."
 }

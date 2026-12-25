@@ -437,5 +437,9 @@
  "f43bda2a": "W maszynie wirtualnej ekran dopasowuje się do rozmiaru jej okna.",
  "510728e5": "Na serwerze SFTP „..” prowadzi w górę serwera z każdego folderu, a adres zakończony „/” otwiera najwyższy folder serwera.",
  "12a100a3": "Pola tekstowe w oknach dialogowych Ambera mają kursor: przesuwa się go strzałkami, Home i End albo kliknięciem i poprawia tekst w tym miejscu.",
- "ea43e9ee": "<strong>VPN</strong>: to samo okienko pokazuje połączenia VPN, każde z przełącznikiem; kliknięcie w jedno pozwala ustawić, by łączyło się automatycznie, albo je usunąć. <em>Dodaj z pliku…</em> dodaje konfigurację WireGuard (<code>.conf</code>)."
+ "ea43e9ee": "<strong>VPN</strong>: to samo okienko pokazuje połączenia VPN, każde z przełącznikiem; kliknięcie w jedno pozwala ustawić, by łączyło się automatycznie, albo je usunąć. <em>Dodaj z pliku…</em> dodaje konfigurację WireGuard (<code>.conf</code>).",
+ "d6d749b9": "Okienko sieci: sieci Wi-Fi, a pod nimi połączony VPN WireGuard i połączenie OpenVPN, każde z przełącznikiem",
+ "2d3c9f48": "Wi-Fi i VPN w jednym okienku",
+ "6d0026ff": "Kliknięcie ikony sieci pokazuje sieci Wi-Fi i połączenia VPN. Przełącznik włącza lub wyłącza VPN; kliknięcie w niego pozwala ustawić, by łączył się automatycznie, albo go usunąć.",
+ "ff94c5b1": "<em>Dodaj z pliku…</em> dodaje plik WireGuard (.conf) od dostawcy VPN. Jego klucz prywatny trafia prosto do NetworkManagera; pulpit nigdzie go nie zapisuje ani nie loguje."
 }

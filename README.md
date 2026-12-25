@@ -180,6 +180,11 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
 <td><img src="docs/screenshots/screenshot-editor.png" alt="The screenshot editor: an area of the screen with an arrow, numbered circles and a marker, and the toolbar under it"></td>
 </tr>
 <tr><td align="center">Screensaver with panels</td><td align="center">Screenshot editor (Shift+Print)</td></tr>
+<tr>
+<td><img src="docs/screenshots/network.png" alt="The network popup: Wi-Fi networks, a connected WireGuard VPN and an OpenVPN connection"></td>
+<td><img src="docs/screenshots/usb-image.png" alt="A Linux image being written to a USB stick: a notification with a progress bar"></td>
+</tr>
+<tr><td align="center">Network: Wi-Fi and VPN</td><td align="center">Writing an image to a USB stick</td></tr>
 </table>
 
 ## Performance

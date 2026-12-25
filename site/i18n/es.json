@@ -437,5 +437,9 @@
  "f43bda2a": "En una máquina virtual la pantalla sigue el tamaño de la ventana de la máquina.",
  "510728e5": "En un servidor SFTP, «..» sube por el servidor desde cualquier carpeta, y una dirección que termina en «/» abre la carpeta superior del servidor.",
  "12a100a3": "Los cuadros de texto de los diálogos de Amber tienen un cursor: se mueve con las flechas, Inicio y Fin o con un clic, y el texto se edita donde está.",
- "ea43e9ee": "<strong>VPN</strong>: la misma ventana lista las conexiones VPN, cada una con un interruptor; un clic en una permite que se conecte automáticamente o eliminarla. <em>Añadir desde archivo…</em> añade una configuración de WireGuard (<code>.conf</code>)."
+ "ea43e9ee": "<strong>VPN</strong>: la misma ventana lista las conexiones VPN, cada una con un interruptor; un clic en una permite que se conecte automáticamente o eliminarla. <em>Añadir desde archivo…</em> añade una configuración de WireGuard (<code>.conf</code>).",
+ "d6d749b9": "La ventana de red: redes Wi-Fi y, debajo, una VPN WireGuard conectada y una conexión OpenVPN, cada una con un interruptor",
+ "2d3c9f48": "Wi-Fi y VPN en una sola ventana",
+ "6d0026ff": "Un clic en el icono de red muestra las redes Wi-Fi y las conexiones VPN. Un interruptor activa o desactiva una VPN; un clic en ella permite que se conecte automáticamente o eliminarla.",
+ "ff94c5b1": "<em>Añadir desde archivo…</em> añade el archivo WireGuard (.conf) de tu proveedor de VPN. Su clave privada va directamente a NetworkManager y el escritorio nunca la guarda ni la registra."
 }

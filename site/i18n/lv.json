@@ -437,5 +437,9 @@
  "f43bda2a": "Virtuālajā mašīnā ekrāns pielāgojas mašīnas loga izmēram.",
  "510728e5": "SFTP serverī “..” no jebkuras mapes ved augšup pa serveri, un adrese, kas beidzas ar “/”, atver servera augstāko mapi.",
  "12a100a3": "Amber dialoglodziņu teksta laukiem ir kursors: to pārvieto ar bultiņām, Home un End vai klikšķi, un tekstu labo tā vietā.",
- "ea43e9ee": "<strong>VPN</strong>: tajā pašā logā ir VPN savienojumi, katrs ar slēdzi; noklikšķinot uz viena, to var iestatīt savienot automātiski vai noņemt. <em>Pievienot no faila…</em> pievieno WireGuard konfigurāciju (<code>.conf</code>)."
+ "ea43e9ee": "<strong>VPN</strong>: tajā pašā logā ir VPN savienojumi, katrs ar slēdzi; noklikšķinot uz viena, to var iestatīt savienot automātiski vai noņemt. <em>Pievienot no faila…</em> pievieno WireGuard konfigurāciju (<code>.conf</code>).",
+ "d6d749b9": "Tīkla logs: Wi-Fi tīkli, zem tiem savienots WireGuard VPN un OpenVPN savienojums, katrs ar slēdzi",
+ "2d3c9f48": "Wi-Fi un VPN vienā logā",
+ "6d0026ff": "Noklikšķinot uz tīkla ikonas, redzami Wi-Fi tīkli un VPN savienojumi. Slēdzis ieslēdz vai izslēdz VPN; noklikšķinot uz tā, to var iestatīt savienot automātiski vai noņemt.",
+ "ff94c5b1": "<em>Pievienot no faila…</em> pievieno jūsu VPN pakalpojuma sniedzēja WireGuard failu (.conf). Tā privātā atslēga nonāk tieši NetworkManager, un darbvirsma to nekur nesaglabā un nereģistrē."
 }

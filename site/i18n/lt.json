@@ -437,5 +437,9 @@
  "f43bda2a": "Virtualioje mašinoje ekranas prisitaiko prie mašinos lango dydžio.",
  "510728e5": "SFTP serveryje „..“ iš bet kurio aplanko veda aukštyn serveriu, o adresas, besibaigiantis „/“, atveria aukščiausią serverio aplanką.",
  "12a100a3": "Amber dialogų teksto laukeliai turi žymeklį: jis perkeliamas rodyklėmis, Home ir End arba spustelėjimu, o tekstas taisomas toje vietoje.",
- "ea43e9ee": "<strong>VPN</strong>: tame pačiame lange išvardyti VPN ryšiai, kiekvienas su jungikliu; spustelėjus vieną, galima nustatyti, kad jis jungtųsi automatiškai, arba jį pašalinti. <em>Pridėti iš failo…</em> prideda WireGuard konfigūraciją (<code>.conf</code>)."
+ "ea43e9ee": "<strong>VPN</strong>: tame pačiame lange išvardyti VPN ryšiai, kiekvienas su jungikliu; spustelėjus vieną, galima nustatyti, kad jis jungtųsi automatiškai, arba jį pašalinti. <em>Pridėti iš failo…</em> prideda WireGuard konfigūraciją (<code>.conf</code>).",
+ "d6d749b9": "Tinklo langas: Wi-Fi tinklai, o po jais prijungtas WireGuard VPN ir OpenVPN ryšys, kiekvienas su jungikliu",
+ "2d3c9f48": "Wi-Fi ir VPN viename lange",
+ "6d0026ff": "Spustelėjus tinklo piktogramą, rodomi Wi-Fi tinklai ir VPN ryšiai. Jungiklis įjungia arba išjungia VPN; spustelėjus jį, galima nustatyti, kad jis jungtųsi automatiškai, arba jį pašalinti.",
+ "ff94c5b1": "<em>Pridėti iš failo…</em> prideda jūsų VPN tiekėjo WireGuard failą (.conf). Jo privatusis raktas keliauja tiesiai į NetworkManager, darbalaukis jo niekur neįrašo ir neregistruoja."
 }
