@@ -62,7 +62,7 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   Files drag both ways between the desktop and other programs (file managers, browsers, editors):
   on the same disk they move, from another disk they are copied.
 - **Panel:** the application menu with search and categories, pinned programs, the window list, the system
-  tray, volume (a slider popup on click, with the screen brightness on laptops; mute with the middle button; the volume and brightness keys show the level on screen), network (a click lists the Wi-Fi networks: connect, enter a password, disconnect, Wi-Fi on and off), Bluetooth (a click searches and lists the devices: pair and connect, disconnect, forget; it shows only when the computer has Bluetooth), battery with power profiles, and a clock with a calendar.
+  tray, volume (a slider popup on click, with the screen brightness on laptops; mute with the middle button; the volume and brightness keys show the level on screen), network (a click lists the Wi-Fi networks: connect, enter a password, disconnect, Wi-Fi on and off; and the VPN connections: on and off, connect automatically, remove, and a WireGuard file added with "Add from file…"), Bluetooth (a click searches and lists the devices: pair and connect, disconnect, forget; it shows only when the computer has Bluetooth), battery with power profiles, and a clock with a calendar.
 - **Screenshots:** Print takes the whole screen. Shift+Print freezes every monitor and opens an editor on it,
   like Flameshot's: drag an area (it can start on one monitor and end on another; a click takes a monitor), drag its
   handles or the inside to change it, arrow keys nudge it. Mark it up: pencil, line, arrow, rectangle, box, ellipse,
@@ -180,6 +180,11 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
 <td><img src="docs/screenshots/screenshot-editor.png" alt="The screenshot editor: an area of the screen with an arrow, numbered circles and a marker, and the toolbar under it"></td>
 </tr>
 <tr><td align="center">Screensaver with panels</td><td align="center">Screenshot editor (Shift+Print)</td></tr>
+<tr>
+<td><img src="docs/screenshots/network.png" alt="The network popup: Wi-Fi networks, a connected WireGuard VPN and an OpenVPN connection"></td>
+<td><img src="docs/screenshots/usb-image.png" alt="A Linux image being written to a USB stick: a notification with a progress bar"></td>
+</tr>
+<tr><td align="center">Network: Wi-Fi and VPN</td><td align="center">Writing an image to a USB stick</td></tr>
 </table>
 
 ## Performance

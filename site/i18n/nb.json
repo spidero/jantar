@@ -436,5 +436,10 @@
  "152326cd": "<strong>Én musepeker overalt</strong>: Jantar gir skrivebordet og alle programmer samme peker, Breeze på 24 piksler. Et annet tema og en annen størrelse kan velges på siden Utseende i innstillingene.",
  "f43bda2a": "I en virtuell maskin følger skjermen størrelsen på maskinens vindu.",
  "510728e5": "På en SFTP-server går «..» videre oppover på serveren fra hvilken som helst mappe, og en adresse som slutter med «/» åpner serverens øverste mappe.",
- "12a100a3": "Tekstfeltene i Ambers dialoger har en markør: flytt den med piltastene, Home og End eller et klikk, og rediger teksten der den står."
+ "12a100a3": "Tekstfeltene i Ambers dialoger har en markør: flytt den med piltastene, Home og End eller et klikk, og rediger teksten der den står.",
+ "ea43e9ee": "<strong>VPN</strong>: det samme vinduet viser VPN-tilkoblingene, hver med en bryter; et klikk på en lar den koble til automatisk eller fjerner den. <em>Legg til fra fil…</em> legger til en WireGuard-konfigurasjon (<code>.conf</code>).",
+ "d6d749b9": "Nettverksvinduet: Wi-Fi-nettverk, og under dem en tilkoblet WireGuard-VPN og en OpenVPN-tilkobling, hver med en bryter",
+ "2d3c9f48": "Wi-Fi og VPN i ett vindu",
+ "6d0026ff": "Et klikk på nettverksikonet viser Wi-Fi-nettverkene og VPN-tilkoblingene. En bryter slår en VPN av eller på; et klikk på den lar den koble til automatisk eller fjerner den.",
+ "ff94c5b1": "<em>Legg til fra fil…</em> legger til WireGuard-filen (.conf) fra VPN-leverandøren din. Den private nøkkelen går rett til NetworkManager og blir aldri lagret eller logget av skrivebordet."
 }

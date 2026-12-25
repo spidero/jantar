@@ -436,5 +436,10 @@
  "152326cd": "<strong>Un seul pointeur partout</strong> : Jantar donne au bureau et à tous les programmes le même pointeur, Breeze en 24 pixels. Un autre thème et une autre taille se choisissent dans la page Apparence des paramètres.",
  "f43bda2a": "Dans une machine virtuelle, l’écran suit la taille de la fenêtre de la machine.",
  "510728e5": "Sur un serveur SFTP, « .. » remonte sur le serveur depuis n’importe quel dossier, et une adresse finissant par « / » ouvre le dossier le plus haut du serveur.",
- "12a100a3": "Les champs de texte des dialogues d’Amber ont un curseur : on le déplace avec les flèches, Début et Fin ou un clic, et on modifie le texte à cet endroit."
+ "12a100a3": "Les champs de texte des dialogues d’Amber ont un curseur : on le déplace avec les flèches, Début et Fin ou un clic, et on modifie le texte à cet endroit.",
+ "ea43e9ee": "<strong>VPN</strong> : la même fenêtre liste les connexions VPN, chacune avec un interrupteur ; un clic sur l’une permet de la connecter automatiquement ou de la supprimer. <em>Ajouter depuis un fichier…</em> ajoute une configuration WireGuard (<code>.conf</code>).",
+ "d6d749b9": "La fenêtre réseau : les réseaux Wi-Fi et, en dessous, un VPN WireGuard connecté et une connexion OpenVPN, chacun avec un interrupteur",
+ "2d3c9f48": "Wi-Fi et VPN dans une seule fenêtre",
+ "6d0026ff": "Un clic sur l’icône réseau liste les réseaux Wi-Fi et les connexions VPN. Un interrupteur active ou désactive un VPN ; un clic dessus permet de le connecter automatiquement ou de le supprimer.",
+ "ff94c5b1": "<em>Ajouter depuis un fichier…</em> ajoute le fichier WireGuard (.conf) de votre fournisseur VPN. Sa clé privée va directement à NetworkManager et le bureau ne l’enregistre ni ne la journalise jamais."
 }

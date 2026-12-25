@@ -8,7 +8,9 @@
 # tray-notifications.png (notifications), panel-edit.png, desktop-select.png, desktop-rename.png,
 # screenshot-editor.png (Shift+Print's editor, marked up), terminal-quake.png, settings.png, appearance.png, settings-desktops.png, settings-terminal.png,
 # amber.png (the file manager, two panels), settings-autostart.png, settings-gradient.png, tiles.png, settings-plugins.png, screensaver.png
-# (with the catalog's plugins from ../jantar-plugins) and lock.png. Needs dbus-run-session and notify-send.
+# (with the catalog's plugins from ../jantar-plugins), lock.png and network.png (the network
+# popup with Wi-Fi and VPN, from a stand-in NetworkManager: tools/scenarios/fake-nm.py, a
+# second run). Needs dbus-run-session, notify-send and python3-gi.
 #
 #   tools/screenshots.sh [--no-build] [WALLPAPER]
 #
@@ -130,6 +132,16 @@ SH
     "$ROOT/target/release/jantar-shell" labwc-config >/dev/null || exit 1
     dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --wait 3 --timeout 120 \
         --labwc "$SCRATCH/labwc" --script "$ROOT/tools/screenshots.sh"
+    # The network popup: a stand-in NetworkManager on a bus of its own, given to the shell
+    # as the system bus (so no real network's name shows).
+    export SHOTS_PART=network FAKE="$ROOT/tools/scenarios/fake-nm.py" FAKE_LOG=$SCRATCH/nm.log
+    dbus-run-session -- bash -c '
+        export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
+        python3 "$FAKE" "$FAKE_LOG" --demo & fake=$!
+        for _ in $(seq 30); do grep -q ready "$FAKE_LOG" 2>/dev/null && break; sleep 0.1; done
+        "$0/tools/run-nested.sh" --release --no-build --headless --wait 3 --timeout 60 \
+            --labwc "$1" --script "$0/tools/screenshots.sh"
+        kill $fake' "$ROOT" "$SCRATCH/labwc"
     exit
 fi
 
@@ -138,6 +150,20 @@ REL=$(dirname "$BIN")
 TI="$REL/jantar-testinput extent 1280 720"
 D=$(dirname "$LOG")
 OUT=${OUT_DIR:-$(cd "$D/../../docs/screenshots" && pwd)}
+
+if [[ ${SHOTS_PART:-} == network ]]; then
+    # The network popup over the desktop: Wi-Fi networks, a connected WireGuard VPN.
+    nx=$(grep 'panel layout:' "$LOG" | tail -1 | tr ' ' '\n' | grep '^network:' | awk -F'[:,]' '{print $2 + $4 / 2}')
+    for _ in $(seq 40); do grep -q 'network shown' "$LOG" && break; sleep 0.1; done
+    # The panel is 95 % wide, centred: its surface starts 32 px from the left.
+    $TI move $((32 + ${nx:-1100})) 705 sleep 200 click left sleep 1500 move 700 300 sleep 600 >>"$D/ti.log" 2>&1
+    if grep -q 'wifi popup opened' "$LOG"; then
+        shot "$OUT/network.png"
+    else
+        echo "FAIL the network popup did not open" >>"$RESULT"
+    fi
+    return 0 2>/dev/null || exit 0
+fi
 
 # A terminal with a neutral prompt.
 "$REL/jantar-term" \
