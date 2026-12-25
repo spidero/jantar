@@ -309,7 +309,11 @@ function p.preview(path, info)
 end
 
 -- The sidebar's details of the file under the cursor: { what, text } pairs, or nil.
-function p.details(path, info)
+-- `more` (Jantar 0.15) adds lines later, e.g. when a command has ended.
+function p.details(path, info, more)
+  jantar.run("wc -l < '" .. path:gsub("'", "'\\''") .. "'", function(out, code)
+    if code == 0 then more({ { "Lines", out:match("%d+") } }) end
+  end)
   return { { "Dimensions", "1920 × 1080" }, { "Camera", "Canon EOS R6" } }
 end
 
@@ -342,6 +346,17 @@ return p
   and its modification time, and only for files on disk (not folders, not files inside
   archives); the answer comes a moment later. When the window is too short, the last
   lines are left out.
+- **Later details** (Jantar 0.15): `details` gets a third argument, `more`. Calling
+  `more({ { what, text }, … })` adds lines under the ones `details` returned, for that
+  file only, e.g. from the function `jantar.run` calls when a command has ended; it may
+  be called more than once (at most 30 lines in all). Lines given for a file amber has
+  since forgotten are dropped.
+- **Unpacking** (amber only, Jantar 0.15): `jantar.unpack(data, format [, limit])`
+  unpacks a binary string from `"xz"`, `"zstd"` or `"brotli"` and returns the result, at
+  most `limit` bytes (1 MiB by default, 4 MiB at most); a stream that was cut short gives
+  what came before the cut, and nothing gives `nil, error`. It runs outside the
+  instruction budget, so a plugin can read a `.deb`'s `control.tar.xz` or a WOFF2 font's
+  tables.
 - amber starts a plugin only when one of its columns is shown, when F3 first opens
   one of its files, or when its details are first wanted: without plugins for amber, amber runs no Lua at all. The functions,
   libraries and limits are the shell's (above); a plugin over a limit is turned off,

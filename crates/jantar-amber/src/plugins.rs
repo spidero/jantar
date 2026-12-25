@@ -48,6 +48,9 @@ const MAX_PREVIEW_LINE: usize = 4000;
 const MAX_DETAILS: usize = 30;
 /// Files whose details are kept; past this the cache starts over.
 const MAX_DETAILS_CACHED: usize = 200;
+/// The most `jantar.unpack` gives back by default, and at most.
+const UNPACK_DEFAULT: usize = 1 << 20;
+const UNPACK_MAX: usize = 4 << 20;
 
 /// Lines of the details: (what, the text).
 type Rows = Vec<(String, String)>;
@@ -192,6 +195,13 @@ pub enum Answer {
     },
     /// The lines the plugin adds to the details of `path` (as of `mtime`): (what, text).
     Details {
+        plugin: String,
+        path: PathBuf,
+        mtime: i64,
+        rows: Vec<(String, String)>,
+    },
+    /// Lines a plugin added later through `more` (after a command it started ended).
+    MoreDetails {
         plugin: String,
         path: PathBuf,
         mtime: i64,
@@ -512,11 +522,45 @@ impl Plugins {
                 if self.details.len() >= MAX_DETAILS_CACHED {
                     self.details.clear();
                 }
-                self.details
+                // Lines `more` gave during the call came first: they go after these.
+                let slot = self
+                    .details
                     .entry((path, mtime))
                     .or_default()
-                    .insert(plugin, rows);
+                    .entry(plugin)
+                    .or_default();
+                let later = std::mem::replace(slot, rows);
+                slot.extend(later);
+                slot.truncate(MAX_DETAILS);
                 true
+            }
+            Answer::MoreDetails {
+                plugin,
+                path,
+                mtime,
+                rows,
+            } => {
+                let asked = self
+                    .details_pending
+                    .contains(&(plugin.clone(), path.clone(), mtime));
+                let known = self
+                    .details
+                    .get(&(path.clone(), mtime))
+                    .is_some_and(|d| d.contains_key(&plugin));
+                // Neither answered nor being asked: the details were forgotten meanwhile.
+                if !known && !asked {
+                    return false;
+                }
+                let slot = self
+                    .details
+                    .entry((path, mtime))
+                    .or_default()
+                    .entry(plugin)
+                    .or_default();
+                slot.extend(rows);
+                slot.truncate(MAX_DETAILS);
+                // `more` during the call: shown with the call's answer.
+                known
             }
             Answer::Off { plugin } => {
                 if let Some(r) = self.running.get_mut(&plugin) {
@@ -597,6 +641,11 @@ fn serve(
             return;
         }
     };
+    if let Err(e) = add_api(engine.lua()) {
+        log::error!("plugin {name} turned off: {e}");
+        off();
+        return;
+    }
     let started = std::fs::read_to_string(&plugin.script)
         .map_err(|e| format!("cannot read {}: {e}", plugin.script.display()))
         .and_then(|code| engine.start(&code, &plugin.settings));
@@ -676,7 +725,7 @@ fn serve(
                 let rows = if engine.failed() {
                     Vec::new()
                 } else {
-                    match details(&mut engine, &a) {
+                    match details(&mut engine, &a, &name, reports) {
                         Ok(rows) => {
                             engine.succeeded();
                             rows
@@ -732,12 +781,78 @@ fn preview(engine: &mut Engine, a: &Ask) -> Result<Option<Vec<Line>>, String> {
     preview_lines(v.unwrap_or(Value::Nil))
 }
 
-/// `details(path, info)`: the lines added to the details, (what, text).
-fn details(engine: &mut Engine, a: &Ask) -> Result<Vec<(String, String)>, String> {
+/// `details(path, info, more)`: the lines added to the details, (what, text). `more(lines)`
+/// adds lines later, e.g. when a command the plugin started (`jantar.run`) has ended.
+fn details(
+    engine: &mut Engine,
+    a: &Ask,
+    name: &str,
+    reports: &Sender<Report>,
+) -> Result<Vec<(String, String)>, String> {
     let info = info_table(engine.lua(), a).map_err(|e| e.to_string())?;
     let path = a.path.to_string_lossy().into_owned();
-    let v: Option<Value> = engine.call_with("details", (path.as_str(), info))?;
+    let (plugin, file, mtime, tx) = (name.to_owned(), a.path.clone(), a.mtime, reports.clone());
+    let more = engine
+        .lua()
+        .create_function(move |_, lines: Value| {
+            let rows = details_rows(lines).map_err(mlua::Error::runtime)?;
+            if !rows.is_empty() {
+                let _ = tx.send(Report::Plugin(Answer::MoreDetails {
+                    plugin: plugin.clone(),
+                    path: file.clone(),
+                    mtime,
+                    rows,
+                }));
+            }
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    let v: Option<Value> = engine.call_with("details", (path.as_str(), info, more))?;
     details_rows(v.unwrap_or(Value::Nil))
+}
+
+/// `jantar.unpack(data, format [, limit])`: `data` (a Lua string) unpacked from xz, zstd
+/// or brotli, at most `limit` bytes (1 MiB by default, 4 MiB at most). A stream cut short
+/// gives what was unpacked before its end; nothing unpacked gives nil and why.
+fn unpack(data: &[u8], format: &str, limit: Option<usize>) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let limit = limit.unwrap_or(UNPACK_DEFAULT).min(UNPACK_MAX);
+    let reader: Box<dyn Read + '_> = match format {
+        "xz" => Box::new(lzma_rust2::XzReader::new(data, true)),
+        "zstd" => Box::new(ruzstd::decoding::StreamingDecoder::new(data).map_err(|e| e.to_string())?),
+        "brotli" => Box::new(brotli_decompressor::Decompressor::new(data, 4096)),
+        other => return Err(format!("unpack: unknown format {other:?} (xz, zstd, brotli)")),
+    };
+    let mut out = Vec::new();
+    let mut reader = reader.take(limit as u64);
+    let mut buf = [0u8; 16384];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(e) if out.is_empty() => return Err(format!("unpack: {e}")),
+            Err(_) => break,
+        }
+    }
+    Ok(out)
+}
+
+/// amber's own additions to the `jantar` table.
+fn add_api(lua: &mlua::Lua) -> mlua::Result<()> {
+    let jantar: mlua::Table = lua.globals().get("jantar")?;
+    jantar.set(
+        "unpack",
+        lua.create_function(
+            |lua, (data, format, limit): (mlua::LuaString, String, Option<usize>)| match unpack(
+                &data.as_bytes(),
+                &format,
+                limit,
+            ) {
+                Ok(out) => Ok((Some(lua.create_string(&out)?), None)),
+                Err(e) => Ok((None, Some(e))),
+            },
+        )?,
+    )
 }
 
 /// What `details` returned as lines: nil, or a list of `{ what, text }` pairs; a pair
@@ -919,12 +1034,107 @@ mod tests {
             ids: Vec::new(),
         };
         let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        let (tx, _rx) = smithay_client_toolkit::reexports::calloop::channel::channel();
         assert_eq!(
-            details(&mut engine, &ask("a.mp3")).expect("lines"),
+            details(&mut engine, &ask("a.mp3"), "test", &tx).expect("lines"),
             vec![pair("Artist", "Ola"), pair("Year", "1999"), pair("Two", "a")]
         );
-        assert_eq!(details(&mut engine, &ask("none.mp3")).expect("nil"), Vec::new());
-        assert!(details(&mut engine, &ask("bad.mp3")).is_err());
+        assert_eq!(
+            details(&mut engine, &ask("none.mp3"), "test", &tx).expect("nil"),
+            Vec::new()
+        );
+        assert!(details(&mut engine, &ask("bad.mp3"), "test", &tx).is_err());
+    }
+
+    #[test]
+    fn more_details_come_after_the_answer() {
+        let mut engine = Engine::new(Options::new("test", Lang::En)).expect("a Lua state");
+        engine
+            .start(
+                r#"return { details = function(path, info, more)
+                    more({ { "Now", "during the call" } })
+                    later = more
+                    return { { "First", "answer" } }
+                end }"#,
+                &toml::Table::new(),
+            )
+            .expect("start");
+        let (tx, rx) = smithay_client_toolkit::reexports::calloop::channel::channel();
+        let a = Ask {
+            path: "/x/a.txt".into(),
+            name: "a.txt".into(),
+            size: 1,
+            mtime: 7,
+            mime: None,
+            ids: Vec::new(),
+        };
+        let rows = details(&mut engine, &a, "test", &tx).expect("lines");
+        engine
+            .lua()
+            .load(r#"later({ { "Later", "after a command" }, { "Empty", "" } })"#)
+            .exec()
+            .expect("more");
+        let mut plugins = Plugins::new(tx.clone(), Lang::En);
+        plugins.details_pending.insert(("test".into(), a.path.clone(), 7));
+        let mut changed = Vec::new();
+        // `more` during the call reaches the window before the call's answer.
+        let during = rx.try_recv().expect("more during the call");
+        let later = rx.try_recv().expect("more later");
+        let Report::Plugin(answer) = during else {
+            panic!("a plugin's report")
+        };
+        changed.push(plugins.answered(answer));
+        changed.push(plugins.answered(Answer::Details {
+            plugin: "test".into(),
+            path: a.path.clone(),
+            mtime: 7,
+            rows,
+        }));
+        let Report::Plugin(answer) = later else {
+            panic!("a plugin's report")
+        };
+        changed.push(plugins.answered(answer));
+        assert_eq!(changed, vec![false, true, true]);
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        assert_eq!(
+            plugins.details[&(a.path.clone(), 7)]["test"],
+            vec![
+                pair("First", "answer"),
+                pair("Now", "during the call"),
+                pair("Later", "after a command")
+            ]
+        );
+        // Forgotten details (another file's, never asked) take nothing in.
+        assert!(!plugins.answered(Answer::MoreDetails {
+            plugin: "test".into(),
+            path: "/x/other".into(),
+            mtime: 7,
+            rows: vec![pair("A", "b")],
+        }));
+        assert!(!plugins.details.contains_key(&(PathBuf::from("/x/other"), 7)));
+    }
+
+    #[test]
+    fn unpacks_xz_zstd_and_brotli() {
+        use std::io::Write;
+        let text = b"Package: hello\nVersion: 2.10\n".repeat(50);
+        let mut xz =
+            lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(6)).expect("xz");
+        xz.write_all(&text).expect("write");
+        let xz = xz.finish().expect("finish");
+        assert_eq!(unpack(&xz, "xz", None).expect("xz"), text);
+        let mut zst = Vec::new();
+        ruzstd::encoding::compress(&text[..], &mut zst, ruzstd::encoding::CompressionLevel::Fastest);
+        assert_eq!(unpack(&zst, "zstd", None).expect("zstd"), text);
+        // "hello" in one uncompressed meta-block.
+        let br = [0x0b, 0x02, 0x80, b'h', b'e', b'l', b'l', b'o', 0x03];
+        assert_eq!(unpack(&br, "brotli", None).expect("brotli"), b"hello");
+        // The limit, a stream cut short, a wrong format.
+        assert_eq!(unpack(&zst, "zstd", Some(10)).expect("zstd").len(), 10);
+        let cut = unpack(&xz[..xz.len() / 2], "xz", None);
+        assert!(cut.is_err() || cut.expect("part").len() < text.len());
+        assert!(unpack(b"not xz", "xz", None).is_err());
+        assert!(unpack(&xz, "rar", None).is_err());
     }
 
     #[test]
