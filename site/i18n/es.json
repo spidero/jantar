@@ -443,5 +443,8 @@
  "7bfd7fc1": "Tamaño proporcional del conjunto (PSS) de los procesos de la sesión, medido en Ubuntu 26.04: Jantar 0.14 (con su agente polkit) y GNOME el 26-12-2026, los demás el 06-12-2026. Fluxbox se midió solo con su barra de herramientas, GNOME, MATE y LXQt con sus paquetes básicos. Los detalles están en el <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
  "18d8b5c9": "El panel, el menú y el fondo los dibuja un solo programa pequeño que no usa CPU mientras no lo utiliza. Toda la sesión, compositor incluido, necesita unos 80&nbsp;MB de memoria.",
  "bd8dfa3b": "Copia y mueve archivos entre dos carpetas lado a lado, con el ratón o con las teclas que quizá conozcas de Total Commander. Los archivos comprimidos se abren como carpetas, y tus servidores también.",
- "17b8d617": "La barra lateral muestra los detalles del archivo bajo el cursor. <a href=\"features.html#amber\">Más sobre Amber</a>."
+ "17b8d617": "La barra lateral muestra los detalles del archivo bajo el cursor. <a href=\"features.html#amber\">Más sobre Amber</a>.",
+ "d46e29af": "Escritorio remoto, solo si lo quieres",
+ "543fbe61": "El paquete <code>jantar-remote</code> añade un widget que muestra tu pantalla en un visor VNC. Va aparte por seguridad: ningún otro paquete lo instala, e instalarlo no activa nada. Dos clics lo activan, uno lo desactiva, y termina con el widget y con Jantar.",
+ "e1137b4d": "De forma predeterminada no hay ningún puerto abierto: se entra con tu acceso SSH. Abrirlo a una red exige contraseña, cifrado y una clave. Los pasos están en la <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">guía de plugins</a>."
 }

@@ -443,5 +443,8 @@
  "7bfd7fc1": "Proporcjonalny rozmiar zestawu (PSS) procesów sesji, mierzony na Ubuntu 26.04: Jantar 0.14 (z agentem polkit) i GNOME 26.12.2026, pozostałe 6.12.2026. Fluxbox mierzony tylko z paskiem narzędzi, GNOME, MATE i LXQt z pakietami podstawowymi. Szczegóły w <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
  "18d8b5c9": "Pasek, menu i tapetę rysuje jeden mały program, który nie zużywa procesora, gdy z niego nie korzystasz. Cała sesja, razem z kompozytorem, potrzebuje około 80&nbsp;MB pamięci.",
  "bd8dfa3b": "Kopiuj i przenoś pliki między dwoma folderami obok siebie, myszą albo klawiszami znanymi z Total Commandera. Archiwa otwierają się jak foldery, a twoje serwery tak samo.",
- "17b8d617": "Panel boczny pokazuje szczegóły pliku, na którym stoi kursor. <a href=\"features.html#amber\">Więcej o Amberze</a>."
+ "17b8d617": "Panel boczny pokazuje szczegóły pliku, na którym stoi kursor. <a href=\"features.html#amber\">Więcej o Amberze</a>.",
+ "d46e29af": "Zdalny pulpit, tylko jeśli go chcesz",
+ "543fbe61": "Pakiet <code>jantar-remote</code> dodaje widżet, który pokazuje Twój ekran w przeglądarce VNC. Jest osobny dla bezpieczeństwa: nie instaluje go żaden inny pakiet, a sama instalacja niczego nie włącza. Dwa kliknięcia go włączają, jedno wyłącza, a działa tylko tak długo, jak widżet i Jantar.",
+ "e1137b4d": "Domyślnie żaden port nie jest otwarty: wchodzi się przez własne logowanie SSH. Otwarcie na sieć wymaga hasła, szyfrowania i klucza. Kroki opisuje <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">przewodnik po pluginach</a>."
 }

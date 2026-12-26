@@ -1,10 +1,11 @@
 # Maintainer: Piotr Skwarna <piotr@skwarna.eu>
 # Jantar for Arch Linux (the AUR): built from the release's source, installed as
-# dist/layout.txt and dist/layout-amber.txt list it (the same files and the same two
-# packages as the .deb and .rpm: jantar, and jantar-amber, the file manager it needs).
+# dist/layout*.txt list it (the same files and packages as the .deb and .rpm: jantar,
+# jantar-amber, the file manager it needs, and jantar-remote, the remote desktop plugin,
+# which is only there for those who install it).
 # Tested by tools/vm-test.sh --arch.
 pkgbase=jantar
-pkgname=(jantar jantar-amber)
+pkgname=(jantar jantar-amber jantar-remote)
 pkgver=0.14.2
 pkgrel=1
 pkgdesc='Lightweight graphical shell for Wayland (on labwc)'
@@ -70,5 +71,15 @@ package_jantar-amber() {
     backup=()
     cd "$pkgbase-$pkgver"
     _install_layout dist/layout-amber.txt
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+
+package_jantar-remote() {
+    pkgdesc='Remote desktop plugin of the Jantar shell (VNC), installed only on request'
+    depends=("jantar=$pkgver" "wayvnc>=0.9" util-linux systemd)
+    optdepends=('openssh: reach the screen through SSH')
+    backup=()
+    cd "$pkgbase-$pkgver"
+    _install_layout dist/layout-remote.txt
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

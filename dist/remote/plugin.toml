@@ -1,0 +1,40 @@
+version = "1.0.0"
+title = { en = "Remote desktop", pl = "Zdalny pulpit", de = "Fernzugriff", es = "Escritorio remoto", lt = "Nuotolinis darbalaukis", lv = "Attālā darbvirsma", et = "Kaugtöölaud", nb = "Eksternt skrivebord", fr = "Bureau à distance" }
+description = { en = "This screen over VNC (wayvnc), only while you want it: two clicks turn it on, one turns it off.", pl = "Ten ekran przez VNC (wayvnc), tylko wtedy, gdy chcesz: dwa kliknięcia włączają, jedno wyłącza.", de = "Dieser Bildschirm über VNC (wayvnc), nur solange Sie es wollen: zwei Klicks schalten ein, einer aus.", es = "Esta pantalla por VNC (wayvnc), solo mientras quieras: dos clics la activan, uno la desactiva.", lt = "Šis ekranas per VNC (wayvnc), tik kol to norite: du spustelėjimai įjungia, vienas išjungia.", lv = "Šis ekrāns caur VNC (wayvnc), tikai kamēr to vēlaties: divi klikšķi ieslēdz, viens izslēdz.", et = "See ekraan VNC kaudu (wayvnc), ainult siis, kui soovid: kaks klõpsu lülitab sisse, üks välja.", nb = "Denne skjermen over VNC (wayvnc), bare så lenge du vil: to klikk slår på, ett slår av.", fr = "Cet écran par VNC (wayvnc), seulement quand vous le voulez : deux clics l’activent, un l’arrête." }
+author = "Jantar"
+license = "GPL-3.0-or-later"
+icon = "preferences-desktop-remote-desktop"
+places = ["panel", "desktop"]
+category = "system"
+
+[[settings]]
+key = "address"
+type = "string"
+default = ""
+label = { en = "Network address (empty: only through SSH; 0.0.0.0: every network, needs a password and key in ~/.config/wayvnc/config)", pl = "Adres w sieci (puste: tylko przez SSH; 0.0.0.0: każda sieć, wymaga hasła i klucza w ~/.config/wayvnc/config)", de = "Netzwerkadresse (leer: nur über SSH; 0.0.0.0: jedes Netz, braucht Passwort und Schlüssel in ~/.config/wayvnc/config)", es = "Dirección de red (vacío: solo por SSH; 0.0.0.0: todas las redes, requiere contraseña y clave en ~/.config/wayvnc/config)", lt = "Tinklo adresas (tuščia: tik per SSH; 0.0.0.0: visi tinklai, reikia slaptažodžio ir rakto faile ~/.config/wayvnc/config)", lv = "Tīkla adrese (tukšs: tikai caur SSH; 0.0.0.0: visi tīkli, vajag paroli un atslēgu failā ~/.config/wayvnc/config)", et = "Võrguaadress (tühi: ainult SSH kaudu; 0.0.0.0: kõik võrgud, vajab parooli ja võtit failis ~/.config/wayvnc/config)", nb = "Nettverksadresse (tomt: bare gjennom SSH; 0.0.0.0: alle nettverk, krever passord og nøkkel i ~/.config/wayvnc/config)", fr = "Adresse réseau (vide : seulement par SSH ; 0.0.0.0 : tous les réseaux, exige un mot de passe et une clé dans ~/.config/wayvnc/config)" }
+
+[[settings]]
+key = "port"
+type = "int"
+default = 5900
+min = 1024
+max = 65535
+label = { en = "Port (with a network address)", pl = "Port (przy adresie w sieci)", de = "Port (mit Netzwerkadresse)", es = "Puerto (con dirección de red)", lt = "Prievadas (kai yra tinklo adresas)", lv = "Ports (ar tīkla adresi)", et = "Port (võrguaadressi korral)", nb = "Port (med nettverksadresse)", fr = "Port (avec une adresse réseau)" }
+
+[[settings]]
+key = "output"
+type = "string"
+default = ""
+label = { en = "Monitor (empty: the first; a middle click shows the next)", pl = "Monitor (puste: pierwszy; środkowy przycisk pokazuje następny)", de = "Monitor (leer: der erste; ein Mittelklick zeigt den nächsten)", es = "Monitor (vacío: el primero; un clic central muestra el siguiente)", lt = "Monitorius (tuščia: pirmasis; vidurinis mygtukas rodo kitą)", lv = "Monitors (tukšs: pirmais; vidējā poga rāda nākamo)", et = "Monitor (tühi: esimene; keskmine nupp näitab järgmist)", nb = "Skjerm (tomt: den første; midtklikk viser den neste)", fr = "Écran (vide : le premier ; un clic du milieu montre le suivant)" }
+
+[[settings]]
+key = "view_only"
+type = "bool"
+default = false
+label = { en = "View only (no remote mouse and keyboard; the clipboard is still shared)", pl = "Tylko podgląd (bez zdalnej myszy i klawiatury; schowek nadal wspólny)", de = "Nur ansehen (keine entfernte Maus und Tastatur; die Zwischenablage bleibt gemeinsam)", es = "Solo ver (sin ratón ni teclado remotos; el portapapeles sigue compartido)", lt = "Tik peržiūra (be nuotolinės pelės ir klaviatūros; iškarpinė lieka bendra)", lv = "Tikai skatīt (bez attālās peles un tastatūras; starpliktuve paliek kopīga)", et = "Ainult vaatamine (kaughiire ja -klaviatuurita; lõikelaud jääb ühiseks)", nb = "Kun visning (uten ekstern mus og tastatur; utklippstavlen deles fortsatt)", fr = "Lecture seule (sans souris ni clavier distants ; le presse-papiers reste partagé)" }
+
+[[settings]]
+key = "autostart"
+type = "bool"
+default = false
+label = { en = "Turn on by itself when a session starts", pl = "Włączaj samoczynnie na początku sesji", de = "Beim Start einer Sitzung selbst einschalten", es = "Activar por sí solo al iniciar la sesión", lt = "Įjungti savaime prasidėjus seansui", lv = "Ieslēgt automātiski, sākoties sesijai", et = "Lülita seansi alguses ise sisse", nb = "Slå på av seg selv når en økt starter", fr = "Activer automatiquement au début d’une session" }

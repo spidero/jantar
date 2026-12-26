@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build Jantar packages (.deb and .rpm) from the files in dist/layout.txt (jantar) and
-# dist/layout-amber.txt (jantar-amber, the file manager), installed under /usr.
+# dist/layout-amber.txt (jantar-amber, the file manager) and dist/layout-remote.txt
+# (jantar-remote, the remote desktop plugin), installed under /usr.
 #
 #   tools/package.sh [--channel stable|nightly] [--no-build] [--out DIR] [--deb-only|--rpm-only]
 #   tools/package.sh [--channel stable|nightly] --version    only print the version
@@ -31,7 +32,7 @@ while [[ $# -gt 0 ]]; do
         --deb-only) RPM=0 ;;
         --rpm-only) DEB=0 ;;
         --version) PRINT_VERSION=1 ;;
-        -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -79,13 +80,18 @@ stage_layout() {
         install -Dm"$mode" "$ROOT/$from" "$2$to"
     done
 }
-# Two packages: jantar, and jantar-amber (the file manager), which jantar depends on.
+# Three packages: jantar, jantar-amber (the file manager), which jantar depends on, and
+# jantar-remote (the remote desktop plugin), which nothing depends on, recommends or suggests:
+# remote access is there only when someone installs it knowingly.
 stage=$work/root
 stage_layout "$ROOT/dist/layout.txt" "$stage"
 install -Dm644 "$ROOT/LICENSE" "$stage/usr/share/licenses/jantar/LICENSE"
 amber=$work/amber
 stage_layout "$ROOT/dist/layout-amber.txt" "$amber"
 install -Dm644 "$ROOT/LICENSE" "$amber/usr/share/licenses/jantar-amber/LICENSE"
+remote=$work/remote
+stage_layout "$ROOT/dist/layout-remote.txt" "$remote"
+install -Dm644 "$ROOT/LICENSE" "$remote/usr/share/licenses/jantar-remote/LICENSE"
 
 # The newest glibc symbol version a binary uses.
 glibc_of() {
@@ -127,6 +133,28 @@ CONTROL
     dpkg-deb --root-owner-group -Zxz --build "$deb" "$file" >/dev/null
     echo "$file"
 
+    deb=$(deb_tree "$remote" jantar-remote)
+    cat >"$deb/DEBIAN/control" <<CONTROL
+Package: jantar-remote
+Version: $VERSION
+Architecture: $DEB_ARCH
+Maintainer: Piotr Skwarna <piotr@skwarna.eu>
+Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
+Depends: jantar (= $VERSION), wayvnc (>= 0.9), systemd
+Section: x11
+Priority: optional
+Homepage: https://github.com/spidero/jantar
+Description: remote desktop plugin of the Jantar shell (VNC)
+ A widget that shows this screen to a VNC viewer through wayvnc, only while the
+ user wants it: two clicks turn it on, one turns it off. It is reached through
+ SSH; listening on the network needs a password and encryption.
+ .
+ Installing it turns nothing on. No other Jantar package installs it.
+CONTROL
+    file=$OUT/jantar-remote_${VERSION}_$DEB_ARCH.deb
+    dpkg-deb --root-owner-group -Zxz --build "$deb" "$file" >/dev/null
+    echo "$file"
+
     deb=$(deb_tree "$stage" jantar)
     # Files in /etc are the administrator's to change: dpkg keeps their changes.
     (cd "$deb" && find etc -type f 2>/dev/null | sed 's|^|/|') >"$deb/DEBIAN/conffiles"
@@ -154,10 +182,11 @@ CONTROL
 fi
 
 if [[ $RPM -eq 1 ]]; then
-    # One build root for both packages: the spec splits it.
+    # One build root for all the packages: the spec splits it.
     both=$work/both
     cp -a "$stage" "$both"
     cp -a "$amber/." "$both/"
+    cp -a "$remote/." "$both/"
     rpmbuild -bb --quiet \
         --define "_topdir $work/rpm" \
         --define "_rpmdir $OUT" \
@@ -168,4 +197,5 @@ if [[ $RPM -eq 1 ]]; then
         "$ROOT/dist/pkg/jantar.spec" >/dev/null
     echo "$OUT/jantar-$VERSION-1.$RPM_ARCH.rpm"
     echo "$OUT/jantar-amber-$VERSION-1.$RPM_ARCH.rpm"
+    echo "$OUT/jantar-remote-$VERSION-1.$RPM_ARCH.rpm"
 fi
