@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends apt-utils createrepo-c
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends apt-utils createrepo-c rpm
       - name: Packages from the releases
         run: |
           mkdir -p pk/stable pk/nightly
