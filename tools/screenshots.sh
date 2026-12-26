@@ -179,10 +179,15 @@ widget_x() {
     grep 'panel layout:' "$LOG" | tail -1 | tr ' ' '\n' | grep "^$1:" | awk -F'[:,]' '{print 32 + $2 + int($4 / 2)}'
 }
 
-# The application menu, opened from the logo.
-$TI move 30 700 sleep 200 click left sleep 900 >>"$D/ti.log" 2>&1
-shot "$OUT/menu.png"
-$TI key Escape sleep 400 >>"$D/ti.log" 2>&1
+# The application menu, opened from the logo (left of the panel's edge is the wallpaper).
+lx=$(widget_x launcher)
+$TI move "${lx:-60}" 700 sleep 200 click left sleep 900 >>"$D/ti.log" 2>&1
+if grep -q 'application menu opened' "$LOG"; then
+    shot "$OUT/menu.png"
+else
+    echo "FAIL the application menu did not open" >>"$RESULT"
+fi
+$TI key Shift_L sleep 400 key Escape sleep 400 >>"$D/ti.log" 2>&1
 
 # The calendar under the clock.
 cx=$(widget_x clock)
