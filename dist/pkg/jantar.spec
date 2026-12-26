@@ -22,6 +22,8 @@ Recommends:     grim
 Recommends:     wl-clipboard
 Recommends:     udisks2
 Recommends:     breeze-cursor-theme
+# Adwaita-dark: GTK 3 programs with a dark Jantar.
+Recommends:     gnome-themes-extra
 Recommends:     xdg-desktop-portal-wlr
 Recommends:     xdg-desktop-portal-gtk
 # A polkit agent asks for the administrator password; any of these (jantar-shell autostart).
@@ -56,6 +58,19 @@ Amber is a simple two-panel file manager driven by the keyboard (F5 copy, F6 mov
 F7 new folder, F8 to the Trash), part of the Jantar shell. In the Jantar session it opens
 folders and the Trash.
 
+%package -n jantar-remote
+Summary:        Remote desktop plugin of the Jantar shell (VNC)
+Requires:       jantar = %{version}-%{release}
+Requires:       wayvnc >= 0.9
+Requires:       util-linux
+Requires:       systemd
+
+%description -n jantar-remote
+A widget that shows this screen to a VNC viewer through wayvnc, only while the user wants
+it: two clicks turn it on, one turns it off. It is reached through SSH; listening on the
+network needs a password and encryption. Installing it turns nothing on, and no other
+Jantar package installs it.
+
 %install
 cp -a %{staging}/. %{buildroot}/
 
@@ -71,6 +86,8 @@ cp -a %{staging}/. %{buildroot}/
 /usr/share/applications/jantar-term.desktop
 /usr/share/icons/hicolor/scalable/apps/jantar.svg
 /usr/share/jantar/
+# In a package of its own.
+%exclude /usr/share/jantar/plugins/remote
 /usr/share/wayland-sessions/jantar.desktop
 /usr/share/sddm/themes/jantar/
 /usr/share/xdg-desktop-portal/jantar-portals.conf
@@ -81,3 +98,7 @@ cp -a %{staging}/. %{buildroot}/
 /usr/share/applications/jantar-amber.desktop
 /usr/share/icons/hicolor/scalable/apps/jantar-amber.svg
 /usr/share/applications/jantar-mimeapps.list
+
+%files -n jantar-remote
+%license /usr/share/licenses/jantar-remote/LICENSE
+/usr/share/jantar/plugins/remote/

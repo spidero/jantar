@@ -4,6 +4,10 @@
 //! yet first asks for its password in a field under it (Enter connects, Escape closes
 //! the field). The connected network has a Disconnect button.
 //!
+//! Under it, NetworkManager's VPN connections, each with a switch; a click on one shows
+//! its options (connect automatically, remove: a second press confirms). "Add from
+//! file…" adds a WireGuard file. Without Wi-Fi the popup shows only the VPN part.
+//!
 //! The popup holds the [`wifi::Control`] of the thread that talks to NetworkManager:
 //! closing the popup stops the thread.
 
@@ -13,7 +17,7 @@ use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 use crate::tr::{Lang, Msg, tr};
-use crate::wifi::{Cmd, Control, Network, Phase, Security, WifiState};
+use crate::wifi::{Cmd, Control, Network, Phase, Security, Vpn, VpnLink, WifiState};
 
 const PAD: u32 = 12;
 const WIDTH: u32 = 340;
@@ -29,6 +33,12 @@ const SWITCH_W: u32 = 40;
 const SWITCH_H: u32 = 22;
 /// The signal icon's column.
 const ICON_W: u32 = 34;
+/// VPN rows under the Wi-Fi list, and without Wi-Fi.
+const VPN_ROWS: usize = 3;
+const VPN_ROWS_ALONE: usize = 6;
+/// "Add from file…".
+const ADD_W: u32 = 150;
+const CHECK: u32 = 16;
 /// WPA passwords are 8-63 characters.
 const PSK_MIN: usize = 8;
 const PSK_MAX: usize = 63;
@@ -43,6 +53,13 @@ pub enum Spot {
     Field,
     Connect,
     Editor,
+    /// "Add from file…".
+    AddVpn,
+    /// A VPN's row, its switch, and its options (by settings path).
+    Vpn(String),
+    VpnSwitch(String),
+    VpnAuto(String),
+    VpnRemove(String),
 }
 
 /// What the shell does after a press or a key.
@@ -51,7 +68,17 @@ pub enum Press {
     /// Draw the popup again.
     Redraw,
     OpenEditor,
+    /// Choose a WireGuard file to add.
+    ImportVpn,
     Close,
+}
+
+/// One row of the VPN list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VpnEntry {
+    Vpn(usize),
+    /// The options under it.
+    Options(usize),
 }
 
 /// One row of the list.
@@ -67,6 +94,13 @@ pub struct WifiPopup {
     state: WifiState,
     control: Option<Control>,
     has_editor: bool,
+    /// The Wi-Fi part is shown (the computer has Wi-Fi).
+    wifi: bool,
+    /// The first VPN row shown.
+    vpn_top: usize,
+    /// The VPN whose options are open, and whether Remove was pressed once.
+    vpn_open: Option<String>,
+    remove_sure: bool,
     hovered: Option<Spot>,
     /// The first row shown.
     top: usize,
@@ -78,12 +112,16 @@ pub struct WifiPopup {
 }
 
 impl WifiPopup {
-    pub fn new(lang: Lang, control: Option<Control>, has_editor: bool) -> Self {
+    pub fn new(lang: Lang, control: Option<Control>, has_editor: bool, wifi: bool) -> Self {
         Self {
             lang,
             state: WifiState::default(),
             control,
             has_editor,
+            wifi,
+            vpn_top: 0,
+            vpn_open: None,
+            remove_sure: false,
             hovered: None,
             top: 0,
             asking: None,
@@ -95,7 +133,38 @@ impl WifiPopup {
     /// Logical size (it does not change with the list).
     pub fn size(&self) -> (u32, u32) {
         let editor = if self.has_editor { GAP + FOOT } else { 0 };
-        (WIDTH, PAD + HEAD + GAP + ROWS as u32 * ROW + editor + PAD)
+        (
+            WIDTH,
+            self.vpn_list_top() + self.vpn_rows() as u32 * ROW + editor + PAD,
+        )
+    }
+
+    fn vpn_rows(&self) -> usize {
+        if self.wifi { VPN_ROWS } else { VPN_ROWS_ALONE }
+    }
+
+    /// The VPN header's top.
+    fn vpn_head(&self) -> u32 {
+        if self.wifi {
+            Self::list_top() + ROWS as u32 * ROW + GAP
+        } else {
+            PAD
+        }
+    }
+
+    fn vpn_list_top(&self) -> u32 {
+        self.vpn_head() + HEAD + GAP
+    }
+
+    fn vpn_entries(&self) -> Vec<VpnEntry> {
+        let mut list = Vec::with_capacity(self.state.vpns.len() + 1);
+        for (i, v) in self.state.vpns.iter().enumerate() {
+            list.push(VpnEntry::Vpn(i));
+            if self.vpn_open.as_deref() == Some(v.path.as_str()) {
+                list.push(VpnEntry::Options(i));
+            }
+        }
+        list
     }
 
     /// The password field is open.
@@ -159,13 +228,63 @@ impl WifiPopup {
             self.asking = None;
             self.password.clear();
         }
+        if self
+            .vpn_open
+            .as_ref()
+            .is_some_and(|o| !state.vpns.iter().any(|v| &v.path == o))
+        {
+            self.vpn_open = None;
+            self.remove_sure = false;
+        }
         self.state = state;
         self.top = self.top.min(self.entries().len().saturating_sub(ROWS));
+        self.vpn_top = self
+            .vpn_top
+            .min(self.vpn_entries().len().saturating_sub(self.vpn_rows()));
         true
     }
 
     pub fn spot_at(&self, x: f64, y: f64) -> Option<Spot> {
         let inside = |l: u32, r: u32| (f64::from(l)..f64::from(r)).contains(&x);
+        let head = f64::from(self.vpn_head());
+        if (head..head + f64::from(HEAD)).contains(&y) {
+            return (self.state.nm && inside(WIDTH - PAD - ADD_W, WIDTH - PAD)).then_some(Spot::AddVpn);
+        }
+        let vtop = f64::from(self.vpn_list_top());
+        let vbottom = vtop + f64::from(ROW) * self.vpn_rows() as f64;
+        if (vtop..vbottom).contains(&y) {
+            if !inside(PAD, WIDTH - PAD) {
+                return None;
+            }
+            let row = ((y - vtop) / f64::from(ROW)) as usize;
+            return match *self.vpn_entries().get(self.vpn_top + row)? {
+                VpnEntry::Vpn(i) => {
+                    let path = self.state.vpns[i].path.clone();
+                    if inside(WIDTH - PAD - SWITCH_W - 10, WIDTH - PAD) {
+                        Some(Spot::VpnSwitch(path))
+                    } else {
+                        Some(Spot::Vpn(path))
+                    }
+                }
+                VpnEntry::Options(i) => {
+                    let path = self.state.vpns[i].path.clone();
+                    if inside(WIDTH - PAD - BTN_W, WIDTH - PAD) {
+                        Some(Spot::VpnRemove(path))
+                    } else if inside(PAD, WIDTH - PAD - BTN_W - 6) {
+                        Some(Spot::VpnAuto(path))
+                    } else {
+                        None
+                    }
+                }
+            };
+        }
+        let foot = vbottom + f64::from(GAP);
+        if !self.wifi || y >= foot {
+            return (self.has_editor
+                && (foot..foot + f64::from(FOOT)).contains(&y)
+                && inside(PAD, WIDTH - PAD))
+            .then_some(Spot::Editor);
+        }
         if (f64::from(PAD)..f64::from(PAD + HEAD)).contains(&y) {
             return (self.state.device && inside(WIDTH - PAD - SWITCH_W - 6, WIDTH - PAD))
                 .then_some(Spot::Switch);
@@ -193,9 +312,7 @@ impl WifiPopup {
                 Entry::Password => Some(Spot::Field),
             };
         }
-        let foot = bottom + f64::from(GAP);
-        (self.has_editor && (foot..foot + f64::from(FOOT)).contains(&y) && inside(PAD, WIDTH - PAD))
-            .then_some(Spot::Editor)
+        None
     }
 
     /// Hover feedback; true when it changed.
@@ -205,12 +322,19 @@ impl WifiPopup {
         changed
     }
 
-    /// The wheel: rows down (positive) or up.
-    pub fn scroll(&mut self, steps: i32) -> bool {
-        let max = self.entries().len().saturating_sub(ROWS);
-        let top = (self.top as i64 + i64::from(steps)).clamp(0, max as i64) as usize;
-        let changed = top != self.top;
-        self.top = top;
+    /// The wheel at height `y`: rows down (positive) or up, in the list under it.
+    pub fn scroll(&mut self, y: f64, steps: i32) -> bool {
+        let vpn = !self.wifi || y >= f64::from(self.vpn_head());
+        let (len, rows) = if vpn {
+            (self.vpn_entries().len(), self.vpn_rows())
+        } else {
+            (self.entries().len(), ROWS)
+        };
+        let top = if vpn { &mut self.vpn_top } else { &mut self.top };
+        let max = len.saturating_sub(rows);
+        let new = (*top as i64 + i64::from(steps)).clamp(0, max as i64) as usize;
+        let changed = new != *top;
+        *top = new;
         changed
     }
 
@@ -230,6 +354,49 @@ impl WifiPopup {
             Spot::Field => None,
             Spot::Connect => self.submit(),
             Spot::Network(ssid) => self.choose(&ssid),
+            Spot::AddVpn => Some(Press::ImportVpn),
+            Spot::Vpn(path) => {
+                self.remove_sure = false;
+                if self.vpn_open.as_deref() == Some(path.as_str()) {
+                    self.vpn_open = None;
+                } else {
+                    self.vpn_open = Some(path.clone());
+                    // Keep the options in sight.
+                    let row = self
+                        .vpn_entries()
+                        .iter()
+                        .position(|e| matches!(e, VpnEntry::Options(_)))
+                        .unwrap_or(0);
+                    if row >= self.vpn_top + self.vpn_rows() {
+                        self.vpn_top = row + 1 - self.vpn_rows();
+                    }
+                }
+                Some(Press::Redraw)
+            }
+            Spot::VpnSwitch(path) => {
+                let v = self.state.vpns.iter().find(|v| v.path == path)?;
+                self.send(if v.link == VpnLink::Off {
+                    Cmd::VpnUp(path)
+                } else {
+                    Cmd::VpnDown(path)
+                });
+                None
+            }
+            Spot::VpnAuto(path) => {
+                let v = self.state.vpns.iter().find(|v| v.path == path)?;
+                self.send(Cmd::VpnAuto(path, !v.auto));
+                None
+            }
+            Spot::VpnRemove(path) => {
+                if self.remove_sure {
+                    self.remove_sure = false;
+                    self.vpn_open = None;
+                    self.send(Cmd::VpnRemove(path));
+                } else {
+                    self.remove_sure = true;
+                }
+                Some(Press::Redraw)
+            }
         }
     }
 
@@ -345,11 +512,76 @@ impl WifiPopup {
         }
     }
 
+    /// The second line of a VPN's row, and whether it is a warning.
+    fn vpn_status(&self, v: &Vpn) -> Option<(&'static str, bool)> {
+        let lang = self.lang;
+        match v.link {
+            VpnLink::On => Some((tr(lang, Msg::NetConnected), false)),
+            VpnLink::Connecting => Some((tr(lang, Msg::NetConnecting), false)),
+            VpnLink::Off if self.state.vpn_failed.as_deref() == Some(v.path.as_str()) => {
+                Some((tr(lang, Msg::WifiFailed), true))
+            }
+            VpnLink::Off if v.auto => Some((tr(lang, Msg::VpnAuto), false)),
+            VpnLink::Off => None,
+        }
+    }
+
     pub fn draw(&self, text: &mut Text, theme: &Theme, pm: &mut Pixmap, scale: f32) {
         let s = |v: u32| v as f32 * scale;
         let px = |v: u32| (v as f32 * scale).round() as i32;
         let bg = theme.background;
         pm.fill(tiny_skia::Color::from_rgba8(bg.r, bg.g, bg.b, 255));
+        let full = Rect {
+            x: 0,
+            y: 0,
+            w: pm.width(),
+            h: pm.height(),
+        };
+        let fg = theme.foreground;
+        let size = theme.font_size.get() as f32 * scale;
+        let st = Style {
+            font: &theme.font,
+            px: size,
+            color: fg,
+        };
+        let lh = line_height(size) as i32;
+
+        if self.wifi {
+            self.draw_wifi(text, theme, pm, scale);
+        }
+        self.draw_vpn(text, theme, pm, scale);
+
+        // The connection editor.
+        if self.has_editor {
+            let y = self.vpn_list_top() + ROW * self.vpn_rows() as u32 + GAP;
+            let hovered = self.hovered == Some(Spot::Editor);
+            rounded(
+                pm,
+                s(PAD),
+                s(y),
+                s(WIDTH - 2 * PAD),
+                s(FOOT),
+                s(6),
+                with_alpha(fg, if hovered { 40 } else { 18 }),
+            );
+            let label = tr(self.lang, Msg::NetEdit);
+            let (tw, _) = text.measure(label, &st);
+            text.draw(
+                pm,
+                label,
+                &st,
+                px(WIDTH / 2) - tw as i32 / 2,
+                px(y + FOOT / 2) - lh / 2,
+                full,
+            );
+        }
+    }
+
+    /// The Wi-Fi part: header with the switch, the networks.
+    fn draw_wifi(&self, text: &mut Text, theme: &Theme, pm: &mut Pixmap, scale: f32) {
+        let s = |v: u32| v as f32 * scale;
+        let px = |v: u32| (v as f32 * scale).round() as i32;
+        let bg = theme.background;
         let full = Rect {
             x: 0,
             y: 0,
@@ -557,30 +789,197 @@ impl WifiPopup {
             let y = s(top) + track_h * self.top as f32 / rows as f32;
             rounded(pm, s(WIDTH) - s(5), y, s(3), h, s(1) * 1.5, with_alpha(fg, 70));
         }
+    }
 
-        // The connection editor.
-        if self.has_editor {
-            let y = top + ROW * ROWS as u32 + GAP;
-            let hovered = self.hovered == Some(Spot::Editor);
+    /// The VPN part: header with "Add from file…", the connections.
+    fn draw_vpn(&self, text: &mut Text, theme: &Theme, pm: &mut Pixmap, scale: f32) {
+        let s = |v: u32| v as f32 * scale;
+        let px = |v: u32| (v as f32 * scale).round() as i32;
+        let bg = theme.background;
+        let full = Rect {
+            x: 0,
+            y: 0,
+            w: pm.width(),
+            h: pm.height(),
+        };
+        let (fg, accent) = (theme.foreground, theme.accent);
+        let size = theme.font_size.get() as f32 * scale;
+        let st = Style {
+            font: &theme.font,
+            px: size,
+            color: fg,
+        };
+        let small = Style {
+            font: &theme.font,
+            px: size * 0.85,
+            color: with_alpha(fg, 160),
+        };
+        let lh = line_height(size) as i32;
+        let slh = line_height(size * 0.85) as i32;
+        let head = self.vpn_head();
+        let mid = px(head + HEAD / 2);
+        text.draw(
+            pm,
+            tr(self.lang, Msg::NetVpn),
+            &st,
+            px(PAD + 4),
+            mid - lh / 2,
+            full,
+        );
+        if self.state.nm {
+            let hovered = self.hovered == Some(Spot::AddVpn);
+            let (x, y) = (WIDTH - PAD - ADD_W, head + (HEAD - BTN_H) / 2);
             rounded(
                 pm,
-                s(PAD),
+                s(x),
                 s(y),
-                s(WIDTH - 2 * PAD),
-                s(FOOT),
-                s(6),
-                with_alpha(fg, if hovered { 40 } else { 18 }),
+                s(ADD_W),
+                s(BTN_H),
+                s(BTN_H) / 2.0,
+                with_alpha(fg, if hovered { 60 } else { 32 }),
             );
-            let label = tr(self.lang, Msg::NetEdit);
-            let (tw, _) = text.measure(label, &st);
+            let style = Style {
+                color: Color {
+                    a: 255,
+                    ..small.color
+                },
+                ..small
+            };
+            let label = text.ellipsize(tr(self.lang, Msg::VpnAdd), &style, s(ADD_W - 12) as u32);
+            let (tw, th) = text.measure(&label, &style);
             text.draw(
                 pm,
-                label,
-                &st,
-                px(WIDTH / 2) - tw as i32 / 2,
-                px(y + FOOT / 2) - lh / 2,
+                &label,
+                &style,
+                px(x + ADD_W / 2) - tw as i32 / 2,
+                px(y + BTN_H / 2) - th as i32 / 2,
                 full,
             );
+        }
+        rounded(
+            pm,
+            s(PAD),
+            s(head + HEAD + GAP / 2),
+            s(WIDTH - 2 * PAD),
+            scale.max(1.0),
+            0.0,
+            with_alpha(fg, 30),
+        );
+
+        let top = self.vpn_list_top();
+        let rows = self.vpn_rows();
+        if self.state.read && self.state.vpns.is_empty() {
+            let label = text.ellipsize(tr(self.lang, Msg::VpnEmpty), &small, s(WIDTH - 2 * PAD) as u32);
+            let (tw, _) = text.measure(&label, &small);
+            let y = px(top + ROW * rows as u32 / 2) - slh / 2;
+            text.draw(pm, &label, &small, px(WIDTH / 2) - tw as i32 / 2, y, full);
+        }
+        let clip = Rect {
+            x: 0,
+            y: px(top) as u32,
+            w: pm.width(),
+            h: (s(ROW) * rows as f32) as u32,
+        };
+        let entries = self.vpn_entries();
+        for (row, entry) in entries.iter().skip(self.vpn_top).take(rows).enumerate() {
+            let y0 = top + row as u32 * ROW;
+            match *entry {
+                VpnEntry::Vpn(i) => {
+                    let v = &self.state.vpns[i];
+                    let on = v.link != VpnLink::Off;
+                    let hovered = self.hovered.as_ref() == Some(&Spot::Vpn(v.path.clone()));
+                    let open = self.vpn_open.as_deref() == Some(v.path.as_str());
+                    if hovered || open || v.link == VpnLink::On {
+                        let a = if v.link == VpnLink::On { 34 } else { 22 };
+                        rounded(
+                            pm,
+                            s(PAD),
+                            s(y0 + 2),
+                            s(WIDTH - 2 * PAD),
+                            s(ROW - 4),
+                            s(6),
+                            with_alpha(fg, a),
+                        );
+                    }
+                    let icon = if v.link == VpnLink::On {
+                        accent
+                    } else {
+                        with_alpha(fg, 170)
+                    };
+                    lock(pm, s(PAD + ICON_W / 2), s(y0 + ROW / 2) + s(1), scale * 1.2, icon);
+                    // The switch.
+                    let (x, y) = (s(WIDTH - PAD - 8 - SWITCH_W), s(y0 + (ROW - SWITCH_H) / 2));
+                    let track = if on { accent } else { with_alpha(fg, 70) };
+                    let track = if self.hovered == Some(Spot::VpnSwitch(v.path.clone())) {
+                        with_alpha(track, 220)
+                    } else {
+                        track
+                    };
+                    rounded(pm, x, y, s(SWITCH_W), s(SWITCH_H), s(SWITCH_H) / 2.0, track);
+                    let r = s(SWITCH_H) / 2.0 - s(3);
+                    let cx = if on {
+                        x + s(SWITCH_W) - s(SWITCH_H) / 2.0
+                    } else {
+                        x + s(SWITCH_H) / 2.0
+                    };
+                    circle(pm, cx, y + s(SWITCH_H) / 2.0, r, with_alpha(bg, 255));
+                    let x = PAD + ICON_W + 4;
+                    let max_w = s(WIDTH - PAD - 8 - SWITCH_W - 8 - x) as u32;
+                    let name = text.ellipsize(&v.name, &st, max_w);
+                    match self.vpn_status(v) {
+                        Some((line, warn)) => {
+                            let y = px(y0 + ROW / 2) - (lh + slh) / 2;
+                            text.draw(pm, &name, &st, px(x), y, clip);
+                            let line = text.ellipsize(line, &small, max_w);
+                            let style = if warn {
+                                Style {
+                                    color: accent,
+                                    ..small
+                                }
+                            } else {
+                                small
+                            };
+                            text.draw(pm, &line, &style, px(x), y + lh, clip);
+                        }
+                        None => text.draw(pm, &name, &st, px(x), px(y0 + ROW / 2) - lh / 2, clip),
+                    }
+                }
+                VpnEntry::Options(i) => {
+                    let v = &self.state.vpns[i];
+                    // "Connect automatically" with its box.
+                    let x = PAD + ICON_W + 4;
+                    let (bx, by) = (s(x), s(y0 + (ROW - CHECK) / 2));
+                    let hovered = self.hovered == Some(Spot::VpnAuto(v.path.clone()));
+                    if v.auto {
+                        rounded(pm, bx, by, s(CHECK), s(CHECK), s(4), accent);
+                        check(pm, bx, by, s(CHECK), scale, with_alpha(bg, 255));
+                    } else {
+                        let edge = with_alpha(fg, if hovered { 230 } else { 150 });
+                        stroke_rounded(pm, bx, by, s(CHECK), s(CHECK), s(4), scale * 1.5, edge);
+                    }
+                    let lx = x + CHECK + 8;
+                    let max_w = s(WIDTH - PAD - BTN_W - 8 - lx) as u32;
+                    let label = text.ellipsize(tr(self.lang, Msg::VpnAuto), &small, max_w);
+                    let style = Style {
+                        color: with_alpha(fg, if hovered { 255 } else { 210 }),
+                        ..small
+                    };
+                    text.draw(pm, &label, &style, px(lx), px(y0 + ROW / 2) - slh / 2, clip);
+                    let b = self.hovered == Some(Spot::VpnRemove(v.path.clone()));
+                    let (msg, fill) = if self.remove_sure {
+                        (Msg::VpnRemoveSure, with_alpha(accent, if b { 255 } else { 220 }))
+                    } else {
+                        (Msg::VpnRemove, with_alpha(fg, if b { 60 } else { 32 }))
+                    };
+                    self.button(text, &small, pm, scale, y0, msg, fill);
+                }
+            }
+        }
+        if entries.len() > rows {
+            let track_h = s(ROW) * rows as f32;
+            let h = track_h * rows as f32 / entries.len() as f32;
+            let y = s(top) + track_h * self.vpn_top as f32 / entries.len() as f32;
+            rounded(pm, s(WIDTH) - s(5), y, s(3), h, s(1) * 1.5, with_alpha(fg, 70));
         }
     }
 
@@ -655,6 +1054,23 @@ pub(crate) fn circle(pm: &mut Pixmap, x: f32, y: f32, r: f32, c: Color) {
     }
 }
 
+/// A check mark in the box at (`x`, `y`), `size` wide.
+fn check(pm: &mut Pixmap, x: f32, y: f32, size: f32, scale: f32, c: Color) {
+    let mut pb = PathBuilder::new();
+    pb.move_to(x + size * 0.24, y + size * 0.52);
+    pb.line_to(x + size * 0.43, y + size * 0.70);
+    pb.line_to(x + size * 0.76, y + size * 0.32);
+    if let Some(path) = pb.finish() {
+        let stroke = Stroke {
+            width: 1.8 * scale,
+            line_cap: tiny_skia::LineCap::Round,
+            line_join: tiny_skia::LineJoin::Round,
+            ..Stroke::default()
+        };
+        pm.stroke_path(&path, &paint(c), &stroke, Transform::identity(), None);
+    }
+}
+
 /// A small padlock centred at (`cx`, `cy`).
 fn lock(pm: &mut Pixmap, cx: f32, cy: f32, scale: f32, c: Color) {
     let u = scale;
@@ -695,9 +1111,10 @@ mod tests {
     }
 
     fn popup() -> WifiPopup {
-        let mut p = WifiPopup::new(Lang::En, None, true);
+        let mut p = WifiPopup::new(Lang::En, None, true, true);
         p.set_state(WifiState {
             read: true,
+            nm: true,
             device: true,
             enabled: true,
             networks: vec![
@@ -707,8 +1124,27 @@ mod tests {
                 net("Office", Security::Other, false, false),
             ],
             phase: Phase::Idle,
+            vpns: vec![
+                vpn("/s/1", "Office VPN", false, VpnLink::On),
+                vpn("/s/2", "Home", true, VpnLink::Off),
+            ],
+            vpn_failed: None,
         });
         p
+    }
+
+    fn vpn(path: &str, name: &str, auto: bool, link: VpnLink) -> Vpn {
+        Vpn {
+            path: path.into(),
+            name: name.into(),
+            wireguard: true,
+            auto,
+            link,
+        }
+    }
+
+    fn vpn_y(p: &WifiPopup, row: u32) -> f64 {
+        f64::from(p.vpn_list_top() + row * ROW + ROW / 2)
     }
 
     fn row_y(row: u32) -> f64 {
@@ -739,8 +1175,9 @@ mod tests {
             p.spot_at(f64::from(WIDTH - PAD - 10), f64::from(PAD + HEAD / 2)),
             Some(Spot::Switch)
         );
-        let foot = WifiPopup::list_top() + ROWS as u32 * ROW + GAP + FOOT / 2;
+        let foot = p.vpn_list_top() + VPN_ROWS as u32 * ROW + GAP + FOOT / 2;
         assert_eq!(p.spot_at(x, f64::from(foot)), Some(Spot::Editor));
+        assert_eq!(p.size().1, foot + FOOT / 2 + PAD);
     }
 
     #[test]
@@ -803,16 +1240,100 @@ mod tests {
     #[test]
     fn scrolling() {
         let mut p = popup();
-        assert!(!p.scroll(1));
+        assert!(!p.scroll(row_y(0), 1));
         let mut st = p.state.clone();
         st.networks = (0..12)
             .map(|i| net(&format!("N{i}"), Security::Open, false, false))
             .collect();
         p.set_state(st);
-        assert!(p.scroll(3));
-        assert!(p.scroll(10));
+        assert!(p.scroll(row_y(0), 3));
+        assert!(p.scroll(row_y(0), 10));
         assert_eq!(p.top, 12 - ROWS);
-        assert!(p.scroll(-20));
+        // The VPN list scrolls on its own.
+        assert!(!p.scroll(vpn_y(&p, 0), 1));
+        assert_eq!(p.top, 12 - ROWS);
+        assert!(p.scroll(row_y(0), -20));
         assert_eq!(p.top, 0);
+    }
+
+    #[test]
+    fn vpn_rows() {
+        let mut p = popup();
+        let x = f64::from(WIDTH / 2);
+        let switch = f64::from(WIDTH - PAD - 8 - SWITCH_W / 2);
+        let head = f64::from(p.vpn_head() + HEAD / 2);
+        assert_eq!(p.spot_at(f64::from(WIDTH - PAD - 20), head), Some(Spot::AddVpn));
+        assert_eq!(p.press(f64::from(WIDTH - PAD - 20), head), Some(Press::ImportVpn));
+        assert_eq!(p.spot_at(x, vpn_y(&p, 0)), Some(Spot::Vpn("/s/1".into())));
+        assert_eq!(
+            p.spot_at(switch, vpn_y(&p, 1)),
+            Some(Spot::VpnSwitch("/s/2".into()))
+        );
+        assert_eq!(p.spot_at(x, vpn_y(&p, 2)), None);
+        // Status lines: connected, connects by itself, failed.
+        assert_eq!(p.vpn_status(&p.state.vpns[0].clone()), Some(("Connected", false)));
+        assert_eq!(
+            p.vpn_status(&p.state.vpns[1].clone()),
+            Some(("Connect automatically", false))
+        );
+        let mut st = p.state.clone();
+        st.vpn_failed = Some("/s/2".into());
+        p.set_state(st);
+        assert_eq!(
+            p.vpn_status(&p.state.vpns[1].clone()),
+            Some(("Could not connect", true))
+        );
+        // A click opens the options under the row; Remove asks once more.
+        assert_eq!(p.press(x, vpn_y(&p, 0)), Some(Press::Redraw));
+        assert_eq!(
+            p.spot_at(f64::from(PAD + ICON_W + 10), vpn_y(&p, 1)),
+            Some(Spot::VpnAuto("/s/1".into()))
+        );
+        let remove = f64::from(WIDTH - PAD - 10);
+        assert_eq!(
+            p.spot_at(remove, vpn_y(&p, 1)),
+            Some(Spot::VpnRemove("/s/1".into()))
+        );
+        assert_eq!(p.spot_at(x, vpn_y(&p, 2)), Some(Spot::Vpn("/s/2".into())));
+        p.press(remove, vpn_y(&p, 1));
+        assert!(p.remove_sure);
+        p.press(remove, vpn_y(&p, 1));
+        assert!(!p.remove_sure);
+        assert_eq!(p.vpn_open, None);
+        // The connection gone: its options close.
+        p.press(x, vpn_y(&p, 1));
+        assert_eq!(p.vpn_open.as_deref(), Some("/s/2"));
+        let mut st = p.state.clone();
+        st.vpns.pop();
+        p.set_state(st);
+        assert_eq!(p.vpn_open, None);
+    }
+
+    #[test]
+    fn vpn_without_wifi() {
+        let mut p = WifiPopup::new(Lang::En, None, false, false);
+        p.set_state(WifiState {
+            read: true,
+            nm: true,
+            vpns: (0..8)
+                .map(|i| vpn(&format!("/s/{i}"), &format!("V{i}"), false, VpnLink::Off))
+                .collect(),
+            ..WifiState::default()
+        });
+        let x = f64::from(WIDTH / 2);
+        // The VPN part comes first.
+        assert_eq!(p.vpn_head(), PAD);
+        assert_eq!(
+            p.spot_at(f64::from(WIDTH - PAD - 20), f64::from(PAD + HEAD / 2)),
+            Some(Spot::AddVpn)
+        );
+        assert_eq!(p.spot_at(x, vpn_y(&p, 0)), Some(Spot::Vpn("/s/0".into())));
+        assert_eq!(p.size().1, p.vpn_list_top() + VPN_ROWS_ALONE as u32 * ROW + PAD);
+        assert!(p.scroll(0.0, 5));
+        assert_eq!(p.vpn_top, 8 - VPN_ROWS_ALONE);
+        // Options of the last row are scrolled into sight.
+        p.press(x, vpn_y(&p, VPN_ROWS_ALONE as u32 - 1));
+        assert_eq!(p.vpn_open.as_deref(), Some("/s/7"));
+        assert_eq!(p.vpn_top, 9 - VPN_ROWS_ALONE);
     }
 }

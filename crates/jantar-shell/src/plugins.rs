@@ -15,7 +15,9 @@
 //!
 //! `view` may also return a string, or nil to hide the widget. The `jantar` table gives
 //! `timer(seconds, fn)`, `run(command, fn(output, code))`, `spawn(command)`,
-//! `read(path)`, `save(name, text)`, `load(name)`, `delete(name)`, `log(...)` and `lang()`.
+//! `read(path)`, `save(name, text)`, `load(name)`, `delete(name)`, `log(...)` and `lang()`;
+//! `service(command, fn(code))` runs one long-lived program that never outlives this load
+//! of the plugin (`service_stop()` ends it).
 //!
 //! A plugin with `multiple = true` in its plugin.toml may have several desktop tiles,
 //! each with an id: `view("desktop", id)`, `click(button, id)`, `edited(text, id)` (an
@@ -41,7 +43,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime};
 
 use jantar_lua::mlua::{self, Function, Table, Value};
-use jantar_lua::{Done, Engine, Options};
+use jantar_lua::{Done, Engine, Options, Service};
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
 use jantar_config::plugin_manifest::Manifest;
@@ -177,11 +179,12 @@ impl Runtime {
         shell: Option<Sender<Event>>,
         inbox: Option<mpsc::SyncSender<Msg>>,
         generation: u64,
-        stopped: Arc<AtomicBool>,
+        end: End,
         ids: Arc<Mutex<Vec<String>>>,
     ) -> Result<Self, String> {
         let mut options = Options::new(name, source.lang);
-        options.stopped = stopped;
+        options.stopped = end.stopped;
+        options.service = Some(end.service);
         options.spawn = shell.clone().map(|tx| {
             let plugin = name.to_owned();
             Box::new(move |command| {
@@ -520,7 +523,16 @@ pub struct Plugin {
     generation: u64,
     source: Source,
     inbox: mpsc::SyncSender<Msg>,
+    end: End,
+}
+
+/// What ends a load of a plugin from outside, even when its thread is stuck.
+#[derive(Clone, Default)]
+struct End {
+    /// Stops a running call.
     stopped: Arc<AtomicBool>,
+    /// Its long-running program (`jantar.service`).
+    service: Service,
 }
 
 impl Plugin {
@@ -570,6 +582,15 @@ impl Plugin {
         &self.source.title
     }
 
+    /// End this load of the plugin, its service first. The panel may hold it a little longer.
+    fn stop(&self) {
+        // Stops a running call too (at its next instruction). A thread stuck inside a C
+        // function (a pathological pattern) cannot be stopped and stays until it returns.
+        self.end.stopped.store(true, Ordering::Relaxed);
+        self.end.service.close();
+        let _ = self.inbox.try_send(Msg::Stop);
+    }
+
     /// "left" or "middle".
     pub fn click(&self, button: &'static str) {
         // A thread that is busy for long gets at most INBOX waiting clicks.
@@ -579,10 +600,7 @@ impl Plugin {
 
 impl Drop for Plugin {
     fn drop(&mut self) {
-        // Stops a running call too (at its next instruction). A thread stuck inside a C
-        // function (a pathological pattern) cannot be stopped and stays until it returns.
-        self.stopped.store(true, Ordering::Relaxed);
-        let _ = self.inbox.try_send(Msg::Stop);
+        self.stop();
     }
 }
 
@@ -658,7 +676,13 @@ impl Host {
         wanted.sort_unstable();
         wanted.dedup();
         let before = self.plugins.len();
-        self.plugins.retain(|name, _| wanted.contains(&name.as_str()));
+        self.plugins.retain(|name, p| {
+            let keep = wanted.contains(&name.as_str());
+            if !keep {
+                p.borrow().stop();
+            }
+            keep
+        });
         let mut changed = self.plugins.len() != before;
         for name in wanted {
             let settings = config
@@ -675,7 +699,10 @@ impl Host {
                     self.missing.push(name.to_owned());
                 }
                 // Its script was removed (`jantar-shell plugin remove`): stop it.
-                changed |= self.plugins.remove(name).is_some();
+                if let Some(old) = self.plugins.remove(name) {
+                    old.borrow().stop();
+                    changed = true;
+                }
                 continue;
             }
             self.missing.retain(|m| m != name);
@@ -729,6 +756,10 @@ impl Host {
                 continue;
             }
             self.generations += 1;
+            // The old load's service ends before the new one could start its own.
+            if let Some(old) = self.plugins.remove(name) {
+                old.borrow().stop();
+            }
             let plugin = self.start(name, source, ids);
             self.plugins
                 .insert(name.to_owned(), Rc::new(RefCell::new(plugin)));
@@ -742,8 +773,8 @@ impl Host {
         let (inbox, rx) = mpsc::sync_channel(INBOX);
         let ids = Arc::new(Mutex::new(ids));
         let thread_ids = ids.clone();
-        let stopped = Arc::new(AtomicBool::new(false));
-        let thread_stopped = stopped.clone();
+        let end = End::default();
+        let thread_end = end.clone();
         let generation = self.generations;
         let (shell, own) = (self.tx.clone(), inbox.clone());
         let (thread_name, thread_source) = (name.to_owned(), source.clone());
@@ -757,7 +788,7 @@ impl Host {
                     shell.clone(),
                     Some(own),
                     generation,
-                    thread_stopped,
+                    thread_end,
                     thread_ids.clone(),
                 ) {
                     Ok(rt) => rt.serve(&rx),
@@ -798,7 +829,7 @@ impl Host {
             generation,
             source,
             inbox,
-            stopped,
+            end,
         }
     }
 
@@ -880,7 +911,7 @@ mod tests {
             None,
             None,
             0,
-            Arc::default(),
+            End::default(),
             Arc::new(Mutex::new(vec![String::new()])),
         )
         .expect("a Lua state");
@@ -1094,7 +1125,7 @@ mod tests {
             None,
             None,
             0,
-            Arc::default(),
+            End::default(),
             Arc::new(Mutex::new(vec![String::new()])),
         )
         .expect("a Lua state");
@@ -1169,7 +1200,7 @@ mod tests {
             None,
             None,
             0,
-            Arc::default(),
+            End::default(),
             ids.clone(),
         )
         .expect("a Lua state");
@@ -1255,6 +1286,33 @@ mod tests {
         assert!(!p.failed(), "{:?}", p.view());
     }
 
+    /// Taken off the panel, or loaded again: its service is killed at once, although the
+    /// panel still holds the plugin.
+    #[test]
+    fn a_service_never_outlives_its_plugin() {
+        let mut host = Host::default();
+        let config = |widgets: &str, n: u8| {
+            let text = format!(
+                "[panel]\nwidgets = [{widgets}]\n[plugins.serves]\ncommand = \"true\"\ninterval = {n}\n"
+            );
+            jantar_config::parse(&text).expect("a configuration").config
+        };
+        let load = |host: &mut Host, n| {
+            assert!(host.sync(&config("\"serves\"", n), Lang::En));
+            let p = host.get("serves").expect("the plugin");
+            assert!(p.borrow().end.service.start("exec sleep 300", |_| {}));
+            p
+        };
+        let first = load(&mut host, 10);
+        let second = load(&mut host, 20);
+        let running = |p: &Shared| p.borrow().end.service.running();
+        assert!(!running(&first) && running(&second), "other settings: a new load");
+        assert!(!host.sync(&config("\"serves\"", 20), Lang::En) && running(&second));
+        assert!(host.sync(&config("", 20), Lang::En));
+        assert!(!running(&second), "off the panel");
+        assert!(!second.borrow().end.service.start("true", |_| {}), "for good");
+    }
+
     /// The plugins installed with Jantar load and show something sensible here.
     #[test]
     fn bundled_plugins_work() {
@@ -1267,7 +1325,7 @@ mod tests {
                 None,
                 None,
                 0,
-                Arc::default(),
+                End::default(),
                 Arc::new(Mutex::new(vec![String::new()])),
             )
             .expect("a Lua state");
@@ -1299,5 +1357,15 @@ mod tests {
         assert!(v.hidden || v.text.starts_with("Bat. "), "{v:?}");
         let t = battery.tile();
         assert!(v.hidden == t.hidden && (t.hidden || t.value.is_some()), "{t:?}");
+        // The jantar-remote package's: by default no network address and no autostart.
+        let dir = dir.join("../remote");
+        let text = std::fs::read_to_string(dir.join("plugin.toml")).expect("plugin.toml");
+        let defaults = Manifest::parse(&text)
+            .expect("a valid plugin.toml")
+            .merged(&toml::Table::new());
+        assert_eq!(defaults["address"].as_str(), Some(""));
+        assert_eq!(defaults["autostart"].as_bool(), Some(false));
+        let code = std::fs::read_to_string(dir.join("plugin.lua")).expect("plugin.lua");
+        cpu.engine.lua().load(code).exec().expect("a script that loads");
     }
 }

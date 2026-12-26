@@ -48,6 +48,18 @@
       <code>[plugins.&lt;name&gt;]</code> section of <code>~/.config/jantar/jantar.toml</code>.</p>
   </section>
 
+  <section id="remote" aria-labelledby="h-remote">
+    <h2 id="h-remote">Remote desktop, only if you want it</h2>
+    <p>New in Jantar 0.15; until then only in the nightly packages.</p>
+    <p>The package <code>jantar-remote</code> adds a widget that shows your screen to a VNC viewer. It is separate for
+      safety: no other package installs it, and installing it turns nothing on. Two clicks turn it on, one turns it off,
+      and it ends with the widget and with Jantar.</p>
+    <p>By default no port is open: the way in is your SSH login. Opening it to a network needs a password, encryption
+      and a key. The steps are in the
+      <a href="https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own">plugin
+      guide</a>.</p>
+  </section>
+
   <section id="catalog" aria-labelledby="h-catalog">
     <h2 id="h-catalog">More from the catalog</h2>
     <p>Jantar's own catalog, <a href="https://github.com/spidero/jantar-plugins">jantar-plugins</a>, has more

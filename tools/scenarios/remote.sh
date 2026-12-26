@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# The remote desktop plugin (dist/remote, package jantar-remote) in headless labwc, above all
+# that the screen is reachable only while the user wants it: nothing starts without two
+# clicks; one click, a changed setting, the widget's removal and even a killed shell end
+# wayvnc; without an address no port is open; a network address needs a private
+# configuration with a password and a key, and wayvnc then takes no viewer without one; autostart
+# counts once a session.
+#
+#   tools/scenarios/remote.sh [--no-build]
+#
+# Needs wayvnc, wlr-randr, dbus-run-session, ss, ssh-keygen and python3. Results (PASS/FAIL lines) in
+# target/run-nested/result.txt; exit status 1 on a failure. It stops only what it started.
+set -uo pipefail
+
+if [[ -z ${RESULT:-} ]]; then
+    ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+    for c in wayvnc wayvncctl wlr-randr dbus-run-session ss ssh-keygen python3; do
+        command -v "$c" >/dev/null || { echo "needs $c" >&2; exit 1; }
+    done
+    if [[ ${1:-} != --no-build ]]; then
+        cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput || exit 1
+    fi
+    SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-remote.XXXXXX")
+    trap 'rm -rf "$SCRATCH"' EXIT
+    all=$SCRATCH/results
+    for PART in clicks autostart; do
+        S=$SCRATCH/$PART
+        mkdir -p "$S/config/jantar" "$S/config/wayvnc" "$S/data" "$S/state" "$S/desk" "$S/sys/jantar/plugins"
+        cp -r "$ROOT/dist/remote" "$S/sys/jantar/plugins/"
+        ln -s /usr/share/icons "$S/sys/icons"
+        cat >"$S/config/jantar/jantar.toml" <<TOML
+version = 1
+[wallpaper]
+mode = "single"
+color = "#14243a"
+[panel]
+# Clicks below assume a full-width panel.
+length = "100%"
+widgets = ["launcher", "spacer", "remote", "clock"]
+[term]
+autostart = false
+[plugins.remote]
+port = 5977
+autostart = $([[ $PART == autostart ]] && echo true || echo false)
+TOML
+        printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$S" >"$S/config/user-dirs.dirs"
+        # A bus of its own: the viewer's notification is this shell's, not the desktop's.
+        PART=$PART XDG_CONFIG_HOME=$S/config XDG_DATA_HOME=$S/data XDG_DATA_DIRS=$S/sys \
+            XDG_STATE_HOME=$S/state JANTAR_LOG=debug LANG=en_US.UTF-8 \
+            dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 110 \
+            --script "$ROOT/tools/scenarios/remote.sh"
+        { echo "== $PART"; cat "$ROOT/target/run-nested/result.txt" || echo "FAIL $PART: no result"; } >>"$all"
+        grep -q '^PASS finished' "$ROOT/target/run-nested/result.txt" || echo "FAIL $PART: did not finish" >>"$all"
+        cp "$ROOT/target/run-nested/jantar-shell.log" "$ROOT/target/run-nested/remote-$PART.log"
+    done
+    cp "$all" "$ROOT/target/run-nested/result.txt"
+    ! grep -q '^FAIL' "$all"
+    exit
+fi
+
+# Inside labwc (sourced by run-nested.sh).
+TI="$(dirname "$BIN")/jantar-testinput extent 1280 720"
+D=$(dirname "$LOG")
+TOML=$XDG_CONFIG_HOME/jantar/jantar.toml
+CONF=$XDG_CONFIG_HOME/wayvnc/config
+DIR=$XDG_RUNTIME_DIR/jantar-remote-${WAYLAND_DISPLAY##*/}
+pass() { echo "PASS $1" >>"$RESULT"; }
+fail() { echo "FAIL $1" >>"$RESULT"; }
+check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
+wait_until() { for _ in $(seq "${2:-20}"); do eval "$1" && return 0; sleep 0.25; done; return 1; }
+# The middle of the widget, from the last panel layout (the only plugin widget there).
+middle() {
+    grep 'panel layout:' "$LOG" | tail -1 | tr ' ' '\n' | grep '^plugin:' | awk -F'[:,]' '{print int($2 + $4 / 2)}'
+}
+# click [MS]: one click, or two with MS between them.
+click() {
+    # shellcheck disable=SC2086
+    $TI move "$(middle)" 700 sleep 200 click left ${1:+sleep $1 click left} sleep 200 >>"$D/ti.log" 2>&1
+}
+# This shell's wayvnc.
+server() { pgrep -P "$P" -x wayvnc; }
+up() { server >/dev/null && wayvncctl -S "$DIR/ctl.sock" version >/dev/null 2>&1; }
+down() { ! server >/dev/null; }
+# Stays down for two seconds.
+quiet() { for _ in 1 2 3 4 5 6 7 8; do down || return 1; sleep 0.25; done; }
+ports() { ss -ltnpH | grep -c "pid=$(server),"; }
+refused() { wait_until "tail -n +$1 '$LOG' | grep -q 'not started: $2'" && quiet; }
+lines() { echo $(($(wc -l <"$LOG") + 1)); }
+# rfb ADDRESS [SECONDS]: the security types offered, after a handshake; with SECONDS a
+# viewer without a password that stays that long.
+rfb() {
+    python3 -I - "$@" <<'PY'
+import socket, sys, time
+where = sys.argv[1]
+if where.startswith("/"):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(where)
+else:
+    s = socket.create_connection((where, 5977), 5)
+s.recv(12)
+s.sendall(b"RFB 003.008\n")
+print(*s.recv(64)[1:], flush=True)
+if len(sys.argv) > 2:
+    s.sendall(b"\x01"); s.recv(4); s.sendall(b"\x01"); s.recv(256)
+    time.sleep(float(sys.argv[2]))
+PY
+}
+
+$TI move 600 300 sleep 300 >>"$D/ti.log" 2>&1
+if [[ $PART == autostart ]]; then
+    check "autostart: on when the session starts" "wait_until up 40"
+    click
+    check "one click turns it off" "wait_until down"
+    sed -i 's/^port = 5977/port = 5978/' "$TOML"
+    check "off stays off after a changed setting" "quiet"
+    kill "$P"; wait "$P" 2>/dev/null
+    "$BIN" >>"$LOG" 2>&1 &
+    P=$!
+    sleep 2
+    check "and after the shell starts again" "quiet"
+    rm -rf "$DIR"
+    pass finished
+    return 0
+fi
+
+check "off at the start" "quiet"
+shot "$D/remote-off.png"
+click
+check "one click starts nothing" "quiet"
+shot "$D/remote-confirm.png"
+sleep 4.5
+click
+check "nor does a second one after the question ended" "quiet"
+sleep 4.5
+click 100
+check "nor a double click" "quiet"
+sleep 4.5
+
+click 900
+check "two clicks turn it on" "wait_until up"
+check "no port is open" "[[ \$(ports) -eq 0 ]]"
+check "the socket's directory is the user's only" "[[ \$(stat -c %a '$DIR') == 700 && -S $DIR/vnc.sock ]]"
+rfb "$DIR/vnc.sock" 5 >/dev/null &
+v=$!
+sleep 4
+check "a viewer through the socket is listed" "[[ \$(wayvncctl -S '$DIR/ctl.sock' --json client-list) == *'\"id\"'* ]]"
+check "and a notification says so" "grep -q 'notification.*VNC' '$LOG'"
+shot "$D/remote-viewer.png"
+wait "$v"
+click
+check "one click turns it off" "wait_until down 4"
+
+click 900; wait_until up
+sed -i 's/^port = 5977/port = 5977\nview_only = true/' "$TOML"
+check "a changed setting turns it off" "wait_until down && quiet"
+click 900
+check "view only: wayvnc takes no input" "wait_until up && tr '\0' ' ' </proc/\$(server)/cmdline | grep -q -- ' -d '"
+sed -i 's/"remote", //' "$TOML"
+check "taking the widget off the panel turns it off" "wait_until down"
+sed -i 's/"spacer", /"spacer", "remote", /; /^view_only/d' "$TOML"
+sleep 1
+check "and putting it back does not turn it on" "quiet"
+
+sed -i 's/^port = 5977/port = 5977\naddress = "127.0.0.1"/' "$TOML"
+sleep 1
+n=$(lines); click 900
+check "a network address without a password: refused" "refused $n 'no username and password'"
+shot "$D/remote-refused.png"
+printf 'enable_auth=false\nusername=test\npassword=correct horse battery' >"$CONF"
+chmod 644 "$CONF"
+n=$(lines); click 900
+check "a password others can read: refused" "refused $n 'others can read'"
+chmod 600 "$CONF"
+printf 'username=test\npassword=correct horse battery\npassword = short # no' | sed 's/ # no//' >"$CONF"
+n=$(lines); click 900
+check "a short password (the last one counts): refused" "refused $n 'the password has fewer'"
+printf 'address=0.0.0.0\nport=5999\nenable_auth=false\nrelax_encryption=true\nusername=test\npassword=correct horse battery' >"$CONF"
+n=$(lines); click 900
+check "no key a viewer could know this computer by: refused" "refused $n 'no key'"
+ssh-keygen -q -m pem -t rsa -N '' -f "$XDG_CONFIG_HOME/wayvnc/rsa.pem"
+printf '\nuse_relative_paths=true\nrsa_private_key_file=rsa.pem' >>"$CONF"
+chmod 640 "$XDG_CONFIG_HOME/wayvnc/rsa.pem"
+n=$(lines); click 900
+check "a key others can read: refused" "refused $n 'others can read'"
+chmod 600 "$XDG_CONFIG_HOME/wayvnc/rsa.pem"
+click 900
+check "with a password and a key it starts, on that address only" \
+    "wait_until up && [[ \$(ss -ltnpH | grep \"pid=\$(server),\" | awk '{print \$4}') == 127.0.0.1:5977 ]]"
+types=" $(rfb 127.0.0.1) "
+# 1: no authentication, 2: the old unencrypted VNC password.
+check "wayvnc takes no viewer without a password and encryption (offers:$types)" \
+    "[[ \$types =~ [0-9] && \$types != *' 1 '* && \$types != *' 2 '* ]]"
+sleep 1
+check "the copy of the password is gone" "[[ ! -e $DIR/config ]]"
+
+wlr-randr --output HEADLESS-1 --off
+check "without a monitor wayvnc ends" "wait_until down"
+wlr-randr --output HEADLESS-1 --on
+check "with the monitor back it is on again" "wait_until up 60"
+
+w=$(server)
+kill -9 "$P"
+check "a killed shell takes wayvnc with it" "wait_until '! kill -0 $w 2>/dev/null' 8"
+check "no plugin errors" "! grep -qE 'plugin remote(: .*(error|limit)| turned off)' '$LOG'"
+check "no panics" "! grep -q panicked '$LOG'"
+rm -rf "$DIR"
+pass finished

@@ -14,6 +14,65 @@ Jantar comes with two plugins:
 | `cpu` | CPU load, e.g. `CPU 12%`; a tile adds a level bar and a chart | `interval` (seconds, default 2), `graph` (a chart on the panel too, default `false`) |
 | `battery` | charge, e.g. `Bat 85% +` while charging, hidden without a battery | `interval` (default 30), `low` (percent, default 15: shown faded with `!`) |
 
+## Remote desktop: a package of its own
+
+The `remote` plugin shows your screen to a VNC viewer through
+[wayvnc](https://github.com/any1/wayvnc). New in Jantar 0.15.
+Remote access should be there only for those who want it, so it is not part of Jantar: no other package installs, recommends or suggests
+it. Install `jantar-remote` yourself (it needs wayvnc 0.9 or newer), then add *Remote
+desktop* to the panel or the desktop.
+
+```sh
+sudo apt install jantar-remote     # Fedora: sudo dnf install, Arch: sudo pacman -S
+```
+
+- **Installing it turns nothing on.** A click asks (`VNC?`), a second one within a few
+  seconds turns it on; one click turns it off at once. `VNC 2` means two viewers, and a
+  notification says when one connects.
+- **It never runs unseen.** wayvnc ends when you turn it off, take the widget away, change
+  one of its settings, or when the shell ends, even by a crash. It stays off then.
+  Only when wayvnc ends by itself, such as with the last monitor unplugged, does the
+  widget show `VNC…` and try again until you click it.
+- **By default only through SSH.** No port is open. wayvnc listens on a socket in a
+  directory only you can enter; the tile on the desktop shows its path. On the other
+  computer, with your SSH login:
+
+  ```sh
+  ssh -N -L 5900:/run/user/1000/jantar-remote-wayland-0/vnc.sock you@computer
+  ```
+
+  and point the VNC viewer at `localhost:5900`.
+
+| Setting in `[plugins.remote]` | Meaning |
+|---|---|
+| `address` | empty (default): SSH only. An address of this computer, or `0.0.0.0` for all: open to that network, see below |
+| `port` | the port with an `address` (5900) |
+| `output` | the monitor to show, e.g. `HDMI-A-1`; empty: the first, and a middle click shows the next |
+| `view_only` | no remote mouse and keyboard (default `false`); the clipboard is still shared |
+| `autostart` | turn it on once when a session starts (default `false`) |
+
+With an `address` it starts only when `~/.config/wayvnc/config` has a user name, a password
+of at least 12 characters (or `enable_pam=true`) and a key, and nobody else can read them:
+
+```sh
+mkdir -p ~/.config/wayvnc && cd ~/.config/wayvnc
+ssh-keygen -m pem -t rsa -N "" -f rsa_key.pem
+cat >config <<'END'
+use_relative_paths=true
+username=me
+password=a long password of your own
+rsa_private_key_file=rsa_key.pem
+END
+chmod 600 config rsa_key.pem
+```
+
+The plugin always makes wayvnc require the password and encryption, whatever else that file
+says. The viewer must support RSA-AES (TigerVNC does), or TLS with `private_key_file`
+and `certificate_file`. The key is how a viewer recognises your computer: check its
+fingerprint when it first asks. When something is missing, the widget shows `VNC!`, a
+notification says what, and nothing starts. Do not open the port to the internet: use
+SSH or a VPN there.
+
 ## More plugins: the catalog
 
 More plugins are in Jantar's catalog, [spidero/jantar-plugins](https://github.com/spidero/jantar-plugins).
@@ -211,6 +270,8 @@ return p
 | `jantar.timer(seconds, fn)` | calls `fn` once after `seconds` (at least 0.1); call it again from `fn` to repeat |
 | `jantar.run(command, fn)` | runs `sh -c command` in the background, then calls `fn(output, exit_code)` |
 | `jantar.spawn(command)` | starts a program (`sh -c`), without waiting for it; `false` when over the limit |
+| `jantar.service(command, fn)` | runs one long-lived program (`sh -c`; `exec` it), such as a server; `true` when it started. `fn(exit_code)` is called when it ends by itself. It is killed when the plugin is removed, reloaded or turned off and when the shell ends; not in amber |
+| `jantar.service_stop()` | kills that program at once; `true` when it was running |
 | `jantar.read(path)` | the file's text (at most 64 KiB), or `nil, error`; meant for `/proc` and `/sys` |
 | `jantar.read_bytes(path, offset, length)` | `length` bytes (1 to 65536) of a file from `offset`, as a binary string (fewer at its end), or `nil, error`; for headers of pictures and other binary files |
 | `jantar.log(...)`, `print(...)` | a line in the shell's log, `~/.local/state/jantar/jantar-shell.log` |
@@ -241,7 +302,7 @@ plugin that hangs stops only itself. Jantar also enforces these rules:
 
 - **No direct system access.** There is no `io`, `require`, `load`, `debug`, or
   `os.execute`. Files are read only through `jantar.read`, and programs start only
-  through `jantar.run` and `jantar.spawn`. A plugin writes only its own data files,
+  through `jantar.run`, `jantar.spawn` and `jantar.service`. A plugin writes only its own data files,
   through `jantar.save`. A command never blocks the panel.
 - **Time:** each call into a plugin gets about 5 million Lua instructions, a few
   milliseconds of work. An endless loop is stopped there, and `pcall` cannot catch that
@@ -254,6 +315,7 @@ plugin that hangs stops only itself. Jantar also enforces these rules:
 - **Pending work:** at most 32 timers and 4 running commands per plugin. At most 5
   programs start through `jantar.spawn` in 10 seconds; it returns `false` for the ones
   it drops.
+- **Services:** one per plugin, never outliving it (`jantar.service`).
 - **Files:** `jantar.read` reads regular files only, not pipes or devices.
 
 These limits protect the panel's responsiveness. They are not a security boundary
@@ -309,7 +371,11 @@ function p.preview(path, info)
 end
 
 -- The sidebar's details of the file under the cursor: { what, text } pairs, or nil.
-function p.details(path, info)
+-- `more` (Jantar 0.15) adds lines later, e.g. when a command has ended.
+function p.details(path, info, more)
+  jantar.run("wc -l < '" .. path:gsub("'", "'\\''") .. "'", function(out, code)
+    if code == 0 then more({ { "Lines", out:match("%d+") } }) end
+  end)
   return { { "Dimensions", "1920 × 1080" }, { "Camera", "Canon EOS R6" } }
 end
 
@@ -342,6 +408,17 @@ return p
   and its modification time, and only for files on disk (not folders, not files inside
   archives); the answer comes a moment later. When the window is too short, the last
   lines are left out.
+- **Later details** (Jantar 0.15): `details` gets a third argument, `more`. Calling
+  `more({ { what, text }, … })` adds lines under the ones `details` returned, for that
+  file only, e.g. from the function `jantar.run` calls when a command has ended; it may
+  be called more than once (at most 30 lines in all). Lines given for a file amber has
+  since forgotten are dropped.
+- **Unpacking** (amber only, Jantar 0.15): `jantar.unpack(data, format [, limit])`
+  unpacks a binary string from `"xz"`, `"zstd"` or `"brotli"` and returns the result, at
+  most `limit` bytes (1 MiB by default, 4 MiB at most); a stream that was cut short gives
+  what came before the cut, and nothing gives `nil, error`. It runs outside the
+  instruction budget, so a plugin can read a `.deb`'s `control.tar.xz` or a WOFF2 font's
+  tables.
 - amber starts a plugin only when one of its columns is shown, when F3 first opens
   one of its files, or when its details are first wanted: without plugins for amber, amber runs no Lua at all. The functions,
   libraries and limits are the shell's (above); a plugin over a limit is turned off,

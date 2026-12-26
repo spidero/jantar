@@ -89,6 +89,8 @@ use jantar_config::watch::ConfigWatcher;
 
 #[path = "dnd.rs"]
 mod dnd;
+#[path = "vpn_import.rs"]
+mod vpn_import;
 #[path = "write_image.rs"]
 mod write_image;
 
@@ -191,6 +193,9 @@ const DESKTOP_NOTE: u32 = u32::MAX - 2;
 const TRUST_NOTE: u32 = u32::MAX - 3;
 /// The action key of its button.
 const TRUST_ACTION: &str = "trust";
+/// Sets GTK 3's theme to `$1`, unless someone chose another than Adwaita.
+const GTK3_THEME: &str = r#"s=org.gnome.desktop.interface; t=$(gsettings get $s gtk-theme) || exit
+case $t in "'$1'") ;; "'Adwaita'"|"'Adwaita-dark'"|"''") exec gsettings set $s gtk-theme "$1" ;; esac"#;
 /// Notification id of the question about files dropped on the trash, and its button.
 const TRASH_NOTE: u32 = u32::MAX - 4;
 const TRASH_ACTION: &str = "trash";
@@ -300,6 +305,8 @@ pub struct Shell {
     /// A disk image being written to a stick (or asked about), and the file chooser's answer.
     flash: Option<write_image::Job>,
     flash_pick_tx: channel::Sender<Result<Option<PathBuf>, String>>,
+    /// The WireGuard file chooser's answer and the import's result.
+    vpn_tx: channel::Sender<vpn_import::Event>,
     /// The clipboard history (in memory only) and the data-control device that fills it.
     clipboard: crate::clipboard::Clipboard,
     config_path: Option<PathBuf>,
@@ -594,6 +601,15 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
             }
         })
         .map_err(|e| StartError(format!("cannot watch the file chooser: {e}")))?;
+    let (vpn_tx, vpn_rx) = channel::channel::<vpn_import::Event>();
+    event_loop
+        .handle()
+        .insert_source(vpn_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(event) = event {
+                shell.vpn_event(event);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the VPN import: {e}")))?;
 
     let (clip_tx, clip_rx) = channel::channel::<crate::clipboard::Copied>();
     event_loop
@@ -738,6 +754,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         disk_note: None,
         flash: None,
         flash_pick_tx,
+        vpn_tx,
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeat: None,
         scroll_rest: (0, 0.0),
@@ -1939,7 +1956,10 @@ impl Shell {
             }
             jantar_ui::Request::Wifi { x, y } => {
                 if self.nm_wifi || network::has_wifi() {
-                    self.open_wifi(output, r.widget);
+                    self.open_wifi(output, r.widget, true);
+                } else if self.nm_state.link != network::Link::Unavailable {
+                    // NetworkManager without Wi-Fi: the popup's VPN part.
+                    self.open_wifi(output, r.widget, false);
                 } else {
                     self.open_network_menu(output, (f64::from(x), f64::from(y)));
                 }
@@ -2406,15 +2426,24 @@ impl Shell {
 
     /// GTK and Qt programs follow the scheme's light/dark preference (gsettings
     /// `color-scheme`); done by the shell so a copied or hand-edited `jantar.toml` applies it.
+    /// GTK 3 knows no such preference, only a theme: without a dark one its programs stay
+    /// light, and those that do read the preference (LibreOffice) draw light icons on it.
     fn tell_toolkits(&self) {
-        let value = if self.config.theme.scheme.is_light() {
-            "prefer-light"
-        } else {
-            "prefer-dark"
-        };
+        let light = self.config.theme.scheme.is_light();
+        let value = if light { "prefer-light" } else { "prefer-dark" };
         let args = ["set", "org.gnome.desktop.interface", "color-scheme", value];
         if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("gsettings"), &args) {
             log::debug!("gsettings color-scheme {value}: {e}");
+        }
+        let theme = if light { "Adwaita" } else { "Adwaita-dark" };
+        // GTK 3 has the light one built in; the dark one is a package (gnome-themes-extra).
+        if !light && !jantar_xdg::dirs::gtk3_theme_installed(theme) {
+            log::info!("GTK 3 programs stay light: the {theme} theme is not installed");
+            return;
+        }
+        let args = ["-c", GTK3_THEME, "sh", theme];
+        if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("sh"), &args) {
+            log::debug!("gsettings gtk-theme {theme}: {e}");
         }
     }
 
@@ -3508,9 +3537,10 @@ impl Shell {
         }
     }
 
-    /// The Wi-Fi popup (networks, password, switch) beside the network widget of the
-    /// panel on `output`; it talks to NetworkManager while it is open.
-    fn open_wifi(&mut self, output: u32, widget: (f64, f64, f64, f64)) {
+    /// The Wi-Fi popup (networks, password, switch; then the VPN connections) beside the
+    /// network widget of the panel on `output`; it talks to NetworkManager while it is
+    /// open. Without `wifi` it shows only the VPN part.
+    fn open_wifi(&mut self, output: u32, widget: (f64, f64, f64, f64), wifi: bool) {
         let Some(seat) = self.seat.clone() else { return };
         self.close_app_menu();
         self.menu = None;
@@ -3533,7 +3563,7 @@ impl Shell {
         };
         let control = crate::wifi::start(self.wifi_tx.clone());
         let has_editor = spawn::find_own("nm-connection-editor").is_some();
-        let popup = crate::wifi_popup::WifiPopup::new(self.lang, control, has_editor);
+        let popup = crate::wifi_popup::WifiPopup::new(self.lang, control, has_editor, wifi);
         let beside = (widget, self.config.panel.edge);
         self.menu = ContextMenu::open_wifi(&self.globals, &self.qh, place, beside, popup);
         if let Some(m) = self.menu.as_mut() {
@@ -5234,13 +5264,18 @@ impl Shell {
             }
             PointerEventKind::Leave { .. } => menu.hover(&self.globals, &mut self.text, theme, None),
             PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_wifi() => {
-                if menu.wifi_press(&self.globals, &mut self.text, theme, ev.position)
-                    == Some(crate::wifi_popup::Press::OpenEditor)
-                {
-                    self.menu = None;
-                    if let Some(editor) = spawn::find_own("nm-connection-editor") {
-                        self.run_action(Action::Run(editor));
+                match menu.wifi_press(&self.globals, &mut self.text, theme, ev.position) {
+                    Some(crate::wifi_popup::Press::OpenEditor) => {
+                        self.menu = None;
+                        if let Some(editor) = spawn::find_own("nm-connection-editor") {
+                            self.run_action(Action::Run(editor));
+                        }
                     }
+                    Some(crate::wifi_popup::Press::ImportVpn) => {
+                        self.menu = None;
+                        self.vpn_choose();
+                    }
+                    _ => {}
                 }
             }
             PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_bluetooth() => {
@@ -5310,7 +5345,9 @@ impl Shell {
             PointerEventKind::Axis { vertical, .. } if menu.is_wifi() => {
                 let steps = scroll_steps(&mut self.scroll_rest, &vertical);
                 if steps != 0 {
-                    menu.wifi(&self.globals, &mut self.text, theme, |w| (w.scroll(steps), ()));
+                    menu.wifi(&self.globals, &mut self.text, theme, |w| {
+                        (w.scroll(ev.position.1, steps), ())
+                    });
                 }
             }
             PointerEventKind::Press { button: BTN_LEFT, .. } if menu.is_volume() => {

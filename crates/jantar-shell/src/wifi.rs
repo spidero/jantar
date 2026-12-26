@@ -1,6 +1,8 @@
-//! Wi-Fi for the network popup: the networks NetworkManager sees, connecting (a new
-//! network is saved as a NetworkManager connection, its password with it), disconnecting
-//! and switching Wi-Fi on and off.
+//! Wi-Fi and VPN for the network popup: the networks NetworkManager sees, connecting (a
+//! new network is saved as a NetworkManager connection, its password with it),
+//! disconnecting and switching Wi-Fi on and off; NetworkManager's VPN connections
+//! (WireGuard and its VPN plugins), turned on and off, connecting by themselves or not,
+//! removed, and a WireGuard file added ([`import_wireguard`]).
 //!
 //! A thread runs only while the popup is open: it asks for a scan, reads the networks,
 //! then reads them again whenever NetworkManager reports a property change (no polling),
@@ -25,6 +27,8 @@ const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const AP: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
+const SETTINGS: &str = "org.freedesktop.NetworkManager.Settings";
+const SETTINGS_CONN: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 /// NM_DEVICE_TYPE_WIFI.
 const TYPE_WIFI: u32 = 2;
 /// The most networks the popup lists.
@@ -69,15 +73,39 @@ pub enum Phase {
     Failed { ssid: String, password: bool },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VpnLink {
+    Off,
+    Connecting,
+    On,
+}
+
+/// A VPN connection of NetworkManager.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vpn {
+    /// Its settings object.
+    pub path: String,
+    pub name: String,
+    pub wireguard: bool,
+    /// Connects by itself (NetworkManager's autoconnect).
+    pub auto: bool,
+    pub link: VpnLink,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WifiState {
     /// Not read yet: the popup says it is looking.
     pub read: bool,
+    /// NetworkManager answers (the VPN list is its).
+    pub nm: bool,
     /// NetworkManager manages a Wi-Fi device.
     pub device: bool,
     pub enabled: bool,
     pub networks: Vec<Network>,
     pub phase: Phase,
+    pub vpns: Vec<Vpn>,
+    /// The VPN whose last start failed.
+    pub vpn_failed: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +113,10 @@ pub enum Cmd {
     Enable(bool),
     Connect { ssid: String, password: Option<String> },
     Disconnect,
+    VpnUp(String),
+    VpnDown(String),
+    VpnAuto(String, bool),
+    VpnRemove(String),
 }
 
 /// Sends commands to the thread; dropping it ends the thread.
@@ -130,36 +162,50 @@ struct Attempt {
 
 async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Result<()> {
     let conn = Connection::system().await?;
-    let Some(dev) = wifi_device(&conn).await? else {
+    let dev = wifi_device(&conn).await?;
+    if dev.is_none() {
         log::info!("wifi: NetworkManager has no Wi-Fi device");
-        let _ = tx.send(WifiState {
-            read: true,
-            ..WifiState::default()
-        });
-        // Wait for the popup to close.
-        while rx.next().await.is_some() {}
-        return Ok(());
-    };
-    let rule = MatchRule::builder()
-        .msg_type(Type::Signal)
-        .sender(NM)
-        .interface("org.freedesktop.DBus.Properties")
-        .member("PropertiesChanged")
-        .build()?;
+    }
+    // NetworkManager's signals: properties changed, and connections updated or removed
+    // (their settings, read once, are read again then).
+    let rule = MatchRule::builder().msg_type(Type::Signal).sender(NM).build()?;
     let mut changes = MessageStream::for_match_rule(rule, &conn, None).await?;
-    scan(&conn, &dev).await;
+    if let Some(dev) = &dev {
+        scan(&conn, dev).await;
+    }
     let mut saved = saved_networks(&conn).await;
     let mut attempt: Option<Attempt> = None;
     let mut failed: Option<(String, bool)> = None;
+    let mut known = VpnCache::new();
+    let mut vpn_attempt: Option<(String, OwnedObjectPath)> = None;
+    let mut vpn_failed: Option<String> = None;
     let mut last = None;
     loop {
-        let mut state = read(&conn, &dev, &saved).await.unwrap_or_else(|e| {
+        let mut state = read(&conn, dev.as_ref(), &saved).await.unwrap_or_else(|e| {
             log::info!("wifi: cannot read the networks ({e})");
             WifiState {
                 read: true,
                 ..WifiState::default()
             }
         });
+        state.nm = true;
+        state.vpns = vpns(&conn, &mut known).await;
+        if let Some((path, active)) = &vpn_attempt {
+            let ac: zbus::Result<u32> = get(&conn, active.as_str(), ACTIVE, "State").await;
+            match ac {
+                Ok(0 | 1) => {}
+                Ok(2) => {
+                    log::info!("vpn: {path} connected");
+                    vpn_attempt = None;
+                }
+                _ => {
+                    log::info!("vpn: {path} did not connect");
+                    vpn_failed = Some(path.clone());
+                    vpn_attempt = None;
+                }
+            }
+        }
+        state.vpn_failed = vpn_failed.clone();
         if let Some(a) = &attempt {
             let ac: zbus::Result<u32> = get(&conn, a.active.as_str(), ACTIVE, "State").await;
             match ac {
@@ -169,13 +215,19 @@ async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Re
                     log::info!("wifi: connected to {}", a.ssid);
                     attempt = None;
                     saved = saved_networks(&conn).await;
-                    state = read(&conn, &dev, &saved).await.unwrap_or(state);
+                    state = read(&conn, dev.as_ref(), &saved)
+                        .await
+                        .map(|s| keep_vpn(s, &state))
+                        .unwrap_or(state);
                 }
                 // Deactivating, deactivated, or gone.
                 _ => {
-                    let reason: (u32, u32) = get(&conn, dev.as_str(), DEVICE, "StateReason")
-                        .await
-                        .unwrap_or_default();
+                    let reason: (u32, u32) = match &dev {
+                        Some(dev) => get(&conn, dev.as_str(), DEVICE, "StateReason")
+                            .await
+                            .unwrap_or_default(),
+                        None => (0, 0),
+                    };
                     // NO_SECRETS, SUPPLICANT_DISCONNECT: the password.
                     let password = matches!(reason.1, 7 | 8);
                     log::info!("wifi: connecting to {} failed (reason {})", a.ssid, reason.1);
@@ -185,7 +237,10 @@ async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Re
                     }
                     failed = Some((a.ssid.clone(), password));
                     attempt = None;
-                    state = read(&conn, &dev, &saved).await.unwrap_or(state);
+                    state = read(&conn, dev.as_ref(), &saved)
+                        .await
+                        .map(|s| keep_vpn(s, &state))
+                        .unwrap_or(state);
                 }
             }
         }
@@ -199,10 +254,15 @@ async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Re
         }
         if last.as_ref() != Some(&state) {
             log::debug!(
-                "wifi: {} networks, on {}, {:?}",
+                "wifi: {} networks, on {}, {:?}; vpn: {:?}",
                 state.networks.len(),
                 state.enabled,
-                state.phase
+                state.phase,
+                state
+                    .vpns
+                    .iter()
+                    .map(|v| (v.name.as_str(), v.link, v.auto))
+                    .collect::<Vec<_>>()
             );
             if tx.send(state.clone()).is_err() {
                 return Ok(());
@@ -212,9 +272,27 @@ async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Re
         // Wait for a command or a change (then take the rest of the burst too).
         match select(rx.next(), changes.next()).await {
             Either::Left((None, _)) | Either::Right((None, _)) => return Ok(()),
+            Either::Left((Some(cmd), _)) if is_vpn(&cmd) => {
+                vpn_failed = None;
+                // Stopped while connecting: a cancel, not a failure.
+                if let Cmd::VpnDown(path) | Cmd::VpnRemove(path) = &cmd
+                    && vpn_attempt.as_ref().is_some_and(|(p, _)| p == path)
+                {
+                    vpn_attempt = None;
+                }
+                match vpn_command(&conn, &mut known, cmd).await {
+                    Ok(Some(started)) => vpn_attempt = Some(started),
+                    Ok(None) => {}
+                    Err((path, e)) => {
+                        log::warn!("vpn: {e}");
+                        vpn_failed = path;
+                    }
+                }
+            }
             Either::Left((Some(cmd), _)) => {
                 failed = None;
-                match command(&conn, &dev, &saved, cmd).await {
+                let Some(dev) = &dev else { continue };
+                match command(&conn, dev, &saved, cmd).await {
                     Ok(Some(a)) => attempt = Some(a),
                     Ok(None) => {}
                     Err((ssid, e)) => {
@@ -225,9 +303,11 @@ async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Re
                     }
                 }
             }
-            Either::Right((Some(_), _)) => {}
+            Either::Right((Some(msg), _)) => forget_changed(&mut known, msg),
         }
-        while let Some(Some(_)) = changes.next().now_or_never() {}
+        while let Some(Some(msg)) = changes.next().now_or_never() {
+            forget_changed(&mut known, msg);
+        }
     }
 }
 
@@ -327,7 +407,272 @@ async fn command(
                 created: Some(created),
             }))
         }
+        // Handled by vpn_command.
+        Cmd::VpnUp(_) | Cmd::VpnDown(_) | Cmd::VpnAuto(..) | Cmd::VpnRemove(_) => Ok(None),
     }
+}
+
+/// A connection's settings changed (or it went away) elsewhere: read them again.
+fn forget_changed(known: &mut VpnCache, msg: zbus::Result<zbus::Message>) {
+    let Ok(msg) = msg else { return };
+    let header = msg.header();
+    if header.interface().is_some_and(|i| i.as_str() == SETTINGS_CONN)
+        && let Some(path) = header.path()
+    {
+        known.remove(path.as_str());
+    }
+}
+
+fn is_vpn(cmd: &Cmd) -> bool {
+    matches!(
+        cmd,
+        Cmd::VpnUp(_) | Cmd::VpnDown(_) | Cmd::VpnAuto(..) | Cmd::VpnRemove(_)
+    )
+}
+
+/// A re-read Wi-Fi state with the VPN part of the one before it.
+fn keep_vpn(mut fresh: WifiState, before: &WifiState) -> WifiState {
+    fresh.nm = before.nm;
+    fresh.vpns.clone_from(&before.vpns);
+    fresh.vpn_failed.clone_from(&before.vpn_failed);
+    fresh
+}
+
+/// What the settings of each connection say, by its path: (name, WireGuard, connects by
+/// itself) for a VPN, None for any other (not asked again).
+type VpnCache = HashMap<String, Option<(String, bool, bool)>>;
+
+/// The VPN connections, by name, with their state now.
+async fn vpns(conn: &Connection, known: &mut VpnCache) -> Vec<Vpn> {
+    let Ok(reply) = conn
+        .call_method(Some(NM), SETTINGS_PATH, Some(SETTINGS), "ListConnections", &())
+        .await
+    else {
+        return Vec::new();
+    };
+    let Ok(list) = reply.body().deserialize::<Vec<OwnedObjectPath>>() else {
+        return Vec::new();
+    };
+    known.retain(|p, _| list.iter().any(|c| c.as_str() == p));
+    for c in &list {
+        if known.contains_key(c.as_str()) {
+            continue;
+        }
+        let Some(settings) = connection_settings(conn, c.as_str()).await else {
+            continue;
+        };
+        known.insert(c.to_string(), vpn_of(&settings));
+    }
+    // Active connections: their settings object and state.
+    let mut links: HashMap<String, VpnLink> = HashMap::new();
+    let active: Vec<OwnedObjectPath> = get(conn, NM_PATH, NM, "ActiveConnections")
+        .await
+        .unwrap_or_default();
+    for a in active {
+        let Ok(c) = get::<OwnedObjectPath>(conn, a.as_str(), ACTIVE, "Connection").await else {
+            continue;
+        };
+        let state: u32 = get(conn, a.as_str(), ACTIVE, "State").await.unwrap_or(0);
+        let link = match state {
+            1 => VpnLink::Connecting,
+            2 => VpnLink::On,
+            _ => VpnLink::Off,
+        };
+        links.insert(c.to_string(), link);
+    }
+    let mut out: Vec<Vpn> = known
+        .iter()
+        .filter_map(|(path, v)| {
+            let (name, wireguard, auto) = v.as_ref()?;
+            Some(Vpn {
+                path: path.clone(),
+                name: name.clone(),
+                wireguard: *wireguard,
+                auto: *auto,
+                link: links.get(path).copied().unwrap_or(VpnLink::Off),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then(a.path.cmp(&b.path))
+    });
+    out
+}
+
+async fn connection_settings(conn: &Connection, path: &str) -> Option<Settings> {
+    let reply = conn
+        .call_method(Some(NM), path, Some(SETTINGS_CONN), "GetSettings", &())
+        .await
+        .ok()?;
+    reply.body().deserialize::<Settings>().ok()
+}
+
+/// A connection's settings: (name, WireGuard, connects by itself) when it is a VPN.
+fn vpn_of(settings: &Settings) -> Option<(String, bool, bool)> {
+    let c = settings.get("connection")?;
+    let text = |k: &str| {
+        c.get(k)
+            .and_then(|v| v.try_clone().ok())
+            .and_then(|v| String::try_from(v).ok())
+    };
+    let kind = text("type")?;
+    if kind != "wireguard" && kind != "vpn" {
+        return None;
+    }
+    // Missing: NetworkManager's default, on.
+    let auto = c
+        .get("autoconnect")
+        .and_then(|v| v.try_clone().ok())
+        .and_then(|v| bool::try_from(v).ok())
+        .unwrap_or(true);
+    Some((text("id").unwrap_or_default(), kind == "wireguard", auto))
+}
+
+/// Carry out a VPN command; (its path, the active connection) when it started one. An
+/// error names the VPN it was about.
+async fn vpn_command(
+    conn: &Connection,
+    known: &mut VpnCache,
+    cmd: Cmd,
+) -> Result<Option<(String, OwnedObjectPath)>, (Option<String>, zbus::Error)> {
+    let root = || OwnedObjectPath::try_from("/").expect("a valid path");
+    match cmd {
+        Cmd::VpnUp(path) => {
+            log::info!("vpn: starting {path}");
+            let fail = |e| (Some(path.clone()), e);
+            let c = OwnedObjectPath::try_from(path.as_str()).map_err(fail)?;
+            let reply = conn
+                .call_method(
+                    Some(NM),
+                    NM_PATH,
+                    Some(NM),
+                    "ActivateConnection",
+                    &(c, root(), root()),
+                )
+                .await
+                .map_err(fail)?;
+            let active: OwnedObjectPath = reply.body().deserialize().map_err(fail)?;
+            Ok(Some((path, active)))
+        }
+        Cmd::VpnDown(path) => {
+            log::info!("vpn: stopping {path}");
+            let active: Vec<OwnedObjectPath> = get(conn, NM_PATH, NM, "ActiveConnections")
+                .await
+                .unwrap_or_default();
+            for a in active {
+                let c: Option<OwnedObjectPath> = get(conn, a.as_str(), ACTIVE, "Connection").await.ok();
+                if c.is_some_and(|c| c.as_str() == path) {
+                    conn.call_method(Some(NM), NM_PATH, Some(NM), "DeactivateConnection", &(a,))
+                        .await
+                        .map_err(|e| (Some(path.clone()), e))?;
+                }
+            }
+            Ok(None)
+        }
+        Cmd::VpnAuto(path, on) => {
+            log::info!("vpn: {path} connects by itself: {on}");
+            let fail = |e| (Some(path.clone()), e);
+            let mut settings = connection_settings(conn, &path)
+                .await
+                .ok_or_else(|| fail(zbus::Error::Failure("no settings".into())))?;
+            // Update replaces the whole connection; settings without secrets keep the
+            // ones NetworkManager has (the WireGuard key), so they never pass through here.
+            if let Some(c) = settings.get_mut("connection") {
+                c.insert("autoconnect".into(), OwnedVariant::from(on));
+            }
+            conn.call_method(
+                Some(NM),
+                path.as_str(),
+                Some(SETTINGS_CONN),
+                "Update",
+                &(settings,),
+            )
+            .await
+            .map_err(fail)?;
+            known.remove(&path);
+            Ok(None)
+        }
+        Cmd::VpnRemove(path) => {
+            log::info!("vpn: removing {path}");
+            conn.call_method(Some(NM), path.as_str(), Some(SETTINGS_CONN), "Delete", &())
+                .await
+                .map_err(|e| (Some(path.clone()), e))?;
+            known.remove(&path);
+            Ok(None)
+        }
+        other => Err((
+            None,
+            zbus::Error::Failure(format!("not a VPN command: {other:?}")),
+        )),
+    }
+}
+
+/// Why a WireGuard file was not added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportError {
+    /// It cannot be read, or is too large to be one.
+    Read(String),
+    NotWireguard(crate::wireguard::WgError),
+    /// NetworkManager is missing or refused it.
+    NetworkManager(String),
+}
+
+/// Add the WireGuard configuration in `file` as a NetworkManager connection named after
+/// the file, connecting by itself only with `auto`; its name. Blocks (run it in a thread).
+pub fn import_wireguard(file: &std::path::Path, auto: bool) -> Result<(String, Vec<String>), ImportError> {
+    use std::io::Read;
+    let mut text = String::new();
+    std::fs::File::open(file)
+        .and_then(|f| f.take(crate::wireguard::MAX_FILE + 1).read_to_string(&mut text))
+        .map_err(|e| ImportError::Read(e.to_string()))?;
+    if text.len() as u64 > crate::wireguard::MAX_FILE {
+        return Err(ImportError::Read("too large".into()));
+    }
+    let config = crate::wireguard::parse(&text).map_err(ImportError::NotWireguard)?;
+    drop(text);
+    let stem = file
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ifname = crate::wireguard::interface_name(&stem);
+    zbus::block_on(async {
+        let conn = Connection::system()
+            .await
+            .map_err(|e| ImportError::NetworkManager(e.to_string()))?;
+        // A second file of the same name gets a number.
+        let mut known = VpnCache::new();
+        let names: Vec<String> = vpns(&conn, &mut known)
+            .await
+            .into_iter()
+            .map(|v| v.name)
+            .collect();
+        let base = if stem.trim().is_empty() {
+            ifname.clone()
+        } else {
+            stem.trim().to_owned()
+        };
+        let mut id = base.clone();
+        let mut n = 2;
+        while names.contains(&id) {
+            id = format!("{base} ({n})");
+            n += 1;
+        }
+        let settings = crate::wireguard::settings(&config, &id, &ifname, auto);
+        conn.call_method(
+            Some(NM),
+            SETTINGS_PATH,
+            Some(SETTINGS),
+            "AddConnection",
+            &(settings,),
+        )
+        .await
+        .map_err(|e| ImportError::NetworkManager(e.to_string()))?;
+        log::info!("vpn: WireGuard connection {id} added (interface {ifname}, by itself: {auto})");
+        Ok((id, config.ignored.clone()))
+    })
 }
 
 async fn get<T: TryFrom<OwnedVariant>>(
@@ -503,9 +848,15 @@ async fn best_ap(
 
 async fn read(
     conn: &Connection,
-    dev: &OwnedObjectPath,
+    dev: Option<&OwnedObjectPath>,
     saved: &HashMap<String, OwnedObjectPath>,
 ) -> zbus::Result<WifiState> {
+    let Some(dev) = dev else {
+        return Ok(WifiState {
+            read: true,
+            ..WifiState::default()
+        });
+    };
     let enabled: bool = get(conn, NM_PATH, NM, "WirelessEnabled").await?;
     let mut state = WifiState {
         read: true,
@@ -598,5 +949,72 @@ mod tests {
         assert_eq!(list[2].strength, 90);
         assert!(list[0].active && !list[1].active);
         assert!(list[1].saved);
+    }
+
+    /// Against the computer's own NetworkManager: a WireGuard file added, set to connect
+    /// by itself (NetworkManager keeps the key it was not sent), then removed.
+    #[test]
+    #[ignore = "adds a connection to this computer's NetworkManager (then removes it)"]
+    fn real_networkmanager() {
+        // The key from WireGuard's documentation: made up, not a secret.
+        let dir = std::env::temp_dir().join(format!("jantar-wg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temporary folder");
+        let file = dir.join("jantar-test.conf");
+        let key = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=";
+        std::fs::write(
+            &file,
+            format!(
+                "[Interface]\nPrivateKey = {key}\nAddress = 10.99.0.2/32\nDNS = 10.99.0.1, fd00:99::1\n\n\
+                 [Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\n\
+                 AllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = 192.0.2.1:51820\n"
+            ),
+        )
+        .expect("the file written");
+        // A full tunnel with only an IPv4 address: the IPv6 server is left out.
+        let (name, left_out) = import_wireguard(&file, false).expect("added");
+        assert_eq!(left_out, vec!["DNS fd00:99::1"]);
+        std::fs::remove_dir_all(&dir).expect("the folder removed");
+        zbus::block_on(async {
+            let conn = Connection::system().await.expect("the system bus");
+            let mut known = VpnCache::new();
+            let v = vpns(&conn, &mut known)
+                .await
+                .into_iter()
+                .find(|v| v.name == name)
+                .expect("listed");
+            assert!(v.wireguard && !v.auto && v.link == VpnLink::Off);
+            let changed = vpn_command(&conn, &mut known, Cmd::VpnAuto(v.path.clone(), true)).await;
+            let secrets = conn
+                .call_method(
+                    Some(NM),
+                    v.path.as_str(),
+                    Some(SETTINGS_CONN),
+                    "GetSecrets",
+                    &("wireguard",),
+                )
+                .await
+                .ok()
+                .and_then(|r| r.body().deserialize::<Settings>().ok());
+            let settings = connection_settings(&conn, &v.path).await.expect("its settings");
+            let _ = conn
+                .call_method(Some(NM), v.path.as_str(), Some(SETTINGS_CONN), "Delete", &())
+                .await;
+            assert!(changed.is_ok());
+            assert_eq!(vpn_of(&settings), Some((name.clone(), true, true)));
+            // IPv6 stays on the tunnel; its DNS server comes first, for every lookup.
+            let method = format!("{:?}", settings["ipv6"]["method"]);
+            assert!(method.contains("link-local"), "{method}");
+            assert_eq!(
+                format!("{:?}", settings["ipv4"]["dns-priority"]),
+                format!("{:?}", OwnedVariant::from(-50i32))
+            );
+            assert!(format!("{:?}", settings["ipv4"]["dns-search"]).contains('~'));
+            let peers = format!("{:?}", settings["wireguard"]["peers"]);
+            assert!(peers.contains("192.0.2.1:51820"), "{peers}");
+            let kept = secrets
+                .and_then(|s| s.get("wireguard")?.get("private-key")?.try_clone().ok())
+                .and_then(|v| String::try_from(v).ok());
+            assert!(kept.as_deref() == Some(key), "the key was not kept");
+        });
     }
 }
