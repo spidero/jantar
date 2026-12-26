@@ -229,6 +229,12 @@ size = "medium"
 editor = "builtin"
 command = ""
 
+# The "Jantar Kiosk" session (chosen on the login screen): one program on the whole screen, no
+# panel, desktop, shortcuts or lock. Started again whenever it ends; it must stay in the
+# foreground. Not used by the normal session.
+[kiosk]
+command = ""               # e.g. "firefox --kiosk --private-window https://example.org"
+
 # Warmer screen colours in the evening, fading in and out.
 [night_light]
 enabled = false

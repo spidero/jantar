@@ -1,0 +1,13 @@
+# Run by labwc when the "Jantar Kiosk" session starts (sh syntax): no jantar-shell and no
+# autostart programs, only the program of [kiosk] in jantar.toml.
+
+state=${XDG_STATE_HOME:-$HOME/.local/state}/jantar
+mkdir -p "$state"
+
+# The kiosk user's additions first (monitor layout with wlr-randr or kanshi, ...).
+user_autostart=${XDG_CONFIG_HOME:-$HOME/.config}/jantar/autostart
+[ -r "$user_autostart" ] && sh "$user_autostart" &
+
+log=$state/jantar-kiosk.log
+[ -f "$log" ] && mv "$log" "$log.old"
+jantar-shell kiosk >"$log" 2>&1 &

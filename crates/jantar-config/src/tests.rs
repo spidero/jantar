@@ -538,6 +538,14 @@ fn a_monitor_with_its_own_mode() {
 }
 
 #[test]
+fn kiosk() {
+    assert_eq!(Config::default().kiosk.command, "");
+    let l = ok("[kiosk]\ncommand = \"firefox --kiosk https://example.org\"\n");
+    assert_eq!(l.config.kiosk.command, "firefox --kiosk https://example.org");
+    err("[kiosk]\nurl = \"https://example.org\"\n");
+}
+
+#[test]
 fn screenshot() {
     let d = Config::default();
     assert_eq!(d.screenshot.editor, ScreenshotEditor::Builtin);

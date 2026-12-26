@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<!--
+  labwc configuration of the "Jantar Kiosk" session: one program on the whole screen. The
+  keyboard, mouse and theme settings of jantar.toml are added by jantar-shell.
+-->
+<labwc_config>
+  <core>
+    <decoration>server</decoration>
+  </core>
+  <theme>
+    <!-- Written by jantar-shell from [windows] of jantar.toml. -->
+    <cornerRadius>0</cornerRadius>
+  </theme>
+  <keyboard>
+    <!-- Without any binding labwc loads its own (Alt+F4, a terminal...), so there is one,
+         on a key keyboards do not have, that does nothing. -->
+    <keybind key="W-F35"><action name="Focus" /></keybind>
+  </keyboard>
+  <mouse>
+    <!-- Likewise: only a click into a window, no menus. -->
+    <context name="Client">
+      <mousebind button="Left" action="Press">
+        <action name="Focus" />
+        <action name="Raise" />
+      </mousebind>
+    </context>
+  </mouse>
+  <windowRules>
+    <windowRule identifier="*" serverDecoration="no">
+      <action name="Maximize" />
+    </windowRule>
+  </windowRules>
+</labwc_config>

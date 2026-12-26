@@ -10,6 +10,9 @@
 #                                 e.g. XKB_DEFAULT_LAYOUT=pl
 #   ~/.config/jantar/autostart    script run after jantar-shell (wlr-randr, kanshi, mako ...)
 #
+# jantar-kiosk starts it with JANTAR_KIOSK=1: labwc then gets the kiosk's configuration
+# (labwc-kiosk), and ~/.config/jantar/labwc is not used.
+#
 # Without a GPU that draws in hardware the compositor uses the pixman (CPU) renderer: GLES on
 # the CPU (llvmpipe) costs more memory and time. WLR_RENDERER=gles2 in session.env forces GLES.
 
@@ -82,12 +85,12 @@ fi
 here=$(dirname "$(readlink -f "$0")")
 labwc_config=${JANTAR_LABWC_CONFIG:-}
 if [ -z "$labwc_config" ]; then
-    if [ -d "$config_home/jantar/labwc" ]; then
+    if [ -z "${JANTAR_KIOSK:-}" ] && [ -d "$config_home/jantar/labwc" ]; then
         labwc_config="$config_home/jantar/labwc"
     else
         # The shipped one with the quake key and the keyboard of jantar.toml, written to
         # $XDG_RUNTIME_DIR/jantar/labwc (jantar-shell writes it again when they change).
-        shipped=$(readlink -f "$here/../share/jantar/labwc")
+        shipped=$(readlink -f "$here/../share/jantar/labwc${JANTAR_KIOSK:+-kiosk}")
         export JANTAR_LABWC_SHIPPED="$shipped"
         if ! labwc_config=$("$here/jantar-shell" labwc-config); then
             unset JANTAR_LABWC_SHIPPED
