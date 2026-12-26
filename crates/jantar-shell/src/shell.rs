@@ -193,6 +193,9 @@ const DESKTOP_NOTE: u32 = u32::MAX - 2;
 const TRUST_NOTE: u32 = u32::MAX - 3;
 /// The action key of its button.
 const TRUST_ACTION: &str = "trust";
+/// Sets GTK 3's theme to `$1`, unless someone chose another than Adwaita.
+const GTK3_THEME: &str = r#"s=org.gnome.desktop.interface; t=$(gsettings get $s gtk-theme) || exit
+case $t in "'$1'") ;; "'Adwaita'"|"'Adwaita-dark'"|"''") exec gsettings set $s gtk-theme "$1" ;; esac"#;
 /// Notification id of the question about files dropped on the trash, and its button.
 const TRASH_NOTE: u32 = u32::MAX - 4;
 const TRASH_ACTION: &str = "trash";
@@ -2423,15 +2426,24 @@ impl Shell {
 
     /// GTK and Qt programs follow the scheme's light/dark preference (gsettings
     /// `color-scheme`); done by the shell so a copied or hand-edited `jantar.toml` applies it.
+    /// GTK 3 knows no such preference, only a theme: without a dark one its programs stay
+    /// light, and those that do read the preference (LibreOffice) draw light icons on it.
     fn tell_toolkits(&self) {
-        let value = if self.config.theme.scheme.is_light() {
-            "prefer-light"
-        } else {
-            "prefer-dark"
-        };
+        let light = self.config.theme.scheme.is_light();
+        let value = if light { "prefer-light" } else { "prefer-dark" };
         let args = ["set", "org.gnome.desktop.interface", "color-scheme", value];
         if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("gsettings"), &args) {
             log::debug!("gsettings color-scheme {value}: {e}");
+        }
+        let theme = if light { "Adwaita" } else { "Adwaita-dark" };
+        // GTK 3 has the light one built in; the dark one is a package (gnome-themes-extra).
+        if !light && !jantar_xdg::dirs::gtk3_theme_installed(theme) {
+            log::info!("GTK 3 programs stay light: the {theme} theme is not installed");
+            return;
+        }
+        let args = ["-c", GTK3_THEME, "sh", theme];
+        if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("sh"), &args) {
+            log::debug!("gsettings gtk-theme {theme}: {e}");
         }
     }
 

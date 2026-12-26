@@ -54,6 +54,16 @@ pub fn home_icons() -> Option<PathBuf> {
     Some(home()?.join(".icons"))
 }
 
+/// Whether GTK 3 finds the theme `name` in a directory (its built-in ones are in none).
+pub fn gtk3_theme_installed(name: &str) -> bool {
+    let themes = all_data_dirs().into_iter().map(|d| d.join("themes"));
+    home()
+        .map(|h| h.join(".themes"))
+        .into_iter()
+        .chain(themes)
+        .any(|d| d.join(name).join("gtk-3.0/gtk.css").is_file())
+}
+
 /// Directories with Jantar's Lua plugins (`<name>.lua` or `<name>/plugin.lua`), the user's first.
 pub fn plugin_dirs() -> Vec<PathBuf> {
     all_data_dirs()
