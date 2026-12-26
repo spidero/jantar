@@ -10,8 +10,8 @@
 --     no other user can enter: the way in is an SSH login.
 --   * With an address it starts only with a password, encryption (wayvnc itself enforces
 --     both) and a key of its own, by which a viewer knows this computer from an impostor. Anything that does not check out means "off", never a weaker server.
---   * With only_listed the network reaches not wayvnc but a gate (jantar-remote gate),
---     which closes at once every connection from a computer that is not in the list.
+--   * The network reaches not wayvnc but a gate (jantar-remote), which with only_listed
+--     closes at once every connection from a computer that is not in the list.
 --
 -- [plugins.remote] address = ""           (empty: SSH only; an address, such as 0.0.0.0:
 --                                          this address of the computer, with a password)
@@ -196,9 +196,9 @@ sed -n 's/^private_key_file=//p; s/^rsa_private_key_file=//p' "$dir/config" | wh
 done || exit
 ]==]
 
--- Whether the network goes through the gate. Without an address there is nothing to guard.
+-- Whether it is open to a network, which always goes through the gate.
 local function gated()
-  return cfg.only_listed and cfg.address ~= ""
+  return cfg.address ~= ""
 end
 
 -- The whole start is one script, so nothing changes between its checks and wayvnc.
@@ -212,17 +212,15 @@ local function command()
     run = run .. ' -u "$dir/vnc.sock"'
   else
     lines[#lines + 1] = CONFIG
-    run = run .. ' -C "$dir/config" '
-    if gated() then
-      -- The gate is a child of this shell, which becomes wayvnc: they end together.
-      local list = quote(cfg.allowed)
-      lines[#lines + 1] = "jantar-remote check " .. list .. " || exit"
-      lines[#lines + 1] = "jantar-remote gate " .. quote(cfg.address) .. " " .. cfg.port .. " " .. list
-        .. ' "$dir/vnc.sock" "$dir/peers" $$ &'
-      run = run .. '-u "$dir/vnc.sock"'
-    else
-      run = run .. quote(cfg.address) .. " " .. cfg.port
+    local gate, list = "gate-all ", ""
+    if cfg.only_listed then
+      gate, list = "gate ", " " .. quote(cfg.allowed)
+      lines[#lines + 1] = "jantar-remote check" .. list .. " || exit"
     end
+    -- The gate is a child of this shell, which becomes wayvnc: they end together.
+    lines[#lines + 1] = "jantar-remote " .. gate .. quote(cfg.address) .. " " .. cfg.port .. list
+      .. ' "$dir/vnc.sock" "$dir/peers" $$ &'
+    run = run .. ' -C "$dir/config" -u "$dir/vnc.sock"'
   end
   lines[#lines + 1] = run
   return table.concat(lines, "\n")
@@ -238,13 +236,19 @@ printf '%s' "$c" | tr -d '\n'; echo
 printf '%s' "$o" | tr -d '\n'; echo
 printf '%s\n' "$dir/vnc.sock"]==]
 
--- With the gate also who came through it (wayvnc sees only a socket). No gate, no "on".
-local PEERS = [==[
-
+-- Open to a network: who came through the gate, asked of the gate. Never client-list here:
+-- wayvnc 0.9 crashes on it while a viewer is still at its key or password question.
+-- No gate, no "on".
+local NETWORK = DIR .. [==[
+o=$(wayvncctl -S "$dir/ctl.sock" --json output-list 2>/dev/null) || exit 1
+rm -f -- "$dir/config"
+echo '[]'
+printf '%s' "$o" | tr -d '\n'; echo
+printf '%s\n' "$dir/vnc.sock"
 p=$(cat -- "$dir/peers" 2>/dev/null) || exit 2
 # (Not kill -0: wayvnc may leave a gate that ended as a zombie.)
 case $(readlink "/proc/$(printf '%s\n' "$p" | head -n 1)/exe") in */jantar-remote*) ;; *) exit 2 ;; esac
-printf '%s\n' "$p" | tail -n +2 | sort -u | tr '\n' ' '; echo]==]
+printf '%s\n' "$p" | tail -n +2 | tr '\n' ' '; echo]==]
 
 -- Succeeds once in a session, and only while it is starting: the widget added later, the
 -- shell started again or autostart switched on in the settings turn nothing on.
@@ -318,7 +322,7 @@ end
 
 local function look(mine)
   if life ~= mine then return end
-  run(gated() and STATUS .. PEERS or STATUS, function(out, code)
+  run(gated() and NETWORK or STATUS, function(out, code)
     if life ~= mine then return end
     local c, o, socket, peers = out:match("^([^\n]*)\n([^\n]*)\n([^\n]*)\n([^\n]*)")
     local list, outputs = jantar.json(c or ""), jantar.json(o or "")
@@ -341,15 +345,20 @@ local function look(mine)
     where = cfg.address == "" and "SSH: " .. socket or cfg.address .. ":" .. cfg.port
     local now = {}
     clients = {}
-    -- Which viewer came from which address is not known, only all of them.
-    local through = gated() and (peers:gsub("%s+$", ""):gsub(" ", ", "))
+    if gated() then
+      -- The second connection from an address is "address#2".
+      local count = {}
+      for a in peers:gmatch("%S+") do
+        count[a] = (count[a] or 0) + 1
+        list[#list + 1] = { id = a .. "#" .. count[a], address = a }
+      end
+    end
     for _, v in ipairs(list) do
       if type(v) == "table" then
         local id = tostring(v.id)
-        local name = through or viewer(v)
-        clients[#clients + 1] = name
+        clients[#clients + 1] = viewer(v)
         now[id] = true
-        if not known[id] then notify(tr("joined"):format(name)) end
+        if not known[id] then notify(tr("joined"):format(viewer(v))) end
       end
     end
     known = now
@@ -417,8 +426,7 @@ function p.view(place)
     if state == "on" then
       lines[2] = where
       lines[3] = tr("viewers"):format(#clients)
-      -- (Through the gate each has the same text: all the addresses.)
-      for i = 1, math.min(#clients, gated() and 1 or 3) do lines[#lines + 1] = clients[i] end
+      for i = 1, math.min(#clients, 3) do lines[#lines + 1] = clients[i] end
       if cfg.view_only then lines[#lines + 1] = tr("viewonly") end
     end
     return { text = "VNC", lines = lines, dim = dim }

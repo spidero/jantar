@@ -1,14 +1,17 @@
-//! The remote desktop's gate (package jantar-remote, used by its plugin when only listed
-//! computers may connect):
+//! The remote desktop's gate (package jantar-remote, used by its plugin when the screen is
+//! open to a network):
 //!
 //!     jantar-remote check LIST
 //!     jantar-remote gate ADDRESS PORT LIST SOCKET PEERS PARENT
+//!     jantar-remote gate-all ADDRESS PORT SOCKET PEERS PARENT
 //!
 //! `gate` listens on ADDRESS:PORT and passes on to wayvnc's SOCKET (in a directory only the
 //! user can enter) the connections of the computers in LIST. Any other is closed at once:
 //! nothing it sends is read, and wayvnc never hears of it. (The kernel could drop such
 //! packets itself, but on a TCP socket it lets only an administrator ask for that.)
-//! It is a second fence, not the first: addresses can be forged on a local network, so
+//! `gate-all` passes on every connection: a command of its own, so that no text in a list can
+//! mean "everybody".
+//! The list is a second fence, not the first: addresses can be forged on a local network, so
 //! the password and encryption, which are wayvnc's, stay required.
 //!
 //! PEERS is a file with the gate's process number and the addresses now connected, a line
@@ -44,34 +47,48 @@ fn main() -> ExitCode {
     };
     match args[..] {
         ["check", list] => checked(list).map_or_else(|code| code, |_| ExitCode::SUCCESS),
-        ["gate", address, port, list, socket, peers, parent] => {
-            let (Ok(port), Ok(parent)) = (port.parse(), parent.parse()) else {
-                return usage();
-            };
-            let allowed = match checked(list) {
-                Ok(l) => l,
-                Err(code) => return code,
-            };
-            let gate = Gate {
-                allowed,
-                socket: socket.into(),
-                peers: Peers::new(peers.into()),
-            };
-            let e = tied_to(parent)
-                .and_then(|()| TcpListener::bind((address, port)))
-                .and_then(|l| gate.peers.write().map(|()| l))
-                .map(|l| Arc::new(gate).run(&l));
-            if let Err(e) = e {
-                eprintln!("jantar-remote: {address} port {port}: {e}");
-            }
-            ExitCode::FAILURE
+        ["gate", address, port, list, socket, peers, parent] => match checked(list) {
+            Ok(l) => open(address, port, Some(l), socket, peers, parent),
+            Err(code) => code,
+        },
+        ["gate-all", address, port, socket, peers, parent] => {
+            open(address, port, None, socket, peers, parent)
         }
         _ => usage(),
     }
 }
 
+fn open(
+    address: &str,
+    port: &str,
+    allowed: Option<Vec<list::Net>>,
+    socket: &str,
+    peers: &str,
+    parent: &str,
+) -> ExitCode {
+    let (Ok(port), Ok(parent)) = (port.parse::<u16>(), parent.parse()) else {
+        return usage();
+    };
+    let gate = Gate {
+        allowed,
+        socket: socket.into(),
+        peers: Peers::new(peers.into()),
+    };
+    let e = tied_to(parent)
+        .and_then(|()| TcpListener::bind((address, port)))
+        .and_then(|l| gate.peers.write().map(|()| l))
+        .map(|l| Arc::new(gate).run(&l));
+    if let Err(e) = e {
+        eprintln!("jantar-remote: {address} port {port}: {e}");
+    }
+    ExitCode::FAILURE
+}
+
 fn usage() -> ExitCode {
-    eprintln!("usage: jantar-remote check LIST | gate ADDRESS PORT LIST SOCKET PEERS PARENT");
+    eprintln!(
+        "usage: jantar-remote check LIST | gate ADDRESS PORT LIST SOCKET PEERS PARENT | \
+         gate-all ADDRESS PORT SOCKET PEERS PARENT"
+    );
     ExitCode::from(2)
 }
 
@@ -86,7 +103,8 @@ fn tied_to(parent: i32) -> io::Result<()> {
 }
 
 struct Gate {
-    allowed: Vec<list::Net>,
+    /// None: everybody.
+    allowed: Option<Vec<list::Net>>,
     socket: PathBuf,
     peers: Peers,
 }
@@ -99,7 +117,7 @@ impl Gate {
             match listener.accept() {
                 Ok((viewer, from)) => {
                     let from = from.ip().to_canonical();
-                    if !self.allowed.iter().any(|n| n.contains(from)) {
+                    if !self.lets_in(from) {
                         if refused.len() < 64 && !refused.contains(&from) {
                             eprintln!("jantar-remote: {from} is not on the list");
                             refused.push(from);
@@ -121,6 +139,12 @@ impl Gate {
                 }
             }
         }
+    }
+
+    fn lets_in(&self, from: IpAddr) -> bool {
+        self.allowed
+            .as_ref()
+            .is_none_or(|l| l.iter().any(|n| n.contains(from)))
     }
 
     /// Carry one connection until either side ends it.
@@ -225,14 +249,14 @@ mod tests {
 
     /// A server behind a gate for `allowed`; whether a viewer on this computer gets its
     /// greeting, and what the server got.
-    fn greeted(name: &str, allowed: &str) -> (Option<String>, bool) {
+    fn greeted(name: &str, allowed: Option<&str>) -> (Option<String>, bool) {
         let dir = std::env::temp_dir().join(format!("jantar-gate-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("mkdir");
         let server = UnixListener::bind(dir.join("vnc.sock")).expect("bind");
         server.set_nonblocking(true).expect("nonblocking");
         let gate = Arc::new(Gate {
-            allowed: list::parse(allowed).expect("list"),
+            allowed: allowed.map(|l| list::parse(l).expect("list")),
             socket: dir.join("vnc.sock"),
             peers: Peers::new(dir.join("peers")),
         });
@@ -281,14 +305,19 @@ mod tests {
     #[test]
     fn a_listed_computer_reaches_the_server() {
         assert_eq!(
-            greeted("in", "10.0.0.0/8, 127.0.0.1"),
+            greeted("in", Some("10.0.0.0/8, 127.0.0.1")),
             (Some("hello".into()), true)
         );
     }
 
     #[test]
+    fn without_a_list_everybody_does() {
+        assert_eq!(greeted("all", None), (Some("hello".into()), true));
+    }
+
+    #[test]
     fn another_one_is_closed_and_the_server_hears_nothing() {
-        let (got, reached) = greeted("out", "10.0.0.0/8, 127.0.0.2");
+        let (got, reached) = greeted("out", Some("10.0.0.0/8, 127.0.0.2"));
         assert!(!reached);
         // Closed (or reset), with nothing sent.
         assert!(got.is_none_or(|g| g.is_empty()));

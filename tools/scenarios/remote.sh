@@ -97,6 +97,9 @@ up() { server >/dev/null && wayvncctl -S "$DIR/ctl.sock" version >/dev/null 2>&1
 down() { ! server >/dev/null; }
 # Stays down for two seconds.
 quiet() { for _ in 1 2 3 4 5 6 7 8; do down || return 1; sleep 0.25; done; }
+# The network's way in: the gate, wayvnc's child.
+gate() { pgrep -P "$(server)" -x jantar-remote; }
+open() { ss -ltnH | awk '{print $4}' | grep -q ':5977$'; }
 ports() { ss -ltnpH | grep -c "pid=$(server),"; }
 refused() { wait_until "tail -n +$1 '$LOG' | grep -q 'not started: $2'" && quiet; }
 lines() { echo $(($(wc -l <"$LOG") + 1)); }
@@ -193,8 +196,6 @@ print(*s.recv(64)[1:], flush=True)
 time.sleep(float(sys.argv[2]) if len(sys.argv) > 2 else 0)
 PY
     }
-    gate() { pgrep -P "$(server)" -x jantar-remote; }
-    open() { ss -ltnH | awk '{print $4}' | grep -q ':5977$'; }
     allow() { sed -i "s|^allowed = .*|allowed = \"$1\"|" "$TOML"; sleep 1; }
     ssh-keygen -q -m pem -t rsa -N '' -f "$XDG_CONFIG_HOME/wayvnc/rsa.pem"
     printf 'username=test\npassword=correct horse battery\nuse_relative_paths=true\nrsa_private_key_file=rsa.pem\n' >"$CONF"
@@ -223,6 +224,17 @@ PY
     check "the gate says who is there" "[[ \$(tail -n +2 '$DIR/peers') == 127.0.0.2 ]]"
     wait "$v"
     check "and who left" "wait_until \"[[ -z \\\$(tail -n +2 '$DIR/peers') ]]\""
+    w=$(server)
+    python3 -I - <<'PY'
+import socket, time
+s = socket.create_connection(("127.0.0.1", 5977), 5, ("127.0.0.2", 0))
+s.recv(12)
+s.sendall(b"RFB 003.008\n")
+s.recv(64)
+s.sendall(b"\x81")  # RSA-AES: the viewer now asks about the key
+time.sleep(8)
+PY
+    check "a viewer that takes its time to log in does not bring wayvnc down" "[[ -n '$w' && \$(server) == '$w' ]]"
     kill -9 "$(gate)"
     check "without the gate wayvnc ends" "wait_until down 60"
     check "and both come back" "wait_until 'up && open' 60"
@@ -319,7 +331,7 @@ check "a key others can read: refused" "refused $n 'others can read'"
 chmod 600 "$XDG_CONFIG_HOME/wayvnc/rsa.pem"
 click 900
 check "with a password and a key it starts, on that address only" \
-    "wait_until up && [[ \$(ss -ltnpH | grep \"pid=\$(server),\" | awk '{print \$4}') == 127.0.0.1:5977 ]]"
+    "wait_until up && wait_until open && [[ \$(ports) -eq 0 && \$(ss -ltnpH | grep \"pid=\$(gate),\" | awk '{print \$4}') == 127.0.0.1:5977 ]]"
 types=" $(rfb 127.0.0.1) "
 # 1: no authentication, 2: the old unencrypted VNC password.
 check "wayvnc takes no viewer without a password and encryption (offers:$types)" \
