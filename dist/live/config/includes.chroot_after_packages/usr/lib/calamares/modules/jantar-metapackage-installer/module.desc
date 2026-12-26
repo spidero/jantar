@@ -1,0 +1,8 @@
+# Installs the sets of programs chosen on the installer's page (branding/jantar/sets.qml).
+---
+type:       "job"
+name:       "jantar-metapackage-installer"
+interface:  "python"
+script:     "main.py"
+noconfig:   true
+weight:     40

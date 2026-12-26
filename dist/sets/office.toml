@@ -1,0 +1,12 @@
+# A set of programs: the package jantar-metapackage-office (tools/sets.py). Every value on one line:
+# dist/sets/jantar-metapackage-installer reads them with sed.
+order = 1
+icon = "applications-office"
+packages = ["libreoffice", "libreoffice-gtk3", "thunderbird", "evince", "gimp", "simple-scan"]
+# Translations, added for the system's language where they exist ("@" stands for it).
+l10n = ["libreoffice-l10n-@", "libreoffice-help-@", "thunderbird-l10n-@", "hunspell-@"]
+# In MB, on the live image's system.
+download = 840
+disk = 3200
+name = { en = "Office", pl = "Biuro", de = "Büro", es = "Oficina", fr = "Bureautique", lt = "Biuras", lv = "Birojs", et = "Kontor", nb = "Kontor" }
+description = { en = "LibreOffice, Thunderbird for mail, a PDF viewer, GIMP and scanning", pl = "LibreOffice, poczta Thunderbird, przeglądarka PDF, GIMP i skanowanie", de = "LibreOffice, Thunderbird für E-Mail, ein PDF-Betrachter, GIMP und Scannen", es = "LibreOffice, Thunderbird para el correo, un visor de PDF, GIMP y escaneo", fr = "LibreOffice, Thunderbird pour le courriel, un lecteur PDF, GIMP et la numérisation", lt = "LibreOffice, el. pašto programa Thunderbird, PDF žiūryklė, GIMP ir skenavimas", lv = "LibreOffice, e-pasta programma Thunderbird, PDF skatītājs, GIMP un skenēšana", et = "LibreOffice, e-posti programm Thunderbird, PDF-vaatur, GIMP ja skannimine", nb = "LibreOffice, Thunderbird for e-post, en PDF-leser, GIMP og skanning" }

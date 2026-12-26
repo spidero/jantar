@@ -284,7 +284,6 @@
  "cf7ba28b": "Izvēlnē izvēlieties valodu. Darbvirsma palaižas pati; lietotāja parole ir <code>live</code>.",
  "fce33232": "Ierakstīt USB zibatmiņā",
  "abcf24b4": "Izmaiņu saglabāšana zibatmiņā",
- "510817b6": "Live sistēma darbojas atmiņā: saglabātie faili un instalētās programmas pazūd, izslēdzot datoru, un Jantar par to atgādina pēc palaišanas. Lai tos saglabātu, brīvajā vietā aiz attēla izveidojiet izmaiņu nodalījumu ar etiķeti <code>persistence</code> un failu <code>persistence.conf</code>, kurā rakstīts <code>/ union</code>. Pēc tam sāknēšanas izvēlnē izvēlieties <em>More languages / safe mode</em> → <em>Jantar (persistence…)</em>.",
  "1c4e6203": "Izmaiņu nodalījums (pēc attēla ierakstīšanas)",
  "a1197e02": "0.12.0 <time datetime=\"2026-12-13\">2026. gada 13. decembris</time>",
  "211a2a2d": "<strong>Live attēls</strong>: ierakstiet to USB zibatmiņā un palaidiet Jantar no tās savā valodā, neaiztiekot datora disku. Skatiet <a href=\"install.html#live\">Instalēšana</a>.",
@@ -447,5 +446,11 @@
  "d46e29af": "Attālā darbvirsma, tikai ja to vēlaties",
  "543fbe61": "Pakotne <code>jantar-remote</code> pievieno logrīku, kas rāda jūsu ekrānu VNC skatītājā. Drošības dēļ tā ir atsevišķa: neviena cita pakotne to neinstalē, un instalēšana neko neieslēdz. Divi klikšķi to ieslēdz, viens izslēdz, un tā beidzas kopā ar logrīku un Jantar.",
  "e1137b4d": "Pēc noklusējuma neviens ports nav atvērts: piekļūst ar jūsu SSH pieteikšanos. Atvēršanai tīklam vajag paroli, šifrēšanu un atslēgu. Soļi aprakstīti <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">spraudņu rokasgrāmatā</a>.",
- "1ca1bf10": "Jaunums Jantar 0.15; līdz tam tikai nightly pakotnēs."
+ "1ca1bf10": "Jaunums Jantar 0.15; līdz tam tikai nightly pakotnēs.",
+ "994520f0": "Izvēlieties savu Jantar",
+ "4384fb62": "Instalētājs jautā, kurus programmu komplektus pievienot: biroja, spēļu, multivides, programmēšanas vai drošības. Atzīmējiet vairākus vai nevienu, ja vēlaties sistēmu tādu, kādu izmēģinājāt. Tie tiek lejupielādēti instalēšanas laikā, tāpēc vispirms pievienojieties tīklam; bez tā Jantar tik un tā tiks instalēts un piedāvās tos vēlāk.",
+ "10d7ee1c": "Jaunums Jantar 0.15 versijā.",
+ "05bfa66e": "Ja Jantar nāk no apt krātuves (Debian un Ubuntu), komplektus var pievienot jebkurā laikā:",
+ "0e30733a": "Pievienot programmu komplektu",
+ "fef0baff": "Live sistēma darbojas atmiņā: saglabātie faili un instalētās programmas pazūd, izslēdzot datoru, un Jantar par to atgādina pēc palaišanas. Lai tos saglabātu, brīvajā vietā aiz attēla izveidojiet izmaiņu nodalījumu ar etiķeti <code>persistence</code> un failu <code>persistence.conf</code>, kurā rakstīts <code>/ union</code>. Pēc tam sāknēšanas izvēlnē izvēlieties <em>More languages, safe mode</em> → <em>Keep changes on the stick</em>."
 }

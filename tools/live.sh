@@ -5,7 +5,10 @@
 # container, so the host needs only docker. Downloaded packages stay in the docker volume
 # jantar-live-cache between builds.
 #
-#   tools/live.sh build [--channel stable|nightly] [--out DIR]
+#   tools/live.sh build [--channel stable|nightly] [--out DIR] [--site DIR]
+#                                 --site: Jantar from a site made by tools/repo.sh, not yet
+#                                 published (serve DIR on port 8123 of this computer while
+#                                 the image is used: in QEMU it is http://10.0.2.2:8123)
 #   tools/live.sh test [ISO]      boot it in QEMU (BIOS, then UEFI): screenshots, the
 #                                 session's processes and memory, over the serial console;
 #                                 then twice from a "USB stick" made as install.html says
@@ -22,7 +25,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CACHE=jantar-live-cache
 IMAGE=debian:trixie
 
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 VM_DIR=${JANTAR_VM_DIR:-$HOME/vm/jantar-live}
 REPORT=$ROOT/target/live/test
@@ -69,7 +72,7 @@ with open(sys.argv[2], "wb") as out:
 PY
 }
 
-# Whether the screen shows GRUB's menu: the splash's warm colour at its lower right.
+# Whether the screen shows GRUB's menu: the amber in its background, at the right.
 grub_menu_shown() {
     local ppm=$VM_DIR/probe.ppm
     rm -f "$ppm"
@@ -89,7 +92,7 @@ while len(fields) < 4:
     fields.append(data[pos:end])
     pos = end
 w, h = int(fields[1]), int(fields[2])
-i = pos + 1 + ((h * 9 // 10) * w + w * 9 // 10) * 3
+i = pos + 1 + ((h * 6 // 10) * w + w * 8 // 10) * 3
 r, g, b = data[i], data[i + 1], data[i + 2]
 sys.exit(0 if r > 150 and r > b + 60 else 1)
 PY
@@ -242,7 +245,7 @@ live_test() {
 
     log "== UEFI (OVMF, the image's GRUB; the Polish entry)"
     boot_vm uefi "$iso"
-    # Wait for GRUB's menu (its amber background), then pick the second entry: a key
+    # Wait for GRUB's menu (the amber in its background), then pick the second entry: a key
     # stops the countdown, so the menu stays for the screenshot.
     for _ in $(seq 30); do sleep 1; grub_menu_shown && break; done
     monitor "sendkey down"
@@ -278,10 +281,12 @@ cmd=${1:-}
 shift
 channel=stable
 out=$ROOT/target/live
+site=
 while [[ $# -gt 0 ]]; do
     case $1 in
         --channel) channel=$2; shift 2 ;;
         --out) out=$2; shift 2 ;;
+        --site) site=$(cd "$2" && pwd); shift 2 ;;
         -h|--help) usage ;;
         *.iso) iso_arg=$1; shift ;;
         *) echo "unknown argument: $1" >&2; usage 1 ;;
@@ -306,6 +311,15 @@ trap 'rm -rf "$work"' EXIT
 cp -r "$ROOT/dist/live/." "$work/"
 sed -i "s/ stable main/ $channel main/" "$work/config/archives/jantar.list"
 sed -i "s/@VERSION@/$version/g" "$work/config/includes.chroot_after_packages/etc/calamares/branding/jantar/branding.desc"
+# The sets of programs for the installer's page (branding/jantar/sets.qml).
+python3 "$ROOT/tools/sets.py" js >"$work/config/includes.chroot_after_packages/etc/calamares/branding/jantar/sets.js"
+cp "$ROOT/dist/icons/jantar.svg" "$ROOT/tools/boot-theme.sh" "$work/"
+site_mount=()
+if [[ -n $site ]]; then
+    sed -i "s|https://spidero.github.io/jantar/|http://10.0.2.2:8123/|" "$work/config/archives/jantar.list"
+    cp "$site/jantar.gpg" "$work/config/archives/jantar.key"
+    site_mount=(-v "$site:/site:ro")
+fi
 # Mozilla's signing key (the repository of the regular Firefox).
 curl -fsSL https://packages.mozilla.org/apt/repo-signing-key.gpg -o "$work/config/archives/mozilla.key"
 gpg --show-keys --with-colons "$work/config/archives/mozilla.key" | grep -q '^fpr:.*35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3:' \
@@ -316,18 +330,28 @@ echo "building $iso ($channel) in $IMAGE"
 # A sane open-files limit: with docker's default of two billion, apt closes every possible
 # descriptor after each fork, and a build that took minutes hangs for hours in apt-get.
 docker run --rm --privileged --ulimit nofile=65536:65536 \
-    -v "$work:/src:ro" -v "$out:/out" -v "$CACHE:/cache" \
+    -v "$work:/src:ro" -v "$out:/out" -v "$CACHE:/cache" "${site_mount[@]}" \
     -e JANTAR_VERSION="$version" -e ISO="$iso" -e HOST_UID="$(id -u)" \
     "$IMAGE" bash -euo pipefail -c '
         apt-get update -qq
         DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            live-build apt-utils ca-certificates librsvg2-bin fonts-dejavu-core >/dev/null
+            live-build apt-utils ca-certificates librsvg2-bin fonts-dejavu-core \
+            fonts-noto-core fontconfig grub-common >/dev/null
+        if [ -d /site ]; then
+            # The address that QEMU gives to its host, served here while building.
+            apt-get install -y -qq --no-install-recommends iproute2 python3 >/dev/null
+            ip addr add 10.0.2.2/32 dev lo
+            python3 -m http.server -d /site 8123 >/dev/null 2>&1 &
+        fi
         mkdir /build && cp -r /src/. /build/ && cd /build
         # The installer'"'"'s pictures: PNG from the SVG sources (Calamares loads PNG everywhere).
         brand=config/includes.chroot_after_packages/etc/calamares/branding/jantar
         rsvg-convert -w 256 -h 256 "$brand/jantar.svg" -o "$brand/jantar.png"
         rsvg-convert -w 600 -h 300 "$brand/welcome.svg" -o "$brand/welcome.png"
         rm "$brand/jantar.svg" "$brand/welcome.svg"
+        # The boot menu: its pictures and fonts.
+        ./boot-theme.sh config/bootloaders/grub-pc/live-theme jantar.svg
+        rm boot-theme.sh jantar.svg
         mkdir -p /cache/lb && ln -s /cache/lb cache
         lb config
         lb build
