@@ -5,7 +5,7 @@
 # wayvnc; without an address no port is open; a network address needs a private
 # configuration with a password and a key, and wayvnc then takes no viewer without one; autostart
 # counts once a session. A viewer that comes while the screens are off for idleness sees the
-# desktop, not a grey picture.
+# desktop, not a grey picture. With a list of allowed computers any other gets nowhere near wayvnc.
 #
 #   tools/scenarios/remote.sh [--no-build]
 #
@@ -19,12 +19,16 @@ if [[ -z ${RESULT:-} ]]; then
         command -v "$c" >/dev/null || { echo "needs $c" >&2; exit 1; }
     done
     if [[ ${1:-} != --no-build ]]; then
-        cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput || exit 1
+        cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput -p jantar-remote || exit 1
     fi
     SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-remote.XXXXXX")
     trap 'rm -rf "$SCRATCH"' EXIT
     all=$SCRATCH/results
-    for PART in clicks autostart idle; do
+    # The plugin's gate, as if installed.
+    mkdir "$SCRATCH/bin"
+    ln -s "$ROOT/target/release/jantar-remote" "$SCRATCH/bin/"
+    export PATH=$SCRATCH/bin:$PATH
+    for PART in clicks list autostart idle; do
         S=$SCRATCH/$PART
         mkdir -p "$S/config/jantar" "$S/config/wayvnc" "$S/data" "$S/state" "$S/desk" "$S/sys/jantar/plugins"
         cp -r "$ROOT/dist/remote" "$S/sys/jantar/plugins/"
@@ -161,6 +165,78 @@ if [[ $PART == idle ]]; then
     $TI move 500 300 sleep 300 >>"$D/ti.log" 2>&1
     check "a pointer move counts as use" "wait_until \"grep -q 'idle: screens on' '$LOG'\""
     check "the screens go off again" "wait_until \"[[ \\\$(grep -c 'idle: screens off' '$LOG') -eq 2 ]]\" 50"
+    rm -rf "$DIR"
+    pass finished
+    return 0
+fi
+if [[ $PART == list ]]; then
+    # greeting FROM: what the port says to a computer with that address.
+    greeting() {
+        python3 -I - "$1" <<'PY'
+import socket, sys
+try:
+    s = socket.create_connection(("127.0.0.1", 5977), 5, (sys.argv[1], 0))
+    s.settimeout(3)
+    print(s.recv(12).decode().strip())
+except OSError as e:
+    print(type(e).__name__)
+PY
+    }
+    # security FROM [SECONDS]: the security types offered to it; it stays that long.
+    security() {
+        python3 -I - "$@" <<'PY'
+import socket, sys, time
+s = socket.create_connection(("127.0.0.1", 5977), 5, (sys.argv[1], 0))
+s.recv(12)
+s.sendall(b"RFB 003.008\n")
+print(*s.recv(64)[1:], flush=True)
+time.sleep(float(sys.argv[2]) if len(sys.argv) > 2 else 0)
+PY
+    }
+    gate() { pgrep -P "$(server)" -x jantar-remote; }
+    open() { ss -ltnH | awk '{print $4}' | grep -q ':5977$'; }
+    allow() { sed -i "s|^allowed = .*|allowed = \"$1\"|" "$TOML"; sleep 1; }
+    ssh-keygen -q -m pem -t rsa -N '' -f "$XDG_CONFIG_HOME/wayvnc/rsa.pem"
+    printf 'username=test\npassword=correct horse battery\nuse_relative_paths=true\nrsa_private_key_file=rsa.pem\n' >"$CONF"
+    chmod 600 "$CONF" "$XDG_CONFIG_HOME/wayvnc/rsa.pem"
+    sed -i 's/^port = 5977/port = 5977\naddress = "127.0.0.1"\nonly_listed = true\nallowed = ""/' "$TOML"
+    sleep 1
+    n=$(lines); click 900
+    check "an empty list: refused" "refused $n 'the list of allowed'"
+    allow "127.0.0.2, laptop"
+    n=$(lines); click 900
+    check "a list with a wrong entry: refused" "refused $n 'the list of allowed'"
+    allow "10.0.0.0/8, 127.0.0.2"
+    click 900
+    check "with a list it starts" "wait_until up && wait_until open"
+    check "the port is the gate's, not wayvnc's" "[[ \$(ports) -eq 0 ]] && ss -ltnpH | grep ':5977 ' | grep -q \"pid=\$(gate),\""
+    got=$(greeting 127.0.0.1)
+    check "a computer that is not listed hears nothing (${got:-closed})" "[[ '$got' != *RFB* ]]"
+    got=$(greeting 127.0.0.2)
+    check "a listed one reaches wayvnc ($got)" "[[ '$got' == RFB* ]]"
+    types=" $(security 127.0.0.2) "
+    check "and still needs the password (offers:$types)" \
+        "[[ \$types =~ [0-9] && \$types != *' 1 '* && \$types != *' 2 '* ]]"
+    security 127.0.0.2 3 >/dev/null &
+    v=$!
+    sleep 1
+    check "the gate says who is there" "[[ \$(tail -n +2 '$DIR/peers') == 127.0.0.2 ]]"
+    wait "$v"
+    check "and who left" "wait_until \"[[ -z \\\$(tail -n +2 '$DIR/peers') ]]\""
+    kill -9 "$(gate)"
+    check "without the gate wayvnc ends" "wait_until down 60"
+    check "and both come back" "wait_until 'up && open' 60"
+    click
+    check "one click closes the port too" "wait_until 'down && ! open' 8"
+    click 900
+    wait_until 'up && open'
+    allow "127.0.0.2"
+    check "a changed list turns it off" "wait_until 'down && ! open' && quiet"
+    click 900
+    wait_until 'up && open'
+    kill -9 "$P"
+    check "a killed shell closes the port too" "wait_until '! open' 8"
+    check "no plugin errors" "! grep -qE 'plugin remote(: .*(error|limit)| turned off)' '$LOG'"
     rm -rf "$DIR"
     pass finished
     return 0

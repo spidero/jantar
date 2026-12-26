@@ -58,7 +58,7 @@ if [[ $PRINT_VERSION -eq 1 ]]; then
 fi
 
 if [[ $BUILD -eq 1 ]]; then
-    cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-term -p jantar-lock -p jantar-amber
+    cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-settings -p jantar-term -p jantar-lock -p jantar-amber -p jantar-remote
 fi
 
 # Package architecture names of what cargo builds (the toolchain's host, not the kernel's:
@@ -99,6 +99,7 @@ glibc_of() {
 }
 glibc=$(glibc_of "$stage"/usr/bin/jantar-{shell,settings,term,lock})
 glibc_amber=$(glibc_of "$amber"/usr/bin/jantar-amber)
+glibc_remote=$(glibc_of "$remote"/usr/bin/jantar-remote)
 mkdir -p "$OUT"
 
 # deb_tree STAGED NAME: a copy of a staged tree laid out for dpkg-deb.
@@ -140,7 +141,7 @@ Version: $VERSION
 Architecture: $DEB_ARCH
 Maintainer: Piotr Skwarna <piotr@skwarna.eu>
 Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
-Depends: jantar (= $VERSION), wayvnc (>= 0.9), systemd
+Depends: jantar (= $VERSION), libc6 (>= $glibc_remote), wayvnc (>= 0.9), systemd
 Section: x11
 Priority: optional
 Homepage: https://github.com/spidero/jantar

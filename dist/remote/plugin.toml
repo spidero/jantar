@@ -22,6 +22,18 @@ max = 65535
 label = { en = "Port (with a network address)", pl = "Port (przy adresie w sieci)", de = "Port (mit Netzwerkadresse)", es = "Puerto (con dirección de red)", lt = "Prievadas (kai yra tinklo adresas)", lv = "Ports (ar tīkla adresi)", et = "Port (võrguaadressi korral)", nb = "Port (med nettverksadresse)", fr = "Port (avec une adresse réseau)" }
 
 [[settings]]
+key = "only_listed"
+type = "bool"
+default = false
+label = { en = "Let in only the computers listed below (with a network address)", pl = "Wpuszczaj tylko komputery z listy poniżej (przy adresie w sieci)", de = "Nur die unten aufgeführten Computer zulassen (mit Netzwerkadresse)", es = "Permitir solo los equipos de la lista de abajo (con dirección de red)", lt = "Įleisti tik toliau išvardytus kompiuterius (kai yra tinklo adresas)", lv = "Ielaist tikai tālāk norādītos datorus (ar tīkla adresi)", et = "Luba ainult allpool loetletud arvutid (võrguaadressi korral)", nb = "Slipp bare inn maskinene i listen under (med nettverksadresse)", fr = "N’autoriser que les ordinateurs de la liste ci-dessous (avec une adresse réseau)" }
+
+[[settings]]
+key = "allowed"
+type = "string"
+default = ""
+label = { en = "Allowed computers: addresses or networks (192.168.1.64, 10.100.0.0/24)", pl = "Dozwolone komputery: adresy lub sieci (192.168.1.64, 10.100.0.0/24)", de = "Erlaubte Computer: Adressen oder Netze (192.168.1.64, 10.100.0.0/24)", es = "Equipos permitidos: direcciones o redes (192.168.1.64, 10.100.0.0/24)", lt = "Leidžiami kompiuteriai: adresai arba tinklai (192.168.1.64, 10.100.0.0/24)", lv = "Atļautie datori: adreses vai tīkli (192.168.1.64, 10.100.0.0/24)", et = "Lubatud arvutid: aadressid või võrgud (192.168.1.64, 10.100.0.0/24)", nb = "Tillatte maskiner: adresser eller nettverk (192.168.1.64, 10.100.0.0/24)", fr = "Ordinateurs autorisés : adresses ou réseaux (192.168.1.64, 10.100.0.0/24)" }
+
+[[settings]]
 key = "output"
 type = "string"
 default = ""

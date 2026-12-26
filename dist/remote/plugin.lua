@@ -10,16 +10,20 @@
 --     no other user can enter: the way in is an SSH login.
 --   * With an address it starts only with a password, encryption (wayvnc itself enforces
 --     both) and a key of its own, by which a viewer knows this computer from an impostor. Anything that does not check out means "off", never a weaker server.
+--   * With only_listed the network reaches not wayvnc but a gate (jantar-remote gate),
+--     which closes at once every connection from a computer that is not in the list.
 --
 -- [plugins.remote] address = ""           (empty: SSH only; an address, such as 0.0.0.0:
 --                                          this address of the computer, with a password)
 --                  port = 5900
+--                  only_listed = false    (with an address: only the computers in allowed)
+--                  allowed = ""           (such as "192.168.1.64, 10.100.0.0/24")
 --                  output = ""            (monitor name, such as "HDMI-A-1"; empty: the first)
 --                  view_only = false      (no remote mouse and keyboard)
 --                  autostart = false      (on when the session starts)
 local p = {}
 
-local cfg = { address = "", port = 5900, output = "", view_only = false, autostart = false }
+local cfg = { address = "", port = 5900, only_listed = false, allowed = "", output = "", view_only = false, autostart = false }
 -- "off", "confirm" (asks for the second click), "starting", "on", "waiting" (it was on and
 -- wayvnc ended, such as with the last monitor: tried again) or "failed" (with `reason`).
 local state, reason = "off", nil
@@ -37,7 +41,7 @@ local AGAIN = 10 -- seconds until a wayvnc that ended is tried again
 
 -- Exit codes of the scripts below.
 local reasons = { [81] = "runtime", [82] = "missing", [83] = "password", [84] = "readable", [85] = "short",
-  [86] = "key" }
+  [86] = "key", [87] = "allowed" }
 
 local texts = {
   off = { pl = "wyłączony", en = "off", de = "aus", es = "apagado", lt = "išjungta", lv = "izslēgts",
@@ -104,6 +108,15 @@ local texts = {
             lt = "slaptažodis trumpesnis nei 12 ženklų", lv = "parole ir īsāka par 12 rakstzīmēm",
             et = "parool on lühem kui 12 märki", nb = "passordet har færre enn 12 tegn",
             fr = "le mot de passe a moins de 12 caractères" },
+  allowed = { pl = "lista dozwolonych komputerów jest pusta lub błędna",
+              en = "the list of allowed computers is empty or wrong",
+              de = "die Liste der erlaubten Computer ist leer oder fehlerhaft",
+              es = "la lista de equipos permitidos está vacía o es incorrecta",
+              lt = "leidžiamų kompiuterių sąrašas tuščias arba klaidingas",
+              lv = "atļauto datoru saraksts ir tukšs vai kļūdains",
+              et = "lubatud arvutite loend on tühi või vigane",
+              nb = "listen over tillatte maskiner er tom eller feil",
+              fr = "la liste des ordinateurs autorisés est vide ou incorrecte" },
   settings = { pl = "błędny adres, port lub monitor w ustawieniach", en = "a wrong address, port or monitor in the settings",
                de = "falsche Adresse, falscher Port oder Monitor in den Einstellungen",
                es = "dirección, puerto o monitor incorrectos en la configuración",
@@ -183,9 +196,14 @@ sed -n 's/^private_key_file=//p; s/^rsa_private_key_file=//p' "$dir/config" | wh
 done || exit
 ]==]
 
+-- Whether the network goes through the gate. Without an address there is nothing to guard.
+local function gated()
+  return cfg.only_listed and cfg.address ~= ""
+end
+
 -- The whole start is one script, so nothing changes between its checks and wayvnc.
 local function command()
-  local lines = { DIR, 'rm -f -- "$dir/vnc.sock" "$dir/ctl.sock" "$dir/config"' }
+  local lines = { DIR, 'rm -f -- "$dir/vnc.sock" "$dir/ctl.sock" "$dir/config" "$dir/peers"' }
   -- -R: a viewer does not change the monitor's resolution.
   local run = 'exec wayvnc -R -S "$dir/ctl.sock"'
   if cfg.output ~= "" then run = run .. " -o " .. quote(cfg.output) end
@@ -194,7 +212,17 @@ local function command()
     run = run .. ' -u "$dir/vnc.sock"'
   else
     lines[#lines + 1] = CONFIG
-    run = run .. ' -C "$dir/config" ' .. quote(cfg.address) .. " " .. cfg.port
+    run = run .. ' -C "$dir/config" '
+    if gated() then
+      -- The gate is a child of this shell, which becomes wayvnc: they end together.
+      local list = quote(cfg.allowed)
+      lines[#lines + 1] = "jantar-remote check " .. list .. " || exit"
+      lines[#lines + 1] = "jantar-remote gate " .. quote(cfg.address) .. " " .. cfg.port .. " " .. list
+        .. ' "$dir/vnc.sock" "$dir/peers" $$ &'
+      run = run .. '-u "$dir/vnc.sock"'
+    else
+      run = run .. quote(cfg.address) .. " " .. cfg.port
+    end
   end
   lines[#lines + 1] = run
   return table.concat(lines, "\n")
@@ -209,6 +237,14 @@ rm -f -- "$dir/config"
 printf '%s' "$c" | tr -d '\n'; echo
 printf '%s' "$o" | tr -d '\n'; echo
 printf '%s\n' "$dir/vnc.sock"]==]
+
+-- With the gate also who came through it (wayvnc sees only a socket). No gate, no "on".
+local PEERS = [==[
+
+p=$(cat -- "$dir/peers" 2>/dev/null) || exit 2
+# (Not kill -0: wayvnc may leave a gate that ended as a zombie.)
+case $(readlink "/proc/$(printf '%s\n' "$p" | head -n 1)/exe") in */jantar-remote*) ;; *) exit 2 ;; esac
+printf '%s\n' "$p" | tail -n +2 | sort -u | tr '\n' ' '; echo]==]
 
 -- Succeeds once in a session, and only while it is starting: the widget added later, the
 -- shell started again or autostart switched on in the settings turn nothing on.
@@ -282,11 +318,13 @@ end
 
 local function look(mine)
   if life ~= mine then return end
-  run(STATUS, function(out, code)
+  run(gated() and STATUS .. PEERS or STATUS, function(out, code)
     if life ~= mine then return end
-    local c, o, socket = out:match("^([^\n]*)\n([^\n]*)\n([^\n]*)\n")
+    local c, o, socket, peers = out:match("^([^\n]*)\n([^\n]*)\n([^\n]*)\n([^\n]*)")
     local list, outputs = jantar.json(c or ""), jantar.json(o or "")
     if code ~= 0 or type(list) ~= "table" or type(outputs) ~= "table" then
+      -- The gate is gone: nobody can come in, so it is not "on".
+      if code == 2 and state == "on" then return gone() end
       misses = misses + 1
       if misses > (state == "on" and 3 or 10) then return gone() end
       return jantar.timer(state == "on" and EVERY or 0.5, function() look(mine) end)
@@ -303,12 +341,15 @@ local function look(mine)
     where = cfg.address == "" and "SSH: " .. socket or cfg.address .. ":" .. cfg.port
     local now = {}
     clients = {}
+    -- Which viewer came from which address is not known, only all of them.
+    local through = gated() and (peers:gsub("%s+$", ""):gsub(" ", ", "))
     for _, v in ipairs(list) do
       if type(v) == "table" then
         local id = tostring(v.id)
-        clients[#clients + 1] = viewer(v)
+        local name = through or viewer(v)
+        clients[#clients + 1] = name
         now[id] = true
-        if not known[id] then notify(tr("joined"):format(viewer(v))) end
+        if not known[id] then notify(tr("joined"):format(name)) end
       end
     end
     known = now
@@ -327,6 +368,8 @@ end
 function p.init(c)
   cfg.address = tostring(c.address or "")
   cfg.port = math.tointeger(tonumber(c.port) or 5900) or 0
+  cfg.only_listed = c.only_listed ~= nil and c.only_listed ~= false
+  cfg.allowed = tostring(c.allowed or "")
   cfg.output = tostring(c.output or "")
   cfg.view_only = c.view_only ~= nil and c.view_only ~= false
   cfg.autostart = c.autostart == true
@@ -374,7 +417,8 @@ function p.view(place)
     if state == "on" then
       lines[2] = where
       lines[3] = tr("viewers"):format(#clients)
-      for i = 1, math.min(#clients, 3) do lines[#lines + 1] = clients[i] end
+      -- (Through the gate each has the same text: all the addresses.)
+      for i = 1, math.min(#clients, gated() and 1 or 3) do lines[#lines + 1] = clients[i] end
       if cfg.view_only then lines[#lines + 1] = tr("viewonly") end
     end
     return { text = "VNC", lines = lines, dim = dim }

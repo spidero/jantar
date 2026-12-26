@@ -47,6 +47,8 @@ sudo apt install jantar-remote     # Fedora: sudo dnf install, Arch: sudo pacman
 |---|---|
 | `address` | empty (default): SSH only. An address of this computer, or `0.0.0.0` for all: open to that network, see below |
 | `port` | the port with an `address` (5900) |
+| `only_listed` | with an `address`: let in only the computers in `allowed` (default `false`) |
+| `allowed` | their addresses or networks, e.g. `"192.168.1.64, 10.100.0.0/24"` (IPv4 and IPv6, up to 64) |
 | `output` | the monitor to show, e.g. `HDMI-A-1`; empty: the first, and a middle click shows the next |
 | `view_only` | no remote mouse and keyboard (default `false`); the clipboard is still shared |
 | `autostart` | turn it on once when a session starts (default `false`) |
@@ -70,7 +72,15 @@ The plugin always makes wayvnc require the password and encryption, whatever els
 says. The viewer must support RSA-AES (TigerVNC does), or TLS with `private_key_file`
 and `certificate_file`. The key is how a viewer recognises your computer: check its
 fingerprint when it first asks. When something is missing, the widget shows `VNC!`, a
-notification says what, and nothing starts. Do not open the port to the internet: use
+notification says what, and nothing starts.
+
+With `only_listed` a connection from any other computer is closed at once, before wayvnc
+hears of it; an empty or wrong list means that nothing starts. It comes on top of the password
+and the encryption, not instead of them: on a local network an address can be forged, and
+a router may give a computer another one tomorrow. Through SSH the list does not apply:
+there the keys and `sshd` decide who comes in.
+
+Do not open the port to the internet: use
 SSH or a VPN there.
 
 ## More plugins: the catalog

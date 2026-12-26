@@ -101,4 +101,5 @@ cp -a %{staging}/. %{buildroot}/
 
 %files -n jantar-remote
 %license /usr/share/licenses/jantar-remote/LICENSE
+/usr/bin/jantar-remote
 /usr/share/jantar/plugins/remote/
