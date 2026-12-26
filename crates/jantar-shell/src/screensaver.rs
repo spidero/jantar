@@ -9,7 +9,8 @@
 //! every few minutes they move by a few pixels, so that nothing burns into a screen. The
 //! "drift" animation moves a few soft lights under them: each light is a subsurface drawn
 //! once and only moved, so the compositor does the work and the shell draws nothing per
-//! frame.
+//! frame. "life" is Conway's Game of Life (see `life`) on one subsurface under them, drawn
+//! small a few times a second and enlarged by the compositor.
 //!
 //! It covers the panel, takes the keyboard (the key that wakes the computer does not reach
 //! a window) and hides the pointer. Everything is dropped when it goes away. Shown to
@@ -25,6 +26,7 @@ use smithay_client_toolkit::{
         QueueHandle,
         protocol::{wl_output::WlOutput, wl_subsurface::WlSubsurface, wl_surface::WlSurface},
     },
+    reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport,
     seat::pointer::{PointerEvent, PointerEventKind},
     shell::{
         WaylandSurface,
@@ -41,6 +43,7 @@ use crate::battery::{BatState, Charge};
 use crate::calendar::Calendar;
 use crate::desktop::tiles::{IconCache, faded, paint_tile};
 use crate::desktop::{BTN_LEFT, BTN_RIGHT};
+use crate::life::{self, Board, CELL_PX, Picture};
 use crate::loader::SharedBackdrop;
 use crate::plugins::{self, View as PluginView};
 use crate::render::{self, Target};
@@ -50,6 +53,8 @@ use crate::widgets::IconTheme;
 
 /// How often the lights move (a low rate: they are slow and soft).
 pub const FRAME: Duration = Duration::from_millis(100);
+/// Rows of cells on a monitor ("life"), about.
+const LIFE_ROWS: u32 = 54;
 /// Input in the first moment after it shows is not taken as a wish to end it (the hand
 /// still on the mouse after "Preview").
 const SETTLE: Duration = Duration::from_millis(1000);
@@ -147,6 +152,7 @@ pub struct View {
     backdrop: Option<SharedBackdrop>,
     configured: bool,
     lights: Vec<Light>,
+    life: Option<Life>,
     panels: Vec<Panel>,
 }
 
@@ -165,6 +171,40 @@ struct Light {
 
 impl Drop for Light {
     fn drop(&mut self) {
+        self.sub.destroy();
+        self.surface.destroy();
+    }
+}
+
+/// The Game of Life on one monitor.
+struct Life {
+    board: Board,
+    picture: Picture,
+    surface: WlSurface,
+    sub: WlSubsurface,
+    viewport: WpViewport,
+    pool: SlotPool,
+    /// Logical size.
+    dim: (u32, u32),
+}
+
+impl Life {
+    /// Show the board as it is now (applied with the picture's next commit).
+    fn draw(&mut self, globals: &Globals) {
+        render::present(
+            &mut self.pool,
+            render::pick_format(&globals.shm),
+            &self.surface,
+            self.picture.update(&self.board),
+            Target::Viewport(&self.viewport, self.dim),
+            &[],
+        );
+    }
+}
+
+impl Drop for Life {
+    fn drop(&mut self) {
+        self.viewport.destroy();
         self.sub.destroy();
         self.surface.destroy();
     }
@@ -256,6 +296,7 @@ impl Screensaver {
                 backdrop,
                 configured: false,
                 lights: Vec::new(),
+                life: None,
                 panels: Vec::new(),
             });
         }
@@ -319,9 +360,11 @@ impl Screensaver {
         view.configured = true;
         view.draw(globals, text, &look, mode);
         if resized {
-            // The lights first: the panels stand over them.
-            if look.cfg.animation == ScreensaverAnimation::Drift {
-                view.make_lights(globals, qh, &look, seed);
+            // The animation first: the panels stand over it.
+            match look.cfg.animation {
+                ScreensaverAnimation::None => {}
+                ScreensaverAnimation::Drift => view.make_lights(globals, qh, &look, seed),
+                ScreensaverAnimation::Life => view.make_life(globals, qh, &look, seed),
             }
             view.make_panels(globals, qh, &look, text, shift);
         }
@@ -430,7 +473,7 @@ impl Screensaver {
         }
     }
 
-    /// Each frame: move the lights; each minute: draw the clock again.
+    /// Each frame: move the lights or the cells; each minute: draw the clock again.
     pub fn tick(&mut self, globals: &Globals, look: Look, text: &mut Text, dt: Duration) {
         if !self.is_shown() {
             return;
@@ -475,6 +518,13 @@ impl Screensaver {
             // The new positions apply with the picture's commit.
             view.layer.wl_surface().commit();
         }
+        for view in &mut self.views {
+            if let Some(life) = &mut view.life {
+                life.board.step(&mut self.seed);
+                life.draw(globals);
+                view.layer.wl_surface().commit();
+            }
+        }
     }
 
     /// Time until the next tick, if one is wanted.
@@ -483,7 +533,10 @@ impl Screensaver {
             return None;
         }
         if self.animating(cfg) {
-            return Some(FRAME);
+            return Some(match cfg.animation {
+                ScreensaverAnimation::Life => life::GENERATION,
+                _ => FRAME,
+            });
         }
         cfg.shown_panels().next().map(|_| {
             let s = jantar_config::time::unix_seconds().rem_euclid(60) as u64;
@@ -657,11 +710,7 @@ impl View {
         };
         let parent = self.layer.wl_surface().clone();
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
-        let colors = [
-            Color::rgb(0xf2, 0xb2, 0x5c),
-            look.theme.accent,
-            Color::rgb(0xff, 0xf1, 0xdc),
-        ];
+        let colors = [AMBER, look.theme.accent, WARM_WHITE];
         let format = render::pick_format(&globals.shm);
         for (i, color) in colors.into_iter().enumerate().take(LIGHTS) {
             let d = (h * [0.55, 0.42, 0.33][i]).round();
@@ -673,12 +722,7 @@ impl View {
             let region = globals.compositor.wl_compositor().create_region(qh, Ignore);
             surface.set_input_region(Some(&region));
             region.destroy();
-            let mut rnd = || {
-                *seed ^= *seed << 13;
-                *seed ^= *seed >> 17;
-                *seed ^= *seed << 5;
-                (*seed % 10_000) as f32 / 10_000.0
-            };
+            let mut rnd = || (life::random(seed) % 10_000) as f32 / 10_000.0;
             let pos = (rnd() * (w - d / 2.0), rnd() * (h - d / 2.0));
             let speed = 14.0 + rnd() * 14.0;
             let angle = rnd() * std::f32::consts::TAU;
@@ -710,6 +754,59 @@ impl View {
         }
         parent.commit();
     }
+
+    /// The Game of Life over the whole monitor, in the lights' colors.
+    fn make_life(&mut self, globals: &Globals, qh: &QueueHandle<Shell>, look: &Look, seed: &mut u32) {
+        self.life = None;
+        let (Some(sub), Some(viewporter)) = (&globals.subcompositor, &globals.viewporter) else {
+            log::info!("screensaver: no wl_subcompositor or wp_viewporter, no animation");
+            return;
+        };
+        let (cell, cols, rows, pos) = life_grid(self.size);
+        let board = Board::new(cols, rows, seed);
+        let Some(picture) = Picture::new(&board, WARM_WHITE, AMBER, look.theme.accent) else {
+            return;
+        };
+        let bytes = (cols * rows * CELL_PX * CELL_PX * 4) as usize;
+        let pool = match SlotPool::new(bytes, &globals.shm) {
+            Ok(pool) => pool,
+            Err(e) => {
+                log::error!("screensaver: cannot create shm pool: {e}");
+                return;
+            }
+        };
+        let parent = self.layer.wl_surface().clone();
+        let surface = globals.compositor.create_surface(qh);
+        let subsurface = sub.get_subsurface(&surface, &parent, qh, Ignore);
+        subsurface.set_position(pos.0, pos.1);
+        // Clicks and motion belong to the picture under it.
+        let region = globals.compositor.wl_compositor().create_region(qh, Ignore);
+        surface.set_input_region(Some(&region));
+        region.destroy();
+        let viewport = viewporter.get_viewport(&surface, qh, Ignore);
+        let life = self.life.insert(Life {
+            board,
+            picture,
+            surface,
+            sub: subsurface,
+            viewport,
+            pool,
+            dim: (cols * cell, rows * cell),
+        });
+        life.draw(globals);
+        parent.commit();
+    }
+}
+
+/// The cells of a monitor `size` large (logical px): a cell's side, columns, rows and the
+/// board's top left corner. Whole cells only, centred: nothing reaches over to a monitor
+/// beside it.
+fn life_grid(size: (u32, u32)) -> (u32, u32, u32, (i32, i32)) {
+    let cell = (size.1 / LIFE_ROWS).max(12);
+    // A board has at least 3 x 3 cells.
+    let (cols, rows) = ((size.0 / cell).max(3), (size.1 / cell).max(3));
+    let middle = |all: u32, n: u32| (all as i32 - (n * cell) as i32) / 2;
+    (cell, cols, rows, (middle(size.0, cols), middle(size.1, rows)))
 }
 
 /// The wallpaper's small copy, blurred.
@@ -735,6 +832,8 @@ fn place(at: (f32, f32), dim: (i32, i32), size: (i32, i32), shift: (i32, i32)) -
 }
 
 const WHITE: Color = Color::rgb(0xff, 0xff, 0xff);
+const WARM_WHITE: Color = Color::rgb(0xff, 0xf1, 0xdc);
+const AMBER: Color = Color::rgb(0xf2, 0xb2, 0x5c);
 
 /// How large text panels are, as a part of the monitor's height.
 fn text_scale(size: TileSize) -> f32 {
@@ -1001,6 +1100,18 @@ mod tests {
         // ...but never off the edge, even when larger than the monitor.
         assert_eq!(place((1.0, 0.0), (100, 40), (1000, 600), (2, -2)), (900, 0));
         assert_eq!(place((0.5, 0.5), (2000, 40), (1000, 600), (0, 0)), (0, 280));
+    }
+
+    #[test]
+    fn the_cells_fill_the_monitor() {
+        assert_eq!(life_grid((1920, 1080)), (20, 96, 54, (0, 0)));
+        // Small and upright monitors: whole cells, the rest shared by both sides.
+        for (w, h) in [(1366, 768), (1080, 1920), (3840, 2160), (800, 480)] {
+            let (cell, cols, rows, (x, y)) = life_grid((w, h));
+            assert!(cell >= 12 && x >= 0 && y >= 0);
+            assert!(cols * cell <= w && w - cols * cell < cell);
+            assert!(rows * cell <= h && h - rows * cell < cell);
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 # (JANTAR_IDLE_UNIT_MS=1000): after 2 "minutes" without use the wallpaper comes back
 # blurred and dimmed, with the clock, and the drift lights move; a pointer move ends it;
 # the settings' preview (IPC "screensaver") shows it at once and ignores the first moment;
-# the screens go off later and the lights stop.
+# the screens go off later and the lights stop; then the Game of Life in their place.
 #
 #   tools/scenarios/screensaver.sh [--no-build]
 #   IMAGE=picture.jpg tools/scenarios/screensaver.sh   (screenshots with a real wallpaper;
@@ -49,7 +49,7 @@ TOML
     fi
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_STATE_HOME=$SCRATCH/state XDG_CACHE_HOME=$SCRATCH/cache \
         JANTAR_LOG=debug LANG=${LANG_TEST:-en_US.UTF-8} JANTAR_IDLE_UNIT_MS=1000
-    "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 50 \
+    "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 60 \
         --script "$ROOT/tools/scenarios/screensaver.sh"
     ! grep -q '^FAIL' "$ROOT/target/run-nested/result.txt"
     exit
@@ -124,4 +124,19 @@ check "the screens go off later" "grep -q 'idle: screens off$' '$LOG'"
 check "the lights stop then" "grep -q 'screensaver paused' '$LOG'"
 $TI move 800 300 sleep 400 >>"$D/ti.log" 2>&1
 check "a move brings everything back" "[[ \$(count 'screensaver hidden') -eq 3 ]] && grep -q 'idle: screens on' '$LOG'"
+
+# The Game of Life instead of the lights: cells over the picture, another generation each time.
+sed -i 's/^animation = .*/animation = "life"/' "$XDG_CONFIG_HOME/jantar/jantar.toml"
+sleep 0.8
+"$BIN" msg screensaver >/dev/null 2>&1
+sleep 0.7
+shot "$D/life-1.png"
+sleep 0.9
+shot "$D/life-2.png"
+moved=$(differ "$D/life-1.png" "$D/life-2.png")
+check "the cells live ($moved pixels changed)" "(( moved > 20000 ))"
+w=$(white "$D/life-2.png")
+check "the clock stands over them ($w white pixels)" "(( w > 300 ))"
+$TI move 700 350 sleep 400 >>"$D/ti.log" 2>&1
+check "a move ends it too" "[[ \$(count 'screensaver hidden') -eq 4 ]]"
 check "no panics" "! grep -q panicked '$LOG'"

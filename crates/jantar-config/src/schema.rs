@@ -870,6 +870,8 @@ pub enum ScreensaverAnimation {
     None,
     /// Soft lights drifting slowly over the picture.
     Drift,
+    /// Conway's Game of Life.
+    Life,
 }
 
 /// `[screensaver]`: after `after` idle minutes the wallpaper, blurred and dimmed, covers

@@ -174,6 +174,7 @@ impl PowerPage {
                 match a {
                     ScreensaverAnimation::None => "none",
                     ScreensaverAnimation::Drift => "drift",
+                    ScreensaverAnimation::Life => "life",
                 }
                 .into(),
             )),
@@ -263,6 +264,7 @@ impl PowerPage {
                 row![
                     anim(ScreensaverAnimation::None, Msg::AnimationNone),
                     anim(ScreensaverAnimation::Drift, Msg::AnimationDrift),
+                    anim(ScreensaverAnimation::Life, Msg::AnimationLife),
                 ]
                 .spacing(20)
                 .into(),
