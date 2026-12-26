@@ -446,5 +446,6 @@
  "17b8d617": "Šoninė juosta rodo failo po žymekliu informaciją. <a href=\"features.html#amber\">Daugiau apie Amber</a>.",
  "d46e29af": "Nuotolinis darbalaukis, tik jei jo norite",
  "543fbe61": "Paketas <code>jantar-remote</code> prideda valdiklį, rodantį jūsų ekraną VNC žiūryklėje. Saugumo sumetimais jis atskiras: joks kitas paketas jo neįdiegia, o įdiegimas nieko neįjungia. Du spustelėjimai jį įjungia, vienas išjungia, ir jis baigiasi kartu su valdikliu ir Jantar.",
- "e1137b4d": "Pagal numatytuosius nustatymus neatidarytas joks prievadas: patenkama per jūsų SSH prisijungimą. Atverti tinklui reikia slaptažodžio, šifravimo ir rakto. Žingsniai aprašyti <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">papildinių vadove</a>."
+ "e1137b4d": "Pagal numatytuosius nustatymus neatidarytas joks prievadas: patenkama per jūsų SSH prisijungimą. Atverti tinklui reikia slaptažodžio, šifravimo ir rakto. Žingsniai aprašyti <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">papildinių vadove</a>.",
+ "1ca1bf10": "Naujiena „Jantar“ 0.15; iki tol tik „nightly“ paketuose."
 }

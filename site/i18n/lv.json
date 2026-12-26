@@ -446,5 +446,6 @@
  "17b8d617": "Sānjosla rāda zem kursora esošā faila informāciju. <a href=\"features.html#amber\">Vairāk par Amber</a>.",
  "d46e29af": "Attālā darbvirsma, tikai ja to vēlaties",
  "543fbe61": "Pakotne <code>jantar-remote</code> pievieno logrīku, kas rāda jūsu ekrānu VNC skatītājā. Drošības dēļ tā ir atsevišķa: neviena cita pakotne to neinstalē, un instalēšana neko neieslēdz. Divi klikšķi to ieslēdz, viens izslēdz, un tā beidzas kopā ar logrīku un Jantar.",
- "e1137b4d": "Pēc noklusējuma neviens ports nav atvērts: piekļūst ar jūsu SSH pieteikšanos. Atvēršanai tīklam vajag paroli, šifrēšanu un atslēgu. Soļi aprakstīti <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">spraudņu rokasgrāmatā</a>."
+ "e1137b4d": "Pēc noklusējuma neviens ports nav atvērts: piekļūst ar jūsu SSH pieteikšanos. Atvēršanai tīklam vajag paroli, šifrēšanu un atslēgu. Soļi aprakstīti <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">spraudņu rokasgrāmatā</a>.",
+ "1ca1bf10": "Jaunums Jantar 0.15; līdz tam tikai nightly pakotnēs."
 }

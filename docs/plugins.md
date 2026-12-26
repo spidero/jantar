@@ -17,8 +17,8 @@ Jantar comes with two plugins:
 ## Remote desktop: a package of its own
 
 The `remote` plugin shows your screen to a VNC viewer through
-[wayvnc](https://github.com/any1/wayvnc). Remote access should be there only for those who
-want it, so it is not part of Jantar: no other package installs, recommends or suggests
+[wayvnc](https://github.com/any1/wayvnc). New in Jantar 0.15.
+Remote access should be there only for those who want it, so it is not part of Jantar: no other package installs, recommends or suggests
 it. Install `jantar-remote` yourself (it needs wayvnc 0.9 or newer), then add *Remote
 desktop* to the panel or the desktop.
 

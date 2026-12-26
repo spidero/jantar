@@ -446,5 +446,6 @@
  "17b8d617": "Külgriba näitab kursori all oleva faili üksikasju. <a href=\"features.html#amber\">Rohkem Amberist</a>.",
  "d46e29af": "Kaugtöölaud, ainult kui seda soovid",
  "543fbe61": "Pakett <code>jantar-remote</code> lisab vidina, mis näitab sinu ekraani VNC-vaaturis. Turvalisuse pärast on see eraldi: ükski teine pakett seda ei paigalda ja paigaldamine ei lülita midagi sisse. Kaks klõpsu lülitab selle sisse, üks välja, ning see lõpeb koos vidina ja Jantariga.",
- "e1137b4d": "Vaikimisi pole ükski port avatud: sisse pääseb sinu SSH-kontoga. Võrgule avamine nõuab parooli, krüptimist ja võtit. Sammud on <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">pluginate juhendis</a>."
+ "e1137b4d": "Vaikimisi pole ükski port avatud: sisse pääseb sinu SSH-kontoga. Võrgule avamine nõuab parooli, krüptimist ja võtit. Sammud on <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">pluginate juhendis</a>.",
+ "1ca1bf10": "Uus Jantar 0.15-s; seni ainult nightly-pakettides."
 }

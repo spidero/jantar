@@ -446,5 +446,6 @@
  "17b8d617": "La barra lateral muestra los detalles del archivo bajo el cursor. <a href=\"features.html#amber\">Más sobre Amber</a>.",
  "d46e29af": "Escritorio remoto, solo si lo quieres",
  "543fbe61": "El paquete <code>jantar-remote</code> añade un widget que muestra tu pantalla en un visor VNC. Va aparte por seguridad: ningún otro paquete lo instala, e instalarlo no activa nada. Dos clics lo activan, uno lo desactiva, y termina con el widget y con Jantar.",
- "e1137b4d": "De forma predeterminada no hay ningún puerto abierto: se entra con tu acceso SSH. Abrirlo a una red exige contraseña, cifrado y una clave. Los pasos están en la <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">guía de plugins</a>."
+ "e1137b4d": "De forma predeterminada no hay ningún puerto abierto: se entra con tu acceso SSH. Abrirlo a una red exige contraseña, cifrado y una clave. Los pasos están en la <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">guía de plugins</a>.",
+ "1ca1bf10": "Novedad de Jantar 0.15; hasta entonces, solo en los paquetes nightly."
 }
