@@ -31,7 +31,7 @@ quick on an old computer, and lets you change almost anything without getting in
 - **Modern and good-looking:** soft light colors or warm amber, a rounded panel with the amber logo above it,
   wallpapers that cross-fade. Pick an accent of your own or take it from the wallpaper.
 - **Light and quick:** Jantar draws everything itself and rests at zero CPU while you are not using it. The
-  whole session takes about 70 MB ([measured](#performance)); it stays quick on an old laptop or a small ARM board.
+  whole session takes about 80 MB ([measured](#performance)); it stays quick on an old laptop or a small ARM board.
 - **Easy from the first minute:** start typing to find a program, pin it to the panel, change a setting and
   see it at once. There is no Apply button and nothing to learn first.
 - **Yours to shape:** move the panel to any edge, rearrange its widgets, add your own as small
@@ -194,6 +194,7 @@ Memory and CPU use of a whole session at idle, compared with other desktops.
 | Desktop | Memory used | Session PSS | Processes | Idle CPU |
 |---|---|---|---|---|
 | console only (baseline) | 404 MB | 9 MB | 3 | 0.06% |
+| **Jantar 0.14** (labwc, pixman renderer) | 451 MB | 78 MB | 15 | 0.01% |
 | **Jantar 0.12** (labwc, pixman renderer) | 446 MB | 71 MB | 13 | 0.00% |
 | **Jantar 0.2** (labwc, pixman renderer) | 432 MB | 53 MB | 9 | 0.02% |
 | Fluxbox 1.3.7 (Xorg) | 440 MB | 122 MB | 6 | 0.09% |
@@ -201,9 +202,10 @@ Memory and CPU use of a whole session at idle, compared with other desktops.
 | Xfce 4.20 | 587 MB | 261 MB | 30 | 0.03% |
 | MATE 1.26 (core) | 581 MB | 275 MB | 32 | 0.11% |
 | LXQt (core, xfwm4) | 606 MB | 305 MB | 40 | 0.03% |
+| GNOME 50 (core, Wayland) | 1003 MB | 624 MB | 68 | 0.15% |
 | KDE Plasma 6 (Wayland) | 1079 MB | 832 MB | 38 | 0.03% |
 
-How it was measured (2026-12-06):
+How it was measured (2026-12-06; Jantar 0.14 and GNOME on 2026-12-26):
 
 - **Machine:** the same virtual machine for all (Ubuntu 26.04, 2 cores, 4 GB RAM, 1280x800, no GPU), each
   desktop started from the console without a login manager, measured after 90 s of idle.
@@ -211,10 +213,14 @@ How it was measured (2026-12-06):
   about 9 MB and jantar-term about 7 MB; the rest is the compositor. Without a GPU the session picks the
   pixman renderer by itself.
 - **Fluxbox:** the window manager with its toolbar only.
+- **GNOME:** the `gnome-core` package, its welcome window dismissed; gnome-shell takes 302 MB, the Software
+  app it keeps in the background 71 MB.
 - **Jantar 0.3** (battery, idle time, sleep): the session's PSS is 54 MB, jantar-shell about 10 MB.
 - **Jantar 0.12** (measured 2026-12-18, the released package): 71 MB (0.6 had 69 MB). The difference from
   0.2 is mostly the polkit agent the session now starts (about 14 MB), which the other desktops run too;
   jantar-shell takes 12 MB, jantar-term 8 MB, labwc 24 MB.
+- **Jantar 0.14** (measured 2026-12-26, the released 0.14.2 packages): 78 MB; jantar-shell takes 13 MB, jantar-term
+  8 MB, labwc 25 MB, the polkit agent 14 MB. The gvfs daemon now runs in the session too (4 MB).
 - **Memory used** is MemTotal − MemAvailable. **Session PSS** is the sum over the session's processes,
   Xorg included.
 
