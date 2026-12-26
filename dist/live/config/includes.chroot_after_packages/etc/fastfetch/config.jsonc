@@ -1,0 +1,35 @@
+// fastfetch on the Jantar system: the amber in ASCII (jantar.txt: a character and a
+// colour for each kind of facet of dist/icons/jantar.svg) and Jantar's version as the
+// desktop. Your own ~/.config/fastfetch/config.jsonc is used instead of this file.
+{
+    "logo": {
+        "type": "file-raw",
+        "source": "/etc/fastfetch/jantar.txt",
+        "width": 34,
+        "height": 19,
+        "padding": { "right": 3 }
+    },
+    "display": { "disableLinewrap": true, "color": { "keys": "yellow", "title": "yellow" } },
+    "modules": [
+        "title",
+        "separator",
+        "os",
+        "host",
+        "kernel",
+        "uptime",
+        "packages",
+        "shell",
+        "display",
+        { "type": "command", "key": "DE", "text": "jantar-shell --version | sed 's/^jantar-shell/Jantar/'" },
+        "wm",
+        "terminal",
+        "cpu",
+        "gpu",
+        "memory",
+        "swap",
+        { "type": "disk", "folders": "/" },
+        "locale",
+        "break",
+        "colors"
+    ]
+}

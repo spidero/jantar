@@ -80,6 +80,7 @@ curl
 less
 nano
 bash-completion
+fastfetch
 man-db
 file
 unzip

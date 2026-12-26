@@ -19,6 +19,6 @@ Comment[et]=Jantari kesta taustapildi ja töölaua seaded
 Comment[nb]=Bakgrunns- og skrivebordsinnstillinger for Jantar
 Comment[fr]=Paramètres du fond d'écran et du bureau de Jantar
 Exec=jantar-settings
-Icon=preferences-desktop-wallpaper
+Icon=jantar
 Categories=Settings;DesktopSettings;
 StartupNotify=false
