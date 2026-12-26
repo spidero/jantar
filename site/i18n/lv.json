@@ -284,7 +284,6 @@
  "cf7ba28b": "Izvēlnē izvēlieties valodu. Darbvirsma palaižas pati; lietotāja parole ir <code>live</code>.",
  "fce33232": "Ierakstīt USB zibatmiņā",
  "abcf24b4": "Izmaiņu saglabāšana zibatmiņā",
- "510817b6": "Live sistēma darbojas atmiņā: saglabātie faili un instalētās programmas pazūd, izslēdzot datoru, un Jantar par to atgādina pēc palaišanas. Lai tos saglabātu, brīvajā vietā aiz attēla izveidojiet izmaiņu nodalījumu ar etiķeti <code>persistence</code> un failu <code>persistence.conf</code>, kurā rakstīts <code>/ union</code>. Pēc tam sāknēšanas izvēlnē izvēlieties <em>More languages / safe mode</em> → <em>Jantar (persistence…)</em>.",
  "1c4e6203": "Izmaiņu nodalījums (pēc attēla ierakstīšanas)",
  "a1197e02": "0.12.0 <time datetime=\"2026-12-13\">2026. gada 13. decembris</time>",
  "211a2a2d": "<strong>Live attēls</strong>: ierakstiet to USB zibatmiņā un palaidiet Jantar no tās savā valodā, neaiztiekot datora disku. Skatiet <a href=\"install.html#live\">Instalēšana</a>.",
@@ -453,5 +452,15 @@
  "f3ebbcb2": "<strong>Jūsu ekrāns citā datorā</strong> caur VNC atsevišķā pakotnē <code>jantar-remote</code>, ko nekas neinstalē jūsu vietā. Divi klikšķi panelī ieslēdz, viens izslēdz.",
  "5d00760b": "Darbojas caur SSH bez atvērta porta vai jūsu tīklā ar lietotājvārdu un paroli, ko izveido <code>jantar-remote setup</code>. Varat ielaist tikai sava saraksta datorus.",
  "125dec27": "Spraudņi var pievienot informāciju, kuras iegūšana aizņem laiku, un lasīt ar xz, zstd un brotli saspiestus datus.",
- "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">2026. gada 26. decembris</time>"
+ "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">2026. gada 26. decembris</time>",
+ "994520f0": "Izvēlieties savu Jantar",
+ "4384fb62": "Instalētājs jautā, kurus programmu komplektus pievienot: biroja, spēļu, multivides, programmēšanas vai drošības. Atzīmējiet vairākus vai nevienu, ja vēlaties sistēmu tādu, kādu izmēģinājāt. Tie tiek lejupielādēti instalēšanas laikā, tāpēc vispirms pievienojieties tīklam; bez tā Jantar tik un tā tiks instalēts un piedāvās tos vēlāk.",
+ "10d7ee1c": "Jaunums Jantar 0.15 versijā.",
+ "05bfa66e": "Ja Jantar nāk no apt krātuves (Debian un Ubuntu), komplektus var pievienot jebkurā laikā:",
+ "0e30733a": "Pievienot programmu komplektu",
+ "fef0baff": "Live sistēma darbojas atmiņā: saglabātie faili un instalētās programmas pazūd, izslēdzot datoru, un Jantar par to atgādina pēc palaišanas. Lai tos saglabātu, brīvajā vietā aiz attēla izveidojiet izmaiņu nodalījumu ar etiķeti <code>persistence</code> un failu <code>persistence.conf</code>, kurā rakstīts <code>/ union</code>. Pēc tam sāknēšanas izvēlnē izvēlieties <em>More languages, safe mode</em> → <em>Keep changes on the stick</em>.",
+ "03d6b25a": "Live attēls un instalētājs",
+ "7c399d97": "<strong>Programmu komplekti instalētājā</strong>: birojs, spēles, multivide, programmēšana un drošība, cik vien vēlaties. Bez tīkla Jantar tos piedāvā pēc pieteikšanās.",
+ "56f4df5f": "Jauna sāknēšanas izvēlne ar dzintaru attēlā.",
+ "78fc0226": "Steam var instalēt sistēmā, kas instalēta no live attēla."
 }

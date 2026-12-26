@@ -284,7 +284,6 @@
  "cf7ba28b": "Meniu pasirinkite kalbą. Darbalaukis pasileidžia pats; naudotojo slaptažodis yra <code>live</code>.",
  "fce33232": "Įrašyti į USB atmintinę",
  "abcf24b4": "Pakeitimų išsaugojimas atmintinėje",
- "510817b6": "Live sistema veikia atmintyje: išsaugoti failai ir įdiegtos programos dingsta išjungus kompiuterį, ir Jantar tai primena po paleidimo. Norėdami juos išsaugoti, laisvoje vietoje už atvaizdo sukurkite pakeitimų skaidinį su žyme <code>persistence</code> ir failu <code>persistence.conf</code>, kuriame parašyta <code>/ union</code>. Tada įkrovos meniu pasirinkite <em>More languages / safe mode</em> → <em>Jantar (persistence…)</em>.",
  "1c4e6203": "Pakeitimų skaidinys (įrašius atvaizdą)",
  "a1197e02": "0.12.0 <time datetime=\"2026-12-13\">2026 m. gruodžio 13 d.</time>",
  "211a2a2d": "<strong>Gyvas atvaizdas</strong>: įrašykite jį į USB atmintuką ir paleiskite Jantar iš jo savo kalba, neliesdami kompiuterio disko. Žr. <a href=\"install.html#live\">Įdiegimas</a>.",
@@ -453,5 +452,15 @@
  "f3ebbcb2": "<strong>Jūsų ekranas kitame kompiuteryje</strong> per VNC, atskirame pakete <code>jantar-remote</code>, kurio niekas neįdiegia už jus. Du spustelėjimai skydelyje įjungia, vienas išjungia.",
  "5d00760b": "Veikia per SSH be atviro prievado arba jūsų tinkle su prisijungimo vardu ir slaptažodžiu, kuriuos sukuria <code>jantar-remote setup</code>. Galite įleisti tik savo sąrašo kompiuterius.",
  "125dec27": "Papildiniai gali pridėti informaciją, kurią surasti užtrunka, ir skaityti xz, zstd bei brotli suglaudintus duomenis.",
- "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">2026 m. gruodžio 26 d.</time>"
+ "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">2026 m. gruodžio 26 d.</time>",
+ "994520f0": "Pasirinkite savo „Jantar“",
+ "4384fb62": "Diegimo programa klausia, kokius programų rinkinius pridėti: biuro, žaidimų, multimedijos, programavimo ar saugumo. Pažymėkite kelis arba nė vieno, jei norite tokios sistemos, kokią išbandėte. Jie atsisiunčiami diegimo metu, todėl pirma prisijunkite prie tinklo; be jo „Jantar“ vis tiek bus įdiegtas ir pasiūlys juos vėliau.",
+ "10d7ee1c": "Nauja „Jantar“ 0.15 versijoje.",
+ "05bfa66e": "Kai „Jantar“ įdiegtas iš apt saugyklos („Debian“ ir „Ubuntu“), rinkinius galima pridėti bet kada:",
+ "0e30733a": "Pridėti programų rinkinį",
+ "fef0baff": "Live sistema veikia atmintyje: išsaugoti failai ir įdiegtos programos dingsta išjungus kompiuterį, ir Jantar tai primena po paleidimo. Norėdami juos išsaugoti, laisvoje vietoje už atvaizdo sukurkite pakeitimų skaidinį su žyme <code>persistence</code> ir failu <code>persistence.conf</code>, kuriame parašyta <code>/ union</code>. Tada įkrovos meniu pasirinkite <em>More languages, safe mode</em> → <em>Keep changes on the stick</em>.",
+ "03d6b25a": "„Live“ atvaizdis ir diegimo programa",
+ "7c399d97": "<strong>Programų rinkiniai diegimo programoje</strong>: biuras, žaidimai, multimedija, programavimas ir saugumas, kiek tik norite. Jei nėra tinklo, „Jantar“ juos pasiūlo prisijungus.",
+ "56f4df5f": "Naujas paleidimo meniu su gintaru paveikslėlyje.",
+ "78fc0226": "„Steam“ galima įdiegti sistemoje, įdiegtoje iš „live“ atvaizdžio."
 }

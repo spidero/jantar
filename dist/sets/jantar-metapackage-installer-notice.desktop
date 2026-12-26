@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Jantar: sets of programs
+Comment=Reminds you of the programs chosen in the installer that could not be installed then
+Exec=jantar-metapackage-installer notice
+Icon=system-software-install
+NoDisplay=true
+OnlyShowIn=jantar;

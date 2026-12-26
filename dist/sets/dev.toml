@@ -1,0 +1,9 @@
+# A set of programs: the package jantar-metapackage-dev (tools/sets.py, format: office.toml).
+order = 4
+icon = "applications-development"
+packages = ["git", "build-essential", "kate", "docker.io", "python3-venv", "rustup"]
+l10n = []
+download = 450
+disk = 1900
+name = { en = "Programming", pl = "Programowanie", de = "Programmierung", es = "Programación", fr = "Programmation", lt = "Programavimas", lv = "Programmēšana", et = "Programmeerimine", nb = "Programmering" }
+description = { en = "Git, compilers, the Kate editor, Docker, Python and Rust", pl = "Git, kompilatory, edytor Kate, Docker, Python i Rust", de = "Git, Compiler, der Editor Kate, Docker, Python und Rust", es = "Git, compiladores, el editor Kate, Docker, Python y Rust", fr = "Git, compilateurs, l’éditeur Kate, Docker, Python et Rust", lt = "Git, kompiliatoriai, redaktorius Kate, Docker, Python ir Rust", lv = "Git, kompilatori, redaktors Kate, Docker, Python un Rust", et = "Git, kompilaatorid, redaktor Kate, Docker, Python ja Rust", nb = "Git, kompilatorer, redigeringsprogrammet Kate, Docker, Python og Rust" }

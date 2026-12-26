@@ -284,7 +284,6 @@
  "cf7ba28b": "Choisissez votre langue dans le menu. Le bureau démarre tout seul ; le mot de passe de l’utilisateur est <code>live</code>.",
  "fce33232": "Écrire sur une clé USB",
  "abcf24b4": "Conserver les modifications sur la clé",
- "510817b6": "Le système live fonctionne en mémoire : les fichiers enregistrés et les programmes installés disparaissent à l’arrêt de l’ordinateur, et Jantar le rappelle au démarrage. Pour les garder, créez dans l’espace libre après l’image une partition pour les modifications, nommée <code>persistence</code>, avec un fichier <code>persistence.conf</code> contenant <code>/ union</code>. Choisissez ensuite <em>More languages / safe mode</em> → <em>Jantar (persistence…)</em> dans le menu de démarrage.",
  "1c4e6203": "Une partition pour les modifications (après avoir écrit l’image)",
  "a1197e02": "0.12.0 <time datetime=\"2026-12-13\">13 décembre 2026</time>",
  "211a2a2d": "<strong>Une image live</strong> : écrivez-la sur une clé USB et démarrez Jantar depuis celle-ci, dans votre langue, sans toucher au disque de l'ordinateur. Voir <a href=\"install.html#live\">Installer</a>.",
@@ -453,5 +452,15 @@
  "f3ebbcb2": "<strong>Votre écran sur un autre ordinateur</strong>, par VNC, dans un paquet à part, <code>jantar-remote</code>, que rien n’installe pour vous. Deux clics sur le panneau l’activent, un seul l’arrête.",
  "5d00760b": "Il passe par SSH sans port ouvert, ou par votre réseau avec l’identifiant et le mot de passe que crée <code>jantar-remote setup</code>. Vous pouvez n’autoriser que les ordinateurs de votre liste.",
  "125dec27": "Les plugins peuvent ajouter des détails longs à obtenir et lire des données compressées avec xz, zstd et brotli.",
- "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">26 décembre 2026</time>"
+ "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">26 décembre 2026</time>",
+ "994520f0": "Choisissez votre Jantar",
+ "4384fb62": "L’installateur demande quels ensembles de programmes ajouter : bureautique, jeux, multimédia, programmation ou sécurité. Cochez-en plusieurs, ou aucun pour garder le système tel que vous l’avez essayé. Ils sont téléchargés pendant l’installation : connectez-vous d’abord à un réseau ; sans réseau, Jantar est installé quand même et les propose plus tard.",
+ "10d7ee1c": "Nouveau dans Jantar 0.15.",
+ "05bfa66e": "Quand Jantar vient du dépôt apt (Debian et Ubuntu), on peut ajouter des ensembles à tout moment :",
+ "0e30733a": "Ajouter un ensemble de programmes",
+ "fef0baff": "Le système live fonctionne en mémoire : les fichiers enregistrés et les programmes installés disparaissent à l’arrêt de l’ordinateur, et Jantar le rappelle au démarrage. Pour les garder, créez dans l’espace libre après l’image une partition pour les modifications, nommée <code>persistence</code>, avec un fichier <code>persistence.conf</code> contenant <code>/ union</code>. Choisissez ensuite <em>More languages, safe mode</em> → <em>Keep changes on the stick</em> dans le menu de démarrage.",
+ "03d6b25a": "Image live et installateur",
+ "7c399d97": "<strong>Ensembles de programmes dans l’installateur</strong> : bureautique, jeux, multimédia, programmation et sécurité, autant que vous voulez. Sans réseau, Jantar les propose après la connexion à la session.",
+ "56f4df5f": "Un nouveau menu de démarrage, avec de l’ambre sur l’image.",
+ "78fc0226": "Steam peut être installé sur un système installé depuis l’image live."
 }

@@ -284,7 +284,6 @@
  "cf7ba28b": "Velg språk i menyen. Skrivebordet starter av seg selv; brukerens passord er <code>live</code>.",
  "fce33232": "Skriv til en minnepinne",
  "abcf24b4": "Behold endringer på minnepinnen",
- "510817b6": "Live-systemet kjører i minnet: filer du lagrer og programmer du installerer forsvinner når datamaskinen slås av, og Jantar sier fra om det etter oppstart. For å beholde dem, lag en partisjon for endringer med etiketten <code>persistence</code> i den ledige plassen etter bildet, med en fil <code>persistence.conf</code> som sier <code>/ union</code>. Velg så <em>More languages / safe mode</em> → <em>Jantar (persistence…)</em> i oppstartsmenyen.",
  "1c4e6203": "En partisjon for endringer (etter at bildet er skrevet)",
  "a1197e02": "0.12.0 <time datetime=\"2026-12-13\">13. desember 2026</time>",
  "211a2a2d": "<strong>Et live-bilde</strong>: skriv det til en minnepinne og start Jantar fra den, på ditt språk, uten å røre datamaskinens disk. Se <a href=\"install.html#live\">Installer</a>.",
@@ -453,5 +452,15 @@
  "f3ebbcb2": "<strong>Skjermen din på en annen datamaskin</strong>, over VNC, i en egen pakke, <code>jantar-remote</code>, som ingenting installerer for deg. To klikk på panelet slår på, ett slår av.",
  "5d00760b": "Det går gjennom SSH uten åpen port, eller på nettverket ditt med brukernavnet og passordet som <code>jantar-remote setup</code> lager. Du kan slippe inn bare maskinene på listen din.",
  "125dec27": "Programtillegg kan legge til detaljer som tar tid å finne, og lese data pakket med xz, zstd og brotli.",
- "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">26. desember 2026</time>"
+ "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">26. desember 2026</time>",
+ "994520f0": "Velg din Jantar",
+ "4384fb62": "Installasjonsprogrammet spør hvilke programsett som skal legges til: kontor, spill, multimedia, programmering eller sikkerhet. Kryss av for flere, eller ingen for systemet slik du prøvde det. De lastes ned under installasjonen, så koble til et nettverk først; uten nettverk installeres Jantar likevel og tilbyr dem senere.",
+ "10d7ee1c": "Nytt i Jantar 0.15.",
+ "05bfa66e": "Når Jantar kommer fra apt-kildene (Debian og Ubuntu), kan sett legges til når som helst:",
+ "0e30733a": "Legg til et programsett",
+ "fef0baff": "Live-systemet kjører i minnet: filer du lagrer og programmer du installerer forsvinner når datamaskinen slås av, og Jantar sier fra om det etter oppstart. For å beholde dem, lag en partisjon for endringer med etiketten <code>persistence</code> i den ledige plassen etter bildet, med en fil <code>persistence.conf</code> som sier <code>/ union</code>. Velg så <em>More languages, safe mode</em> → <em>Keep changes on the stick</em> i oppstartsmenyen.",
+ "03d6b25a": "Live-bilde og installasjonsprogram",
+ "7c399d97": "<strong>Programsett i installasjonsprogrammet</strong>: kontor, spill, multimedia, programmering og sikkerhet, så mange du vil. Uten nettverk tilbyr Jantar dem etter at du har logget inn.",
+ "56f4df5f": "En ny oppstartsmeny, med rav på bildet.",
+ "78fc0226": "Steam kan installeres på et system som er installert fra live-bildet."
 }

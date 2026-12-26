@@ -262,12 +262,22 @@ or `sudo dd if=jantar-live-VERSION-amd64.iso of=/dev/sdX bs=4M oflag=sync status
 
 It runs in memory, so changes go at power-off (the shell says so). To keep them, add a partition
 labelled `persistence` after the image with a `persistence.conf` saying `/ union`, and start the
-*persistence* entry under *More languages / safe mode*:
+*Keep changes on the stick* entry under *More languages, safe mode*:
 
 ```
 echo ',,L' | sudo sfdisk --append /dev/sdX
 sudo mkfs.ext4 -L persistence /dev/sdX4
 sudo mount /dev/sdX4 /mnt && echo '/ union' | sudo tee /mnt/persistence.conf && sudo umount /mnt
+```
+
+The installer asks which sets of programs to add (from 0.15): office, games, multimedia, programming or
+security, any number of them. They are downloaded while the system installs; without a network it is
+installed anyway and offers them later. On an installed Debian or Ubuntu with Jantar's apt repository:
+
+```
+sudo apt install jantar-metapackage-installer
+jantar-metapackage-installer list
+sudo jantar-metapackage-installer install office
 ```
 
 The image is built with live-build: `tools/live.sh build` (configuration in `dist/live`).

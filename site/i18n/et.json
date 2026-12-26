@@ -284,7 +284,6 @@
  "cf7ba28b": "Valige menüüs keel. Töölaud käivitub ise; kasutaja parool on <code>live</code>.",
  "fce33232": "USB-pulgale kirjutamine",
  "abcf24b4": "Muudatuste säilitamine pulgal",
- "510817b6": "Live-süsteem töötab mälus: salvestatud failid ja paigaldatud programmid kaovad arvuti väljalülitamisel ning Jantar tuletab seda pärast käivitumist meelde. Nende säilitamiseks looge tõmmise järel olevasse vabasse ruumi muudatuste partitsioon sildiga <code>persistence</code> ja failiga <code>persistence.conf</code>, mille sisu on <code>/ union</code>. Seejärel valige alglaadimismenüüs <em>More languages / safe mode</em> → <em>Jantar (persistence…)</em>.",
  "1c4e6203": "Muudatuste partitsioon (pärast tõmmise kirjutamist)",
  "a1197e02": "0.12.0 <time datetime=\"2026-12-13\">13. detsember 2026</time>",
  "211a2a2d": "<strong>Live-tõmmis</strong>: kirjuta see USB-pulgale ja käivita Jantar sealt oma keeles, arvuti kettale puutumata. Vaata <a href=\"install.html#live\">Paigaldamine</a>.",
@@ -453,5 +452,15 @@
  "f3ebbcb2": "<strong>Sinu ekraan teises arvutis</strong> VNC kaudu, eraldi paketis <code>jantar-remote</code>, mida miski sinu eest ei paigalda. Kaks klõpsu paneelil lülitab sisse, üks välja.",
  "5d00760b": "See töötab SSH kaudu ilma avatud pordita või sinu võrgus kasutajanime ja parooliga, mille loob <code>jantar-remote setup</code>. Võid lubada ainult oma loendi arvutid.",
  "125dec27": "Pluginad saavad lisada üksikasju, mille leidmine võtab aega, ning lugeda xz, zstd ja brotli abil pakitud andmeid.",
- "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">26. detsember 2026</time>"
+ "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">26. detsember 2026</time>",
+ "994520f0": "Vali oma Jantar",
+ "4384fb62": "Paigaldaja küsib, millised programmikomplektid lisada: kontor, mängud, multimeedia, programmeerimine või turvalisus. Märgi mitu või mitte ühtegi, kui soovid süsteemi sellisena, nagu seda proovisid. Need laaditakse alla paigaldamise ajal, seega loo enne võrguühendus; ilma selleta paigaldatakse Jantar ikkagi ja pakub neid hiljem.",
+ "10d7ee1c": "Uus Jantari versioonis 0.15.",
+ "05bfa66e": "Kui Jantar pärineb apt-hoidlast (Debian ja Ubuntu), saab komplekte lisada igal ajal:",
+ "0e30733a": "Lisa programmikomplekt",
+ "fef0baff": "Live-süsteem töötab mälus: salvestatud failid ja paigaldatud programmid kaovad arvuti väljalülitamisel ning Jantar tuletab seda pärast käivitumist meelde. Nende säilitamiseks looge tõmmise järel olevasse vabasse ruumi muudatuste partitsioon sildiga <code>persistence</code> ja failiga <code>persistence.conf</code>, mille sisu on <code>/ union</code>. Seejärel valige alglaadimismenüüs <em>More languages, safe mode</em> → <em>Keep changes on the stick</em>.",
+ "03d6b25a": "Live-tõmmis ja paigaldaja",
+ "7c399d97": "<strong>Programmikomplektid paigaldajas</strong>: kontor, mängud, multimeedia, programmeerimine ja turvalisus, nii palju kui soovid. Võrguta pakub Jantar neid pärast sisselogimist.",
+ "56f4df5f": "Uus alglaadimismenüü, pildil merevaik.",
+ "78fc0226": "Steami saab paigaldada süsteemi, mis on paigaldatud live-tõmmiselt."
 }

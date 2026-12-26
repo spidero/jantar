@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Build Jantar packages (.deb and .rpm) from the files in dist/layout.txt (jantar) and
 # dist/layout-amber.txt (jantar-amber, the file manager) and dist/layout-remote.txt
-# (jantar-remote, the remote desktop plugin), installed under /usr.
+# (jantar-remote, the remote desktop plugin), installed under /usr. On amd64 also the .deb of
+# the sets of programs, for every architecture: jantar-metapackage-installer and the
+# (empty) jantar-metapackage-ID.
 #
 #   tools/package.sh [--channel stable|nightly] [--no-build] [--out DIR] [--deb-only|--rpm-only]
 #   tools/package.sh [--channel stable|nightly] --version    only print the version
@@ -32,7 +34,7 @@ while [[ $# -gt 0 ]]; do
         --deb-only) RPM=0 ;;
         --rpm-only) DEB=0 ;;
         --version) PRINT_VERSION=1 ;;
-        -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -156,6 +158,46 @@ CONTROL
     file=$OUT/jantar-remote_${VERSION}_$DEB_ARCH.deb
     dpkg-deb --root-owner-group -Zxz --build "$deb" "$file" >/dev/null
     echo "$file"
+
+    # The sets of programs (dist/sets): the same for every architecture, so made once.
+    if [[ $DEB_ARCH == amd64 ]]; then
+        sets=$work/sets
+        stage_layout "$ROOT/dist/layout-sets.txt" "$sets"
+        install -Dm644 "$ROOT/LICENSE" "$sets/usr/share/licenses/jantar-metapackage-installer/LICENSE"
+        deb=$(deb_tree "$sets" jantar-metapackage-installer)
+        echo /etc/xdg/autostart/jantar-metapackage-installer-notice.desktop >"$deb/DEBIAN/conffiles"
+        cat >"$deb/DEBIAN/control" <<CONTROL
+Package: jantar-metapackage-installer
+Version: $VERSION
+Architecture: all
+Maintainer: Piotr Skwarna <piotr@skwarna.eu>
+Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
+Recommends: libnotify-bin
+Section: admin
+Priority: optional
+Homepage: https://github.com/spidero/jantar
+Description: sets of programs for the Jantar shell
+ Installs programs for the office, games, multimedia, programming or security
+ in one go: "sudo jantar-metapackage-installer install office".
+ "jantar-metapackage-installer list" shows the sets.
+ .
+ Installing this package brings in none of them.
+CONTROL
+        file=$OUT/jantar-metapackage-installer_${VERSION}_all.deb
+        dpkg-deb --root-owner-group -Zxz --build "$deb" "$file" >/dev/null
+        echo "$file"
+        ids=$(python3 "$ROOT/tools/sets.py" ids)
+        for id in $ids; do
+            deb=$work/deb-set-$id
+            doc=$deb/usr/share/doc/jantar-metapackage-$id
+            mkdir -p "$doc" "$deb/DEBIAN"
+            echo "Part of Jantar, GPL-3.0-or-later: /usr/share/common-licenses/GPL-3" >"$doc/copyright"
+            python3 "$ROOT/tools/sets.py" control "$id" "$VERSION" >"$deb/DEBIAN/control"
+            file=$OUT/jantar-metapackage-${id}_${VERSION}_all.deb
+            dpkg-deb --root-owner-group -Zxz --build "$deb" "$file" >/dev/null
+            echo "$file"
+        done
+    fi
 
     deb=$(deb_tree "$stage" jantar)
     # Files in /etc are the administrator's to change: dpkg keeps their changes.

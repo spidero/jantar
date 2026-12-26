@@ -3,7 +3,8 @@
 componentName:   jantar
 welcomeStyleCalamares: true
 welcomeExpandingLogo: true
-windowExpanding: normal
+# Not taller for a long summary: its buttons would go under the panel. It scrolls instead.
+windowExpanding: noexpand
 windowSize: 860px,600px
 windowPlacement: center
 

@@ -284,7 +284,6 @@
  "cf7ba28b": "Wählen Sie im Menü Ihre Sprache. Der Desktop startet von selbst; das Passwort des Benutzers ist <code>live</code>.",
  "fce33232": "Auf einen USB-Stick schreiben",
  "abcf24b4": "Änderungen auf dem Stick behalten",
- "510817b6": "Das Live-System läuft im Arbeitsspeicher: Gespeicherte Dateien und installierte Programme sind nach dem Ausschalten weg, und Jantar weist nach dem Start darauf hin. Um sie zu behalten, legen Sie im freien Platz hinter dem Image eine Partition für Änderungen mit der Bezeichnung <code>persistence</code> an, mit einer Datei <code>persistence.conf</code>, die <code>/ union</code> enthält. Wählen Sie dann im Bootmenü <em>More languages / safe mode</em> → <em>Jantar (persistence…)</em>.",
  "1c4e6203": "Eine Partition für Änderungen (nach dem Schreiben des Images)",
  "a1197e02": "0.12.0 <time datetime=\"2026-12-13\">13. Dezember 2026</time>",
  "211a2a2d": "<strong>Ein Live-Abbild</strong>: auf einen USB-Stick schreiben und Jantar davon starten, in deiner Sprache, ohne die Festplatte des Rechners anzurühren. Siehe <a href=\"install.html#live\">Installation</a>.",
@@ -453,5 +452,15 @@
  "f3ebbcb2": "<strong>Ihr Bildschirm auf einem anderen Computer</strong>, über VNC, in einem eigenen Paket, <code>jantar-remote</code>, das nichts für Sie installiert. Zwei Klicks in der Leiste schalten ein, einer aus.",
  "5d00760b": "Es geht über SSH ohne offenen Port oder in Ihrem Netz mit Benutzername und Passwort, die <code>jantar-remote setup</code> anlegt. Sie können nur die Computer Ihrer Liste zulassen.",
  "125dec27": "Plugins können Details nachliefern, die etwas dauern, und mit xz, zstd und brotli gepackte Daten lesen.",
- "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">26. Dezember 2026</time>"
+ "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">26. Dezember 2026</time>",
+ "994520f0": "Wählen Sie Ihr Jantar",
+ "4384fb62": "Das Installationsprogramm fragt, welche Programmpakete hinzukommen sollen: Büro, Spiele, Multimedia, Programmierung oder Sicherheit. Wählen Sie mehrere oder keines, wenn Sie das System so wollen, wie Sie es ausprobiert haben. Sie werden während der Installation heruntergeladen, verbinden Sie sich also vorher mit einem Netzwerk; ohne Netzwerk wird Jantar trotzdem installiert und bietet sie später an.",
+ "10d7ee1c": "Neu in Jantar 0.15.",
+ "05bfa66e": "Sobald Jantar aus dem apt-Repository kommt (Debian und Ubuntu), lassen sich Pakete jederzeit hinzufügen:",
+ "0e30733a": "Ein Programmpaket hinzufügen",
+ "fef0baff": "Das Live-System läuft im Arbeitsspeicher: Gespeicherte Dateien und installierte Programme sind nach dem Ausschalten weg, und Jantar weist nach dem Start darauf hin. Um sie zu behalten, legen Sie im freien Platz hinter dem Image eine Partition für Änderungen mit der Bezeichnung <code>persistence</code> an, mit einer Datei <code>persistence.conf</code>, die <code>/ union</code> enthält. Wählen Sie dann im Bootmenü <em>More languages, safe mode</em> → <em>Keep changes on the stick</em>.",
+ "03d6b25a": "Live-Image und Installer",
+ "7c399d97": "<strong>Programmpakete im Installer</strong>: Büro, Spiele, Multimedia, Programmieren und Sicherheit, so viele du möchtest. Ohne Netzwerk bietet Jantar sie nach dem Anmelden an.",
+ "56f4df5f": "Ein neues Bootmenü mit Bernstein im Bild.",
+ "78fc0226": "Steam lässt sich auf einem System installieren, das vom Live-Image installiert wurde."
 }

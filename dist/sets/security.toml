@@ -1,0 +1,11 @@
+# A set of programs: the package jantar-metapackage-security (tools/sets.py, format: office.toml).
+order = 5
+icon = "security-high"
+packages = ["nmap", "wireshark", "aircrack-ng", "john", "hashcat", "sqlmap", "nikto", "gobuster", "hydra", "netcat-openbsd", "tcpdump"]
+l10n = []
+# nikto is in Debian's non-free.
+components = ["non-free"]
+download = 440
+disk = 2200
+name = { en = "Security", pl = "Bezpieczeństwo", de = "Sicherheit", es = "Seguridad", fr = "Sécurité", lt = "Saugumas", lv = "Drošība", et = "Turvalisus", nb = "Sikkerhet" }
+description = { en = "Tools for testing your own networks and systems: nmap, Wireshark, aircrack-ng, John, hashcat, sqlmap and more", pl = "Narzędzia do testowania własnych sieci i systemów: nmap, Wireshark, aircrack-ng, John, hashcat, sqlmap i inne", de = "Werkzeuge zum Testen eigener Netze und Systeme: nmap, Wireshark, aircrack-ng, John, hashcat, sqlmap und mehr", es = "Herramientas para probar tus propias redes y sistemas: nmap, Wireshark, aircrack-ng, John, hashcat, sqlmap y más", fr = "Outils pour tester vos propres réseaux et systèmes : nmap, Wireshark, aircrack-ng, John, hashcat, sqlmap et d’autres", lt = "Įrankiai savo tinklams ir sistemoms tikrinti: nmap, Wireshark, aircrack-ng, John, hashcat, sqlmap ir kiti", lv = "Rīki savu tīklu un sistēmu pārbaudei: nmap, Wireshark, aircrack-ng, John, hashcat, sqlmap un citi", et = "Tööriistad oma võrkude ja süsteemide testimiseks: nmap, Wireshark, aircrack-ng, John, hashcat, sqlmap ja muud", nb = "Verktøy for å teste egne nettverk og systemer: nmap, Wireshark, aircrack-ng, John, hashcat, sqlmap og mer" }

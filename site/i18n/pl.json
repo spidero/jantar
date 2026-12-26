@@ -284,7 +284,6 @@
  "cf7ba28b": "Wybierz język w menu. Pulpit uruchomi się sam; hasło użytkownika to <code>live</code>.",
  "fce33232": "Zapis na pendrive",
  "abcf24b4": "Zachowanie zmian na pendrivie",
- "510817b6": "System live działa w pamięci: zapisane pliki i zainstalowane programy znikają po wyłączeniu komputera, o czym Jantar przypomina po starcie. Żeby je zachować, dodaj na pendrivie, w wolnym miejscu za obrazem, partycję na zmiany z etykietą <code>persistence</code> i plikiem <code>persistence.conf</code> o treści <code>/ union</code>. Potem w menu rozruchu wybierz <em>More languages / safe mode</em> → <em>Jantar (persistence…)</em>.",
  "1c4e6203": "Partycja na zmiany (po zapisaniu obrazu)",
  "a1197e02": "0.12.0 <time datetime=\"2026-12-13\">13 grudnia 2026</time>",
  "211a2a2d": "<strong>Obraz live</strong>: nagraj go na pendrive'a i uruchom z niego Jantara w swoim języku, bez ruszania dysku komputera. Zobacz <a href=\"install.html#live\">Instalacja</a>.",
@@ -453,5 +452,15 @@
  "f3ebbcb2": "<strong>Twój ekran na innym komputerze</strong>, przez VNC, w osobnej paczce <code>jantar-remote</code>, której nic nie instaluje za ciebie. Dwa kliknięcia na panelu włączają, jedno wyłącza.",
  "5d00760b": "Działa przez SSH bez otwartego portu albo w twojej sieci, z loginem i hasłem, które tworzy <code>jantar-remote setup</code>. Możesz wpuszczać tylko komputery z własnej listy.",
  "125dec27": "Pluginy mogą dodawać szczegóły, których ustalenie chwilę trwa, i czytać dane spakowane przez xz, zstd i brotli.",
- "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">26 grudnia 2026</time>"
+ "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">26 grudnia 2026</time>",
+ "994520f0": "Wybierz swojego Jantara",
+ "4384fb62": "Instalator pyta, które zestawy programów dodać: biuro, gry, multimedia, programowanie czy bezpieczeństwo. Zaznacz kilka albo żadnego, jeśli chcesz system taki, jak podczas próby. Zestawy pobierają się w czasie instalacji, więc najpierw połącz się z siecią; bez niej Jantar i tak się zainstaluje, a zestawy zaproponuje później.",
+ "10d7ee1c": "Nowość w Jantarze 0.15.",
+ "05bfa66e": "Gdy Jantar pochodzi z repozytorium apt (Debian i Ubuntu), zestawy można dodać w każdej chwili:",
+ "0e30733a": "Dodaj zestaw programów",
+ "fef0baff": "System live działa w pamięci: zapisane pliki i zainstalowane programy znikają po wyłączeniu komputera, o czym Jantar przypomina po starcie. Żeby je zachować, dodaj na pendrivie, w wolnym miejscu za obrazem, partycję na zmiany z etykietą <code>persistence</code> i plikiem <code>persistence.conf</code> o treści <code>/ union</code>. Potem w menu rozruchu wybierz <em>More languages, safe mode</em> → <em>Keep changes on the stick</em>.",
+ "03d6b25a": "Obraz live i instalator",
+ "7c399d97": "<strong>Zestawy programów w instalatorze</strong>: biuro, gry, multimedia, programowanie i bezpieczeństwo, dowolnie wiele naraz. Bez internetu Jantar zaproponuje je po zalogowaniu.",
+ "56f4df5f": "Nowe menu startowe z bursztynem na zdjęciu.",
+ "78fc0226": "W systemie zainstalowanym z obrazu live można zainstalować Steama."
 }
