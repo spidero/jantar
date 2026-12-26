@@ -443,5 +443,8 @@
  "7bfd7fc1": "Sesijas procesu proporcionālais kopas izmērs (PSS), mērīts Ubuntu 26.04: Jantar 0.14 (ar polkit aģentu) un GNOME 2026-12-26, pārējās 2026-12-06. Fluxbox mērīts tikai ar rīkjoslu, GNOME, MATE un LXQt – ar pamata pakotnēm. Sīkāk – <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
  "18d8b5c9": "Paneli, izvēlni un fonu zīmē viena maza programma, kas nenoslogo procesoru, kamēr to neizmantojat. Visai sesijai kopā ar kompozitoru vajag ap 80&nbsp;MB atmiņas.",
  "bd8dfa3b": "Kopējiet un pārvietojiet failus starp divām mapēm blakus ar peli vai taustiņiem, ko varbūt pazīstat no Total Commander. Arhīvi atveras kā mapes, un jūsu serveri tāpat.",
- "17b8d617": "Sānjosla rāda zem kursora esošā faila informāciju. <a href=\"features.html#amber\">Vairāk par Amber</a>."
+ "17b8d617": "Sānjosla rāda zem kursora esošā faila informāciju. <a href=\"features.html#amber\">Vairāk par Amber</a>.",
+ "d46e29af": "Attālā darbvirsma, tikai ja to vēlaties",
+ "543fbe61": "Pakotne <code>jantar-remote</code> pievieno logrīku, kas rāda jūsu ekrānu VNC skatītājā. Drošības dēļ tā ir atsevišķa: neviena cita pakotne to neinstalē, un instalēšana neko neieslēdz. Divi klikšķi to ieslēdz, viens izslēdz, un tā beidzas kopā ar logrīku un Jantar.",
+ "e1137b4d": "Pēc noklusējuma neviens ports nav atvērts: piekļūst ar jūsu SSH pieteikšanos. Atvēršanai tīklam vajag paroli, šifrēšanu un atslēgu. Soļi aprakstīti <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">spraudņu rokasgrāmatā</a>."
 }

@@ -111,6 +111,8 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   wallpaper. Window title bars, borders, labwc's menus and the window switcher take the same colors
   (or an installed labwc/Openbox theme), with rounded corners and shadows. One mouse pointer theme and size
   (Breeze at 24 pixels by default) for the desktop and every program.
+- **Remote desktop:** your screen over VNC, in a package of its own (`jantar-remote`) that nothing installs for
+  you: [off until you turn it on](docs/plugins.md#remote-desktop-a-package-of-its-own), through SSH by default.
 - **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins and the file manager.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.

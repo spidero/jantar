@@ -5,7 +5,8 @@
 #   tools/install.sh --no-build   install the existing release build
 #   tools/install.sh --uninstall  remove everything installed here
 #
-# Installs the files listed in dist/layout.txt and dist/layout-amber.txt (under /usr/local, the session file in
+# Installs the files listed in dist/layout.txt and dist/layout-amber.txt, not the remote desktop plugin
+# (dist/layout-remote.txt, a choice of its own), under /usr/local (the session file in
 # /usr/share/wayland-sessions). Requires labwc (apt install labwc); the plugin catalog
 # needs curl and gpgv. Packages: tools/package.sh.
 set -euo pipefail
@@ -19,7 +20,7 @@ for arg in "$@"; do
     case "$arg" in
         --no-build) BUILD=0 ;;
         --uninstall) UNINSTALL=1 ;;
-        -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
         *) echo "unknown option: $arg" >&2; exit 2 ;;
     esac
 done

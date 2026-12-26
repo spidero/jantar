@@ -22,9 +22,9 @@ use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use mlua::chunk::ChunkMode;
@@ -100,6 +100,122 @@ pub type DoneSink = Arc<dyn Fn(Done) + Send + Sync>;
 /// Starts a program for `jantar.spawn` (a `sh -c` command), in the owner's way.
 pub type SpawnSink = Box<dyn Fn(String) + Send>;
 
+/// The one long-running program a plugin may own (`jantar.service`), such as a server.
+///
+/// It lives as long as the load of the plugin that started it, never longer: it is killed
+/// with its process group when the plugin stops it, is turned off, reloaded or removed
+/// ([`Service::close`]), and by the kernel when the thread that started it ends, so also
+/// when the owner crashes (then only the program itself, so a command should `exec` it).
+/// SIGKILL, so that it cannot be ignored.
+#[derive(Clone, Default)]
+pub struct Service(Arc<Mutex<Slot>>);
+
+#[derive(Default)]
+struct Slot {
+    child: Option<(u64, Child)>,
+    started: u64,
+    /// Nothing may start any more.
+    closed: bool,
+}
+
+impl Service {
+    fn slot(&self) -> MutexGuard<'_, Slot> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Start `command` (`sh -c`); `ended` gets its exit code if it ends by itself. False
+    /// when one is running already, the service is closed or it did not start.
+    pub fn start(&self, command: &str, ended: impl FnOnce(Option<i32>) + Send + 'static) -> bool {
+        let mut slot = self.slot();
+        if slot.closed || slot.child.is_some() {
+            return false;
+        }
+        // setpriv asks the kernel for the kill; without it nothing starts. The parent is
+        // checked after that: it may have died just before.
+        let spawned = Command::new("setpriv")
+            .args(["--pdeathsig", "KILL", "--", "sh", "-c"])
+            .arg(format!("[ \"$PPID\" = \"$0\" ] || exit 1\n{command}"))
+            .arg(std::process::id().to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn();
+        let child = match spawned {
+            Ok(c) => c,
+            Err(e) => {
+                log::warn!("a plugin's service did not start (setpriv): {e}");
+                return false;
+            }
+        };
+        slot.started += 1;
+        let id = slot.started;
+        let pid = rustix::process::Pid::from_child(&child);
+        slot.child = Some((id, child));
+        drop(slot);
+        let service = self.clone();
+        // Waits for the end without reaping, so the process id stays its own until the
+        // rest of its group is killed.
+        let waiter = std::thread::Builder::new()
+            .name("jantar-plugin-service".into())
+            .spawn(move || {
+                use rustix::process::{WaitId, WaitIdOptions, waitid};
+                let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+                while matches!(waitid(WaitId::Pid(pid), options), Err(rustix::io::Errno::INTR)) {}
+                let mut slot = service.slot();
+                // Not when it was stopped: then it is reaped there.
+                if let Some((_, mut child)) = slot.child.take_if(|(now, _)| *now == id) {
+                    kill_group(&child);
+                    let status = child.wait().ok();
+                    drop(slot);
+                    ended(status.and_then(|s| s.code()));
+                }
+            });
+        if let Err(e) = waiter {
+            log::error!("cannot start a thread for a plugin's service: {e}");
+            self.stop();
+            return false;
+        }
+        true
+    }
+
+    /// Kill the program now; true when one was running. Its `ended` is not called.
+    pub fn stop(&self) -> bool {
+        self.end(false)
+    }
+
+    /// Kill the program and let no other start: the plugin's load is over.
+    pub fn close(&self) {
+        self.end(true);
+    }
+
+    fn end(&self, close: bool) -> bool {
+        let mut slot = self.slot();
+        slot.closed |= close;
+        let Some((_, mut child)) = slot.child.take() else {
+            return false;
+        };
+        kill_group(&child);
+        drop(slot);
+        // Reaped elsewhere: the caller may be the shell's event loop.
+        let _ = std::thread::Builder::new()
+            .name("jantar-plugin-reap".into())
+            .spawn(move || child.wait());
+        true
+    }
+
+    pub fn running(&self) -> bool {
+        self.slot().child.is_some()
+    }
+}
+
+/// Kill a child (not yet waited for, so the id is still its own) and its process group.
+fn kill_group(child: &Child) {
+    if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
+        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    }
+}
+
 /// What an engine is made with.
 pub struct Options {
     /// The plugin's name, in the log and its data directory.
@@ -113,6 +229,8 @@ pub struct Options {
     pub spawn: Option<SpawnSink>,
     /// `jantar.run` and `jantar.fetch`; None: they start nothing (tests).
     pub done: Option<DoneSink>,
+    /// `jantar.service`; None: this owner has no services.
+    pub service: Option<Service>,
 }
 
 impl Options {
@@ -125,6 +243,7 @@ impl Options {
             stopped: Arc::default(),
             spawn: None,
             done: None,
+            service: None,
         }
     }
 }
@@ -153,6 +272,9 @@ struct State {
     spawn: Option<SpawnSink>,
     done: Option<DoneSink>,
     data: Option<PathBuf>,
+    service: Option<Service>,
+    /// Which command id and function get the service's end.
+    service_ended: Option<(u64, Function)>,
 }
 
 /// Instruction budget left for the current call.
@@ -184,6 +306,8 @@ impl Engine {
             spawn: options.spawn,
             done: options.done,
             data: options.data,
+            service: options.service,
+            service_ended: None,
         });
         Ok(Self {
             name: options.name,
@@ -292,6 +416,10 @@ impl Engine {
         if let Some(mut st) = self.lua.app_data_mut::<State>() {
             st.timers.clear();
             st.runs.clear();
+            st.service_ended = None;
+            if let Some(service) = &st.service {
+                service.close();
+            }
         }
     }
 
@@ -317,6 +445,13 @@ impl Engine {
     /// A command started by `jantar.run` or `jantar.fetch` ended: its callback is called.
     /// None when there was nothing to call (the plugin was turned off meanwhile).
     pub fn finish(&mut self, done: Done) -> Option<Result<(), String>> {
+        let ended = self
+            .lua
+            .app_data_mut::<State>()
+            .and_then(|mut st| st.service_ended.take_if(|(id, _)| *id == done.id));
+        if let Some((_, f)) = ended.filter(|_| self.module.is_some()) {
+            return Some(self.invoke(&f, done.code));
+        }
         let f = self
             .lua
             .app_data_mut::<State>()
@@ -342,6 +477,16 @@ impl Engine {
     pub fn set_data_dir(&self, dir: PathBuf) {
         if let Some(mut st) = self.lua.app_data_mut::<State>() {
             st.data = Some(dir);
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if let Some(st) = self.lua.app_data_ref::<State>()
+            && let Some(service) = &st.service
+        {
+            service.close();
         }
     }
 }
@@ -530,6 +675,39 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
                 spawn(command);
             }
             Ok(true)
+        })?,
+    )?;
+    t.set(
+        "service",
+        lua.create_function(|lua, (command, f): (String, Function)| {
+            let (service, done, id) = {
+                let mut st = lua.app_data_mut::<State>().ok_or_else(no_state)?;
+                let (Some(service), Some(done)) = (st.service.clone(), st.done.clone()) else {
+                    return Ok(false);
+                };
+                let id = st.next_run;
+                st.next_run += 1;
+                (service, done, id)
+            };
+            let started = service.start(&command, move |code| {
+                done(Done {
+                    id,
+                    output: String::new(),
+                    code,
+                });
+            });
+            if started && let Some(mut st) = lua.app_data_mut::<State>() {
+                st.service_ended = Some((id, f));
+            }
+            Ok(started)
+        })?,
+    )?;
+    t.set(
+        "service_stop",
+        lua.create_function(|lua, ()| {
+            let mut st = lua.app_data_mut::<State>().ok_or_else(no_state)?;
+            st.service_ended = None;
+            Ok(st.service.as_ref().is_some_and(Service::stop))
         })?,
     )?;
     t.set(
@@ -958,6 +1136,121 @@ mod tests {
         .expect("start");
         assert_eq!(e.call_with::<bool>("go", ()).expect("call"), Some(true));
         assert_eq!(*started.lock().expect("lock"), vec!["true".to_owned()]);
+    }
+
+    fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+        for _ in 0..250 {
+            if ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("{what}");
+    }
+
+    /// Neither running nor a zombie.
+    fn gone(pid: &str) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| s.contains(") Z "))
+    }
+
+    /// A service that writes its id and its child's to a file, then sleeps.
+    fn sleeper(name: &str) -> (PathBuf, String) {
+        let file = std::env::temp_dir().join(format!("jantar-service-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let f = file.display();
+        let command = format!("sleep 300 & echo \"$$ $!\" >'{f}.new'; mv '{f}.new' '{f}'; wait");
+        (file, command)
+    }
+
+    fn pids(file: &Path) -> Vec<String> {
+        wait_for("the service runs", || file.exists());
+        let text = std::fs::read_to_string(file).expect("the ids");
+        let _ = std::fs::remove_file(file);
+        text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    fn all_gone(pids: &[String]) {
+        assert_eq!(pids.len(), 2);
+        wait_for("the service and its child are killed", || {
+            pids.iter().all(|p| gone(p))
+        });
+    }
+
+    #[test]
+    fn a_service_ends_when_stopped_or_closed() {
+        let service = Service::default();
+        let (file, command) = sleeper("stop");
+        assert!(service.start(&command, |_| panic!("a stopped service does not report")));
+        assert!(!service.start("true", |_| {}), "one at a time");
+        let first = pids(&file);
+        assert!(service.running() && service.stop() && !service.running());
+        all_gone(&first);
+        assert!(service.start(&command, |_| panic!("nor a closed one")));
+        let second = pids(&file);
+        service.close();
+        all_gone(&second);
+        assert!(!service.start("true", |_| {}), "nothing starts after close");
+    }
+
+    #[test]
+    fn a_service_ends_with_the_thread_that_started_it() {
+        let service = Service::default();
+        let (file, command) = sleeper("thread");
+        let own = service.clone();
+        // The thread waits until the service runs, then ends without stopping it.
+        let ids = std::thread::spawn(move || {
+            assert!(own.start(&command, |_| {}));
+            pids(&file)
+        })
+        .join()
+        .expect("the thread");
+        // The kernel kills the service; its child goes with the group once that is seen.
+        all_gone(&ids);
+    }
+
+    fn with_service(code: &str) -> (Engine, Service, std::sync::mpsc::Receiver<Done>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let service = Service::default();
+        let mut options = Options::new("test", Lang::En);
+        options.service = Some(service.clone());
+        options.done = Some(Arc::new(move |d| {
+            let _ = tx.lock().expect("lock").send(d);
+        }));
+        let mut e = Engine::new(options).expect("a Lua state");
+        e.start(code, &toml::Table::new()).expect("start");
+        (e, service, rx)
+    }
+
+    #[test]
+    fn a_service_goes_with_its_plugin() {
+        let code = r#"return { init = function() ok = jantar.service("sleep 300", function() end) end,
+            started = function() return ok end }"#;
+        let (mut e, service, _rx) = with_service(code);
+        assert_eq!(e.call_with::<bool>("started", ()).expect("call"), Some(true));
+        assert!(service.running());
+        e.fail("over a limit");
+        assert!(!service.running(), "turned off");
+        let (e, service, _rx) = with_service(code);
+        assert!(service.running());
+        drop(e);
+        assert!(!service.running(), "dropped");
+        // An owner without services (amber).
+        let mut e = engine(code);
+        assert_eq!(e.call_with::<bool>("started", ()).expect("call"), Some(false));
+    }
+
+    #[test]
+    fn a_service_that_ends_reports_its_code() {
+        let (mut e, service, rx) = with_service(
+            r#"local got
+            return { init = function() jantar.service("exit 3", function(c) got = c end) end,
+                got = function() return got end }"#,
+        );
+        let done = rx.recv_timeout(Duration::from_secs(5)).expect("the end");
+        assert!(!service.running());
+        e.finish(done).expect("a callback").expect("it ran");
+        assert_eq!(e.call_with::<i64>("got", ()).expect("call"), Some(3));
     }
 
     #[test]
