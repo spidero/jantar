@@ -38,7 +38,7 @@ zip = { version = "9.10.0", default-features = false, features = ["deflate-flate
 tar = { version = "0.4.47", default-features = false }
 flate2 = "1.1.11"
 bzip2 = "0.6.1"
-lzma-rust2 = { version = "0.26.1", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
+lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
 ruzstd = "0.9.1"
 brotli-decompressor = "6.4.2"
 # jantar-shell: icons of XWayland windows (_NET_WM_ICON); pure Rust, no libxcb.
