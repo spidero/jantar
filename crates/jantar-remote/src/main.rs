@@ -1,6 +1,8 @@
 //! The remote desktop's gate (package jantar-remote, used by its plugin when the screen is
 //! open to a network):
 //!
+//!     jantar-remote setup [--replace]     for the user: see `setup`
+//!     jantar-remote fingerprint
 //!     jantar-remote check LIST
 //!     jantar-remote gate ADDRESS PORT LIST SOCKET PEERS PARENT
 //!     jantar-remote gate-all ADDRESS PORT SOCKET PEERS PARENT
@@ -19,6 +21,7 @@
 //! ends with it, however it ends.
 
 mod list;
+mod setup;
 
 use std::io;
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
@@ -46,6 +49,9 @@ fn main() -> ExitCode {
         })
     };
     match args[..] {
+        ["setup"] => told(setup::run(false)),
+        ["setup", "--replace"] => told(setup::run(true)),
+        ["fingerprint"] => told(setup::fingerprint().map(|f| println!("{f}"))),
         ["check", list] => checked(list).map_or_else(|code| code, |_| ExitCode::SUCCESS),
         ["gate", address, port, list, socket, peers, parent] => match checked(list) {
             Ok(l) => open(address, port, Some(l), socket, peers, parent),
@@ -84,10 +90,21 @@ fn open(
     ExitCode::FAILURE
 }
 
+fn told(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("jantar-remote: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: jantar-remote check LIST | gate ADDRESS PORT LIST SOCKET PEERS PARENT | \
-         gate-all ADDRESS PORT SOCKET PEERS PARENT"
+        "usage: jantar-remote setup [--replace]   login, password and key for a network address\n\
+        \x20      jantar-remote fingerprint         the key's, as a viewer shows it\n\
+         (check, gate and gate-all are for the plugin)"
     );
     ExitCode::from(2)
 }

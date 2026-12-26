@@ -142,6 +142,7 @@ Architecture: $DEB_ARCH
 Maintainer: Piotr Skwarna <piotr@skwarna.eu>
 Installed-Size: $(du -sk --exclude=DEBIAN "$deb" | cut -f1)
 Depends: jantar (= $VERSION), libc6 (>= $glibc_remote), wayvnc (>= 0.9), systemd
+Recommends: openssh-client
 Section: x11
 Priority: optional
 Homepage: https://github.com/spidero/jantar

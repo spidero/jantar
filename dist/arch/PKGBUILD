@@ -78,7 +78,7 @@ package_jantar-amber() {
 package_jantar-remote() {
     pkgdesc='Remote desktop plugin of the Jantar shell (VNC), installed only on request'
     depends=("jantar=$pkgver" "wayvnc>=0.9" glibc gcc-libs util-linux systemd)
-    optdepends=('openssh: reach the screen through SSH')
+    optdepends=('openssh: reach the screen through SSH, make the key for a network address')
     backup=()
     cd "$pkgbase-$pkgver"
     _install_layout dist/layout-remote.txt

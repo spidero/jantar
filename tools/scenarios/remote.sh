@@ -197,9 +197,9 @@ time.sleep(float(sys.argv[2]) if len(sys.argv) > 2 else 0)
 PY
     }
     allow() { sed -i "s|^allowed = .*|allowed = \"$1\"|" "$TOML"; sleep 1; }
-    ssh-keygen -q -m pem -t rsa -N '' -f "$XDG_CONFIG_HOME/wayvnc/rsa.pem"
-    printf 'username=test\npassword=correct horse battery\nuse_relative_paths=true\nrsa_private_key_file=rsa.pem\n' >"$CONF"
-    chmod 600 "$CONF" "$XDG_CONFIG_HOME/wayvnc/rsa.pem"
+    # As a user would on a new computer.
+    printf 'test\ncorrect horse battery\ncorrect horse battery\n' | jantar-remote setup >"$D/setup.txt" 2>&1
+    check "setup makes the login, password and key" "grep -q '^username=test' '$CONF' && grep -q 'fingerprint: ..-..-' '$D/setup.txt'"
     sed -i 's/^port = 5977/port = 5977\naddress = "127.0.0.1"\nonly_listed = true\nallowed = ""/' "$TOML"
     sleep 1
     n=$(lines); click 900

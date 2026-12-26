@@ -64,6 +64,8 @@ Requires:       jantar = %{version}-%{release}
 Requires:       wayvnc >= 0.9
 Requires:       util-linux
 Requires:       systemd
+# ssh-keygen: the key for a network address (jantar-remote setup).
+Recommends:     openssh
 
 %description -n jantar-remote
 A widget that shows this screen to a VNC viewer through wayvnc, only while the user wants

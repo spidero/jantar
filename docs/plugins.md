@@ -57,21 +57,20 @@ With an `address` it starts only when `~/.config/wayvnc/config` has a user name,
 of at least 12 characters (or `enable_pam=true`) and a key, and nobody else can read them:
 
 ```sh
-mkdir -p ~/.config/wayvnc && cd ~/.config/wayvnc
-ssh-keygen -m pem -t rsa -N "" -f rsa_key.pem
-cat >config <<'END'
-use_relative_paths=true
-username=me
-password=a long password of your own
-rsa_private_key_file=rsa_key.pem
-END
-chmod 600 config rsa_key.pem
+jantar-remote setup
 ```
+
+It asks for a login and a password (or makes one up), creates the key and shows its
+fingerprint. They are only for the remote desktop, not those of your account. Run again, it
+only adds what is missing; `jantar-remote setup --replace` sets a new login and password.
+`jantar-remote fingerprint` shows the fingerprint later. The key needs `ssh-keygen`
+(package `openssh-client`, `openssh` on Fedora and Arch).
 
 The plugin always makes wayvnc require the password and encryption, whatever else that file
 says. The viewer must support RSA-AES (TigerVNC does), or TLS with `private_key_file`
-and `certificate_file`. The key is how a viewer recognises your computer: check its
-fingerprint when it first asks. When something is missing, the widget shows `VNC!`, a
+and `certificate_file`. The key is how a viewer recognises your computer: compare its
+fingerprint with the one from `setup` when it first asks. KRDC and other viewers that know only
+the older kinds of login cannot connect this way. When something is missing, the widget shows `VNC!`, a
 notification says what, and nothing starts.
 
 With `only_listed` a connection from any other computer is closed at once, before wayvnc
