@@ -297,6 +297,23 @@ click
 check "one click turns it off" "wait_until down 4"
 
 click 900; wait_until up
+w=$(server)
+# As a package update does: new files put in place of the old ones, a new setting among them.
+new=${XDG_DATA_DIRS%%:*}/jantar/plugins/remote
+loads=$(grep -c 'plugin remote loaded' "$LOG")
+printf '\n-- a newer version\n' | cat "$new/plugin.lua" - >"$new/new" && mv "$new/new" "$new/plugin.lua"
+printf '\n[[settings]]\nkey = "newer"\ntype = "bool"\ndefault = true\nlabel = "Newer"\n' | cat "$new/plugin.toml" - >"$new/new" && mv "$new/new" "$new/plugin.toml"
+# The shell looks again when something changes beside the plugin, as with any package.
+touch "$new/../another.lua"
+check "an update is noticed" "wait_until \"grep -q 'plugin remote: its files changed' '$LOG'\""
+sleep 1.5
+check "and does not turn it off" "[[ -n '$w' && \$(server) == '$w' ]] && up"
+click
+check "one click still does" "wait_until down 8"
+check "then the new version is loaded" "wait_until \"[[ \\\$(grep -c 'plugin remote loaded' '$LOG') -eq $((loads + 1)) ]]\""
+check "and stays off" "quiet"
+
+click 900; wait_until up
 sed -i 's/^port = 5977/port = 5977\nview_only = true/' "$TOML"
 check "a changed setting turns it off" "wait_until down && quiet"
 click 900

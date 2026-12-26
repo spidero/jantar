@@ -3265,6 +3265,10 @@ impl Shell {
                         }
                     }
                 }
+                // Its service ended, and with it the reason to keep its old version.
+                if self.shared.plugins.borrow().update_due(&plugin) {
+                    self.sync_desktop();
+                }
             }
             plugins::Event::Spawn {
                 plugin,

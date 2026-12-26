@@ -5,7 +5,8 @@
 --     turning it off takes one, in any state.
 --   * wayvnc is this plugin's service (jantar.service): it is killed when the widget is
 --     removed, a setting changes, the plugin fails or the shell ends, however it ends, and
---     then stays off.
+--     then stays off. (An updated package alone does not cut a viewer off: the shell loads
+--     the new version when this one is turned off.)
 --   * Without an address it listens on no network at all, only on a socket in a directory
 --     no other user can enter: the way in is an SSH login.
 --   * With an address it starts only with a password, encryption (wayvnc itself enforces
