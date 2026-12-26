@@ -27,6 +27,7 @@ Recommends:     xdg-desktop-portal-gtk
 # A polkit agent asks for the administrator password; any of these (jantar-shell autostart).
 Recommends:     (mate-polkit or lxqt-policykit or polkit-kde)
 Recommends:     jantar-wallpapers-amber
+Suggests:       wayvnc
 Suggests:       jantar-wallpapers-all
 Suggests:       jantar-wallpapers-resin
 Suggests:       jantar-wallpapers-mountains

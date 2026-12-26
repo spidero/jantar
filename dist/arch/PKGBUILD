@@ -20,6 +20,7 @@ optdepends=(
     'udisks2: disks in the panel'
     'breeze: the default mouse pointer (breeze_cursors)'
     'xdg-desktop-portal-wlr: screen sharing, screenshots for other programs'
+    'wayvnc: remote desktop (the remote plugin)'
     'xdg-desktop-portal-gtk: file dialogs'
     'polkit-gnome: asks for the administrator password (or mate-polkit, lxqt-policykit, polkit-kde-agent)'
     'sddm: the Jantar login screen theme'

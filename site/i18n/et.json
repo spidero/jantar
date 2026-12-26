@@ -436,5 +436,6 @@
  "152326cd": "<strong>Üks hiirekursor kõikjal</strong>: Jantar annab töölauale ja kõigile programmidele sama kursori, 24-pikslise Breeze’i. Teise teema ja suuruse saab valida seadete lehel Välimus.",
  "f43bda2a": "Virtuaalmasinas järgib ekraan masina akna suurust.",
  "510728e5": "SFTP-serveris viib „..“ igast kaustast serveris ülespoole ja „/“-ga lõppev aadress avab serveri ülemise kausta.",
- "12a100a3": "Amberi dialoogide tekstikastides on kursor: seda liigutatakse nooleklahvide, Home’i ja End’iga või klõpsuga ning tekst muudetakse selle kohal."
+ "12a100a3": "Amberi dialoogide tekstikastides on kursor: seda liigutatakse nooleklahvide, Home’i ja End’iga või klõpsuga ning tekst muudetakse selle kohal.",
+ "6621463c": "VNC-server selle seansi jaoks (wayvnc): klõps käivitab või peatab selle, nt <code>VNC 1</code> ühe vaatajaga; <code>address</code> (127.0.0.1), <code>port</code> (5900), <code>autostart</code>"
 }

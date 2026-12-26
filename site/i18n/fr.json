@@ -436,5 +436,6 @@
  "152326cd": "<strong>Un seul pointeur partout</strong> : Jantar donne au bureau et à tous les programmes le même pointeur, Breeze en 24 pixels. Un autre thème et une autre taille se choisissent dans la page Apparence des paramètres.",
  "f43bda2a": "Dans une machine virtuelle, l’écran suit la taille de la fenêtre de la machine.",
  "510728e5": "Sur un serveur SFTP, « .. » remonte sur le serveur depuis n’importe quel dossier, et une adresse finissant par « / » ouvre le dossier le plus haut du serveur.",
- "12a100a3": "Les champs de texte des dialogues d’Amber ont un curseur : on le déplace avec les flèches, Début et Fin ou un clic, et on modifie le texte à cet endroit."
+ "12a100a3": "Les champs de texte des dialogues d’Amber ont un curseur : on le déplace avec les flèches, Début et Fin ou un clic, et on modifie le texte à cet endroit.",
+ "6621463c": "un serveur VNC pour la session (wayvnc) : un clic le démarre ou l'arrête, p. ex. <code>VNC 1</code> avec un spectateur ; <code>address</code> (127.0.0.1), <code>port</code> (5900), <code>autostart</code>"
 }

@@ -436,5 +436,6 @@
  "152326cd": "<strong>Vienas pelės žymeklis visur</strong>: Jantar darbalaukiui ir visoms programoms suteikia tą patį žymeklį – Breeze, 24 taškų. Kitą temą ir dydį galima pasirinkti nustatymų puslapyje „Išvaizda“.",
  "f43bda2a": "Virtualioje mašinoje ekranas prisitaiko prie mašinos lango dydžio.",
  "510728e5": "SFTP serveryje „..“ iš bet kurio aplanko veda aukštyn serveriu, o adresas, besibaigiantis „/“, atveria aukščiausią serverio aplanką.",
- "12a100a3": "Amber dialogų teksto laukeliai turi žymeklį: jis perkeliamas rodyklėmis, Home ir End arba spustelėjimu, o tekstas taisomas toje vietoje."
+ "12a100a3": "Amber dialogų teksto laukeliai turi žymeklį: jis perkeliamas rodyklėmis, Home ir End arba spustelėjimu, o tekstas taisomas toje vietoje.",
+ "6621463c": "VNC serveris šiai sesijai (wayvnc): spustelėjimas jį paleidžia arba sustabdo, pvz., <code>VNC 1</code>, kai prisijungęs vienas žiūrovas; <code>address</code> (127.0.0.1), <code>port</code> (5900), <code>autostart</code>"
 }

@@ -436,5 +436,6 @@
  "152326cd": "<strong>Ein Mauszeiger überall</strong>: Jantar gibt dem Desktop und jedem Programm denselben Zeiger, Breeze in 24 Pixeln. Ein anderes Design und eine andere Größe lassen sich auf der Seite Aussehen der Einstellungen wählen.",
  "f43bda2a": "In einer virtuellen Maschine folgt der Bildschirm der Größe ihres Fensters.",
  "510728e5": "Auf einem SFTP-Server führt „..“ aus jedem Ordner weiter nach oben auf dem Server, und eine Adresse, die auf „/“ endet, öffnet den obersten Ordner des Servers.",
- "12a100a3": "Die Textfelder in Ambers Dialogen haben eine Schreibmarke: Sie lässt sich mit den Pfeiltasten, Pos1 und Ende oder einem Klick bewegen, und der Text wird an ihrer Stelle bearbeitet."
+ "12a100a3": "Die Textfelder in Ambers Dialogen haben eine Schreibmarke: Sie lässt sich mit den Pfeiltasten, Pos1 und Ende oder einem Klick bewegen, und der Text wird an ihrer Stelle bearbeitet.",
+ "6621463c": "ein VNC-Server für die Sitzung (wayvnc): ein Klick startet oder stoppt ihn, z. B. <code>VNC 1</code> mit einem Zuschauer; <code>address</code> (127.0.0.1), <code>port</code> (5900), <code>autostart</code>"
 }

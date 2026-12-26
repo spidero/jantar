@@ -7,12 +7,17 @@ widget with the theme's font and colours, so a plugin needs no graphics code. A 
 can also add columns and file views to amber, the file manager: see
 [Plugins for amber](#plugins-for-amber).
 
-Jantar comes with two plugins:
+Jantar comes with three plugins:
 
 | Plugin | Shows | Settings in `[plugins.<name>]` |
 |---|---|---|
 | `cpu` | CPU load, e.g. `CPU 12%`; a tile adds a level bar and a chart | `interval` (seconds, default 2), `graph` (a chart on the panel too, default `false`) |
 | `battery` | charge, e.g. `Bat 85% +` while charging, hidden without a battery | `interval` (default 30), `low` (percent, default 15: shown faded with `!`) |
+| `remote` | a VNC server for the session ([wayvnc](https://github.com/any1/wayvnc), installed separately): `VNC` faded when off, `VNC 2` with two viewers, `!` when it listens beyond this computer without a password; a click starts or stops it, a middle click shows the next monitor | `address` (default `127.0.0.1`: this computer only, reach it through SSH or a VPN), `port` (5900), `output`, `view_only`, `autostart` (default `false`), `interval` (5) |
+
+A password and TLS for `remote` are set in wayvnc's own `~/.config/wayvnc/config`
+(`enable_auth`, `username`, `password`, `certificate_file`, `private_key_file`; see
+`man wayvnc`). wayvnc keeps running when the shell restarts and ends with the session.
 
 ## More plugins: the catalog
 

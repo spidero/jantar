@@ -436,5 +436,6 @@
  "152326cd": "<strong>Un mismo puntero en todas partes</strong>: Jantar da al escritorio y a todos los programas el mismo puntero, Breeze de 24 píxeles. Se puede elegir otro tema y otro tamaño en la página Apariencia de la configuración.",
  "f43bda2a": "En una máquina virtual la pantalla sigue el tamaño de la ventana de la máquina.",
  "510728e5": "En un servidor SFTP, «..» sube por el servidor desde cualquier carpeta, y una dirección que termina en «/» abre la carpeta superior del servidor.",
- "12a100a3": "Los cuadros de texto de los diálogos de Amber tienen un cursor: se mueve con las flechas, Inicio y Fin o con un clic, y el texto se edita donde está."
+ "12a100a3": "Los cuadros de texto de los diálogos de Amber tienen un cursor: se mueve con las flechas, Inicio y Fin o con un clic, y el texto se edita donde está.",
+ "6621463c": "un servidor VNC para la sesión (wayvnc): un clic lo inicia o lo detiene, p. ej. <code>VNC 1</code> con un espectador; <code>address</code> (127.0.0.1), <code>port</code> (5900), <code>autostart</code>"
 }

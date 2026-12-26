@@ -1274,7 +1274,7 @@ mod tests {
             rt.load();
             rt
         };
-        for name in ["cpu", "battery"] {
+        for name in ["cpu", "battery", "remote"] {
             let text = std::fs::read_to_string(dir.join(name).join("plugin.toml")).expect("plugin.toml");
             let m = Manifest::parse(&text).expect("a valid plugin.toml");
             assert!(
@@ -1299,5 +1299,9 @@ mod tests {
         assert!(v.hidden || v.text.starts_with("Bat. "), "{v:?}");
         let t = battery.tile();
         assert!(v.hidden == t.hidden && (t.hidden || t.value.is_some()), "{t:?}");
+        // Hidden until its first check of wayvnc (a command) has ended.
+        let remote = load("remote");
+        assert!(!remote.failed());
+        assert!(remote.view().hidden && remote.next_update().is_some());
     }
 }

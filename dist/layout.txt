@@ -25,4 +25,6 @@
 644 dist/plugins/cpu/plugin.toml      share/jantar/plugins/cpu/plugin.toml
 644 dist/plugins/battery/plugin.lua   share/jantar/plugins/battery/plugin.lua
 644 dist/plugins/battery/plugin.toml  share/jantar/plugins/battery/plugin.toml
+644 dist/plugins/remote/plugin.lua    share/jantar/plugins/remote/plugin.lua
+644 dist/plugins/remote/plugin.toml   share/jantar/plugins/remote/plugin.toml
 644 dist/jantar.gpg                   share/jantar/jantar.gpg
