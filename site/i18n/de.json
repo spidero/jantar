@@ -142,7 +142,7 @@
  "5b479172": "Jantar installieren",
  "83fa1315": "Quellcode lesen",
  "7b0a2234": "Kurz gesagt",
- "825282ea": "<strong>Etwa 70&nbsp;MB</strong> für die ganze Sitzung",
+ "b131c683": "<strong>Etwa 80&nbsp;MB</strong> für die ganze Sitzung",
  "35c01afb": "Der Jantar-Desktop im hellen Schema: Berge im Nebel als Hintergrund, ein Terminalfenster, Schreibtischsymbole und die Leiste mit dem Bernstein-Logo darüber",
  "7890e822": "Gemacht, um jeden Tag angesehen zu werden",
  "eb2ed314": "Hintergrundbilder, eigens dafür gemacht",
@@ -318,7 +318,7 @@
  "1fbb903c": "Pakete für x86_64 und arm64 kommen aus signierten Paketquellen auf dieser Seite. Melde dich nach der Installation ab und wähle <em>Jantar</em> im Anmeldebildschirm.",
  "030c00c8": "<a href=\"install.html\">Befehle für jedes System, Nightly-Builds und Bauen aus dem Quellcode</a>",
  "d9d5ebbe": "Ubuntu, Debian, Fedora, Arch Linux und Armbian sind Marken ihrer Inhaber; die Logos zeigen nur, wo Jantar läuft.",
- "3e8f7d8b": "Proportional Set Size (PSS) der Prozesse der Sitzung, gemessen auf Ubuntu 26.04: Jantar 0.12 am 18.12.2026 (mit seinem polkit-Agenten), die anderen am 06.12.2026. Fluxbox wurde nur mit seiner Werkzeugleiste gemessen, MATE und LXQt mit ihren Grundpaketen. Einzelheiten stehen in der <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
+ "7bfd7fc1": "Proportional Set Size (PSS) der Prozesse der Sitzung, gemessen auf Ubuntu 26.04: Jantar 0.14 (mit seinem polkit-Agenten) und GNOME am 26.12.2026, die anderen am 06.12.2026. Fluxbox wurde nur mit seiner Werkzeugleiste gemessen, GNOME, MATE und LXQt mit ihren Grundpaketen. Einzelheiten stehen in der <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
  "fc338f87": "Funktionen",
  "2181da51": "Jantars Funktionen",
  "eb4cacb1": "Was Jantar auszeichnet: ein schöner Desktop, der leicht bleibt, eine einzige Einstellungsdatei, ein Drop-down-Terminal, ein Dateimanager mit zwei Fenstern und bootfähige USB-Sticks mit einem Klick.",
@@ -329,7 +329,7 @@
  "17566de2": "Zehn Sammlungen von 4K-Hintergründen gibt es als Pakete; wählen Sie eine eigene Akzentfarbe oder übernehmen Sie sie aus dem Hintergrundbild.",
  "8754edb7": "Speicherbedarf der ganzen Sitzung direkt nach der Anmeldung, in derselben virtuellen Maschine.",
  "c948388e": "Leicht genug für einen alten Laptop",
- "2a73c294": "Leiste, Menü und Hintergrund zeichnet ein einziges kleines Programm, das ohne CPU-Last ruht, solange Sie es nicht benutzen. Die ganze Sitzung samt Compositor braucht etwa 70&nbsp;MB Speicher.",
+ "18d8b5c9": "Leiste, Menü und Hintergrund zeichnet ein einziges kleines Programm, das ohne CPU-Last ruht, solange Sie es nicht benutzen. Die ganze Sitzung samt Compositor braucht etwa 80&nbsp;MB Speicher.",
  "d30b1e9e": "Es läuft gut ohne Grafikkarte und auf kleinen ARM-Boards. <a href=\"./#memory\">Zum Vergleich</a>.",
  "fbaecab8": "Der ganze Desktop in einer Datei",
  "99bd65bb": "Jede Einstellung – Leiste, Hintergrund, Tastenkürzel, Terminal und Plugins – steht in einer Textdatei. Kopieren Sie sie auf einen anderen Rechner, und der Desktop sieht dort gleich aus und funktioniert gleich.",
@@ -436,5 +436,7 @@
  "152326cd": "<strong>Ein Mauszeiger überall</strong>: Jantar gibt dem Desktop und jedem Programm denselben Zeiger, Breeze in 24 Pixeln. Ein anderes Design und eine andere Größe lassen sich auf der Seite Aussehen der Einstellungen wählen.",
  "f43bda2a": "In einer virtuellen Maschine folgt der Bildschirm der Größe ihres Fensters.",
  "510728e5": "Auf einem SFTP-Server führt „..“ aus jedem Ordner weiter nach oben auf dem Server, und eine Adresse, die auf „/“ endet, öffnet den obersten Ordner des Servers.",
- "12a100a3": "Die Textfelder in Ambers Dialogen haben eine Schreibmarke: Sie lässt sich mit den Pfeiltasten, Pos1 und Ende oder einem Klick bewegen, und der Text wird an ihrer Stelle bearbeitet."
+ "12a100a3": "Die Textfelder in Ambers Dialogen haben eine Schreibmarke: Sie lässt sich mit den Pfeiltasten, Pos1 und Ende oder einem Klick bewegen, und der Text wird an ihrer Stelle bearbeitet.",
+ "bd8dfa3b": "Kopiere und verschiebe Dateien zwischen zwei Ordnern nebeneinander, mit der Maus oder den Tasten, die du vielleicht vom Total Commander kennst. Archive öffnen sich wie Ordner, deine Server ebenso.",
+ "17b8d617": "Die Seitenleiste zeigt die Details der Datei unter dem Cursor. <a href=\"features.html#amber\">Mehr über Amber</a>."
 }

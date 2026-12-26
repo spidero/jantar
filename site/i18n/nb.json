@@ -142,7 +142,7 @@
  "5b479172": "Installer Jantar",
  "83fa1315": "Les kildekoden",
  "7b0a2234": "Kort fortalt",
- "825282ea": "<strong>Rundt 70&nbsp;MB</strong> for hele økten",
+ "b131c683": "<strong>Rundt 80&nbsp;MB</strong> for hele økten",
  "35c01afb": "Jantar-skrivebordet i det lyse skjemaet: fjell i tåke som bakgrunn, et terminalvindu, skrivebordsikoner og panelet med ravlogoen som stikker opp over det",
  "7890e822": "Laget for å se på hver dag",
  "eb2ed314": "Bakgrunnsbilder laget for det",
@@ -318,7 +318,7 @@
  "1fbb903c": "Pakker for x86_64 og arm64 kommer fra signerte pakkebrønner på dette nettstedet. Etter installasjonen logger du ut og velger <em>Jantar</em> på innloggingsskjermen.",
  "030c00c8": "<a href=\"install.html\">Kommandoer for hvert system, nattlige bygg og bygging fra kildekode</a>",
  "d9d5ebbe": "Ubuntu, Debian, Fedora, Arch Linux og Armbian er varemerker for sine eiere; logoene viser bare hvor Jantar kjører.",
- "3e8f7d8b": "Proporsjonal settstørrelse (PSS) for øktens prosesser, målt på Ubuntu 26.04: Jantar 0.12 18.12.2026 (med polkit-agenten), de andre 06.12.2026. Fluxbox ble målt bare med verktøylinjen, MATE og LXQt med grunnpakkene sine. Detaljene står i <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
+ "7bfd7fc1": "Proporsjonal settstørrelse (PSS) for øktens prosesser, målt på Ubuntu 26.04: Jantar 0.14 (med polkit-agenten) og GNOME 26.12.2026, de andre 06.12.2026. Fluxbox ble målt bare med verktøylinjen, GNOME, MATE og LXQt med grunnpakkene sine. Detaljene står i <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
  "fc338f87": "Funksjoner",
  "2181da51": "Jantars funksjoner",
  "eb4cacb1": "Det som skiller Jantar ut: et pent skrivebord som forblir lett, én innstillingsfil, en nedtrekksterminal, en filbehandler med to paneler og oppstartbare minnepinner med ett klikk.",
@@ -329,7 +329,7 @@
  "17566de2": "Ti samlinger med 4K-bakgrunnsbilder kommer som pakker; velg din egen aksentfarge eller hent den fra bakgrunnsbildet.",
  "8754edb7": "Minnet hele økten bruker rett etter innlogging, i den samme virtuelle maskinen.",
  "c948388e": "Lett nok for en gammel bærbar",
- "2a73c294": "Panelet, menyen og bakgrunnen tegnes av ett lite program som hviler uten prosessorbruk når du ikke bruker det. Hele økten, med kompositor, trenger omtrent 70&nbsp;MB minne.",
+ "18d8b5c9": "Panelet, menyen og bakgrunnen tegnes av ett lite program som hviler uten prosessorbruk når du ikke bruker det. Hele økten, med kompositor, trenger omtrent 80&nbsp;MB minne.",
  "d30b1e9e": "Det går fint uten grafikkort og på små ARM-kort. <a href=\"./#memory\">Se sammenligningen</a>.",
  "fbaecab8": "Hele skrivebordet i én fil",
  "99bd65bb": "Hver innstilling – panelet, bakgrunnen, tastene, terminalen og programtilleggene – ligger i én tekstfil. Kopier den til en annen datamaskin, så ser skrivebordet der likt ut og virker likt.",
@@ -436,5 +436,7 @@
  "152326cd": "<strong>Én musepeker overalt</strong>: Jantar gir skrivebordet og alle programmer samme peker, Breeze på 24 piksler. Et annet tema og en annen størrelse kan velges på siden Utseende i innstillingene.",
  "f43bda2a": "I en virtuell maskin følger skjermen størrelsen på maskinens vindu.",
  "510728e5": "På en SFTP-server går «..» videre oppover på serveren fra hvilken som helst mappe, og en adresse som slutter med «/» åpner serverens øverste mappe.",
- "12a100a3": "Tekstfeltene i Ambers dialoger har en markør: flytt den med piltastene, Home og End eller et klikk, og rediger teksten der den står."
+ "12a100a3": "Tekstfeltene i Ambers dialoger har en markør: flytt den med piltastene, Home og End eller et klikk, og rediger teksten der den står.",
+ "bd8dfa3b": "Kopier og flytt filer mellom to mapper side om side, med musen eller tastene du kanskje kjenner fra Total Commander. Arkiver åpnes som mapper, og det gjør serverne dine også.",
+ "17b8d617": "Sidepanelet viser detaljene om filen under markøren. <a href=\"features.html#amber\">Mer om Amber</a>."
 }
