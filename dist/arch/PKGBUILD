@@ -6,7 +6,7 @@
 # Tested by tools/vm-test.sh --arch.
 pkgbase=jantar
 pkgname=(jantar jantar-amber jantar-remote)
-pkgver=0.14.2
+pkgver=0.15.0
 pkgrel=1
 pkgdesc='Lightweight graphical shell for Wayland (on labwc)'
 arch=(x86_64 aarch64)
@@ -29,7 +29,7 @@ optdepends=(
 backup=(etc/pam.d/jantar-lock)
 options=(!lto !debug)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('b3f88d15ca4c3f8a66a885d1efdebcbee2aaa5b6d2d8bb515bc2fc4f410a33f7')
+sha256sums=('7e1a437c1f62115a78f62978aa985e58c9a78f38463ccae95bfde1a19c7cc0a3')
 
 prepare() {
     cd "$pkgbase-$pkgver"
