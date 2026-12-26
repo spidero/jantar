@@ -14,21 +14,25 @@
 # `test local`: the same from this checkout's HEAD. JANTAR_SITE replaces the website's
 # address (e.g. http://10.0.2.2:8000, a site from tools/repo.sh served on this computer).
 #
+# With --fedora first: the newest Fedora, SELinux on; `test` (stable) or `test nightly`, from
+# our dnf repository, as the website says.
+#
 # Needs qemu-system-x86_64 with KVM, qemu-img, genisoimage, ssh. Files in $JANTAR_VM_DIR
-# (default ~/vm/jantar-clean, ~/vm/jantar-arch): the cloud image, base.qcow2 (read only after
-# `base`), run.qcow2 (the overlay of the current test), an SSH key used only for this machine.
-# Results: target/vm-test/ (target/vm-test-arch/): report.txt and screenshots.
+# (default ~/vm/jantar-clean, ~/vm/jantar-arch, ~/vm/jantar-fedora): the cloud image,
+# base.qcow2 (read only after `base`), run.qcow2 (the overlay of the current test), an SSH key
+# used only for this machine. Results: target/vm-test/ (target/vm-test-arch/,
+# target/vm-test-fedora/): report.txt and screenshots.
 #
 # The machine: 2 cores, 4 GB, virtio-vga without 3D (a weak computer), 1280x800, SSH on
 # localhost:2299, user `test` with password `test` (needed by the lock screen; the machine
 # is reachable only from this computer). The Arch one: 6 cores and 6 GB for the Rust build,
-# SSH on localhost:2297.
+# SSH on localhost:2297. Fedora's SSH is on localhost:2296.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DISTRO=debian
-if [[ ${1:-} == --arch ]]; then
-    DISTRO=arch
+if [[ ${1:-} == --arch || ${1:-} == --fedora ]]; then
+    DISTRO=${1#--}
     shift
 fi
 SITE=${JANTAR_SITE:-https://spidero.github.io/jantar}
@@ -39,6 +43,13 @@ if [[ $DISTRO == arch ]]; then
     PORT=2297
     CPUS=6 MEM=6144 DISK=32G
     OUT=$ROOT/target/vm-test-arch
+elif [[ $DISTRO == fedora ]]; then
+    DIR=${JANTAR_VM_DIR:-$HOME/vm/jantar-fedora}
+    IMAGE_URL=https://dl.fedoraproject.org/pub/fedora/linux/releases   # the release: build_base
+    IMAGE=fedora-cloud.qcow2
+    PORT=2296
+    CPUS=2 MEM=4096 DISK=16G
+    OUT=$ROOT/target/vm-test-fedora
 else
     DIR=${JANTAR_VM_DIR:-$HOME/vm/jantar-clean}
     IMAGE_URL=https://cloud.debian.org/images/cloud/trixie/latest
@@ -141,12 +152,25 @@ PY
 build_base() {
     mkdir -p "$DIR"
     stop
+    if [[ $DISTRO == fedora ]]; then
+        # The newest release; its image's name holds the version and the build.
+        local release name
+        release=$(curl -fsSL "$IMAGE_URL/" | grep -oE 'href="[0-9]+/' | tr -dc '0-9\n' | sort -n | tail -n 1)
+        IMAGE_URL+=/$release/Cloud/x86_64/images
+        name=$(curl -fsSL "$IMAGE_URL/" | grep -oE 'Fedora-Cloud-Base-Generic-[^"<>]*\.qcow2' | head -n 1)
+        [[ -n $name ]] || die "no cloud image in $IMAGE_URL"
+        IMAGE=$name
+    fi
     if [[ ! -f $DIR/$IMAGE ]]; then
         log "downloading $IMAGE"
         curl -fsSLo "$DIR/$IMAGE" "$IMAGE_URL/$IMAGE"
     fi
     if [[ $DISTRO == arch ]]; then
         (cd "$DIR" && curl -fsSL "$IMAGE_URL/$IMAGE.SHA256" | sha256sum -c - >/dev/null)
+    elif [[ $DISTRO == fedora ]]; then
+        local sums
+        sums=$(curl -fsSL "$IMAGE_URL/" | grep -oE 'Fedora-Cloud-[^"<>]*CHECKSUM' | head -n 1)
+        (cd "$DIR" && curl -fsSL "$IMAGE_URL/$sums" | grep "^SHA256 ($IMAGE)" | sha256sum -c - >/dev/null)
     else
         (cd "$DIR" && curl -fsSL "$IMAGE_URL/SHA512SUMS" | grep " $IMAGE\$" | sha512sum -c - >/dev/null)
     fi || die "checksum of $IMAGE does not match"
@@ -165,6 +189,10 @@ build_base() {
     local group=sudo packages="sddm, curl, ca-certificates" enable=""
     if [[ $DISTRO == arch ]]; then
         group=wheel packages="sddm, sudo, base-devel, git, rust"
+        enable="  - [systemctl, enable, sddm]"
+    elif [[ $DISTRO == fedora ]]; then
+        # kernel-modules: the cloud image has only the core ones.
+        group=wheel packages="sddm, sddm-wayland-generic, kernel-modules"
         enable="  - [systemctl, enable, sddm]"
     fi
     cat >"$seed/user-data" <<EOF
@@ -228,6 +256,12 @@ if command -v dpkg >/dev/null; then
     check "xdg-desktop-portal-wlr installed (Recommends)" dpkg -s xdg-desktop-portal-wlr
 fi
 check "portal config for the session" test -f /usr/share/xdg-desktop-portal/jantar-portals.conf
+if command -v getenforce >/dev/null; then
+    echo "INFO SELinux: $(getenforce)"
+    # -o cat: without the host name, which has "jantar" in it too.
+    denied=$(sudo journalctl -b -o cat --no-pager 2>/dev/null | grep 'avc:  denied' | grep -c jantar)
+    [ "$denied" = 0 ] && pass "SELinux denied Jantar nothing" || fail "SELinux denials for Jantar: $denied"
+fi
 check "PAM file for the lock" test -f /etc/pam.d/jantar-lock
 log=$HOME/.local/state/jantar/jantar-shell.log
 if grep -E 'ERROR|WARN' "$log" >/dev/null 2>&1; then
@@ -268,7 +302,7 @@ run_test() {
     wait_ssh
     {
         echo "Jantar on a clean $DISTRO system ($what), $(date '+%F %T')"
-        vssh 'echo "INFO system: $(. /etc/os-release; echo $PRETTY_NAME), labwc $(dpkg-query -W -f "\${Version}" labwc 2>/dev/null || pacman -Q labwc 2>/dev/null || echo "not installed")"'
+        vssh 'echo "INFO system: $(. /etc/os-release; echo $PRETTY_NAME), labwc $(dpkg-query -W -f "\${Version}" labwc 2>/dev/null || pacman -Q labwc 2>/dev/null || { rpm -q --quiet labwc && rpm -q labwc; } 2>/dev/null || echo "not installed")"'
     } >"$report"
     shot "$OUT/1-login-screen.png"
 
@@ -276,8 +310,15 @@ run_test() {
     local install version="dpkg-query -W -f '\${Version}' jantar"
     if [[ $DISTRO == arch ]]; then
         version="pacman -Q jantar"
+    elif [[ $DISTRO == fedora ]]; then
+        version="rpm -q jantar"
     fi
-    if [[ $DISTRO == arch && ( $what == stable || $what == nightly ) ]]; then
+    if [[ $DISTRO == fedora ]]; then
+        [[ $what == stable || $what == nightly ]] || die "on Fedora: test [stable|nightly]"
+        # The commands from the website (site/install.html); -y takes the repository's key.
+        install="sudo dnf config-manager addrepo --from-repofile=$SITE/rpm/jantar-$what.repo &&
+            sudo dnf install -y jantar"
+    elif [[ $DISTRO == arch && ( $what == stable || $what == nightly ) ]]; then
         # The commands from the website (site/install.html); the fingerprint there is fixed,
         # here it is the served key's (JANTAR_SITE may hold a test key).
         install="curl -fsSLo /tmp/jantar.asc $SITE/jantar.asc &&
@@ -305,10 +346,11 @@ run_test() {
             sudo pacman -U --noconfirm jantar-[0-9]*.pkg.tar.zst jantar-amber-*.pkg.tar.zst &&
             makepkg --printsrcinfo > .SRCINFO"
     elif [[ $what == stable || $what == nightly ]]; then
-        # The commands from the website (site/install.html).
+        # The commands from the website (site/install.html); the wait: unattended-upgrades may
+        # hold dpkg after the boot (apt waits by itself, apt-get does not).
         install="sudo curl -fsSLo /usr/share/keyrings/jantar.gpg $SITE/jantar.gpg &&
             sudo curl -fsSLo /etc/apt/sources.list.d/jantar.sources $SITE/apt/jantar-$what.sources &&
-            sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q jantar"
+            sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q jantar"
     else
         [[ -f $what ]] || die "no such package: $what"
         # jantar depends on jantar-amber of the same version: built next to it.
@@ -319,12 +361,14 @@ run_test() {
             "$what" test@localhost:/tmp/jantar.deb
         scp -q -i "$KEY" -P "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             "$amber" test@localhost:/tmp/jantar-amber.deb
-        install="sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q /tmp/jantar.deb /tmp/jantar-amber.deb"
+        install="sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q /tmp/jantar.deb /tmp/jantar-amber.deb"
     fi
     if vssh "$install" >"$OUT/install.log" 2>&1; then
         echo "PASS install ($(vssh "$version"))" >>"$report"
         if [[ $DISTRO == arch ]]; then
             grep -i '^warning:\|^error:' "$OUT/install.log" | sed 's/^/    pacman: /' >>"$report" || true
+        elif [[ $DISTRO == fedora ]]; then
+            grep -iE '^(warning|error|failed)' "$OUT/install.log" | sed 's/^/    dnf: /' >>"$report" || true
         else
             grep -i 'notice\|warning\|W:' "$OUT/install.log" | sed 's/^/    apt: /' >>"$report" || true
         fi
@@ -343,12 +387,13 @@ run_test() {
     vssh 'XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=$(basename $(ls /run/user/$(id -u)/jantar.wayland-*.sock) .sock | sed s/^jantar.//) jantar-shell msg lock' \
         >/dev/null 2>&1 || true
     sleep 3
-    if vssh pgrep -x jantar-lock >/dev/null; then echo "PASS lock screen runs" >>"$report"; else echo "FAIL lock screen" >>"$report"; fi
+    local locked=0
+    if vssh pgrep -x jantar-lock >/dev/null; then locked=1; echo "PASS lock screen runs" >>"$report"; else echo "FAIL lock screen" >>"$report"; fi
     shot "$OUT/3-lock.png"
     # Unlock: type the password on the machine's keyboard.
     monitor "sendkey t"; monitor "sendkey e"; monitor "sendkey s"; monitor "sendkey t"; monitor "sendkey ret"
     sleep 3
-    if vssh pgrep -x jantar-lock >/dev/null; then echo "FAIL unlock with the password" >>"$report"; else echo "PASS unlock with the password (PAM)" >>"$report"; fi
+    if [[ $locked -eq 0 ]] || vssh pgrep -x jantar-lock >/dev/null; then echo "FAIL unlock with the password" >>"$report"; else echo "PASS unlock with the password (PAM)" >>"$report"; fi
     shot "$OUT/4-unlocked.png"
 
     cat "$report"
