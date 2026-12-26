@@ -22,6 +22,8 @@ Recommends:     grim
 Recommends:     wl-clipboard
 Recommends:     udisks2
 Recommends:     breeze-cursor-theme
+# Adwaita-dark: GTK 3 programs with a dark Jantar.
+Recommends:     gnome-themes-extra
 Recommends:     xdg-desktop-portal-wlr
 Recommends:     xdg-desktop-portal-gtk
 # A polkit agent asks for the administrator password; any of these (jantar-shell autostart).
