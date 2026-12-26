@@ -267,7 +267,7 @@
  "b93b920a": "Įdiekite Jantar iš pasirašytų apt, dnf ir pacman saugyklų: Ubuntu, Debian, Armbian, Fedora ir Arch Linux, stable ir nightly.",
  "3ab04b37": "x86_64 sistemoje: komandos patvirtina raktą, įrašo saugyklą į <code>/etc/pacman.conf</code> ir įdiegia.",
  "3e0be762": "Kuriama kiekvieną naktį iš šakos <code>dev</code>, jei ji pasikeitė. Aukščiau esančiose komandose vietoj <code>stable</code> parašykite <code>nightly</code>. Tos pačios versijos stabilus leidimas ją pakeičia.",
- "9476ae2a": "Arch Linux sistemoje paketą galite susikurti ir patys iš leidimo šaltinio kodo: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "28eacf4c": "Arch Linux sistemoje paketą galite susikurti ir patys iš leidimo šaltinio kodo: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -s &amp;&amp; sudo pacman -U jantar-[0-9]*.pkg.tar.zst jantar-amber-*.pkg.tar.zst</code>.",
  "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">2026 m. gruodžio 13 d.</time>",
  "854fe177": "<strong>Jantar, skirtas Arch Linux</strong>, iš savos pasirašytos pacman saugyklos, stable ir nightly, arba susikurtas patiems su <code>makepkg</code>. Žr. <a href=\"install.html#arch\">Įdiegimas</a>.",
  "30640350": "Užrakinimo ekranas dabar atrakinamas ir Arch Linux bei Fedora sistemose.",
@@ -447,5 +447,11 @@
  "d46e29af": "Nuotolinis darbalaukis, tik jei jo norite",
  "543fbe61": "Paketas <code>jantar-remote</code> prideda valdiklį, rodantį jūsų ekraną VNC žiūryklėje. Saugumo sumetimais jis atskiras: joks kitas paketas jo neįdiegia, o įdiegimas nieko neįjungia. Du spustelėjimai jį įjungia, vienas išjungia, ir jis baigiasi kartu su valdikliu ir Jantar.",
  "e1137b4d": "Pagal numatytuosius nustatymus neatidarytas joks prievadas: patenkama per jūsų SSH prisijungimą. Atverti tinklui reikia slaptažodžio, šifravimo ir rakto. Žingsniai aprašyti <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">papildinių vadove</a>.",
- "1ca1bf10": "Naujiena „Jantar“ 0.15; iki tol tik „nightly“ paketuose."
+ "8b7b64d9": "<strong>VPN tinklo lange</strong>: „NetworkManager“ VPN ryšiai, kiekvienas su jungikliu. „Pridėti iš failo…“ prideda „WireGuard“ failą, o VPN gali prisijungti pats, jei to norite.",
+ "800002a9": "GTK 3 programos, tokios kaip „LibreOffice“, tampa tamsios, kai „Jantar“ yra tamsus.",
+ "514ccbdf": "Nuotolinis darbalaukis",
+ "f3ebbcb2": "<strong>Jūsų ekranas kitame kompiuteryje</strong> per VNC, atskirame pakete <code>jantar-remote</code>, kurio niekas neįdiegia už jus. Du spustelėjimai skydelyje įjungia, vienas išjungia.",
+ "5d00760b": "Veikia per SSH be atviro prievado arba jūsų tinkle su prisijungimo vardu ir slaptažodžiu, kuriuos sukuria <code>jantar-remote setup</code>. Galite įleisti tik savo sąrašo kompiuterius.",
+ "125dec27": "Papildiniai gali pridėti informaciją, kurią surasti užtrunka, ir skaityti xz, zstd bei brotli suglaudintus duomenis.",
+ "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">2026 m. gruodžio 26 d.</time>"
 }

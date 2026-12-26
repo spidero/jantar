@@ -242,6 +242,9 @@ def vpn_settings(v):
     }}
     for name, section in v["settings"].items():
         if name == "connection":
+            iface = section.get("interface-name")
+            if iface:
+                out[name]["interface-name"] = iface if isinstance(iface, GLib.Variant) else GLib.Variant("s", iface)
             continue
         out[name] = {k: val for k, val in section.items() if k != "private-key"}
     return out

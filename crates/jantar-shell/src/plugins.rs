@@ -758,7 +758,7 @@ impl Host {
                 let mut p = p.borrow_mut();
                 let same = p.source == source;
                 let updated =
-                    !same && p.given == given && p.source.same_use(&source) && p.end.service.running();
+                    !same && p.given == given && p.source.same_use(&source) && p.end.service.in_use();
                 if updated && !p.outdated {
                     log::info!("plugin {name}: its files changed, loaded again when its service ends");
                 }
@@ -902,7 +902,7 @@ impl Host {
     pub fn update_due(&self, plugin: &str) -> bool {
         self.plugins.get(plugin).is_some_and(|p| {
             let p = p.borrow();
-            p.outdated && !p.end.service.running()
+            p.outdated && !p.end.service.in_use()
         })
     }
 
@@ -1366,7 +1366,10 @@ mod tests {
         old.borrow_mut().source.modified = Some(SystemTime::UNIX_EPOCH);
         assert!(!host.sync(&config(10), Lang::En), "kept");
         assert!(old.borrow().end.service.running() && !host.update_due("serves"));
-        assert!(old.borrow().end.service.stop());
+        // Ended, but the plugin tries again: its state must not be lost.
+        old.borrow().end.service.pause();
+        assert!(!host.update_due("serves") && !host.sync(&config(10), Lang::En));
+        old.borrow().end.service.stop();
         assert!(host.update_due("serves"));
         assert!(host.sync(&config(10), Lang::En), "loaded again once it ended");
         assert!(!host.update_due("serves"));

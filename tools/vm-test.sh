@@ -301,7 +301,9 @@ run_test() {
             die "on Arch: test [stable|nightly|source|local]"
         fi
         install="cd ~/jantar-pkg && sudo pacman -Syu --noconfirm -q &&
-            makepkg -si --noconfirm $skip && makepkg --printsrcinfo > .SRCINFO"
+            makepkg -s --noconfirm $skip &&
+            sudo pacman -U --noconfirm jantar-[0-9]*.pkg.tar.zst jantar-amber-*.pkg.tar.zst &&
+            makepkg --printsrcinfo > .SRCINFO"
     elif [[ $what == stable || $what == nightly ]]; then
         # The commands from the website (site/install.html).
         install="sudo curl -fsSLo /usr/share/keyrings/jantar.gpg $SITE/jantar.gpg &&

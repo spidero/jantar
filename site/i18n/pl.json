@@ -267,7 +267,7 @@
  "b93b920a": "Zainstaluj Jantar z podpisanych repozytoriów apt, dnf i pacmana: Ubuntu, Debian, Armbian, Fedora i Arch Linux, stable i nightly.",
  "3ab04b37": "Na x86_64: polecenia ufają kluczowi, dopisują repozytorium do <code>/etc/pacman.conf</code> i instalują.",
  "3e0be762": "Budowane co noc z gałęzi <code>dev</code>, gdy się zmieniła. W poleceniach powyżej wpisz <code>nightly</code> zamiast <code>stable</code>. Wydanie stabilne tej samej wersji ją zastępuje.",
- "9476ae2a": "Na Arch Linuksie możesz też sam zbudować paczkę ze źródeł wydania: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "28eacf4c": "Na Arch Linuksie możesz też sam zbudować paczkę ze źródeł wydania: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -s &amp;&amp; sudo pacman -U jantar-[0-9]*.pkg.tar.zst jantar-amber-*.pkg.tar.zst</code>.",
  "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">13 grudnia 2026</time>",
  "854fe177": "<strong>Jantar dla Arch Linuksa</strong> z własnego, podpisanego repozytorium pacmana, stable i nightly, albo zbudowany samodzielnie przez <code>makepkg</code>. Zobacz <a href=\"install.html#arch\">Instalacja</a>.",
  "30640350": "Ekran blokady odblokowuje się teraz także na Arch Linuksie i Fedorze.",
@@ -447,5 +447,11 @@
  "d46e29af": "Zdalny pulpit, tylko jeśli go chcesz",
  "543fbe61": "Pakiet <code>jantar-remote</code> dodaje widżet, który pokazuje Twój ekran w przeglądarce VNC. Jest osobny dla bezpieczeństwa: nie instaluje go żaden inny pakiet, a sama instalacja niczego nie włącza. Dwa kliknięcia go włączają, jedno wyłącza, a działa tylko tak długo, jak widżet i Jantar.",
  "e1137b4d": "Domyślnie żaden port nie jest otwarty: wchodzi się przez własne logowanie SSH. Otwarcie na sieć wymaga hasła, szyfrowania i klucza. Kroki opisuje <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">przewodnik po pluginach</a>.",
- "1ca1bf10": "Nowość w Jantarze 0.15; do tego czasu tylko w paczkach nightly."
+ "8b7b64d9": "<strong>VPN w okienku sieci</strong>: połączenia VPN NetworkManagera, każde z przełącznikiem. „Dodaj z pliku…” dodaje plik WireGuard, a VPN może łączyć się sam, jeśli tego chcesz.",
+ "800002a9": "Programy GTK 3, takie jak LibreOffice, są ciemne, gdy Jantar jest ciemny.",
+ "514ccbdf": "Zdalny pulpit",
+ "f3ebbcb2": "<strong>Twój ekran na innym komputerze</strong>, przez VNC, w osobnej paczce <code>jantar-remote</code>, której nic nie instaluje za ciebie. Dwa kliknięcia na panelu włączają, jedno wyłącza.",
+ "5d00760b": "Działa przez SSH bez otwartego portu albo w twojej sieci, z loginem i hasłem, które tworzy <code>jantar-remote setup</code>. Możesz wpuszczać tylko komputery z własnej listy.",
+ "125dec27": "Pluginy mogą dodawać szczegóły, których ustalenie chwilę trwa, i czytać dane spakowane przez xz, zstd i brotli.",
+ "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">26 grudnia 2026</time>"
 }

@@ -267,7 +267,7 @@
  "b93b920a": "Instalējiet Jantar no parakstītām apt, dnf un pacman krātuvēm: Ubuntu, Debian, Armbian, Fedora un Arch Linux, stable un nightly.",
  "3ab04b37": "Uz x86_64: komandas uzticas atslēgai, pievieno krātuvi failā <code>/etc/pacman.conf</code> un instalē.",
  "3e0be762": "Tiek būvēta katru nakti no zara <code>dev</code>, ja tas ir mainījies. Komandās augstāk <code>stable</code> vietā rakstiet <code>nightly</code>. Tās pašas versijas stabilais laidiens to aizstāj.",
- "9476ae2a": "Arch Linux pakotni var uzbūvēt arī pats no laidiena pirmkoda: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.",
+ "28eacf4c": "Arch Linux pakotni var uzbūvēt arī pats no laidiena pirmkoda: <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -s &amp;&amp; sudo pacman -U jantar-[0-9]*.pkg.tar.zst jantar-amber-*.pkg.tar.zst</code>.",
  "e815f2f2": "0.11.0 <time datetime=\"2026-12-13\">2026. gada 13. decembris</time>",
  "854fe177": "<strong>Jantar priekš Arch Linux</strong> no savas parakstītas pacman krātuves, stable un nightly, vai paša uzbūvēts ar <code>makepkg</code>. Skatiet <a href=\"install.html#arch\">Instalēšana</a>.",
  "30640350": "Bloķēšanas ekrānu tagad var atbloķēt arī Arch Linux un Fedora.",
@@ -447,5 +447,11 @@
  "d46e29af": "Attālā darbvirsma, tikai ja to vēlaties",
  "543fbe61": "Pakotne <code>jantar-remote</code> pievieno logrīku, kas rāda jūsu ekrānu VNC skatītājā. Drošības dēļ tā ir atsevišķa: neviena cita pakotne to neinstalē, un instalēšana neko neieslēdz. Divi klikšķi to ieslēdz, viens izslēdz, un tā beidzas kopā ar logrīku un Jantar.",
  "e1137b4d": "Pēc noklusējuma neviens ports nav atvērts: piekļūst ar jūsu SSH pieteikšanos. Atvēršanai tīklam vajag paroli, šifrēšanu un atslēgu. Soļi aprakstīti <a href=\"https://github.com/spidero/jantar/blob/main/docs/plugins.md#remote-desktop-a-package-of-its-own\">spraudņu rokasgrāmatā</a>.",
- "1ca1bf10": "Jaunums Jantar 0.15; līdz tam tikai nightly pakotnēs."
+ "8b7b64d9": "<strong>VPN tīkla logā</strong>: NetworkManager VPN savienojumi, katrs ar slēdzi. “Pievienot no faila…” pievieno WireGuard failu, un VPN var savienoties pats, ja to vēlaties.",
+ "800002a9": "GTK 3 programmas, piemēram, LibreOffice, kļūst tumšas, ja Jantar ir tumšs.",
+ "514ccbdf": "Attālā darbvirsma",
+ "f3ebbcb2": "<strong>Jūsu ekrāns citā datorā</strong> caur VNC atsevišķā pakotnē <code>jantar-remote</code>, ko nekas neinstalē jūsu vietā. Divi klikšķi panelī ieslēdz, viens izslēdz.",
+ "5d00760b": "Darbojas caur SSH bez atvērta porta vai jūsu tīklā ar lietotājvārdu un paroli, ko izveido <code>jantar-remote setup</code>. Varat ielaist tikai sava saraksta datorus.",
+ "125dec27": "Spraudņi var pievienot informāciju, kuras iegūšana aizņem laiku, un lasīt ar xz, zstd un brotli saspiestus datus.",
+ "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">2026. gada 26. decembris</time>"
 }

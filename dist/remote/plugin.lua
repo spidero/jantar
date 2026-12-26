@@ -69,6 +69,15 @@ local texts = {
              lt = "Kažkas dabar mato šį ekraną: %s", lv = "Kāds tagad redz šo ekrānu: %s",
              et = "Keegi näeb nüüd seda ekraani: %s", nb = "Noen ser nå denne skjermen: %s",
              fr = "Quelqu’un voit maintenant cet écran : %s" },
+  -- Through the gate: a connection, before any password.
+  knocks = { pl = "Komputer łączy się ze zdalnym pulpitem: %s", en = "A computer connects to the remote desktop: %s",
+             de = "Ein Computer verbindet sich mit dem Fernzugriff: %s",
+             es = "Un equipo se conecta al escritorio remoto: %s",
+             lt = "Kompiuteris jungiasi prie nuotolinio darbalaukio: %s",
+             lv = "Dators savienojas ar attālo darbvirsmu: %s",
+             et = "Arvuti loob ühendust kaugtöölauaga: %s",
+             nb = "En maskin kobler seg til det eksterne skrivebordet: %s",
+             fr = "Un ordinateur se connecte au bureau à distance : %s" },
   runtime = { pl = "brak prywatnego XDG_RUNTIME_DIR", en = "no private XDG_RUNTIME_DIR",
               de = "kein privates XDG_RUNTIME_DIR", es = "no hay un XDG_RUNTIME_DIR privado",
               lt = "nėra privataus XDG_RUNTIME_DIR", lv = "nav privāta XDG_RUNTIME_DIR",
@@ -277,10 +286,11 @@ local function run(cmd, fn)
   pump()
 end
 
+-- Urgent, so that it is seen in "do not disturb" too.
 local function notify(body)
   run("busctl --user -- call org.freedesktop.Notifications /org/freedesktop/Notifications "
     .. "org.freedesktop.Notifications Notify 'susssasa{sv}i' Jantar 0 "
-    .. "preferences-desktop-remote-desktop VNC " .. quote(body) .. " 0 0 -1 >/dev/null 2>&1")
+    .. "preferences-desktop-remote-desktop VNC " .. quote(body) .. " 0 1 urgency y 2 10000 >/dev/null 2>&1")
 end
 
 local function enter(new, why)
@@ -307,7 +317,8 @@ local launch
 
 -- wayvnc ended or does not answer, and nobody turned it off.
 local function gone(code)
-  jantar.service_stop()
+  -- (true: it will be started again, so the shell does not load a new version now.)
+  jantar.service_stop(true)
   if reasons[code] then return fail(reasons[code]) end
   if not ran then return fail("ended") end
   local mine = enter("waiting")
@@ -359,7 +370,7 @@ local function look(mine)
         local id = tostring(v.id)
         clients[#clients + 1] = viewer(v)
         now[id] = true
-        if not known[id] then notify(tr("joined"):format(viewer(v))) end
+        if not known[id] then notify(tr(gated() and "knocks" or "joined"):format(viewer(v))) end
       end
     end
     known = now

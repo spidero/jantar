@@ -111,7 +111,7 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   wallpaper. Window title bars, borders, labwc's menus and the window switcher take the same colors
   (or an installed labwc/Openbox theme), with rounded corners and shadows. One mouse pointer theme and size
   (Breeze at 24 pixels by default) for the desktop and every program.
-- **Remote desktop** (from 0.15): your screen over VNC, in a package of its own (`jantar-remote`) that nothing installs for
+- **Remote desktop**: your screen over VNC, in a package of its own (`jantar-remote`) that nothing installs for
   you: [off until you turn it on](docs/plugins.md#remote-desktop-a-package-of-its-own), through SSH by default.
 - **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins and the file manager.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
@@ -238,7 +238,7 @@ sudo dnf config-manager addrepo --from-repofile=https://spidero.github.io/jantar
 sudo dnf install jantar
 ```
 
-Arch Linux (or build the package yourself: `git clone https://github.com/spidero/jantar && cd jantar/dist/arch && makepkg -si`):
+Arch Linux (or build the package yourself: `git clone https://github.com/spidero/jantar && cd jantar/dist/arch && makepkg -s && sudo pacman -U jantar-[0-9]*.pkg.tar.zst jantar-amber-*.pkg.tar.zst`):
 
 ```
 curl -fsSLO https://spidero.github.io/jantar/jantar.asc
