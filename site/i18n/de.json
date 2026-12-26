@@ -436,5 +436,7 @@
  "152326cd": "<strong>Ein Mauszeiger überall</strong>: Jantar gibt dem Desktop und jedem Programm denselben Zeiger, Breeze in 24 Pixeln. Ein anderes Design und eine andere Größe lassen sich auf der Seite Aussehen der Einstellungen wählen.",
  "f43bda2a": "In einer virtuellen Maschine folgt der Bildschirm der Größe ihres Fensters.",
  "510728e5": "Auf einem SFTP-Server führt „..“ aus jedem Ordner weiter nach oben auf dem Server, und eine Adresse, die auf „/“ endet, öffnet den obersten Ordner des Servers.",
- "12a100a3": "Die Textfelder in Ambers Dialogen haben eine Schreibmarke: Sie lässt sich mit den Pfeiltasten, Pos1 und Ende oder einem Klick bewegen, und der Text wird an ihrer Stelle bearbeitet."
+ "12a100a3": "Die Textfelder in Ambers Dialogen haben eine Schreibmarke: Sie lässt sich mit den Pfeiltasten, Pos1 und Ende oder einem Klick bewegen, und der Text wird an ihrer Stelle bearbeitet.",
+ "bd8dfa3b": "Kopiere und verschiebe Dateien zwischen zwei Ordnern nebeneinander, mit der Maus oder den Tasten, die du vielleicht vom Total Commander kennst. Archive öffnen sich wie Ordner, deine Server ebenso.",
+ "17b8d617": "Die Seitenleiste zeigt die Details der Datei unter dem Cursor. <a href=\"features.html#amber\">Mehr über Amber</a>."
 }

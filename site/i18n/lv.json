@@ -436,5 +436,7 @@
  "152326cd": "<strong>Viens peles rādītājs visur</strong>: Jantar darbvirsmai un visām programmām dod vienu un to pašu rādītāju – Breeze, 24 pikseļus lielu. Citu motīvu un izmēru var izvēlēties iestatījumu lapā “Izskats”.",
  "f43bda2a": "Virtuālajā mašīnā ekrāns pielāgojas mašīnas loga izmēram.",
  "510728e5": "SFTP serverī “..” no jebkuras mapes ved augšup pa serveri, un adrese, kas beidzas ar “/”, atver servera augstāko mapi.",
- "12a100a3": "Amber dialoglodziņu teksta laukiem ir kursors: to pārvieto ar bultiņām, Home un End vai klikšķi, un tekstu labo tā vietā."
+ "12a100a3": "Amber dialoglodziņu teksta laukiem ir kursors: to pārvieto ar bultiņām, Home un End vai klikšķi, un tekstu labo tā vietā.",
+ "bd8dfa3b": "Kopējiet un pārvietojiet failus starp divām mapēm blakus ar peli vai taustiņiem, ko varbūt pazīstat no Total Commander. Arhīvi atveras kā mapes, un jūsu serveri tāpat.",
+ "17b8d617": "Sānjosla rāda zem kursora esošā faila informāciju. <a href=\"features.html#amber\">Vairāk par Amber</a>."
 }

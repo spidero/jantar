@@ -436,5 +436,7 @@
  "152326cd": "<strong>Én musepeker overalt</strong>: Jantar gir skrivebordet og alle programmer samme peker, Breeze på 24 piksler. Et annet tema og en annen størrelse kan velges på siden Utseende i innstillingene.",
  "f43bda2a": "I en virtuell maskin følger skjermen størrelsen på maskinens vindu.",
  "510728e5": "På en SFTP-server går «..» videre oppover på serveren fra hvilken som helst mappe, og en adresse som slutter med «/» åpner serverens øverste mappe.",
- "12a100a3": "Tekstfeltene i Ambers dialoger har en markør: flytt den med piltastene, Home og End eller et klikk, og rediger teksten der den står."
+ "12a100a3": "Tekstfeltene i Ambers dialoger har en markør: flytt den med piltastene, Home og End eller et klikk, og rediger teksten der den står.",
+ "bd8dfa3b": "Kopier og flytt filer mellom to mapper side om side, med musen eller tastene du kanskje kjenner fra Total Commander. Arkiver åpnes som mapper, og det gjør serverne dine også.",
+ "17b8d617": "Sidepanelet viser detaljene om filen under markøren. <a href=\"features.html#amber\">Mer om Amber</a>."
 }

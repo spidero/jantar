@@ -436,5 +436,7 @@
  "152326cd": "<strong>Jeden wskaźnik myszy wszędzie</strong>: Jantar daje pulpitowi i wszystkim programom ten sam wskaźnik, Breeze w rozmiarze 24 pikseli. Inny motyw i rozmiar można wybrać na stronie Wygląd w ustawieniach.",
  "f43bda2a": "W maszynie wirtualnej ekran dopasowuje się do rozmiaru jej okna.",
  "510728e5": "Na serwerze SFTP „..” prowadzi w górę serwera z każdego folderu, a adres zakończony „/” otwiera najwyższy folder serwera.",
- "12a100a3": "Pola tekstowe w oknach dialogowych Ambera mają kursor: przesuwa się go strzałkami, Home i End albo kliknięciem i poprawia tekst w tym miejscu."
+ "12a100a3": "Pola tekstowe w oknach dialogowych Ambera mają kursor: przesuwa się go strzałkami, Home i End albo kliknięciem i poprawia tekst w tym miejscu.",
+ "bd8dfa3b": "Kopiuj i przenoś pliki między dwoma folderami obok siebie, myszą albo klawiszami znanymi z Total Commandera. Archiwa otwierają się jak foldery, a twoje serwery tak samo.",
+ "17b8d617": "Panel boczny pokazuje szczegóły pliku, na którym stoi kursor. <a href=\"features.html#amber\">Więcej o Amberze</a>."
 }

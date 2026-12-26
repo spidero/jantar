@@ -436,5 +436,7 @@
  "152326cd": "<strong>Üks hiirekursor kõikjal</strong>: Jantar annab töölauale ja kõigile programmidele sama kursori, 24-pikslise Breeze’i. Teise teema ja suuruse saab valida seadete lehel Välimus.",
  "f43bda2a": "Virtuaalmasinas järgib ekraan masina akna suurust.",
  "510728e5": "SFTP-serveris viib „..“ igast kaustast serveris ülespoole ja „/“-ga lõppev aadress avab serveri ülemise kausta.",
- "12a100a3": "Amberi dialoogide tekstikastides on kursor: seda liigutatakse nooleklahvide, Home’i ja End’iga või klõpsuga ning tekst muudetakse selle kohal."
+ "12a100a3": "Amberi dialoogide tekstikastides on kursor: seda liigutatakse nooleklahvide, Home’i ja End’iga või klõpsuga ning tekst muudetakse selle kohal.",
+ "bd8dfa3b": "Kopeeri ja teisalda faile kahe kõrvuti kausta vahel hiirega või klahvidega, mida tead ehk Total Commanderist. Arhiivid avanevad nagu kaustad ja sinu serverid samuti.",
+ "17b8d617": "Külgriba näitab kursori all oleva faili üksikasju. <a href=\"features.html#amber\">Rohkem Amberist</a>."
 }

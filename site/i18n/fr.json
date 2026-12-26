@@ -436,5 +436,7 @@
  "152326cd": "<strong>Un seul pointeur partout</strong> : Jantar donne au bureau et à tous les programmes le même pointeur, Breeze en 24 pixels. Un autre thème et une autre taille se choisissent dans la page Apparence des paramètres.",
  "f43bda2a": "Dans une machine virtuelle, l’écran suit la taille de la fenêtre de la machine.",
  "510728e5": "Sur un serveur SFTP, « .. » remonte sur le serveur depuis n’importe quel dossier, et une adresse finissant par « / » ouvre le dossier le plus haut du serveur.",
- "12a100a3": "Les champs de texte des dialogues d’Amber ont un curseur : on le déplace avec les flèches, Début et Fin ou un clic, et on modifie le texte à cet endroit."
+ "12a100a3": "Les champs de texte des dialogues d’Amber ont un curseur : on le déplace avec les flèches, Début et Fin ou un clic, et on modifie le texte à cet endroit.",
+ "bd8dfa3b": "Copiez et déplacez des fichiers entre deux dossiers côte à côte, à la souris ou avec les touches que vous connaissez peut-être de Total Commander. Les archives s'ouvrent comme des dossiers, et vos serveurs aussi.",
+ "17b8d617": "Le panneau latéral montre les détails du fichier sous le curseur. <a href=\"features.html#amber\">En savoir plus sur Amber</a>."
 }
