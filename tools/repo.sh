@@ -5,7 +5,7 @@
 #   tools/repo.sh --key KEYID --out SITE [--stable DIR] [--nightly DIR]
 #
 # DIR holds the channel's .deb, .rpm and .pkg.tar.zst (with .sig) files (all versions to
-# offer). Needs apt-ftparchive (apt-utils), createrepo_c and gpg, and repo-add (pacman) or,
+# offer). Needs apt-ftparchive (apt-utils), createrepo_c, rpm, rpmsign and gpg, and repo-add (pacman) or,
 # without it, docker (repo-add then runs in an archlinux container). The site is published at BASE_URL (GitHub Pages).
 # Its live image links: LIVE_ISO (the ISO), LIVE_RELEASE (its release page; both default to
 # the latest release's page) and LIVE_ISO_SIZE (in GB).
@@ -68,6 +68,15 @@ for channel in stable nightly; do
     mv "$dist/Release.tmp" "$dist/Release"
     sign --clearsign -o "$dist/InRelease" "$dist/Release"
     sign --detach-sign --armor -o "$dist/Release.gpg" "$dist/Release"
+
+    # dnf refuses the whole transaction over one unsigned package. Jantar's own are signed when
+    # they are built (packages.yml), the wallpaper sets come from their repository without.
+    for rpm in "$rpms"/*.rpm; do
+        [[ -e $rpm ]] || continue
+        # The query names the key of a signature, or says "(none)".
+        rpm -qp --nosignature --qf '%{RSAHEADER:pgpsig}%{SIGPGP:pgpsig}' "$rpm" | grep -qiE '[0-9a-f]{16}' ||
+            rpmsign --addsign --define "__gpg $(command -v gpg)" --define "_gpg_name $KEY" "$rpm"
+    done
 
     # dnf: repodata with a signed repomd.xml, and a .repo file to add.
     createrepo_c --quiet "$rpms"

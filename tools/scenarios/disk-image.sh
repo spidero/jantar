@@ -50,6 +50,9 @@ TOML
     # A hybrid ISO (as Linux live images: an MBR signature at 510), big enough to watch.
     head -c 1G /dev/urandom >"$BIG/live.iso"
     printf '\x55\xaa' | dd of="$BIG/live.iso" bs=1 seek=510 conv=notrunc status=none
+    # For Cancel: a sparse one, too long for a fast SSD to finish before the click.
+    truncate -s 4G "$BIG/long.iso"
+    printf '\x55\xaa' | dd of="$BIG/long.iso" bs=1 seek=510 conv=notrunc status=none
     # An ISO only for optical discs (as Windows ones): no signature.
     head -c 1M /dev/zero >"$BIG/windows.iso"
     echo text >"$BIG/notes.txt"
@@ -130,19 +133,22 @@ shot "$D/image-done.png"
 # Closed by another click on the widget.
 $TI move 1197 700 sleep 200 click left sleep 500 >>"$D/ti.log" 2>&1
 
-# Another one, cancelled while it is being written.
+# Another one, cancelled while it is being written: Cancel is clicked as soon as the
+# device is open, not after a fixed time (a fast SSD writes over 1 GB a second).
 : >"$BIG/device"
-msg "$BIG/live.iso"
-wait_for 'live.iso (.*2 stick' "$LOG"
+opened=$(grep -c 'opened for writing' "$LOG")
+msg "$BIG/long.iso"
+wait_for 'long.iso (.*2 stick' "$LOG"
 sleep 0.5
 click 1199 89
 sleep 0.3
-click 1225 103
-sleep 0.5
-click 1221 121
-for _ in $(seq 300); do [[ $(grep -c 'live.iso ended' "$LOG") == 2 ]] && break; sleep 0.1; done
-check "Cancel stops it ($(grep -o 'live.iso ended: .*' "$LOG" | tail -1))" \
-    "grep 'live.iso ended' '$LOG' | tail -1 | grep -q 'Ok(Cancelled)' && [[ \$(stat -c %s '$BIG/device') -lt 1073741824 ]]"
+$TI move 1225 103 sleep 200 click left sleep 50 >>"$D/ti.log" 2>&1
+for _ in $(seq 80); do (($(grep -c 'opened for writing' "$LOG") > opened)) && break; sleep 0.05; done
+# Time for the note to show the button.
+$TI move 1221 121 sleep 200 click left sleep 100 >>"$D/ti.log" 2>&1
+wait_for 'long.iso ended' "$LOG" 300
+check "Cancel stops it ($(grep -o 'long.iso ended: .*' "$LOG"))" \
+    "grep -q 'long.iso ended: Ok(Cancelled)' '$LOG' && [[ \$(stat -c %s '$BIG/device') -lt 4294967296 ]]"
 sleep 0.5
 shot "$D/image-cancelled.png"
 check "no panics" "! grep -q panicked '$LOG'"

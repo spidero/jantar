@@ -111,7 +111,7 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   wallpaper. Window title bars, borders, labwc's menus and the window switcher take the same colors
   (or an installed labwc/Openbox theme), with rounded corners and shadows. One mouse pointer theme and size
   (Breeze at 24 pixels by default) for the desktop and every program.
-- **Remote desktop** (from 0.15): your screen over VNC, in a package of its own (`jantar-remote`) that nothing installs for
+- **Remote desktop**: your screen over VNC, in a package of its own (`jantar-remote`) that nothing installs for
   you: [off until you turn it on](docs/plugins.md#remote-desktop-a-package-of-its-own), through SSH by default.
 - **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins and the file manager.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
@@ -196,7 +196,7 @@ Memory and CPU use of a whole session at idle, compared with other desktops.
 | Desktop | Memory used | Session PSS | Processes | Idle CPU |
 |---|---|---|---|---|
 | console only (baseline) | 404 MB | 9 MB | 3 | 0.06% |
-| **Jantar 0.14** (labwc, pixman renderer) | 451 MB | 78 MB | 15 | 0.01% |
+| **Jantar 0.15** (labwc, pixman renderer) | 451 MB | 78 MB | 15 | 0.01% |
 | Fluxbox 1.3.7 (Xorg) | 440 MB | 122 MB | 6 | 0.09% |
 | Xfce 4.20 | 587 MB | 261 MB | 30 | 0.03% |
 | MATE 1.26 (core) | 581 MB | 275 MB | 32 | 0.11% |
@@ -204,11 +204,11 @@ Memory and CPU use of a whole session at idle, compared with other desktops.
 | GNOME 50 (core, Wayland) | 1003 MB | 624 MB | 68 | 0.15% |
 | KDE Plasma 6 (Wayland) | 1079 MB | 832 MB | 38 | 0.03% |
 
-How it was measured (2026-12-06; Jantar 0.14 and GNOME on 2026-12-26):
+How it was measured (2026-12-06; Jantar 0.15 and GNOME on 2026-12-26):
 
 - **Machine:** the same virtual machine for all (Ubuntu 26.04, 2 cores, 4 GB RAM, 1280x800, no GPU), each
   desktop started from the console without a login manager, measured after 90 s of idle.
-- **Jantar's session** (the released 0.14.2 packages): wallpaper, desktop icons, the panel and jantar-term
+- **Jantar's session** (the packages built before the 0.15 release): wallpaper, desktop icons, the panel and jantar-term
   (minimized). jantar-shell takes 13 MB, jantar-term 8 MB, the compositor (labwc) 25 MB and the polkit agent,
   which the other desktops run too, 14 MB. Without a GPU the session picks the pixman renderer by itself.
 - **Fluxbox:** the window manager with its toolbar only.
@@ -238,7 +238,7 @@ sudo dnf config-manager addrepo --from-repofile=https://spidero.github.io/jantar
 sudo dnf install jantar
 ```
 
-Arch Linux (or build the package yourself: `git clone https://github.com/spidero/jantar && cd jantar/dist/arch && makepkg -si`):
+Arch Linux (or build the package yourself: `git clone https://github.com/spidero/jantar && cd jantar/dist/arch && makepkg -s && sudo pacman -U jantar-[0-9]*.pkg.tar.zst jantar-amber-*.pkg.tar.zst`):
 
 ```
 curl -fsSLO https://spidero.github.io/jantar/jantar.asc
@@ -262,12 +262,22 @@ or `sudo dd if=jantar-live-VERSION-amd64.iso of=/dev/sdX bs=4M oflag=sync status
 
 It runs in memory, so changes go at power-off (the shell says so). To keep them, add a partition
 labelled `persistence` after the image with a `persistence.conf` saying `/ union`, and start the
-*persistence* entry under *More languages / safe mode*:
+*Keep changes on the stick* entry under *More languages, safe mode*:
 
 ```
 echo ',,L' | sudo sfdisk --append /dev/sdX
 sudo mkfs.ext4 -L persistence /dev/sdX4
 sudo mount /dev/sdX4 /mnt && echo '/ union' | sudo tee /mnt/persistence.conf && sudo umount /mnt
+```
+
+The installer asks which sets of programs to add: office, games, multimedia, programming or
+security, any number of them. They are downloaded while the system installs; without a network it is
+installed anyway and offers them later. On an installed Debian or Ubuntu with Jantar's apt repository:
+
+```
+sudo apt install jantar-metapackage-installer
+jantar-metapackage-installer list
+sudo jantar-metapackage-installer install office
 ```
 
 The image is built with live-build: `tools/live.sh build` (configuration in `dist/live`).

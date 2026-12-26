@@ -1,4 +1,5 @@
 # What the jantar-remote package (the remote desktop plugin) installs; same format as layout.txt.
 # Its own package, so that remote access is only on computers where someone chose to install it.
+755 target/release/jantar-remote      bin/jantar-remote
 644 dist/remote/plugin.lua            share/jantar/plugins/remote/plugin.lua
 644 dist/remote/plugin.toml           share/jantar/plugins/remote/plugin.toml

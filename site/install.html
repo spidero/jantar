@@ -117,7 +117,7 @@
     To build Jantar yourself, see
     <a href="https://github.com/spidero/jantar/blob/main/docs/development.md">building from source</a>.</p>
   <p>On Arch Linux you can also build the package yourself from the release's source:
-    <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.</p>
+    <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -s &amp;&amp; sudo pacman -U jantar-[0-9]*.pkg.tar.zst jantar-amber-*.pkg.tar.zst</code>.</p>
 
   <h2 id="live">The Jantar system: try it, then install it</h2>
   <p>The image is the whole <a href="system.html">Jantar system</a>: Debian 13 with Jantar, Firefox and
@@ -146,12 +146,23 @@
     computer is turned off, and Jantar says so after it starts. To keep them, give the stick a
     partition for changes, labelled <code>persistence</code>, in the free space after the image, with a
     file <code>persistence.conf</code> saying <code>/ union</code>. Then choose
-    <em>More languages / safe mode</em> → <em>Jantar (persistence…)</em> in the boot menu.</p>
+    <em>More languages, safe mode</em> → <em>Keep changes on the stick</em> in the boot menu.</p>
   <div class="code">
     <div class="code-bar">A partition for changes (after writing the image)<button class="copy" type="button">Copy</button></div>
     <pre><code><span class="prompt">$ </span>echo ',,L' | sudo sfdisk --append /dev/sdX
 <span class="prompt">$ </span>sudo mkfs.ext4 -L persistence /dev/sdX4
 <span class="prompt">$ </span>sudo mount /dev/sdX4 /mnt &amp;&amp; echo '/ union' | sudo tee /mnt/persistence.conf &amp;&amp; sudo umount /mnt</code></pre>
+  </div>
+  <h3 id="sets">Choose your Jantar</h3>
+  <p>The installer asks which sets of programs to add: office, games, multimedia, programming or
+    security. Tick several, or none for the system as you tried it. They are downloaded during the
+    installation, so join a network first; without one Jantar is installed anyway and offers them later.</p>
+  <p>Once Jantar comes from the apt repository, on Debian and Ubuntu, sets can be added at any time:</p>
+  <div class="code">
+    <div class="code-bar">Add a set of programs<button class="copy" type="button">Copy</button></div>
+    <pre><code><span class="prompt">$ </span>sudo apt install jantar-metapackage-installer
+<span class="prompt">$ </span>jantar-metapackage-installer list
+<span class="prompt">$ </span>sudo jantar-metapackage-installer install office</code></pre>
   </div>
 
   <h2>After installing</h2>

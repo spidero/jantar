@@ -1,0 +1,301 @@
+#!/bin/sh
+# Sets of programs for Debian and Ubuntu: the packages jantar-metapackage-ID (dist/sets, made
+# by tools/sets.py). Installed by the package jantar-metapackage-installer.
+#
+#   jantar-metapackage-installer list
+#       the sets, and which are installed
+#   sudo jantar-metapackage-installer install ID...
+#       install sets, with the programs' translations
+#   sudo jantar-metapackage-installer remove ID...
+#       remove sets and the programs only they needed
+#   jantar-metapackage-installer notice
+#       at login: a notice about the sets chosen in the live image's installer that could
+#       not be installed then
+#
+# install --installer: started by the live image's installer (dist/live, the module of the
+# same name) in the new system: asks nothing, and reports progress as apt's status lines.
+# What could not be installed stays in /var/lib/jantar-metapackage-installer/pending.
+set -u
+
+SETS=${JANTAR_SETS_DIR:-/usr/share/jantar/sets}
+STATE=${JANTAR_SETS_STATE:-/var/lib/jantar-metapackage-installer}
+SOURCES=/etc/apt/sources.list.d/jantar-metapackage-installer.sources
+PREFERENCES=/etc/apt/preferences.d/jantar-metapackage-installer.pref
+
+die() { echo "jantar-metapackage-installer: $*" >&2; exit 1; }
+
+# value ID KEY: a number, a word or the items of a one-line array of the set's description.
+value() { sed -n "s/^$2 = //p" "$SETS/$1.toml" | head -n 1 | tr -d '[]",'; }
+
+known() {
+    case $1 in *[!a-z0-9]*|'') return 1 ;; esac
+    [ -f "$SETS/$1.toml" ]
+}
+
+installed() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null)" = installed ]; }
+
+# The language of the texts: en, pl, ...; and the system's (or the session's) locale.
+locale_name() {
+    l=$(sed -n 's/^LANG=//p' /etc/default/locale 2>/dev/null | tr -d '"' | tail -n 1)
+    [ -n "$l" ] || l=${LANG:-C}
+    echo "${l%%.*}"
+}
+
+# The translation packages of a set that exist for the system's language: the one named
+# after the language (pl), or after it and the country (es-es), whichever there is.
+translations() {
+    loc=$(locale_name | tr 'A-Z_' 'a-z-')
+    lang=${loc%%-*}
+    case $lang in c|posix|en|'') return ;; esac
+    # Norway's locale is nb_NO; "es" alone means Spain's.
+    [ "$loc" != "$lang" ] || loc=$lang-$lang
+    for pattern in $(value "$1" l10n); do
+        for name in "$lang" "$loc" "$lang-$lang"; do
+            package=${pattern%@}$name
+            if apt-cache show --no-all-versions "$package" >/dev/null 2>&1; then
+                echo "$package"
+                break
+            fi
+        done
+    done
+}
+
+# write_sources CODENAME PARTS KEY
+write_sources() {
+    cat >"$SOURCES" <<SOURCES
+# Written by jantar-metapackage-installer: the parts of Debian that the sets of programs need.
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: $1 $1-updates
+Components: $2
+$3
+
+Types: deb
+URIs: http://security.debian.org/debian-security
+Suites: $1-security
+Components: $2
+$3
+SOURCES
+}
+
+# The 32-bit graphics drivers must have the version of the 64-bit ones. Jantar's live images
+# up to 0.14.2 took only the 64-bit ones from Debian's backports, and Steam did not install.
+same_mesa() {
+    case $(dpkg-query -W -f '${Version}' libglx-mesa0:amd64 2>/dev/null) in *bpo*) ;; *) return ;; esac
+    ! grep -rqs '^Package: src:mesa:any' /etc/apt/preferences /etc/apt/preferences.d || return 0
+    cat >"$PREFERENCES" <<PREFERENCES
+# Written by jantar-metapackage-installer: 32-bit graphics drivers of the same version as
+# the 64-bit ones, which are from backports.
+Package: src:mesa:any src:libdrm:any
+Pin: release n=$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release | tr -d '"')-backports
+Pin-Priority: 990
+PREFERENCES
+}
+
+# Debian's parts that a set needs (contrib, non-free), when the system does not use them
+# yet, and the 32-bit packages. Ubuntu has its equivalents turned on.
+prepare() {
+    changed=0
+    if [ "$(value "$1" i386)" = true ] && ! dpkg --print-foreign-architectures | grep -qx i386 \
+        && [ "$(dpkg --print-architecture)" = amd64 ]; then
+        dpkg --add-architecture i386
+        changed=1
+    fi
+    if [ "$(value "$1" i386)" = true ]; then same_mesa; fi
+    [ -f /etc/debian_version ] && ! grep -qE '^ID(_LIKE)?=.*ubuntu' /etc/os-release || return 0
+    codename=$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release | tr -d '"')
+    [ -n "$codename" ] || return 0
+    parts=
+    for part in $(value "$1" components); do
+        apt-cache policy | grep -qE "release .*o=Debian,.*c=$part," || parts="$parts $part"
+    done
+    [ -n "$parts" ] || return 0
+    # The parts an earlier set turned on stay.
+    old=$(sed -n 's/^Components: //p' "$SOURCES" 2>/dev/null | head -n 1)
+    parts=$(printf '%s\n' $old $parts | sort -u | tr '\n' ' ')
+    [ ! -f "$SOURCES" ] || cp "$SOURCES" "$SOURCES.old"
+    # The same repository must name the same key (or none) everywhere, or apt refuses to
+    # work at all: the first way that it accepts, and if there is none, nothing is changed.
+    keys=/usr/share/keyrings/debian-archive-keyring
+    for key in "Signed-By: $keys.gpg" "Signed-By: $keys.pgp" ""; do
+        write_sources "$codename" "${parts% }" "$key"
+        if apt-get indextargets >/dev/null 2>&1; then
+            rm -f "$SOURCES.old"
+            changed=1
+            return 0
+        fi
+    done
+    rm -f "$SOURCES"
+    [ ! -f "$SOURCES.old" ] || mv "$SOURCES.old" "$SOURCES"
+    echo "jantar-metapackage-installer: could not turn on Debian's $parts" >&2
+}
+
+# Free space on the file systems the programs go to, in MB.
+free_mb() { df -Pm /usr /var | awk 'NR > 1 && (min == "" || $4 < min) {min = $4} END {print min + 0}'; }
+
+pending_remove() {
+    [ -f "$STATE/pending" ] || return 0
+    grep -vx "$1" "$STATE/pending" >"$STATE/pending.new"
+    mv "$STATE/pending.new" "$STATE/pending"
+    [ -s "$STATE/pending" ] || rm -f "$STATE/pending"
+}
+
+pending_add() {
+    mkdir -p "$STATE"
+    grep -qsx "$1" "$STATE/pending" || echo "$1" >>"$STATE/pending"
+}
+
+apt_get() { apt-get -y $APT_OPTIONS "$@"; }
+
+# Without a connection apt-get update "succeeds" with the old lists, and installing would
+# then try every package several times: no repository that answered means no connection.
+online() {
+    log=$(mktemp) || return 0
+    LC_ALL=C apt_get update 2>&1 | tee "$log"
+    grep -qE '^(Get|Hit):' "$log"
+    answered=$?
+    rm -f "$log"
+    return $answered
+}
+
+install_set() {
+    id=$1
+    echo "== jantar-metapackage-$id"
+    prepare "$id"
+    if [ "$changed" = 1 ]; then apt_get update || true; fi
+    need=$(($(value "$id" disk) + $(value "$id" download)))
+    if ! installed "jantar-metapackage-$id" && [ "$(free_mb)" -lt "$need" ]; then
+        echo "jantar-metapackage-installer: $id needs $need MB of free space, there is $(free_mb) MB" >&2
+        return 1
+    fi
+    if ! apt_get --install-recommends install "jantar-metapackage-$id" $(translations "$id"); then
+        # A package that failed half way must not leave the others unconfigured.
+        dpkg --configure -a
+        apt_get --fix-broken install
+        installed "jantar-metapackage-$id" || return 1
+    fi
+    missing=
+    for package in $(value "$id" packages); do installed "$package" || missing="$missing $package"; done
+    [ -z "$missing" ] || { echo "jantar-metapackage-installer: $id, not installed:$missing" >&2; return 1; }
+}
+
+cmd_install() {
+    installer=0
+    wait=0
+    while :; do
+        case ${1:-} in
+            --installer) installer=1; shift ;;
+            --wait) wait=1; shift ;;
+            *) break ;;
+        esac
+    done
+    [ $# -gt 0 ] || die "which set? See: jantar-metapackage-installer list"
+    for id in "$@"; do known "$id" || die "no such set: $id (see: jantar-metapackage-installer list)"; done
+    [ "$(id -u)" = 0 ] || die "run it with sudo"
+
+    APT_OPTIONS=
+    if [ $installer = 1 ]; then
+        export DEBIAN_FRONTEND=noninteractive
+        # The new system is not in use yet: no sync after every file. A dead connection
+        # must not hold the installation up.
+        APT_OPTIONS="-o APT::Status-Fd=1 -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-unsafe-io
+            -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+        for id in "$@"; do pending_add "$id"; done
+    fi
+    failed=
+    # One repository that does not answer is no reason to stop.
+    if ! online; then
+        echo "jantar-metapackage-installer: no connection to the package repositories" >&2
+        failed=" $*"
+        set --
+    fi
+    for id in "$@"; do
+        if install_set "$id"; then pending_remove "$id"; else failed="$failed $id"; fi
+        # The downloaded packages of a set would take the next one's space.
+        [ $installer = 0 ] || apt-get clean
+    done
+    if [ -n "$failed" ]; then echo "jantar-metapackage-installer: not installed:$failed" >&2; fi
+    if [ $wait = 1 ]; then printf '\n[Enter] '; read -r _; fi
+    [ -z "$failed" ]
+}
+
+cmd_remove() {
+    [ $# -gt 0 ] || die "which set? See: jantar-metapackage-installer list"
+    for id in "$@"; do known "$id" || die "no such set: $id (see: jantar-metapackage-installer list)"; done
+    [ "$(id -u)" = 0 ] || die "run it with sudo"
+    # Only programs that nothing else asked for go, and apt lists them and asks first.
+    packages=
+    for id in "$@"; do
+        pending_remove "$id"
+        installed "jantar-metapackage-$id" || continue
+        packages="$packages jantar-metapackage-$id"
+        # The translations were asked for by name, and would keep their programs here.
+        for package in $(translations "$id"); do
+            if installed "$package"; then packages="$packages $package"; fi
+        done
+    done
+    [ -n "$packages" ] || { echo "not installed"; return 0; }
+    apt-get --autoremove remove $packages
+}
+
+cmd_list() {
+    for file in "$SETS"/*.toml; do
+        id=$(basename "$file" .toml)
+        state=
+        if installed "jantar-metapackage-$id"; then state=' [installed]'; fi
+        printf '%-12s %s%s\n' "$id" "$(value "$id" packages)" "$state"
+    done
+}
+
+# At login, for the sets that the installer could not download: a notice with a button.
+cmd_notice() {
+    [ -s "$STATE/pending" ] || return 0
+    dismissed=${XDG_STATE_HOME:-$HOME/.local/state}/jantar/sets-dismissed
+    [ ! -e "$dismissed" ] || return 0
+    command -v notify-send >/dev/null || return 0
+    loc=${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}
+    lang=$(printf %.2s "$loc")
+    ids= names=
+    while read -r id; do
+        known "$id" || continue
+        name=$(sed -n "s/^name = .* $lang = \"\([^\"]*\)\".*/\1/p" "$SETS/$id.toml")
+        [ -n "$name" ] || name=$(sed -n 's/^name = { en = "\([^"]*\)".*/\1/p' "$SETS/$id.toml")
+        ids="$ids $id" names="${names:+$names, }$name"
+    done <"$STATE/pending"
+    [ -n "$ids" ] || return 0
+    case $lang in
+        pl) title="Programy do zainstalowania" install="Zainstaluj" never="Nie przypominaj"
+            body="Nie udało się ich zainstalować razem z systemem: $names. Potrzebny jest internet." ;;
+        de) title="Noch zu installierende Programme" install="Installieren" never="Nicht mehr erinnern"
+            body="Sie konnten nicht zusammen mit dem System installiert werden: $names. Eine Internetverbindung ist nötig." ;;
+        es) title="Programas por instalar" install="Instalar" never="No recordar más"
+            body="No se pudieron instalar junto con el sistema: $names. Se necesita internet." ;;
+        fr) title="Programmes à installer" install="Installer" never="Ne plus rappeler"
+            body="Ils n’ont pas pu être installés avec le système : $names. Internet est nécessaire." ;;
+        lt) title="Dar neįdiegtos programos" install="Įdiegti" never="Nebepriminti"
+            body="Jų nepavyko įdiegti kartu su sistema: $names. Reikia interneto." ;;
+        lv) title="Vēl neinstalētas programmas" install="Instalēt" never="Vairs neatgādināt"
+            body="Tās neizdevās instalēt kopā ar sistēmu: $names. Vajadzīgs internets." ;;
+        et) title="Paigaldamata programmid" install="Paigalda" never="Ära enam meenuta"
+            body="Neid ei õnnestunud koos süsteemiga paigaldada: $names. Vaja on internetti." ;;
+        nb) title="Programmer som gjenstår" install="Installer" never="Ikke minn meg på det"
+            body="De kunne ikke installeres sammen med systemet: $names. Du trenger internett." ;;
+        *) title="Programs still to install" install="Install" never="Do not remind me"
+            body="They could not be installed with the system: $names. You need an internet connection." ;;
+    esac
+    case $(notify-send --app-name=Jantar --icon=system-software-install --expire-time=0 --wait \
+        --action=install="$install" --action=never="$never" "$title" "$body") in
+        install) exec jantar-term -e sudo jantar-metapackage-installer install --wait $ids ;;
+        never) mkdir -p "${dismissed%/*}" && : >"$dismissed" ;;
+    esac
+}
+
+command=${1:-}
+[ $# -eq 0 ] || shift
+case $command in
+    install) cmd_install "$@" ;;
+    remove) cmd_remove "$@" ;;
+    list) cmd_list ;;
+    notice) cmd_notice ;;
+    *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; [ "$command" = --help ] ;;
+esac

@@ -17,8 +17,7 @@ use smithay_client_toolkit::reexports::{
         ext_idle_notifier_v1::ExtIdleNotifierV1,
     },
     protocols_wlr::output_power_management::v1::client::{
-        zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1,
-        zwlr_output_power_v1::{Mode, ZwlrOutputPowerV1},
+        zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1, zwlr_output_power_v1::Mode,
     },
 };
 
@@ -58,8 +57,8 @@ pub struct Idle {
     notifications: Vec<ExtIdleNotificationV1>,
     /// The settings the notifications were made for: screensaver, screens off, lock.
     armed: Option<(u32, u32, u32)>,
-    /// Held while the screens are off (dropping them gives the screens back).
-    off: Vec<ZwlrOutputPowerV1>,
+    /// The screens were turned off here and not yet back on.
+    off: bool,
 }
 
 impl Idle {
@@ -73,7 +72,7 @@ impl Idle {
             power: globals.bind(qh, 1..=1, Ignore).ok(),
             notifications: Vec::new(),
             armed: None,
-            off: Vec::new(),
+            off: false,
         }
     }
 
@@ -132,27 +131,33 @@ impl Idle {
 
     /// Turn every screen off.
     pub fn screens_off(&mut self, outputs: impl Iterator<Item = WlOutput>, qh: &QueueHandle<Shell>) {
-        let Some(power) = &self.power else { return };
-        if !self.off.is_empty() {
+        if self.power.is_none() || self.off {
             return;
         }
-        for output in outputs {
-            let control = power.get_output_power(&output, qh, Ignore);
-            control.set_mode(Mode::Off);
-            self.off.push(control);
-        }
+        self.set_power(outputs, Mode::Off, qh);
+        self.off = true;
         log::info!("idle: screens off");
     }
 
     /// Turn the screens back on (after use, or when told to lock while they are off).
-    pub fn screens_on(&mut self) {
-        if self.off.is_empty() {
+    pub fn screens_on(&mut self, outputs: impl Iterator<Item = WlOutput>, qh: &QueueHandle<Shell>) {
+        if !self.off {
             return;
         }
-        for control in self.off.drain(..) {
-            control.set_mode(Mode::On);
+        self.set_power(outputs, Mode::On, qh);
+        self.off = false;
+        log::info!("idle: screens on");
+    }
+
+    /// Only one client at a time may control an output's power: the control is let go at
+    /// once (the mode stays), or wayvnc could not turn on a screen somebody connects to
+    /// and would show it grey for good.
+    fn set_power(&self, outputs: impl Iterator<Item = WlOutput>, mode: Mode, qh: &QueueHandle<Shell>) {
+        let Some(power) = &self.power else { return };
+        for output in outputs {
+            let control = power.get_output_power(&output, qh, Ignore);
+            control.set_mode(mode);
             control.destroy();
         }
-        log::info!("idle: screens on");
     }
 }

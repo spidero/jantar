@@ -6,7 +6,8 @@
 //!
 //! Under it, NetworkManager's VPN connections, each with a switch; a click on one shows
 //! its options (connect automatically, remove: a second press confirms). "Add from
-//! file…" adds a WireGuard file. Without Wi-Fi the popup shows only the VPN part.
+//! file…" adds a WireGuard file. Without Wi-Fi the popup shows the connection in use and
+//! the VPN part. On a low screen the lists have fewer rows.
 //!
 //! The popup holds the [`wifi::Control`] of the thread that talks to NetworkManager:
 //! closing the popup stops the thread.
@@ -16,6 +17,7 @@ use jantar_ui::{Rect, Style, Text, line_height};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
+use crate::network::{Kind, Link, NetState};
 use crate::tr::{Lang, Msg, tr};
 use crate::wifi::{Cmd, Control, Network, Phase, Security, Vpn, VpnLink, WifiState};
 
@@ -24,7 +26,7 @@ const WIDTH: u32 = 340;
 const HEAD: u32 = 36;
 const GAP: u32 = 8;
 const ROW: u32 = 44;
-/// Rows shown; more scroll with the wheel.
+/// Rows shown when there is room; more scroll with the wheel.
 const ROWS: usize = 7;
 const FOOT: u32 = 30;
 const BTN_W: u32 = 96;
@@ -96,6 +98,11 @@ pub struct WifiPopup {
     has_editor: bool,
     /// The Wi-Fi part is shown (the computer has Wi-Fi).
     wifi: bool,
+    /// The connection in use (shown without Wi-Fi).
+    net: NetState,
+    /// Rows of the networks and of the VPNs.
+    rows: usize,
+    vpn_rows: usize,
     /// The first VPN row shown.
     vpn_top: usize,
     /// The VPN whose options are open, and whether Remove was pressed once.
@@ -112,13 +119,24 @@ pub struct WifiPopup {
 }
 
 impl WifiPopup {
-    pub fn new(lang: Lang, control: Option<Control>, has_editor: bool, wifi: bool) -> Self {
-        Self {
+    /// A popup at most `room` high (logical pixels), if it can be.
+    pub fn new(
+        lang: Lang,
+        control: Option<Control>,
+        has_editor: bool,
+        wifi: bool,
+        net: NetState,
+        room: u32,
+    ) -> Self {
+        let mut popup = Self {
             lang,
             state: WifiState::default(),
             control,
             has_editor,
             wifi,
+            net,
+            rows: 0,
+            vpn_rows: 0,
             vpn_top: 0,
             vpn_open: None,
             remove_sure: false,
@@ -127,7 +145,18 @@ impl WifiPopup {
             asking: None,
             password: String::new(),
             note: None,
-        }
+        };
+        // Its size now is what is there without any row.
+        let fit = (room.saturating_sub(popup.size().1) / ROW) as usize;
+        (popup.rows, popup.vpn_rows) = if wifi {
+            let all = fit.clamp(2, ROWS + VPN_ROWS);
+            // Two show a VPN and its options.
+            let vpn = if all < 5 { 1 } else { (all / 3).clamp(2, VPN_ROWS) };
+            (all - vpn, vpn)
+        } else {
+            (0, fit.clamp(2, VPN_ROWS_ALONE))
+        };
+        popup
     }
 
     /// Logical size (it does not change with the list).
@@ -135,20 +164,16 @@ impl WifiPopup {
         let editor = if self.has_editor { GAP + FOOT } else { 0 };
         (
             WIDTH,
-            self.vpn_list_top() + self.vpn_rows() as u32 * ROW + editor + PAD,
+            self.vpn_list_top() + self.vpn_rows as u32 * ROW + editor + PAD,
         )
-    }
-
-    fn vpn_rows(&self) -> usize {
-        if self.wifi { VPN_ROWS } else { VPN_ROWS_ALONE }
     }
 
     /// The VPN header's top.
     fn vpn_head(&self) -> u32 {
         if self.wifi {
-            Self::list_top() + ROWS as u32 * ROW + GAP
+            Self::list_top() + self.rows as u32 * ROW + GAP
         } else {
-            PAD
+            PAD + ROW + GAP
         }
     }
 
@@ -203,6 +228,15 @@ impl WifiPopup {
         PAD + HEAD + GAP
     }
 
+    /// The connection in use; true when the popup shows something else now.
+    pub fn set_net(&mut self, net: &NetState) -> bool {
+        if self.net == *net {
+            return false;
+        }
+        self.net = net.clone();
+        !self.wifi
+    }
+
     /// NetworkManager's state; true when the popup shows something else now.
     pub fn set_state(&mut self, state: WifiState) -> bool {
         if self.state == state {
@@ -237,10 +271,10 @@ impl WifiPopup {
             self.remove_sure = false;
         }
         self.state = state;
-        self.top = self.top.min(self.entries().len().saturating_sub(ROWS));
+        self.top = self.top.min(self.entries().len().saturating_sub(self.rows));
         self.vpn_top = self
             .vpn_top
-            .min(self.vpn_entries().len().saturating_sub(self.vpn_rows()));
+            .min(self.vpn_entries().len().saturating_sub(self.vpn_rows));
         true
     }
 
@@ -251,7 +285,7 @@ impl WifiPopup {
             return (self.state.nm && inside(WIDTH - PAD - ADD_W, WIDTH - PAD)).then_some(Spot::AddVpn);
         }
         let vtop = f64::from(self.vpn_list_top());
-        let vbottom = vtop + f64::from(ROW) * self.vpn_rows() as f64;
+        let vbottom = vtop + f64::from(ROW) * self.vpn_rows as f64;
         if (vtop..vbottom).contains(&y) {
             if !inside(PAD, WIDTH - PAD) {
                 return None;
@@ -290,7 +324,7 @@ impl WifiPopup {
                 .then_some(Spot::Switch);
         }
         let top = f64::from(Self::list_top());
-        let bottom = top + f64::from(ROW) * ROWS as f64;
+        let bottom = top + f64::from(ROW) * self.rows as f64;
         if (top..bottom).contains(&y) {
             if !inside(PAD, WIDTH - PAD) {
                 return None;
@@ -326,9 +360,9 @@ impl WifiPopup {
     pub fn scroll(&mut self, y: f64, steps: i32) -> bool {
         let vpn = !self.wifi || y >= f64::from(self.vpn_head());
         let (len, rows) = if vpn {
-            (self.vpn_entries().len(), self.vpn_rows())
+            (self.vpn_entries().len(), self.vpn_rows)
         } else {
-            (self.entries().len(), ROWS)
+            (self.entries().len(), self.rows)
         };
         let top = if vpn { &mut self.vpn_top } else { &mut self.top };
         let max = len.saturating_sub(rows);
@@ -367,8 +401,8 @@ impl WifiPopup {
                         .iter()
                         .position(|e| matches!(e, VpnEntry::Options(_)))
                         .unwrap_or(0);
-                    if row >= self.vpn_top + self.vpn_rows() {
-                        self.vpn_top = row + 1 - self.vpn_rows();
+                    if row >= self.vpn_top + self.vpn_rows {
+                        self.vpn_top = row + 1 - self.vpn_rows;
                     }
                 }
                 Some(Press::Redraw)
@@ -423,8 +457,8 @@ impl WifiPopup {
                     .iter()
                     .position(|e| *e == Entry::Password)
                     .unwrap_or(0);
-                if row >= self.top + ROWS {
-                    self.top = row + 1 - ROWS;
+                if row >= self.top + self.rows {
+                    self.top = row + 1 - self.rows;
                 }
             }
         } else {
@@ -548,12 +582,29 @@ impl WifiPopup {
 
         if self.wifi {
             self.draw_wifi(text, theme, pm, scale);
+        } else {
+            let (name, link) = net_lines(self.lang, &self.net);
+            let small = Style {
+                px: size * 0.85,
+                color: with_alpha(fg, 160),
+                ..st
+            };
+            let slh = line_height(size * 0.85) as i32;
+            let mut y = px(PAD + ROW / 2) - (lh + slh) / 2;
+            if let Some(name) = name {
+                let name = text.ellipsize(&name, &st, s(WIDTH - 2 * PAD - 8) as u32);
+                text.draw(pm, &name, &st, px(PAD + 4), y, full);
+                y += lh;
+            } else {
+                y += lh / 2;
+            }
+            text.draw(pm, link, &small, px(PAD + 4), y, full);
         }
         self.draw_vpn(text, theme, pm, scale);
 
         // The connection editor.
         if self.has_editor {
-            let y = self.vpn_list_top() + ROW * self.vpn_rows() as u32 + GAP;
+            let y = self.vpn_list_top() + ROW * self.vpn_rows as u32 + GAP;
             let hovered = self.hovered == Some(Spot::Editor);
             rounded(
                 pm,
@@ -651,16 +702,16 @@ impl WifiPopup {
         if let Some(msg) = empty {
             let label = tr(self.lang, msg);
             let (tw, _) = text.measure(label, &small);
-            let y = px(top + ROW * ROWS as u32 / 2) - slh / 2;
+            let y = px(top + ROW * self.rows as u32 / 2) - slh / 2;
             text.draw(pm, label, &small, px(WIDTH / 2) - tw as i32 / 2, y, full);
         }
         let list_clip = Rect {
             x: 0,
             y: px(top) as u32,
             w: pm.width(),
-            h: (s(ROW) * ROWS as f32) as u32,
+            h: (s(ROW) * self.rows as f32) as u32,
         };
-        for (row, entry) in self.entries().iter().skip(self.top).take(ROWS).enumerate() {
+        for (row, entry) in self.entries().iter().skip(self.top).take(self.rows).enumerate() {
             let y0 = top + row as u32 * ROW;
             match entry {
                 Entry::Network(i) => {
@@ -783,9 +834,9 @@ impl WifiPopup {
         }
         // A sign of more rows above or below: a thin bar at the edge.
         let rows = self.entries().len();
-        if rows > ROWS {
-            let track_h = s(ROW) * ROWS as f32;
-            let h = track_h * ROWS as f32 / rows as f32;
+        if rows > self.rows {
+            let track_h = s(ROW) * self.rows as f32;
+            let h = track_h * self.rows as f32 / rows as f32;
             let y = s(top) + track_h * self.top as f32 / rows as f32;
             rounded(pm, s(WIDTH) - s(5), y, s(3), h, s(1) * 1.5, with_alpha(fg, 70));
         }
@@ -867,7 +918,7 @@ impl WifiPopup {
         );
 
         let top = self.vpn_list_top();
-        let rows = self.vpn_rows();
+        let rows = self.vpn_rows;
         if self.state.read && self.state.vpns.is_empty() {
             let label = text.ellipsize(tr(self.lang, Msg::VpnEmpty), &small, s(WIDTH - 2 * PAD) as u32);
             let (tw, _) = text.measure(&label, &small);
@@ -1016,6 +1067,30 @@ impl WifiPopup {
     }
 }
 
+/// The connection in use in words ("Wired: Office"; none without a name), and its state.
+pub fn net_lines(lang: Lang, net: &NetState) -> (Option<String>, &'static str) {
+    let kind = match net.kind {
+        Kind::Wifi => Msg::NetWifi,
+        Kind::Wired => Msg::NetWired,
+        Kind::Vpn => Msg::NetVpn,
+        Kind::Other => Msg::NetOther,
+    };
+    let name = (!net.name.is_empty()).then(|| {
+        let mut line = format!("{}: {}", tr(lang, kind), net.name);
+        if let Some(s) = net.strength {
+            line.push_str(&format!(" ({s}%)"));
+        }
+        line
+    });
+    let link = match net.link {
+        Link::Connected => Msg::NetConnected,
+        Link::Limited => Msg::NetLimited,
+        Link::Connecting => Msg::NetConnecting,
+        _ => Msg::NetDisconnected,
+    };
+    (name, tr(lang, link))
+}
+
 pub(crate) fn with_alpha(c: Color, a: u8) -> Color {
     Color { a, ..c }
 }
@@ -1111,7 +1186,7 @@ mod tests {
     }
 
     fn popup() -> WifiPopup {
-        let mut p = WifiPopup::new(Lang::En, None, true, true);
+        let mut p = WifiPopup::new(Lang::En, None, true, true, NetState::default(), 1000);
         p.set_state(WifiState {
             read: true,
             nm: true,
@@ -1310,8 +1385,47 @@ mod tests {
     }
 
     #[test]
+    fn fits_a_low_screen() {
+        let size = |wifi, room| {
+            let p = WifiPopup::new(Lang::En, None, true, wifi, NetState::default(), room);
+            (p.size().1, p.rows, p.vpn_rows)
+        };
+        assert_eq!(size(true, 1000), (598, ROWS, VPN_ROWS));
+        assert_eq!(size(true, 598), (598, ROWS, VPN_ROWS));
+        // 1024x600 with a panel.
+        let (h, rows, vpn) = size(true, 540);
+        assert!(h <= 540 && rows == 6 && vpn == 2, "{h} {rows} {vpn}");
+        for room in 250..700 {
+            assert!(
+                size(true, room).0 <= room && size(false, room).0 <= room,
+                "{room}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_connection_in_words() {
+        let mut net = NetState {
+            link: Link::Limited,
+            kind: Kind::Wired,
+            name: "Office".into(),
+            strength: None,
+        };
+        assert_eq!(
+            net_lines(Lang::En, &net),
+            (Some("Wired: Office".into()), tr(Lang::En, Msg::NetLimited))
+        );
+        let mut p = WifiPopup::new(Lang::En, None, false, false, net.clone(), 1000);
+        assert!(!p.set_net(&net));
+        net.link = Link::Connected;
+        assert!(p.set_net(&net));
+        net.name.clear();
+        assert_eq!(net_lines(Lang::En, &net).0, None);
+    }
+
+    #[test]
     fn vpn_without_wifi() {
-        let mut p = WifiPopup::new(Lang::En, None, false, false);
+        let mut p = WifiPopup::new(Lang::En, None, false, false, NetState::default(), 1000);
         p.set_state(WifiState {
             read: true,
             nm: true,
@@ -1321,10 +1435,11 @@ mod tests {
             ..WifiState::default()
         });
         let x = f64::from(WIDTH / 2);
-        // The VPN part comes first.
-        assert_eq!(p.vpn_head(), PAD);
+        // The VPN part comes under the connection in use.
+        assert_eq!(p.vpn_head(), PAD + ROW + GAP);
+        assert_eq!(p.spot_at(x, f64::from(PAD + ROW / 2)), None);
         assert_eq!(
-            p.spot_at(f64::from(WIDTH - PAD - 20), f64::from(PAD + HEAD / 2)),
+            p.spot_at(f64::from(WIDTH - PAD - 20), f64::from(p.vpn_head() + HEAD / 2)),
             Some(Spot::AddVpn)
         );
         assert_eq!(p.spot_at(x, vpn_y(&p, 0)), Some(Spot::Vpn("/s/0".into())));

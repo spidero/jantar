@@ -1,0 +1,9 @@
+# A set of programs: the package jantar-metapackage-multimedia (tools/sets.py, format: office.toml).
+order = 3
+icon = "applications-multimedia"
+packages = ["vlc", "mpv", "audacity", "kdenlive", "obs-studio"]
+l10n = []
+download = 700
+disk = 2600
+name = { en = "Multimedia", pl = "Multimedia", de = "Multimedia", es = "Multimedia", fr = "Multimédia", lt = "Multimedija", lv = "Multivide", et = "Multimeedia", nb = "Multimedia" }
+description = { en = "VLC and mpv, Audacity for sound, Kdenlive for video, OBS Studio for recording", pl = "VLC i mpv, Audacity do dźwięku, Kdenlive do filmów, OBS Studio do nagrywania", de = "VLC und mpv, Audacity für Ton, Kdenlive für Videos, OBS Studio für Aufnahmen", es = "VLC y mpv, Audacity para el sonido, Kdenlive para el vídeo, OBS Studio para grabar", fr = "VLC et mpv, Audacity pour le son, Kdenlive pour la vidéo, OBS Studio pour l’enregistrement", lt = "VLC ir mpv, Audacity garsui, Kdenlive vaizdo įrašams, OBS Studio įrašymui", lv = "VLC un mpv, Audacity skaņai, Kdenlive video, OBS Studio ierakstīšanai", et = "VLC ja mpv, Audacity heli jaoks, Kdenlive video jaoks, OBS Studio salvestamiseks", nb = "VLC og mpv, Audacity for lyd, Kdenlive for video, OBS Studio for opptak" }

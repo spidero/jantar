@@ -127,8 +127,8 @@ impl Server {
             .find_map(|k| hints.get(*k))
             .and_then(|v| image_data(v.try_clone().ok()?));
         let timeout = match expire_timeout {
-            _ if critical => Some(None),
-            t if t < 0 => None,
+            // An urgent one stays, unless its program said for how long.
+            t if t < 0 => critical.then_some(None),
             0 => Some(None),
             t => Some(Some(Duration::from_millis(t as u64))),
         };

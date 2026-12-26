@@ -116,6 +116,8 @@ struct Slot {
     started: u64,
     /// Nothing may start any more.
     closed: bool,
+    /// It is stopped only to be started again (`jantar.service_stop(true)`).
+    pausing: bool,
 }
 
 impl Service {
@@ -149,6 +151,7 @@ impl Service {
             }
         };
         slot.started += 1;
+        slot.pausing = false;
         let id = slot.started;
         let pid = rustix::process::Pid::from_child(&child);
         slot.child = Some((id, child));
@@ -192,6 +195,7 @@ impl Service {
     fn end(&self, close: bool) -> bool {
         let mut slot = self.slot();
         slot.closed |= close;
+        slot.pausing = false;
         let Some((_, mut child)) = slot.child.take() else {
             return false;
         };
@@ -204,8 +208,22 @@ impl Service {
         true
     }
 
+    /// [`Self::stop`], but the plugin will start it again by itself: until then it counts as
+    /// in use.
+    pub fn pause(&self) -> bool {
+        let was = self.stop();
+        self.slot().pausing = true;
+        was
+    }
+
     pub fn running(&self) -> bool {
         self.slot().child.is_some()
+    }
+
+    /// Running, or stopped only for a moment ([`Self::pause`]).
+    pub fn in_use(&self) -> bool {
+        let slot = self.slot();
+        slot.child.is_some() || (slot.pausing && !slot.closed)
     }
 }
 
@@ -704,10 +722,15 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
     )?;
     t.set(
         "service_stop",
-        lua.create_function(|lua, ()| {
+        lua.create_function(|lua, again: Option<bool>| {
             let mut st = lua.app_data_mut::<State>().ok_or_else(no_state)?;
             st.service_ended = None;
-            Ok(st.service.as_ref().is_some_and(Service::stop))
+            let stop = if again == Some(true) {
+                Service::pause
+            } else {
+                Service::stop
+            };
+            Ok(st.service.as_ref().is_some_and(stop))
         })?,
     )?;
     t.set(
@@ -1184,6 +1207,10 @@ mod tests {
         assert!(!service.start("true", |_| {}), "one at a time");
         let first = pids(&file);
         assert!(service.running() && service.stop() && !service.running());
+        assert!(!service.in_use());
+        // Stopped to be started again: in use until it is stopped for good.
+        assert!(!service.pause() && service.in_use() && !service.running());
+        assert!(!service.stop() && !service.in_use());
         all_gone(&first);
         assert!(service.start(&command, |_| panic!("nor a closed one")));
         let second = pids(&file);

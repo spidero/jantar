@@ -5,21 +5,26 @@
 --     turning it off takes one, in any state.
 --   * wayvnc is this plugin's service (jantar.service): it is killed when the widget is
 --     removed, a setting changes, the plugin fails or the shell ends, however it ends, and
---     then stays off.
+--     then stays off. (An updated package alone does not cut a viewer off: the shell loads
+--     the new version when this one is turned off.)
 --   * Without an address it listens on no network at all, only on a socket in a directory
 --     no other user can enter: the way in is an SSH login.
 --   * With an address it starts only with a password, encryption (wayvnc itself enforces
 --     both) and a key of its own, by which a viewer knows this computer from an impostor. Anything that does not check out means "off", never a weaker server.
+--   * The network reaches not wayvnc but a gate (jantar-remote), which with only_listed
+--     closes at once every connection from a computer that is not in the list.
 --
 -- [plugins.remote] address = ""           (empty: SSH only; an address, such as 0.0.0.0:
 --                                          this address of the computer, with a password)
 --                  port = 5900
+--                  only_listed = false    (with an address: only the computers in allowed)
+--                  allowed = ""           (such as "192.168.1.64, 10.100.0.0/24")
 --                  output = ""            (monitor name, such as "HDMI-A-1"; empty: the first)
 --                  view_only = false      (no remote mouse and keyboard)
 --                  autostart = false      (on when the session starts)
 local p = {}
 
-local cfg = { address = "", port = 5900, output = "", view_only = false, autostart = false }
+local cfg = { address = "", port = 5900, only_listed = false, allowed = "", output = "", view_only = false, autostart = false }
 -- "off", "confirm" (asks for the second click), "starting", "on", "waiting" (it was on and
 -- wayvnc ended, such as with the last monitor: tried again) or "failed" (with `reason`).
 local state, reason = "off", nil
@@ -37,7 +42,7 @@ local AGAIN = 10 -- seconds until a wayvnc that ended is tried again
 
 -- Exit codes of the scripts below.
 local reasons = { [81] = "runtime", [82] = "missing", [83] = "password", [84] = "readable", [85] = "short",
-  [86] = "key" }
+  [86] = "key", [87] = "allowed" }
 
 local texts = {
   off = { pl = "wyłączony", en = "off", de = "aus", es = "apagado", lt = "išjungta", lv = "izslēgts",
@@ -64,6 +69,15 @@ local texts = {
              lt = "Kažkas dabar mato šį ekraną: %s", lv = "Kāds tagad redz šo ekrānu: %s",
              et = "Keegi näeb nüüd seda ekraani: %s", nb = "Noen ser nå denne skjermen: %s",
              fr = "Quelqu’un voit maintenant cet écran : %s" },
+  -- Through the gate: a connection, before any password.
+  knocks = { pl = "Komputer łączy się ze zdalnym pulpitem: %s", en = "A computer connects to the remote desktop: %s",
+             de = "Ein Computer verbindet sich mit dem Fernzugriff: %s",
+             es = "Un equipo se conecta al escritorio remoto: %s",
+             lt = "Kompiuteris jungiasi prie nuotolinio darbalaukio: %s",
+             lv = "Dators savienojas ar attālo darbvirsmu: %s",
+             et = "Arvuti loob ühendust kaugtöölauaga: %s",
+             nb = "En maskin kobler seg til det eksterne skrivebordet: %s",
+             fr = "Un ordinateur se connecte au bureau à distance : %s" },
   runtime = { pl = "brak prywatnego XDG_RUNTIME_DIR", en = "no private XDG_RUNTIME_DIR",
               de = "kein privates XDG_RUNTIME_DIR", es = "no hay un XDG_RUNTIME_DIR privado",
               lt = "nėra privataus XDG_RUNTIME_DIR", lv = "nav privāta XDG_RUNTIME_DIR",
@@ -72,15 +86,15 @@ local texts = {
   missing = { pl = "brak wayvnc", en = "wayvnc is not installed", de = "wayvnc fehlt", es = "falta wayvnc",
               lt = "nėra wayvnc", lv = "nav wayvnc", et = "wayvnc puudub", nb = "wayvnc mangler",
               fr = "wayvnc absent" },
-  password = { pl = "brak username i password w ~/.config/wayvnc/config",
-               en = "no username and password in ~/.config/wayvnc/config",
-               de = "username und password fehlen in ~/.config/wayvnc/config",
-               es = "faltan username y password en ~/.config/wayvnc/config",
-               lt = "nėra username ir password faile ~/.config/wayvnc/config",
-               lv = "nav username un password failā ~/.config/wayvnc/config",
-               et = "username ja password puuduvad failis ~/.config/wayvnc/config",
-               nb = "username og password mangler i ~/.config/wayvnc/config",
-               fr = "username et password absents de ~/.config/wayvnc/config" },
+  password = { pl = "brak username i password w ~/.config/wayvnc/config: jantar-remote setup",
+               en = "no username and password in ~/.config/wayvnc/config: jantar-remote setup",
+               de = "username und password fehlen in ~/.config/wayvnc/config: jantar-remote setup",
+               es = "faltan username y password en ~/.config/wayvnc/config: jantar-remote setup",
+               lt = "nėra username ir password faile ~/.config/wayvnc/config: jantar-remote setup",
+               lv = "nav username un password failā ~/.config/wayvnc/config: jantar-remote setup",
+               et = "username ja password puuduvad failis ~/.config/wayvnc/config: jantar-remote setup",
+               nb = "username og password mangler i ~/.config/wayvnc/config: jantar-remote setup",
+               fr = "username et password absents de ~/.config/wayvnc/config: jantar-remote setup" },
   readable = { pl = "inni mogą czytać hasło lub klucz: chmod 600 ~/.config/wayvnc/*",
                en = "others can read the password or the key: chmod 600 ~/.config/wayvnc/*",
                de = "andere können Passwort oder Schlüssel lesen: chmod 600 ~/.config/wayvnc/*",
@@ -90,20 +104,29 @@ local texts = {
                et = "teised saavad parooli või võtit lugeda: chmod 600 ~/.config/wayvnc/*",
                nb = "andre kan lese passordet eller nøkkelen: chmod 600 ~/.config/wayvnc/*",
                fr = "d’autres peuvent lire le mot de passe ou la clé : chmod 600 ~/.config/wayvnc/*" },
-  key = { pl = "brak klucza (rsa_private_key_file) w ~/.config/wayvnc/config",
-          en = "no key (rsa_private_key_file) in ~/.config/wayvnc/config",
-          de = "kein Schlüssel (rsa_private_key_file) in ~/.config/wayvnc/config",
-          es = "falta la clave (rsa_private_key_file) en ~/.config/wayvnc/config",
-          lt = "nėra rakto (rsa_private_key_file) faile ~/.config/wayvnc/config",
-          lv = "nav atslēgas (rsa_private_key_file) failā ~/.config/wayvnc/config",
-          et = "võti (rsa_private_key_file) puudub failis ~/.config/wayvnc/config",
-          nb = "nøkkel (rsa_private_key_file) mangler i ~/.config/wayvnc/config",
-          fr = "pas de clé (rsa_private_key_file) dans ~/.config/wayvnc/config" },
+  key = { pl = "brak klucza (rsa_private_key_file) w ~/.config/wayvnc/config: jantar-remote setup",
+          en = "no key (rsa_private_key_file) in ~/.config/wayvnc/config: jantar-remote setup",
+          de = "kein Schlüssel (rsa_private_key_file) in ~/.config/wayvnc/config: jantar-remote setup",
+          es = "falta la clave (rsa_private_key_file) en ~/.config/wayvnc/config: jantar-remote setup",
+          lt = "nėra rakto (rsa_private_key_file) faile ~/.config/wayvnc/config: jantar-remote setup",
+          lv = "nav atslēgas (rsa_private_key_file) failā ~/.config/wayvnc/config: jantar-remote setup",
+          et = "võti (rsa_private_key_file) puudub failis ~/.config/wayvnc/config: jantar-remote setup",
+          nb = "nøkkel (rsa_private_key_file) mangler i ~/.config/wayvnc/config: jantar-remote setup",
+          fr = "pas de clé (rsa_private_key_file) dans ~/.config/wayvnc/config: jantar-remote setup" },
   short = { pl = "hasło krótsze niż 12 znaków", en = "the password has fewer than 12 characters",
             de = "das Passwort hat weniger als 12 Zeichen", es = "la contraseña tiene menos de 12 caracteres",
             lt = "slaptažodis trumpesnis nei 12 ženklų", lv = "parole ir īsāka par 12 rakstzīmēm",
             et = "parool on lühem kui 12 märki", nb = "passordet har færre enn 12 tegn",
             fr = "le mot de passe a moins de 12 caractères" },
+  allowed = { pl = "lista dozwolonych komputerów jest pusta lub błędna",
+              en = "the list of allowed computers is empty or wrong",
+              de = "die Liste der erlaubten Computer ist leer oder fehlerhaft",
+              es = "la lista de equipos permitidos está vacía o es incorrecta",
+              lt = "leidžiamų kompiuterių sąrašas tuščias arba klaidingas",
+              lv = "atļauto datoru saraksts ir tukšs vai kļūdains",
+              et = "lubatud arvutite loend on tühi või vigane",
+              nb = "listen over tillatte maskiner er tom eller feil",
+              fr = "la liste des ordinateurs autorisés est vide ou incorrecte" },
   settings = { pl = "błędny adres, port lub monitor w ustawieniach", en = "a wrong address, port or monitor in the settings",
                de = "falsche Adresse, falscher Port oder Monitor in den Einstellungen",
                es = "dirección, puerto o monitor incorrectos en la configuración",
@@ -183,9 +206,14 @@ sed -n 's/^private_key_file=//p; s/^rsa_private_key_file=//p' "$dir/config" | wh
 done || exit
 ]==]
 
+-- Whether it is open to a network, which always goes through the gate.
+local function gated()
+  return cfg.address ~= ""
+end
+
 -- The whole start is one script, so nothing changes between its checks and wayvnc.
 local function command()
-  local lines = { DIR, 'rm -f -- "$dir/vnc.sock" "$dir/ctl.sock" "$dir/config"' }
+  local lines = { DIR, 'rm -f -- "$dir/vnc.sock" "$dir/ctl.sock" "$dir/config" "$dir/peers"' }
   -- -R: a viewer does not change the monitor's resolution.
   local run = 'exec wayvnc -R -S "$dir/ctl.sock"'
   if cfg.output ~= "" then run = run .. " -o " .. quote(cfg.output) end
@@ -194,7 +222,15 @@ local function command()
     run = run .. ' -u "$dir/vnc.sock"'
   else
     lines[#lines + 1] = CONFIG
-    run = run .. ' -C "$dir/config" ' .. quote(cfg.address) .. " " .. cfg.port
+    local gate, list = "gate-all ", ""
+    if cfg.only_listed then
+      gate, list = "gate ", " " .. quote(cfg.allowed)
+      lines[#lines + 1] = "jantar-remote check" .. list .. " || exit"
+    end
+    -- The gate is a child of this shell, which becomes wayvnc: they end together.
+    lines[#lines + 1] = "jantar-remote " .. gate .. quote(cfg.address) .. " " .. cfg.port .. list
+      .. ' "$dir/vnc.sock" "$dir/peers" $$ &'
+    run = run .. ' -C "$dir/config" -u "$dir/vnc.sock"'
   end
   lines[#lines + 1] = run
   return table.concat(lines, "\n")
@@ -209,6 +245,20 @@ rm -f -- "$dir/config"
 printf '%s' "$c" | tr -d '\n'; echo
 printf '%s' "$o" | tr -d '\n'; echo
 printf '%s\n' "$dir/vnc.sock"]==]
+
+-- Open to a network: who came through the gate, asked of the gate. Never client-list here:
+-- wayvnc 0.9 crashes on it while a viewer is still at its key or password question.
+-- No gate, no "on".
+local NETWORK = DIR .. [==[
+o=$(wayvncctl -S "$dir/ctl.sock" --json output-list 2>/dev/null) || exit 1
+rm -f -- "$dir/config"
+echo '[]'
+printf '%s' "$o" | tr -d '\n'; echo
+printf '%s\n' "$dir/vnc.sock"
+p=$(cat -- "$dir/peers" 2>/dev/null) || exit 2
+# (Not kill -0: wayvnc may leave a gate that ended as a zombie.)
+case $(readlink "/proc/$(printf '%s\n' "$p" | head -n 1)/exe") in */jantar-remote*) ;; *) exit 2 ;; esac
+printf '%s\n' "$p" | tail -n +2 | tr '\n' ' '; echo]==]
 
 -- Succeeds once in a session, and only while it is starting: the widget added later, the
 -- shell started again or autostart switched on in the settings turn nothing on.
@@ -236,10 +286,11 @@ local function run(cmd, fn)
   pump()
 end
 
+-- Urgent, so that it is seen in "do not disturb" too.
 local function notify(body)
   run("busctl --user -- call org.freedesktop.Notifications /org/freedesktop/Notifications "
     .. "org.freedesktop.Notifications Notify 'susssasa{sv}i' Jantar 0 "
-    .. "preferences-desktop-remote-desktop VNC " .. quote(body) .. " 0 0 -1 >/dev/null 2>&1")
+    .. "preferences-desktop-remote-desktop VNC " .. quote(body) .. " 0 1 urgency y 2 10000 >/dev/null 2>&1")
 end
 
 local function enter(new, why)
@@ -266,7 +317,8 @@ local launch
 
 -- wayvnc ended or does not answer, and nobody turned it off.
 local function gone(code)
-  jantar.service_stop()
+  -- (true: it will be started again, so the shell does not load a new version now.)
+  jantar.service_stop(true)
   if reasons[code] then return fail(reasons[code]) end
   if not ran then return fail("ended") end
   local mine = enter("waiting")
@@ -282,11 +334,13 @@ end
 
 local function look(mine)
   if life ~= mine then return end
-  run(STATUS, function(out, code)
+  run(gated() and NETWORK or STATUS, function(out, code)
     if life ~= mine then return end
-    local c, o, socket = out:match("^([^\n]*)\n([^\n]*)\n([^\n]*)\n")
+    local c, o, socket, peers = out:match("^([^\n]*)\n([^\n]*)\n([^\n]*)\n([^\n]*)")
     local list, outputs = jantar.json(c or ""), jantar.json(o or "")
     if code ~= 0 or type(list) ~= "table" or type(outputs) ~= "table" then
+      -- The gate is gone: nobody can come in, so it is not "on".
+      if code == 2 and state == "on" then return gone() end
       misses = misses + 1
       if misses > (state == "on" and 3 or 10) then return gone() end
       return jantar.timer(state == "on" and EVERY or 0.5, function() look(mine) end)
@@ -303,12 +357,20 @@ local function look(mine)
     where = cfg.address == "" and "SSH: " .. socket or cfg.address .. ":" .. cfg.port
     local now = {}
     clients = {}
+    if gated() then
+      -- The second connection from an address is "address#2".
+      local count = {}
+      for a in peers:gmatch("%S+") do
+        count[a] = (count[a] or 0) + 1
+        list[#list + 1] = { id = a .. "#" .. count[a], address = a }
+      end
+    end
     for _, v in ipairs(list) do
       if type(v) == "table" then
         local id = tostring(v.id)
         clients[#clients + 1] = viewer(v)
         now[id] = true
-        if not known[id] then notify(tr("joined"):format(viewer(v))) end
+        if not known[id] then notify(tr(gated() and "knocks" or "joined"):format(viewer(v))) end
       end
     end
     known = now
@@ -327,6 +389,8 @@ end
 function p.init(c)
   cfg.address = tostring(c.address or "")
   cfg.port = math.tointeger(tonumber(c.port) or 5900) or 0
+  cfg.only_listed = c.only_listed ~= nil and c.only_listed ~= false
+  cfg.allowed = tostring(c.allowed or "")
   cfg.output = tostring(c.output or "")
   cfg.view_only = c.view_only ~= nil and c.view_only ~= false
   cfg.autostart = c.autostart == true

@@ -96,6 +96,8 @@ mod write_image;
 
 /// The mixer the volume popup opens (when it is installed).
 /// The brightness keys' and the wheel's step (percent).
+/// Kept free above and under a popup that fits itself to the screen.
+const POPUP_AIR: u32 = 8;
 const BRIGHT_STEP: i32 = 5;
 /// How long the on-screen display stays after the last key.
 const OSD_TIME: Duration = Duration::from_millis(1500);
@@ -2303,7 +2305,10 @@ impl Shell {
     /// In use again.
     pub fn resumed(&mut self, kind: idle::Kind) {
         match kind {
-            idle::Kind::ScreenOff => self.idle.screens_on(),
+            idle::Kind::ScreenOff => {
+                let outputs: Vec<WlOutput> = self.output_state.outputs().collect();
+                self.idle.screens_on(outputs.into_iter(), &self.qh);
+            }
             // (Placing the panels ends only by hand.)
             idle::Kind::Screensaver if !self.screensaver.editing() => self.hide_screensaver(),
             idle::Kind::Screensaver | idle::Kind::Lock => {}
@@ -3262,6 +3267,10 @@ impl Shell {
                         }
                     }
                 }
+                // Its service ended, and with it the reason to keep its old version.
+                if self.shared.plugins.borrow().update_due(&plugin) {
+                    self.sync_desktop();
+                }
             }
             plugins::Event::Spawn {
                 plugin,
@@ -3324,6 +3333,11 @@ impl Shell {
             return;
         }
         log::debug!("network shown: {state:?}");
+        if let Some(menu) = self.menu.as_mut() {
+            menu.wifi(&self.globals, &mut self.text, &self.config.theme, |w| {
+                (w.set_net(&state), ())
+            });
+        }
         *self.shared.net.borrow_mut() = state;
         let mut env = Env {
             globals: &self.globals,
@@ -3563,7 +3577,18 @@ impl Shell {
         };
         let control = crate::wifi::start(self.wifi_tx.clone());
         let has_editor = spawn::find_own("nm-connection-editor").is_some();
-        let popup = crate::wifi_popup::WifiPopup::new(self.lang, control, has_editor, wifi);
+        // The screen beside the panel, a little air around the popup.
+        let height = self
+            .output_state
+            .info(&entry.output)
+            .map_or(0, |i| output_size(&i).1);
+        let panel = match self.config.panel.edge {
+            Edge::Top | Edge::Bottom => self.config.panel.size.get(),
+            Edge::Left | Edge::Right => 0,
+        };
+        let room = height.saturating_sub(panel + 2 * POPUP_AIR);
+        let net = self.shared.net.borrow().clone();
+        let popup = crate::wifi_popup::WifiPopup::new(self.lang, control, has_editor, wifi, net, room);
         let beside = (widget, self.config.panel.edge);
         self.menu = ContextMenu::open_wifi(&self.globals, &self.qh, place, beside, popup);
         if let Some(m) = self.menu.as_mut() {
@@ -3947,32 +3972,9 @@ impl Shell {
         let st = self.shared.net.borrow().clone();
         let lang = self.lang;
         let info = |s: String| (jantar_ui::Item::disabled(s), None);
-        let kind = match st.kind {
-            network::Kind::Wifi => tr::tr(lang, Msg::NetWifi),
-            network::Kind::Wired => tr::tr(lang, Msg::NetWired),
-            network::Kind::Vpn => tr::tr(lang, Msg::NetVpn),
-            network::Kind::Other => tr::tr(lang, Msg::NetOther),
-        };
-        let mut entries = Vec::new();
-        if !st.name.is_empty() {
-            let mut line = format!("{kind}: {}", st.name);
-            if let Some(s) = st.strength {
-                line.push_str(&format!(" ({s}%)"));
-            }
-            entries.push(info(line));
-        }
-        entries.push(info(
-            tr::tr(
-                lang,
-                match st.link {
-                    network::Link::Connected => Msg::NetConnected,
-                    network::Link::Limited => Msg::NetLimited,
-                    network::Link::Connecting => Msg::NetConnecting,
-                    _ => Msg::NetDisconnected,
-                },
-            )
-            .to_string(),
-        ));
+        let (name, link) = crate::wifi_popup::net_lines(lang, &st);
+        let mut entries: Vec<_> = name.into_iter().map(info).collect();
+        entries.push(info(link.to_owned()));
         if let Some(editor) = spawn::find_own("nm-connection-editor") {
             entries.push((jantar_ui::Item::Separator, None));
             entries.push((

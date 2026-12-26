@@ -1,0 +1,12 @@
+# A set of programs: the package jantar-metapackage-games (tools/sets.py, format: office.toml).
+order = 2
+icon = "applications-games"
+packages = ["steam-installer", "steam-devices", "lutris", "retroarch", "gamemode", "mangohud", "supertuxkart"]
+l10n = []
+# Steam is in Debian's contrib and needs 32-bit libraries: jantar-metapackage-installer turns both on.
+components = ["contrib"]
+i386 = true
+download = 1800
+disk = 5200
+name = { en = "Games", pl = "Gry", de = "Spiele", es = "Juegos", fr = "Jeux", lt = "Žaidimai", lv = "Spēles", et = "Mängud", nb = "Spill" }
+description = { en = "Steam, Lutris, RetroArch, GameMode, MangoHud and SuperTuxKart", pl = "Steam, Lutris, RetroArch, GameMode, MangoHud i SuperTuxKart", de = "Steam, Lutris, RetroArch, GameMode, MangoHud und SuperTuxKart", es = "Steam, Lutris, RetroArch, GameMode, MangoHud y SuperTuxKart", fr = "Steam, Lutris, RetroArch, GameMode, MangoHud et SuperTuxKart", lt = "Steam, Lutris, RetroArch, GameMode, MangoHud ir SuperTuxKart", lv = "Steam, Lutris, RetroArch, GameMode, MangoHud un SuperTuxKart", et = "Steam, Lutris, RetroArch, GameMode, MangoHud ja SuperTuxKart", nb = "Steam, Lutris, RetroArch, GameMode, MangoHud og SuperTuxKart" }

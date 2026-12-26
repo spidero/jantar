@@ -40,7 +40,7 @@ prepare() {
 build() {
     cd "$pkgbase-$pkgver"
     export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-    cargo build --frozen --release -p jantar-shell -p jantar-settings -p jantar-term -p jantar-lock -p jantar-amber
+    cargo build --frozen --release -p jantar-shell -p jantar-settings -p jantar-term -p jantar-lock -p jantar-amber -p jantar-remote
 }
 
 # _install_layout LAYOUT: <mode> <source> <destination>; destinations without a leading /
@@ -77,8 +77,8 @@ package_jantar-amber() {
 
 package_jantar-remote() {
     pkgdesc='Remote desktop plugin of the Jantar shell (VNC), installed only on request'
-    depends=("jantar=$pkgver" "wayvnc>=0.9" util-linux systemd)
-    optdepends=('openssh: reach the screen through SSH')
+    depends=("jantar=$pkgver" "wayvnc>=0.9" glibc gcc-libs util-linux systemd)
+    optdepends=('openssh: reach the screen through SSH, make the key for a network address')
     backup=()
     cd "$pkgbase-$pkgver"
     _install_layout dist/layout-remote.txt

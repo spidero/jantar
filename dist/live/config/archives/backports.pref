@@ -6,11 +6,12 @@ Package: linux-* firmware-*
 Pin: release n=trixie-backports
 Pin-Priority: 990
 
-Package: src:mesa
+# ":any": also the 32-bit packages (Steam, Wine), which must have the same version.
+Package: src:mesa:any
 Pin: release n=trixie-backports
 Pin-Priority: 990
 
 # What Mesa from backports may need newer than trixie has (libdrm is backported with it).
-Package: src:libdrm
+Package: src:libdrm:any
 Pin: release n=trixie-backports
 Pin-Priority: 990

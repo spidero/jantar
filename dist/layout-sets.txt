@@ -1,0 +1,10 @@
+# What the package jantar-metapackage-installer installs (Debian and Ubuntu only); same
+# format as layout.txt.
+# The packages jantar-metapackage-ID hold nothing but their dependencies (tools/sets.py).
+755 dist/sets/jantar-metapackage-installer             bin/jantar-metapackage-installer
+644 dist/sets/jantar-metapackage-installer-notice.desktop /etc/xdg/autostart/jantar-metapackage-installer-notice.desktop
+644 dist/sets/office.toml             share/jantar/sets/office.toml
+644 dist/sets/games.toml              share/jantar/sets/games.toml
+644 dist/sets/multimedia.toml         share/jantar/sets/multimedia.toml
+644 dist/sets/dev.toml                share/jantar/sets/dev.toml
+644 dist/sets/security.toml           share/jantar/sets/security.toml

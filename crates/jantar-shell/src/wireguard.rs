@@ -202,6 +202,20 @@ pub fn interface_name(stem: &str) -> String {
     }
 }
 
+/// `name`, or with a number when `taken` has it: two connections on one interface could not
+/// both be on.
+pub fn free_interface(name: &str, taken: &[String]) -> String {
+    let mut free = name.to_owned();
+    let mut n = 2;
+    while taken.contains(&free) {
+        let number = format!("-{n}");
+        // (Only ASCII: see `interface_name`.)
+        free = format!("{}{number}", &name[..name.len().min(IFNAME_MAX - number.len())]);
+        n += 1;
+    }
+    free
+}
+
 type Section = HashMap<&'static str, OwnedVariant>;
 
 fn owned<'a>(v: impl Into<Variant<'a>>) -> OwnedVariant {
@@ -407,6 +421,14 @@ mod tests {
         assert_eq!(interface_name("mullvad-se4 (Stockholm)"), "mullvad-se4Stoc");
         assert_eq!(interface_name("żółw"), "w");
         assert_eq!(interface_name("ąę"), "wg0");
+    }
+
+    #[test]
+    fn two_connections_get_two_interfaces() {
+        let taken = ["wg0", "wg0-2", "mullvad-se4Stoc"].map(String::from);
+        assert_eq!(free_interface("office", &taken), "office");
+        assert_eq!(free_interface("wg0", &taken), "wg0-3");
+        assert_eq!(free_interface("mullvad-se4Stoc", &taken), "mullvad-se4St-2");
     }
 
     #[test]

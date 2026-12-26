@@ -4,7 +4,8 @@
 # clicks; one click, a changed setting, the widget's removal and even a killed shell end
 # wayvnc; without an address no port is open; a network address needs a private
 # configuration with a password and a key, and wayvnc then takes no viewer without one; autostart
-# counts once a session.
+# counts once a session. A viewer that comes while the screens are off for idleness sees the
+# desktop, not a grey picture. With a list of allowed computers any other gets nowhere near wayvnc.
 #
 #   tools/scenarios/remote.sh [--no-build]
 #
@@ -18,12 +19,16 @@ if [[ -z ${RESULT:-} ]]; then
         command -v "$c" >/dev/null || { echo "needs $c" >&2; exit 1; }
     done
     if [[ ${1:-} != --no-build ]]; then
-        cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput || exit 1
+        cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput -p jantar-remote || exit 1
     fi
     SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-remote.XXXXXX")
     trap 'rm -rf "$SCRATCH"' EXIT
     all=$SCRATCH/results
-    for PART in clicks autostart; do
+    # The plugin's gate, as if installed.
+    mkdir "$SCRATCH/bin"
+    ln -s "$ROOT/target/release/jantar-remote" "$SCRATCH/bin/"
+    export PATH=$SCRATCH/bin:$PATH
+    for PART in clicks list autostart idle; do
         S=$SCRATCH/$PART
         mkdir -p "$S/config/jantar" "$S/config/wayvnc" "$S/data" "$S/state" "$S/desk" "$S/sys/jantar/plugins"
         cp -r "$ROOT/dist/remote" "$S/sys/jantar/plugins/"
@@ -43,10 +48,19 @@ autostart = false
 port = 5977
 autostart = $([[ $PART == autostart ]] && echo true || echo false)
 TOML
+        # Idle time counted in seconds.
+        unit=60000
+        [[ $PART == idle ]] && unit=1000 && cat >>"$S/config/jantar/jantar.toml" <<'TOML'
+[power]
+screen_off_after = 6
+lock_after = 0
+[screensaver]
+after = 0
+TOML
         printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$S" >"$S/config/user-dirs.dirs"
         # A bus of its own: the viewer's notification is this shell's, not the desktop's.
         PART=$PART XDG_CONFIG_HOME=$S/config XDG_DATA_HOME=$S/data XDG_DATA_DIRS=$S/sys \
-            XDG_STATE_HOME=$S/state JANTAR_LOG=debug LANG=en_US.UTF-8 \
+            XDG_STATE_HOME=$S/state JANTAR_LOG=debug LANG=en_US.UTF-8 JANTAR_IDLE_UNIT_MS=$unit \
             dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 110 \
             --script "$ROOT/tools/scenarios/remote.sh"
         { echo "== $PART"; cat "$ROOT/target/run-nested/result.txt" || echo "FAIL $PART: no result"; } >>"$all"
@@ -69,6 +83,15 @@ fail() { echo "FAIL $1" >>"$RESULT"; }
 check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 wait_until() { for _ in $(seq "${2:-20}"); do eval "$1" && return 0; sleep 0.25; done; return 1; }
 # The middle of the widget, from the last panel layout (the only plugin widget there).
+# As a package update does: new files put in place of the old ones, a new setting among them.
+update() {
+    new=${XDG_DATA_DIRS%%:*}/jantar/plugins/remote
+    loads=$(grep -c 'plugin remote loaded' "$LOG")
+    printf '\n-- a newer version\n' | cat "$new/plugin.lua" - >"$new/new" && mv "$new/new" "$new/plugin.lua"
+    printf '\n[[settings]]\nkey = "newer"\ntype = "bool"\ndefault = true\nlabel = "Newer"\n' | cat "$new/plugin.toml" - >"$new/new" && mv "$new/new" "$new/plugin.toml"
+    # The shell looks again when something changes beside the plugin, as with any package.
+    touch "$new/../another.lua"
+}
 middle() {
     grep 'panel layout:' "$LOG" | tail -1 | tr ' ' '\n' | grep '^plugin:' | awk -F'[:,]' '{print int($2 + $4 / 2)}'
 }
@@ -83,6 +106,9 @@ up() { server >/dev/null && wayvncctl -S "$DIR/ctl.sock" version >/dev/null 2>&1
 down() { ! server >/dev/null; }
 # Stays down for two seconds.
 quiet() { for _ in 1 2 3 4 5 6 7 8; do down || return 1; sleep 0.25; done; }
+# The network's way in: the gate, wayvnc's child.
+gate() { pgrep -P "$(server)" -x jantar-remote; }
+open() { ss -ltnH | awk '{print $4}' | grep -q ':5977$'; }
 ports() { ss -ltnpH | grep -c "pid=$(server),"; }
 refused() { wait_until "tail -n +$1 '$LOG' | grep -q 'not started: $2'" && quiet; }
 lines() { echo $(($(wc -l <"$LOG") + 1)); }
@@ -105,11 +131,147 @@ if len(sys.argv) > 2:
 PY
 }
 
+# picture SOCKET SECONDS: how many colours a viewer that does nothing sees at the end.
+picture() {
+    python3 -I - "$@" <<'PY'
+import socket, struct, sys, time
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+def r(n):
+    b = b""
+    while len(b) < n:
+        c = s.recv(n - len(b))
+        if not c: sys.exit("closed")
+        b += c
+    return b
+s.sendall(r(12)); r(r(1)[0]); s.sendall(b"\x01"); r(4); s.sendall(b"\x01")
+w, h = struct.unpack(">HH", r(4)); r(16); r(struct.unpack(">I", r(4))[0])
+s.sendall(struct.pack(">BBHi", 2, 0, 1, 0))  # raw pixels only
+seen, end = 0, time.time() + float(sys.argv[2])
+try:
+    while (left := end - time.time()) > 0:
+        s.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, w, h))
+        s.settimeout(left)
+        while (kind := r(1)[0]) == 3:  # the clipboard
+            r(3); r(struct.unpack(">I", r(4))[0])
+        if kind: sys.exit("message %d" % kind)
+        r(1); px = set()
+        for _ in range(struct.unpack(">H", r(2))[0]):
+            _, _, rw, rh, _ = struct.unpack(">HHHHi", r(12))
+            d = r(rw * rh * 4); px |= {d[i:i + 4] for i in range(0, len(d), 404)}
+        seen = len(px)
+        time.sleep(0.3)
+except TimeoutError:
+    pass
+print(seen)
+PY
+}
+
 $TI move 600 300 sleep 300 >>"$D/ti.log" 2>&1
+if [[ $PART == idle ]]; then
+    click 900
+    check "on before the screens go off" "wait_until up"
+    check "the screens go off" "wait_until \"grep -q 'idle: screens off' '$LOG'\" 50"
+    colours=$(picture "$DIR/vnc.sock" 4)
+    check "a viewer that comes then sees the desktop (colours: $colours)" "[[ ${colours:-0} -gt 5 ]]"
+    # Use after that goes on as always.
+    $TI move 500 300 sleep 300 >>"$D/ti.log" 2>&1
+    check "a pointer move counts as use" "wait_until \"grep -q 'idle: screens on' '$LOG'\""
+    check "the screens go off again" "wait_until \"[[ \\\$(grep -c 'idle: screens off' '$LOG') -eq 2 ]]\" 50"
+    rm -rf "$DIR"
+    pass finished
+    return 0
+fi
+if [[ $PART == list ]]; then
+    # greeting FROM: what the port says to a computer with that address.
+    greeting() {
+        python3 -I - "$1" <<'PY'
+import socket, sys
+try:
+    s = socket.create_connection(("127.0.0.1", 5977), 5, (sys.argv[1], 0))
+    s.settimeout(3)
+    print(s.recv(12).decode().strip())
+except OSError as e:
+    print(type(e).__name__)
+PY
+    }
+    # security FROM [SECONDS]: the security types offered to it; it stays that long.
+    security() {
+        python3 -I - "$@" <<'PY'
+import socket, sys, time
+s = socket.create_connection(("127.0.0.1", 5977), 5, (sys.argv[1], 0))
+s.recv(12)
+s.sendall(b"RFB 003.008\n")
+print(*s.recv(64)[1:], flush=True)
+time.sleep(float(sys.argv[2]) if len(sys.argv) > 2 else 0)
+PY
+    }
+    allow() { sed -i "s|^allowed = .*|allowed = \"$1\"|" "$TOML"; sleep 1; }
+    # As a user would on a new computer.
+    printf 'test\ncorrect horse battery\ncorrect horse battery\n' | jantar-remote setup >"$D/setup.txt" 2>&1
+    check "setup makes the login, password and key" "grep -q '^username=test' '$CONF' && grep -q 'fingerprint: ..-..-' '$D/setup.txt'"
+    sed -i 's/^port = 5977/port = 5977\naddress = "127.0.0.1"\nonly_listed = true\nallowed = ""/' "$TOML"
+    sleep 1
+    n=$(lines); click 900
+    check "an empty list: refused" "refused $n 'the list of allowed'"
+    allow "127.0.0.2, laptop"
+    n=$(lines); click 900
+    check "a list with a wrong entry: refused" "refused $n 'the list of allowed'"
+    allow "10.0.0.0/8, 127.0.0.2"
+    click 900
+    check "with a list it starts" "wait_until up && wait_until open"
+    check "the port is the gate's, not wayvnc's" "[[ \$(ports) -eq 0 ]] && ss -ltnpH | grep ':5977 ' | grep -q \"pid=\$(gate),\""
+    got=$(greeting 127.0.0.1)
+    check "a computer that is not listed hears nothing (${got:-closed})" "[[ '$got' != *RFB* ]]"
+    got=$(greeting 127.0.0.2)
+    check "a listed one reaches wayvnc ($got)" "[[ '$got' == RFB* ]]"
+    types=" $(security 127.0.0.2) "
+    check "and still needs the password (offers:$types)" \
+        "[[ \$types =~ [0-9] && \$types != *' 1 '* && \$types != *' 2 '* ]]"
+    security 127.0.0.2 3 >/dev/null &
+    v=$!
+    sleep 1
+    check "the gate says who is there" "[[ \$(tail -n +2 '$DIR/peers') == 127.0.0.2 ]]"
+    wait "$v"
+    check "and who left" "wait_until \"[[ -z \\\$(tail -n +2 '$DIR/peers') ]]\""
+    w=$(server)
+    python3 -I - <<'PY'
+import socket, time
+s = socket.create_connection(("127.0.0.1", 5977), 5, ("127.0.0.2", 0))
+s.recv(12)
+s.sendall(b"RFB 003.008\n")
+s.recv(64)
+s.sendall(b"\x81")  # RSA-AES: the viewer now asks about the key
+time.sleep(8)
+PY
+    check "a viewer that takes its time to log in does not bring wayvnc down" "[[ -n '$w' && \$(server) == '$w' ]]"
+    kill -9 "$(gate)"
+    check "without the gate wayvnc ends" "wait_until down 60"
+    check "and both come back" "wait_until 'up && open' 60"
+    click
+    check "one click closes the port too" "wait_until 'down && ! open' 8"
+    click 900
+    wait_until 'up && open'
+    allow "127.0.0.2"
+    check "a changed list turns it off" "wait_until 'down && ! open' && quiet"
+    click 900
+    wait_until 'up && open'
+    kill -9 "$P"
+    check "a killed shell closes the port too" "wait_until '! open' 8"
+    check "no plugin errors" "! grep -qE 'plugin remote(: .*(error|limit)| turned off)' '$LOG'"
+    rm -rf "$DIR"
+    pass finished
+    return 0
+fi
 if [[ $PART == autostart ]]; then
     check "autostart: on when the session starts" "wait_until up 40"
+    update
+    check "an update is noticed" "wait_until \"grep -q 'plugin remote: its files changed' '$LOG'\""
+    kill -9 "$(server)"
+    wait_until down
+    check "after it, a wayvnc that ends by itself still comes back" "wait_until up 60 && [[ \$(grep -c 'plugin remote loaded' '$LOG') -eq $loads ]]"
     click
     check "one click turns it off" "wait_until down"
+    check "and then the new version is loaded" "wait_until \"[[ \\\$(grep -c 'plugin remote loaded' '$LOG') -eq $((loads + 1)) ]]\""
     sed -i 's/^port = 5977/port = 5978/' "$TOML"
     check "off stays off after a changed setting" "quiet"
     kill "$P"; wait "$P" 2>/dev/null
@@ -150,6 +312,17 @@ click
 check "one click turns it off" "wait_until down 4"
 
 click 900; wait_until up
+w=$(server)
+update
+check "an update is noticed" "wait_until \"grep -q 'plugin remote: its files changed' '$LOG'\""
+sleep 1.5
+check "and does not turn it off" "[[ -n '$w' && \$(server) == '$w' ]] && up"
+click
+check "one click still does" "wait_until down 8"
+check "then the new version is loaded" "wait_until \"[[ \\\$(grep -c 'plugin remote loaded' '$LOG') -eq $((loads + 1)) ]]\""
+check "and stays off" "quiet"
+
+click 900; wait_until up
 sed -i 's/^port = 5977/port = 5977\nview_only = true/' "$TOML"
 check "a changed setting turns it off" "wait_until down && quiet"
 click 900
@@ -184,7 +357,7 @@ check "a key others can read: refused" "refused $n 'others can read'"
 chmod 600 "$XDG_CONFIG_HOME/wayvnc/rsa.pem"
 click 900
 check "with a password and a key it starts, on that address only" \
-    "wait_until up && [[ \$(ss -ltnpH | grep \"pid=\$(server),\" | awk '{print \$4}') == 127.0.0.1:5977 ]]"
+    "wait_until up && wait_until open && [[ \$(ports) -eq 0 && \$(ss -ltnpH | grep \"pid=\$(gate),\" | awk '{print \$4}') == 127.0.0.1:5977 ]]"
 types=" $(rfb 127.0.0.1) "
 # 1: no authentication, 2: the old unencrypted VNC password.
 check "wayvnc takes no viewer without a password and encryption (offers:$types)" \

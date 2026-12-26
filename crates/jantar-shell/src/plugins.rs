@@ -147,6 +147,13 @@ struct Source {
     multiple: bool,
 }
 
+impl Source {
+    /// Whether `new` is the same plugin, shown in the same places: at most its files changed.
+    fn same_use(&self, new: &Self) -> bool {
+        (&self.path, self.lang, self.panel, self.desktop) == (&new.path, new.lang, new.panel, new.desktop)
+    }
+}
+
 /// The view of a plugin that is turned off.
 fn failed_view() -> View {
     View {
@@ -522,6 +529,10 @@ pub struct Plugin {
     ids: Arc<Mutex<Vec<String>>>,
     generation: u64,
     source: Source,
+    /// What the configuration itself says, without the defaults of its plugin.toml.
+    given: toml::Table,
+    /// Its files changed while its service ran: loaded again when that ends.
+    outdated: bool,
     inbox: mpsc::SyncSender<Msg>,
     end: End,
 }
@@ -624,6 +635,8 @@ impl Host {
 
     /// Load the plugins `panel.widgets`, `[[desktop.tiles]]` and `[[screensaver.panels]]` name (a built-in widget's
     /// name is never a plugin), reload those whose file or settings changed, stop the others.
+    /// New files alone (an updated package) do not cut off a running service, such as a remote
+    /// desktop in use: that plugin is loaded again when its service ends (`update_due`).
     /// True when a plugin was started, restarted or stopped: panel widgets hold the
     /// plugin they show, so the panels must then be built again.
     pub fn sync(&mut self, config: &Config, lang: Lang) -> bool {
@@ -706,6 +719,7 @@ impl Host {
                 continue;
             }
             self.missing.retain(|m| m != name);
+            let given = settings.clone();
             // A folder plugin's plugin.toml gives defaults to its settings, and its name.
             let (settings, title, multiple) =
                 match path.as_deref().and_then(jantar_xdg::dirs::plugin_manifest) {
@@ -740,11 +754,21 @@ impl Host {
                 multiple,
             };
             let ids = tile_ids(name);
-            if let Some(p) = self.plugins.get(name)
-                && p.borrow().source == source
-            {
+            let keep = self.plugins.get(name).filter(|p| {
+                let mut p = p.borrow_mut();
+                let same = p.source == source;
+                let updated =
+                    !same && p.given == given && p.source.same_use(&source) && p.end.service.in_use();
+                if updated && !p.outdated {
+                    log::info!("plugin {name}: its files changed, loaded again when its service ends");
+                }
+                p.outdated = updated;
+                same || updated
+            });
+            if let Some(p) = keep {
                 // Tiles added or removed: told without a reload (a new note keeps the others).
                 let mut p = p.borrow_mut();
+                p.given = given;
                 let same = p.ids.lock().is_ok_and(|now| *now == ids);
                 if !same {
                     p.tiles.retain(|id, _| ids.contains(id));
@@ -760,7 +784,7 @@ impl Host {
             if let Some(old) = self.plugins.remove(name) {
                 old.borrow().stop();
             }
-            let plugin = self.start(name, source, ids);
+            let plugin = self.start(name, source, given, ids);
             self.plugins
                 .insert(name.to_owned(), Rc::new(RefCell::new(plugin)));
             changed = true;
@@ -769,7 +793,7 @@ impl Host {
     }
 
     /// Start plugin `name` in a thread of its own.
-    fn start(&self, name: &str, source: Source, ids: Vec<String>) -> Plugin {
+    fn start(&self, name: &str, source: Source, given: toml::Table, ids: Vec<String>) -> Plugin {
         let (inbox, rx) = mpsc::sync_channel(INBOX);
         let ids = Arc::new(Mutex::new(ids));
         let thread_ids = ids.clone();
@@ -828,6 +852,8 @@ impl Host {
             ids,
             generation,
             source,
+            given,
+            outdated: false,
             inbox,
             end,
         }
@@ -869,6 +895,15 @@ impl Host {
         }
         *current = view;
         true
+    }
+
+    /// Whether `plugin` waited for its service to end before its new files are loaded, and it
+    /// has: time for `sync`.
+    pub fn update_due(&self, plugin: &str) -> bool {
+        self.plugins.get(plugin).is_some_and(|p| {
+            let p = p.borrow();
+            p.outdated && !p.end.service.in_use()
+        })
     }
 
     /// Whether `generation` is the current load of `plugin`.
@@ -1007,6 +1042,7 @@ mod tests {
         let plugin = host.start(
             "t",
             source("command = \"echo threaded\"\ninterval = 0", Lang::En, None),
+            toml::Table::new(),
             vec![String::new()],
         );
         // The command plugin's first view comes from its thread, after the command ran.
@@ -1311,6 +1347,39 @@ mod tests {
         assert!(host.sync(&config("", 20), Lang::En));
         assert!(!running(&second), "off the panel");
         assert!(!second.borrow().end.service.start("true", |_| {}), "for good");
+    }
+
+    /// An updated package does not cut off a running service; other settings still do.
+    #[test]
+    fn new_files_wait_for_a_running_service() {
+        let mut host = Host::default();
+        let config = |n: u8| {
+            let text = format!(
+                "[panel]\nwidgets = [\"serves\"]\n[plugins.serves]\ncommand = \"true\"\ninterval = {n}\n"
+            );
+            jantar_config::parse(&text).expect("a configuration").config
+        };
+        assert!(host.sync(&config(10), Lang::En));
+        let old = host.get("serves").expect("the plugin");
+        assert!(old.borrow().end.service.start("exec sleep 300", |_| {}));
+        // As if the file had been another one when it was loaded.
+        old.borrow_mut().source.modified = Some(SystemTime::UNIX_EPOCH);
+        assert!(!host.sync(&config(10), Lang::En), "kept");
+        assert!(old.borrow().end.service.running() && !host.update_due("serves"));
+        // Ended, but the plugin tries again: its state must not be lost.
+        old.borrow().end.service.pause();
+        assert!(!host.update_due("serves") && !host.sync(&config(10), Lang::En));
+        old.borrow().end.service.stop();
+        assert!(host.update_due("serves"));
+        assert!(host.sync(&config(10), Lang::En), "loaded again once it ended");
+        assert!(!host.update_due("serves"));
+
+        let old = host.get("serves").expect("the plugin");
+        assert!(old.borrow().end.service.start("exec sleep 300", |_| {}));
+        old.borrow_mut().source.modified = Some(SystemTime::UNIX_EPOCH);
+        assert!(!host.sync(&config(10), Lang::En) && old.borrow().end.service.running());
+        assert!(host.sync(&config(20), Lang::En), "other settings do not wait");
+        assert!(!old.borrow().end.service.running());
     }
 
     /// The plugins installed with Jantar load and show something sensible here.

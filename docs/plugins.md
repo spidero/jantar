@@ -28,7 +28,8 @@ sudo apt install jantar-remote     # Fedora: sudo dnf install, Arch: sudo pacman
 
 - **Installing it turns nothing on.** A click asks (`VNC?`), a second one within a few
   seconds turns it on; one click turns it off at once. `VNC 2` means two viewers, and a
-  notification says when one connects.
+  notification says when one connects (with a network address already at the connection,
+  before the password).
 - **It never runs unseen.** wayvnc ends when you turn it off, take the widget away, change
   one of its settings, or when the shell ends, even by a crash. It stays off then.
   Only when wayvnc ends by itself, such as with the last monitor unplugged, does the
@@ -47,6 +48,8 @@ sudo apt install jantar-remote     # Fedora: sudo dnf install, Arch: sudo pacman
 |---|---|
 | `address` | empty (default): SSH only. An address of this computer, or `0.0.0.0` for all: open to that network, see below |
 | `port` | the port with an `address` (5900) |
+| `only_listed` | with an `address`: let in only the computers in `allowed` (default `false`) |
+| `allowed` | their addresses or networks, e.g. `"192.168.1.64, 10.100.0.0/24"` (IPv4 and IPv6, up to 64) |
 | `output` | the monitor to show, e.g. `HDMI-A-1`; empty: the first, and a middle click shows the next |
 | `view_only` | no remote mouse and keyboard (default `false`); the clipboard is still shared |
 | `autostart` | turn it on once when a session starts (default `false`) |
@@ -55,22 +58,29 @@ With an `address` it starts only when `~/.config/wayvnc/config` has a user name,
 of at least 12 characters (or `enable_pam=true`) and a key, and nobody else can read them:
 
 ```sh
-mkdir -p ~/.config/wayvnc && cd ~/.config/wayvnc
-ssh-keygen -m pem -t rsa -N "" -f rsa_key.pem
-cat >config <<'END'
-use_relative_paths=true
-username=me
-password=a long password of your own
-rsa_private_key_file=rsa_key.pem
-END
-chmod 600 config rsa_key.pem
+jantar-remote setup
 ```
+
+It asks for a login and a password (or makes one up), creates the key and shows its
+fingerprint. They are only for the remote desktop, not those of your account. Run again, it
+only adds what is missing; `jantar-remote setup --replace` sets a new login and password.
+`jantar-remote fingerprint` shows the fingerprint later. The key needs `ssh-keygen`
+(package `openssh-client`, `openssh` on Fedora and Arch).
 
 The plugin always makes wayvnc require the password and encryption, whatever else that file
 says. The viewer must support RSA-AES (TigerVNC does), or TLS with `private_key_file`
-and `certificate_file`. The key is how a viewer recognises your computer: check its
-fingerprint when it first asks. When something is missing, the widget shows `VNC!`, a
-notification says what, and nothing starts. Do not open the port to the internet: use
+and `certificate_file`. The key is how a viewer recognises your computer: compare its
+fingerprint with the one from `setup` when it first asks. KRDC and other viewers that know only
+the older kinds of login cannot connect this way. When something is missing, the widget shows `VNC!`, a
+notification says what, and nothing starts.
+
+With `only_listed` a connection from any other computer is closed at once, before wayvnc
+hears of it; an empty or wrong list means that nothing starts. It comes on top of the password
+and the encryption, not instead of them: on a local network an address can be forged, and
+a router may give a computer another one tomorrow. Through SSH the list does not apply:
+there the keys and `sshd` decide who comes in.
+
+Do not open the port to the internet: use
 SSH or a VPN there.
 
 ## More plugins: the catalog
@@ -204,7 +214,8 @@ Save the script as `~/.local/share/jantar/plugins/<name>.lua`. System-wide plugi
 
 - A name uses only letters, digits, `-` and `_`.
 - A built-in widget with the same name always wins.
-- Jantar reloads a plugin when its file or its settings change.
+- Jantar reloads a plugin when its file or its settings change. While its service runs
+  (`jantar.service`), a changed file alone waits until the service ends.
 
 A plugin can also be a folder, `<name>/plugin.lua`, with a `plugin.toml` next to it that
 describes it and gives its settings' defaults (the folder form wins over `<name>.lua`):
@@ -270,8 +281,8 @@ return p
 | `jantar.timer(seconds, fn)` | calls `fn` once after `seconds` (at least 0.1); call it again from `fn` to repeat |
 | `jantar.run(command, fn)` | runs `sh -c command` in the background, then calls `fn(output, exit_code)` |
 | `jantar.spawn(command)` | starts a program (`sh -c`), without waiting for it; `false` when over the limit |
-| `jantar.service(command, fn)` | runs one long-lived program (`sh -c`; `exec` it), such as a server; `true` when it started. `fn(exit_code)` is called when it ends by itself. It is killed when the plugin is removed, reloaded or turned off and when the shell ends; not in amber |
-| `jantar.service_stop()` | kills that program at once; `true` when it was running |
+| `jantar.service(command, fn)` | runs one long-lived program (`sh -c`; `exec` it), such as a server; `true` when it started. `fn(exit_code)` is called when it ends by itself. It is killed when the plugin is removed, its settings change or it is turned off and when the shell ends; not in amber |
+| `jantar.service_stop(again)` | kills that program at once; `true` when it was running. With `again` = `true` the plugin says it will start it again by itself: until it does, or stops it without `again`, new files of the plugin wait |
 | `jantar.read(path)` | the file's text (at most 64 KiB), or `nil, error`; meant for `/proc` and `/sys` |
 | `jantar.read_bytes(path, offset, length)` | `length` bytes (1 to 65536) of a file from `offset`, as a binary string (fewer at its end), or `nil, error`; for headers of pictures and other binary files |
 | `jantar.log(...)`, `print(...)` | a line in the shell's log, `~/.local/state/jantar/jantar-shell.log` |

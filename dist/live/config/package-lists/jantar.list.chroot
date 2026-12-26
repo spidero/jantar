@@ -1,5 +1,7 @@
 # Jantar and what it recommends (the image is built without recommends).
 jantar
+jantar-metapackage-installer
+libnotify-bin
 jantar-wallpapers-amber
 labwc
 xwayland
