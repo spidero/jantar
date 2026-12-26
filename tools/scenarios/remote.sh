@@ -83,6 +83,15 @@ fail() { echo "FAIL $1" >>"$RESULT"; }
 check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 wait_until() { for _ in $(seq "${2:-20}"); do eval "$1" && return 0; sleep 0.25; done; return 1; }
 # The middle of the widget, from the last panel layout (the only plugin widget there).
+# As a package update does: new files put in place of the old ones, a new setting among them.
+update() {
+    new=${XDG_DATA_DIRS%%:*}/jantar/plugins/remote
+    loads=$(grep -c 'plugin remote loaded' "$LOG")
+    printf '\n-- a newer version\n' | cat "$new/plugin.lua" - >"$new/new" && mv "$new/new" "$new/plugin.lua"
+    printf '\n[[settings]]\nkey = "newer"\ntype = "bool"\ndefault = true\nlabel = "Newer"\n' | cat "$new/plugin.toml" - >"$new/new" && mv "$new/new" "$new/plugin.toml"
+    # The shell looks again when something changes beside the plugin, as with any package.
+    touch "$new/../another.lua"
+}
 middle() {
     grep 'panel layout:' "$LOG" | tail -1 | tr ' ' '\n' | grep '^plugin:' | awk -F'[:,]' '{print int($2 + $4 / 2)}'
 }
@@ -255,8 +264,14 @@ PY
 fi
 if [[ $PART == autostart ]]; then
     check "autostart: on when the session starts" "wait_until up 40"
+    update
+    check "an update is noticed" "wait_until \"grep -q 'plugin remote: its files changed' '$LOG'\""
+    kill -9 "$(server)"
+    wait_until down
+    check "after it, a wayvnc that ends by itself still comes back" "wait_until up 60 && [[ \$(grep -c 'plugin remote loaded' '$LOG') -eq $loads ]]"
     click
     check "one click turns it off" "wait_until down"
+    check "and then the new version is loaded" "wait_until \"[[ \\\$(grep -c 'plugin remote loaded' '$LOG') -eq $((loads + 1)) ]]\""
     sed -i 's/^port = 5977/port = 5978/' "$TOML"
     check "off stays off after a changed setting" "quiet"
     kill "$P"; wait "$P" 2>/dev/null
@@ -298,13 +313,7 @@ check "one click turns it off" "wait_until down 4"
 
 click 900; wait_until up
 w=$(server)
-# As a package update does: new files put in place of the old ones, a new setting among them.
-new=${XDG_DATA_DIRS%%:*}/jantar/plugins/remote
-loads=$(grep -c 'plugin remote loaded' "$LOG")
-printf '\n-- a newer version\n' | cat "$new/plugin.lua" - >"$new/new" && mv "$new/new" "$new/plugin.lua"
-printf '\n[[settings]]\nkey = "newer"\ntype = "bool"\ndefault = true\nlabel = "Newer"\n' | cat "$new/plugin.toml" - >"$new/new" && mv "$new/new" "$new/plugin.toml"
-# The shell looks again when something changes beside the plugin, as with any package.
-touch "$new/../another.lua"
+update
 check "an update is noticed" "wait_until \"grep -q 'plugin remote: its files changed' '$LOG'\""
 sleep 1.5
 check "and does not turn it off" "[[ -n '$w' && \$(server) == '$w' ]] && up"

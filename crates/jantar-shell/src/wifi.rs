@@ -169,11 +169,15 @@ async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Re
     // NetworkManager's signals: properties changed, and connections updated or removed
     // (their settings, read once, are read again then).
     let rule = MatchRule::builder().msg_type(Type::Signal).sender(NM).build()?;
-    let mut changes = MessageStream::for_match_rule(rule, &conn, None).await?;
+    let mut changes = Changes {
+        stream: MessageStream::for_match_rule(rule, &conn, None).await?,
+        any: false,
+        connections: Vec::new(),
+    };
     if let Some(dev) = &dev {
-        scan(&conn, dev).await;
+        changes.during(scan(&conn, dev)).await;
     }
-    let mut saved = saved_networks(&conn).await;
+    let mut saved = changes.during(saved_networks(&conn)).await;
     let mut attempt: Option<Attempt> = None;
     let mut failed: Option<(String, bool)> = None;
     let mut known = VpnCache::new();
@@ -181,7 +185,9 @@ async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Re
     let mut vpn_failed: Option<String> = None;
     let mut last = None;
     loop {
-        let mut state = read(&conn, dev.as_ref(), &saved).await.unwrap_or_else(|e| {
+        changes.settle(&mut known);
+        let state = changes.during(read(&conn, dev.as_ref(), &saved)).await;
+        let mut state = state.unwrap_or_else(|e| {
             log::info!("wifi: cannot read the networks ({e})");
             WifiState {
                 read: true,
@@ -189,9 +195,9 @@ async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Re
             }
         });
         state.nm = true;
-        state.vpns = vpns(&conn, &mut known).await;
+        state.vpns = changes.during(vpns(&conn, &mut known)).await;
         if let Some((path, active)) = &vpn_attempt {
-            let ac: zbus::Result<u32> = get(&conn, active.as_str(), ACTIVE, "State").await;
+            let ac: zbus::Result<u32> = changes.during(get(&conn, active.as_str(), ACTIVE, "State")).await;
             match ac {
                 Ok(0 | 1) => {}
                 Ok(2) => {
@@ -207,15 +213,18 @@ async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Re
         }
         state.vpn_failed = vpn_failed.clone();
         if let Some(a) = &attempt {
-            let ac: zbus::Result<u32> = get(&conn, a.active.as_str(), ACTIVE, "State").await;
+            let ac: zbus::Result<u32> = changes
+                .during(get(&conn, a.active.as_str(), ACTIVE, "State"))
+                .await;
             match ac {
                 // Activating.
                 Ok(0 | 1) => state.phase = Phase::Connecting(a.ssid.clone()),
                 Ok(2) => {
                     log::info!("wifi: connected to {}", a.ssid);
                     attempt = None;
-                    saved = saved_networks(&conn).await;
-                    state = read(&conn, dev.as_ref(), &saved)
+                    saved = changes.during(saved_networks(&conn)).await;
+                    state = changes
+                        .during(read(&conn, dev.as_ref(), &saved))
                         .await
                         .map(|s| keep_vpn(s, &state))
                         .unwrap_or(state);
@@ -223,7 +232,8 @@ async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Re
                 // Deactivating, deactivated, or gone.
                 _ => {
                     let reason: (u32, u32) = match &dev {
-                        Some(dev) => get(&conn, dev.as_str(), DEVICE, "StateReason")
+                        Some(dev) => changes
+                            .during(get(&conn, dev.as_str(), DEVICE, "StateReason"))
                             .await
                             .unwrap_or_default(),
                         None => (0, 0),
@@ -232,12 +242,13 @@ async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Re
                     let password = matches!(reason.1, 7 | 8);
                     log::info!("wifi: connecting to {} failed (reason {})", a.ssid, reason.1);
                     if let Some(c) = &a.created {
-                        delete(&conn, c).await;
-                        saved = saved_networks(&conn).await;
+                        changes.during(delete(&conn, c)).await;
+                        saved = changes.during(saved_networks(&conn)).await;
                     }
                     failed = Some((a.ssid.clone(), password));
                     attempt = None;
-                    state = read(&conn, dev.as_ref(), &saved)
+                    state = changes
+                        .during(read(&conn, dev.as_ref(), &saved))
                         .await
                         .map(|s| keep_vpn(s, &state))
                         .unwrap_or(state);
@@ -269,44 +280,52 @@ async fn run(tx: &Sender<WifiState>, mut rx: UnboundedReceiver<Cmd>) -> zbus::Re
             }
             last = Some(state);
         }
-        // Wait for a command or a change (then take the rest of the burst too).
-        match select(rx.next(), changes.next()).await {
-            Either::Left((None, _)) | Either::Right((None, _)) => return Ok(()),
-            Either::Left((Some(cmd), _)) if is_vpn(&cmd) => {
-                vpn_failed = None;
-                // Stopped while connecting: a cancel, not a failure.
-                if let Cmd::VpnDown(path) | Cmd::VpnRemove(path) = &cmd
-                    && vpn_attempt.as_ref().is_some_and(|(p, _)| p == path)
-                {
-                    vpn_attempt = None;
+        // Something changed meanwhile: read again, unless a command waits.
+        let cmd = if changes.any {
+            match rx.next().now_or_never() {
+                Some(cmd) => cmd,
+                None => continue,
+            }
+        } else {
+            match select(rx.next(), changes.stream.next()).await {
+                Either::Left((cmd, _)) => cmd,
+                Either::Right((None, _)) => return Ok(()),
+                Either::Right((Some(msg), _)) => {
+                    changes.note(msg);
+                    continue;
                 }
-                match vpn_command(&conn, &mut known, cmd).await {
-                    Ok(Some(started)) => vpn_attempt = Some(started),
-                    Ok(None) => {}
-                    Err((path, e)) => {
-                        log::warn!("vpn: {e}");
-                        vpn_failed = path;
+            }
+        };
+        let Some(cmd) = cmd else { return Ok(()) };
+        if is_vpn(&cmd) {
+            vpn_failed = None;
+            // Stopped while connecting: a cancel, not a failure.
+            if let Cmd::VpnDown(path) | Cmd::VpnRemove(path) = &cmd
+                && vpn_attempt.as_ref().is_some_and(|(p, _)| p == path)
+            {
+                vpn_attempt = None;
+            }
+            match changes.during(vpn_command(&conn, &mut known, cmd)).await {
+                Ok(Some(started)) => vpn_attempt = Some(started),
+                Ok(None) => {}
+                Err((path, e)) => {
+                    log::warn!("vpn: {e}");
+                    vpn_failed = path;
+                }
+            }
+        } else {
+            failed = None;
+            let Some(dev) = &dev else { continue };
+            match changes.during(command(&conn, dev, &saved, cmd)).await {
+                Ok(Some(a)) => attempt = Some(a),
+                Ok(None) => {}
+                Err((ssid, e)) => {
+                    log::warn!("wifi: {e}");
+                    if let Some(ssid) = ssid {
+                        failed = Some((ssid, false));
                     }
                 }
             }
-            Either::Left((Some(cmd), _)) => {
-                failed = None;
-                let Some(dev) = &dev else { continue };
-                match command(&conn, dev, &saved, cmd).await {
-                    Ok(Some(a)) => attempt = Some(a),
-                    Ok(None) => {}
-                    Err((ssid, e)) => {
-                        log::warn!("wifi: {e}");
-                        if let Some(ssid) = ssid {
-                            failed = Some((ssid, false));
-                        }
-                    }
-                }
-            }
-            Either::Right((Some(msg), _)) => forget_changed(&mut known, msg),
-        }
-        while let Some(Some(msg)) = changes.next().now_or_never() {
-            forget_changed(&mut known, msg);
         }
     }
 }
@@ -412,14 +431,49 @@ async fn command(
     }
 }
 
-/// A connection's settings changed (or it went away) elsewhere: read them again.
-fn forget_changed(known: &mut VpnCache, msg: zbus::Result<zbus::Message>) {
-    let Ok(msg) = msg else { return };
-    let header = msg.header();
-    if header.interface().is_some_and(|i| i.as_str() == SETTINGS_CONN)
-        && let Some(path) = header.path()
-    {
-        known.remove(path.as_str());
+/// NetworkManager's signals, and what came while something else was awaited.
+struct Changes {
+    stream: MessageStream,
+    any: bool,
+    /// Connections whose settings changed, or which went away: to be read again.
+    connections: Vec<String>,
+}
+
+impl Changes {
+    /// Await `work` and keep taking the signals meanwhile: zbus stops reading the socket
+    /// (replies included) once a stream's queue is full, e.g. during a scan with many access
+    /// points.
+    async fn during<T>(&mut self, work: impl Future<Output = T>) -> T {
+        futures_util::pin_mut!(work);
+        loop {
+            match select(work.as_mut(), self.stream.next()).await {
+                Either::Left((done, _)) => return done,
+                Either::Right((Some(msg), _)) => self.note(msg),
+                Either::Right((None, _)) => return work.await,
+            }
+        }
+    }
+
+    fn note(&mut self, msg: zbus::Result<zbus::Message>) {
+        self.any = true;
+        let Ok(msg) = msg else { return };
+        let header = msg.header();
+        if header.interface().is_some_and(|i| i.as_str() == SETTINGS_CONN)
+            && let Some(path) = header.path()
+        {
+            self.connections.push(path.to_string());
+        }
+    }
+
+    /// Everything is about to be read again: what came until now is dealt with.
+    fn settle(&mut self, known: &mut VpnCache) {
+        while let Some(Some(msg)) = self.stream.next().now_or_never() {
+            self.note(msg);
+        }
+        self.any = false;
+        for path in self.connections.drain(..) {
+            known.remove(&path);
+        }
     }
 }
 
@@ -660,6 +714,7 @@ pub fn import_wireguard(file: &std::path::Path, auto: bool) -> Result<(String, V
             id = format!("{base} ({n})");
             n += 1;
         }
+        let ifname = crate::wireguard::free_interface(&ifname, &interfaces(&conn).await);
         let settings = crate::wireguard::settings(&config, &id, &ifname, auto);
         conn.call_method(
             Some(NM),
@@ -673,6 +728,33 @@ pub fn import_wireguard(file: &std::path::Path, auto: bool) -> Result<(String, V
         log::info!("vpn: WireGuard connection {id} added (interface {ifname}, by itself: {auto})");
         Ok((id, config.ignored.clone()))
     })
+}
+
+/// The interface names in use: the computer's now, and those of NetworkManager's connections.
+async fn interfaces(conn: &Connection) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir("/sys/class/net")
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .collect();
+    let Ok(reply) = conn
+        .call_method(Some(NM), SETTINGS_PATH, Some(SETTINGS), "ListConnections", &())
+        .await
+    else {
+        return names;
+    };
+    for c in reply
+        .body()
+        .deserialize::<Vec<OwnedObjectPath>>()
+        .unwrap_or_default()
+    {
+        let name = connection_settings(conn, c.as_str())
+            .await
+            .and_then(|mut s| s.get_mut("connection")?.remove("interface-name"))
+            .and_then(|v| String::try_from(v).ok());
+        names.extend(name);
+    }
+    names
 }
 
 async fn get<T: TryFrom<OwnedVariant>>(

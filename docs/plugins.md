@@ -28,7 +28,8 @@ sudo apt install jantar-remote     # Fedora: sudo dnf install, Arch: sudo pacman
 
 - **Installing it turns nothing on.** A click asks (`VNC?`), a second one within a few
   seconds turns it on; one click turns it off at once. `VNC 2` means two viewers, and a
-  notification says when one connects.
+  notification says when one connects (with a network address already at the connection,
+  before the password).
 - **It never runs unseen.** wayvnc ends when you turn it off, take the widget away, change
   one of its settings, or when the shell ends, even by a crash. It stays off then.
   Only when wayvnc ends by itself, such as with the last monitor unplugged, does the
@@ -281,7 +282,7 @@ return p
 | `jantar.run(command, fn)` | runs `sh -c command` in the background, then calls `fn(output, exit_code)` |
 | `jantar.spawn(command)` | starts a program (`sh -c`), without waiting for it; `false` when over the limit |
 | `jantar.service(command, fn)` | runs one long-lived program (`sh -c`; `exec` it), such as a server; `true` when it started. `fn(exit_code)` is called when it ends by itself. It is killed when the plugin is removed, its settings change or it is turned off and when the shell ends; not in amber |
-| `jantar.service_stop()` | kills that program at once; `true` when it was running |
+| `jantar.service_stop(again)` | kills that program at once; `true` when it was running. With `again` = `true` the plugin says it will start it again by itself: until it does, or stops it without `again`, new files of the plugin wait |
 | `jantar.read(path)` | the file's text (at most 64 KiB), or `nil, error`; meant for `/proc` and `/sys` |
 | `jantar.read_bytes(path, offset, length)` | `length` bytes (1 to 65536) of a file from `offset`, as a binary string (fewer at its end), or `nil, error`; for headers of pictures and other binary files |
 | `jantar.log(...)`, `print(...)` | a line in the shell's log, `~/.local/state/jantar/jantar-shell.log` |

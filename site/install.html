@@ -117,7 +117,7 @@
     To build Jantar yourself, see
     <a href="https://github.com/spidero/jantar/blob/main/docs/development.md">building from source</a>.</p>
   <p>On Arch Linux you can also build the package yourself from the release's source:
-    <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -si</code>.</p>
+    <code>git clone https://github.com/spidero/jantar &amp;&amp; cd jantar/dist/arch &amp;&amp; makepkg -s &amp;&amp; sudo pacman -U jantar-[0-9]*.pkg.tar.zst jantar-amber-*.pkg.tar.zst</code>.</p>
 
   <h2 id="live">The Jantar system: try it, then install it</h2>
   <p>The image is the whole <a href="system.html">Jantar system</a>: Debian 13 with Jantar, Firefox and

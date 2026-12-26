@@ -38,6 +38,9 @@ use rustix::process::{Pid, Signal, getppid, set_parent_process_death_signal};
 const BAD_LIST: u8 = 87;
 /// Connections at a time; more are closed as if they were not listed.
 const MOST: usize = 16;
+/// The same from one computer, so that one cannot take every place (they are taken before any
+/// password).
+const MOST_EACH: usize = 4;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -214,7 +217,7 @@ impl Peers {
     fn enter(&self, from: IpAddr) -> Option<Here<'_>> {
         {
             let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
-            if now.len() >= MOST {
+            if now.len() >= MOST || now.iter().filter(|a| same_computer(**a, from)).count() >= MOST_EACH {
                 return None;
             }
             now.push(from);
@@ -228,6 +231,14 @@ impl Peers {
             &self.file,
             &self.now.lock().unwrap_or_else(PoisonError::into_inner),
         )
+    }
+}
+
+/// One address; of IPv6 one network of 64 bits, as a computer there has as many as it likes.
+fn same_computer(a: IpAddr, b: IpAddr) -> bool {
+    match (a, b) {
+        (IpAddr::V6(a), IpAddr::V6(b)) => a.segments()[..4] == b.segments()[..4],
+        _ => a == b,
     }
 }
 
@@ -325,6 +336,25 @@ mod tests {
             greeted("in", Some("10.0.0.0/8, 127.0.0.1")),
             (Some("hello".into()), true)
         );
+    }
+
+    #[test]
+    fn one_computer_cannot_take_every_place() {
+        let file = std::env::temp_dir().join(format!("jantar-gate-places-{}", std::process::id()));
+        let peers = Peers::new(file.clone());
+        let ip = |s: &str| s.parse::<IpAddr>().expect("address");
+        let mut here: Vec<_> = (0..MOST_EACH).map(|_| peers.enter(ip("10.0.0.1"))).collect();
+        assert!(here.iter().all(Option::is_some));
+        assert!(peers.enter(ip("10.0.0.1")).is_none());
+        here.push(peers.enter(ip("10.0.0.2")));
+        assert!(here.last().expect("one").is_some(), "another one still comes in");
+        // It left: its place is free again.
+        here.remove(0);
+        assert!(peers.enter(ip("10.0.0.1")).is_some());
+        assert!(same_computer(ip("2001:db8::1"), ip("2001:db8::ffff:1")));
+        assert!(!same_computer(ip("2001:db8::1"), ip("2001:db8:0:1::1")));
+        drop(here);
+        let _ = std::fs::remove_file(file);
     }
 
     #[test]
