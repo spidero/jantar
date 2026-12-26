@@ -2303,7 +2303,10 @@ impl Shell {
     /// In use again.
     pub fn resumed(&mut self, kind: idle::Kind) {
         match kind {
-            idle::Kind::ScreenOff => self.idle.screens_on(),
+            idle::Kind::ScreenOff => {
+                let outputs: Vec<WlOutput> = self.output_state.outputs().collect();
+                self.idle.screens_on(outputs.into_iter(), &self.qh);
+            }
             // (Placing the panels ends only by hand.)
             idle::Kind::Screensaver if !self.screensaver.editing() => self.hide_screensaver(),
             idle::Kind::Screensaver | idle::Kind::Lock => {}

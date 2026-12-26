@@ -4,7 +4,8 @@
 # clicks; one click, a changed setting, the widget's removal and even a killed shell end
 # wayvnc; without an address no port is open; a network address needs a private
 # configuration with a password and a key, and wayvnc then takes no viewer without one; autostart
-# counts once a session.
+# counts once a session. A viewer that comes while the screens are off for idleness sees the
+# desktop, not a grey picture.
 #
 #   tools/scenarios/remote.sh [--no-build]
 #
@@ -23,7 +24,7 @@ if [[ -z ${RESULT:-} ]]; then
     SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-remote.XXXXXX")
     trap 'rm -rf "$SCRATCH"' EXIT
     all=$SCRATCH/results
-    for PART in clicks autostart; do
+    for PART in clicks autostart idle; do
         S=$SCRATCH/$PART
         mkdir -p "$S/config/jantar" "$S/config/wayvnc" "$S/data" "$S/state" "$S/desk" "$S/sys/jantar/plugins"
         cp -r "$ROOT/dist/remote" "$S/sys/jantar/plugins/"
@@ -43,10 +44,19 @@ autostart = false
 port = 5977
 autostart = $([[ $PART == autostart ]] && echo true || echo false)
 TOML
+        # Idle time counted in seconds.
+        unit=60000
+        [[ $PART == idle ]] && unit=1000 && cat >>"$S/config/jantar/jantar.toml" <<'TOML'
+[power]
+screen_off_after = 6
+lock_after = 0
+[screensaver]
+after = 0
+TOML
         printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$S" >"$S/config/user-dirs.dirs"
         # A bus of its own: the viewer's notification is this shell's, not the desktop's.
         PART=$PART XDG_CONFIG_HOME=$S/config XDG_DATA_HOME=$S/data XDG_DATA_DIRS=$S/sys \
-            XDG_STATE_HOME=$S/state JANTAR_LOG=debug LANG=en_US.UTF-8 \
+            XDG_STATE_HOME=$S/state JANTAR_LOG=debug LANG=en_US.UTF-8 JANTAR_IDLE_UNIT_MS=$unit \
             dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 110 \
             --script "$ROOT/tools/scenarios/remote.sh"
         { echo "== $PART"; cat "$ROOT/target/run-nested/result.txt" || echo "FAIL $PART: no result"; } >>"$all"
@@ -105,7 +115,56 @@ if len(sys.argv) > 2:
 PY
 }
 
+# picture SOCKET SECONDS: how many colours a viewer that does nothing sees at the end.
+picture() {
+    python3 -I - "$@" <<'PY'
+import socket, struct, sys, time
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+def r(n):
+    b = b""
+    while len(b) < n:
+        c = s.recv(n - len(b))
+        if not c: sys.exit("closed")
+        b += c
+    return b
+s.sendall(r(12)); r(r(1)[0]); s.sendall(b"\x01"); r(4); s.sendall(b"\x01")
+w, h = struct.unpack(">HH", r(4)); r(16); r(struct.unpack(">I", r(4))[0])
+s.sendall(struct.pack(">BBHi", 2, 0, 1, 0))  # raw pixels only
+seen, end = 0, time.time() + float(sys.argv[2])
+try:
+    while (left := end - time.time()) > 0:
+        s.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, w, h))
+        s.settimeout(left)
+        while (kind := r(1)[0]) == 3:  # the clipboard
+            r(3); r(struct.unpack(">I", r(4))[0])
+        if kind: sys.exit("message %d" % kind)
+        r(1); px = set()
+        for _ in range(struct.unpack(">H", r(2))[0]):
+            _, _, rw, rh, _ = struct.unpack(">HHHHi", r(12))
+            d = r(rw * rh * 4); px |= {d[i:i + 4] for i in range(0, len(d), 404)}
+        seen = len(px)
+        time.sleep(0.3)
+except TimeoutError:
+    pass
+print(seen)
+PY
+}
+
 $TI move 600 300 sleep 300 >>"$D/ti.log" 2>&1
+if [[ $PART == idle ]]; then
+    click 900
+    check "on before the screens go off" "wait_until up"
+    check "the screens go off" "wait_until \"grep -q 'idle: screens off' '$LOG'\" 50"
+    colours=$(picture "$DIR/vnc.sock" 4)
+    check "a viewer that comes then sees the desktop (colours: $colours)" "[[ ${colours:-0} -gt 5 ]]"
+    # Use after that goes on as always.
+    $TI move 500 300 sleep 300 >>"$D/ti.log" 2>&1
+    check "a pointer move counts as use" "wait_until \"grep -q 'idle: screens on' '$LOG'\""
+    check "the screens go off again" "wait_until \"[[ \\\$(grep -c 'idle: screens off' '$LOG') -eq 2 ]]\" 50"
+    rm -rf "$DIR"
+    pass finished
+    return 0
+fi
 if [[ $PART == autostart ]]; then
     check "autostart: on when the session starts" "wait_until up 40"
     click
