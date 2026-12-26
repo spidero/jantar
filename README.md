@@ -270,7 +270,7 @@ sudo mkfs.ext4 -L persistence /dev/sdX4
 sudo mount /dev/sdX4 /mnt && echo '/ union' | sudo tee /mnt/persistence.conf && sudo umount /mnt
 ```
 
-The installer asks which sets of programs to add (from 0.15): office, games, multimedia, programming or
+The installer asks which sets of programs to add: office, games, multimedia, programming or
 security, any number of them. They are downloaded while the system installs; without a network it is
 installed anyway and offers them later. On an installed Debian or Ubuntu with Jantar's apt repository:
 

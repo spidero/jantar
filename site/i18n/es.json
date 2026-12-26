@@ -455,7 +455,6 @@
  "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">26 de diciembre de 2026</time>",
  "994520f0": "Elige tu Jantar",
  "4384fb62": "El instalador pregunta qué conjuntos de programas añadir: oficina, juegos, multimedia, programación o seguridad. Marca varios, o ninguno para tener el sistema tal como lo probaste. Se descargan durante la instalación, así que conéctate antes a una red; sin ella Jantar se instala igualmente y los ofrece después.",
- "10d7ee1c": "Novedad en Jantar 0.15.",
  "05bfa66e": "Cuando Jantar viene del repositorio apt (Debian y Ubuntu), se pueden añadir conjuntos en cualquier momento:",
  "0e30733a": "Añadir un conjunto de programas",
  "fef0baff": "El sistema live funciona en memoria: los archivos que guardes y los programas que instales desaparecen al apagar el equipo, y Jantar lo avisa al arrancar. Para conservarlos, crea en el espacio libre tras la imagen una partición para cambios con la etiqueta <code>persistence</code> y un archivo <code>persistence.conf</code> que diga <code>/ union</code>. Después elige <em>More languages, safe mode</em> → <em>Keep changes on the stick</em> en el menú de arranque.",

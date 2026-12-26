@@ -455,7 +455,6 @@
  "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">2026. gada 26. decembris</time>",
  "994520f0": "Izvēlieties savu Jantar",
  "4384fb62": "Instalētājs jautā, kurus programmu komplektus pievienot: biroja, spēļu, multivides, programmēšanas vai drošības. Atzīmējiet vairākus vai nevienu, ja vēlaties sistēmu tādu, kādu izmēģinājāt. Tie tiek lejupielādēti instalēšanas laikā, tāpēc vispirms pievienojieties tīklam; bez tā Jantar tik un tā tiks instalēts un piedāvās tos vēlāk.",
- "10d7ee1c": "Jaunums Jantar 0.15 versijā.",
  "05bfa66e": "Ja Jantar nāk no apt krātuves (Debian un Ubuntu), komplektus var pievienot jebkurā laikā:",
  "0e30733a": "Pievienot programmu komplektu",
  "fef0baff": "Live sistēma darbojas atmiņā: saglabātie faili un instalētās programmas pazūd, izslēdzot datoru, un Jantar par to atgādina pēc palaišanas. Lai tos saglabātu, brīvajā vietā aiz attēla izveidojiet izmaiņu nodalījumu ar etiķeti <code>persistence</code> un failu <code>persistence.conf</code>, kurā rakstīts <code>/ union</code>. Pēc tam sāknēšanas izvēlnē izvēlieties <em>More languages, safe mode</em> → <em>Keep changes on the stick</em>.",

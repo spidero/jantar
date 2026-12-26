@@ -455,7 +455,6 @@
  "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">26 grudnia 2026</time>",
  "994520f0": "Wybierz swojego Jantara",
  "4384fb62": "Instalator pyta, które zestawy programów dodać: biuro, gry, multimedia, programowanie czy bezpieczeństwo. Zaznacz kilka albo żadnego, jeśli chcesz system taki, jak podczas próby. Zestawy pobierają się w czasie instalacji, więc najpierw połącz się z siecią; bez niej Jantar i tak się zainstaluje, a zestawy zaproponuje później.",
- "10d7ee1c": "Nowość w Jantarze 0.15.",
  "05bfa66e": "Gdy Jantar pochodzi z repozytorium apt (Debian i Ubuntu), zestawy można dodać w każdej chwili:",
  "0e30733a": "Dodaj zestaw programów",
  "fef0baff": "System live działa w pamięci: zapisane pliki i zainstalowane programy znikają po wyłączeniu komputera, o czym Jantar przypomina po starcie. Żeby je zachować, dodaj na pendrivie, w wolnym miejscu za obrazem, partycję na zmiany z etykietą <code>persistence</code> i plikiem <code>persistence.conf</code> o treści <code>/ union</code>. Potem w menu rozruchu wybierz <em>More languages, safe mode</em> → <em>Keep changes on the stick</em>.",

@@ -455,7 +455,6 @@
  "b5a192b1": "0.15.0 <time datetime=\"2026-12-26\">2026 m. gruodžio 26 d.</time>",
  "994520f0": "Pasirinkite savo „Jantar“",
  "4384fb62": "Diegimo programa klausia, kokius programų rinkinius pridėti: biuro, žaidimų, multimedijos, programavimo ar saugumo. Pažymėkite kelis arba nė vieno, jei norite tokios sistemos, kokią išbandėte. Jie atsisiunčiami diegimo metu, todėl pirma prisijunkite prie tinklo; be jo „Jantar“ vis tiek bus įdiegtas ir pasiūlys juos vėliau.",
- "10d7ee1c": "Nauja „Jantar“ 0.15 versijoje.",
  "05bfa66e": "Kai „Jantar“ įdiegtas iš apt saugyklos („Debian“ ir „Ubuntu“), rinkinius galima pridėti bet kada:",
  "0e30733a": "Pridėti programų rinkinį",
  "fef0baff": "Live sistema veikia atmintyje: išsaugoti failai ir įdiegtos programos dingsta išjungus kompiuterį, ir Jantar tai primena po paleidimo. Norėdami juos išsaugoti, laisvoje vietoje už atvaizdo sukurkite pakeitimų skaidinį su žyme <code>persistence</code> ir failu <code>persistence.conf</code>, kuriame parašyta <code>/ union</code>. Tada įkrovos meniu pasirinkite <em>More languages, safe mode</em> → <em>Keep changes on the stick</em>.",
