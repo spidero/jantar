@@ -103,7 +103,7 @@ pub struct App {
     registry: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
-    _compositor: CompositorState,
+    pub(crate) compositor: CompositorState,
     shm: Shm,
     pub(crate) qh: QueueHandle<App>,
     pub(crate) handle: LoopHandle<'static, App>,
@@ -500,7 +500,7 @@ pub fn run(start: Start) -> Result<(), String> {
         registry: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
         output_state: OutputState::new(&globals, &qh),
-        _compositor: compositor,
+        compositor,
         shm,
         qh: qh.clone(),
         handle,
@@ -968,6 +968,46 @@ impl App {
         }
         surface.commit();
         self.waiting_frame = true;
+    }
+
+    /// Put the label of a drag of `count` files, held by `entry`, on its `surface`.
+    pub(crate) fn draw_drag_label(&mut self, surface: &WlSurface, panel: usize, entry: &Entry, count: usize) {
+        // Whole scales only: the compositor makes it smaller on a fractional one.
+        let scale = self.scale_factor().ceil().max(1.0);
+        let label = draw::drag_label(
+            &mut self.text,
+            &mut self.icons,
+            &self.look,
+            scale as f32,
+            (&self.panels[panel].dir, entry),
+            count,
+        );
+        let (Some(label), Some(pool)) = (label, &mut self.pool) else {
+            return;
+        };
+        // A buffer's size is a multiple of its scale.
+        let whole = |v: u32| v.next_multiple_of(scale as u32);
+        let (w, h) = (whole(label.width()), whole(label.height()));
+        let (buffer, canvas) =
+            match pool.create_buffer(w as i32, h as i32, w as i32 * 4, wl_shm::Format::Abgr8888) {
+                Ok(b) => b,
+                Err(e) => {
+                    log::error!("cannot create shm buffer {w}x{h}: {e}");
+                    return;
+                }
+            };
+        canvas.fill(0);
+        let rows = canvas.chunks_exact_mut(w as usize * 4);
+        for (to, from) in rows.zip(label.data().chunks_exact(label.width() as usize * 4)) {
+            to[..from.len()].copy_from_slice(from);
+        }
+        surface.set_buffer_scale(scale as i32);
+        surface.damage_buffer(0, 0, w as i32, h as i32);
+        if let Err(e) = buffer.attach_to(surface) {
+            log::error!("cannot attach buffer: {e}");
+            return;
+        }
+        surface.commit();
     }
 
     fn set_scale(&mut self, scale120: u32) {
@@ -4302,7 +4342,9 @@ impl App {
         }
         self.pressed = None;
         let p = &self.panels[panel];
-        let Some(entry) = p.entries.get(index) else { return };
+        let Some(entry) = p.entries.get(index).cloned() else {
+            return;
+        };
         if let Some(arc) = &p.arc {
             // Out of an archive: they are taken out to a folder of their own when a
             // program asks for them (or straight into our other panel's folder).
@@ -4328,7 +4370,7 @@ impl App {
                 base: arc.inner.clone(),
             };
             let drag = crate::dnd::ArcDrag::new(arc.file.clone(), arc.format, pick, dest);
-            self.dnd_start(files, serial, Some(drag));
+            self.dnd_start(files, (panel, &entry), serial, Some(drag));
             return;
         }
         let files: Vec<PathBuf> = if p.marked.contains(&entry.name) {
@@ -4338,7 +4380,7 @@ impl App {
         };
         // Files in the Trash are dragged as they are stored; a drop elsewhere moves
         // them out of it without restoring.
-        self.dnd_start(files, serial, None);
+        self.dnd_start(files, (panel, &entry), serial, None);
     }
 
     pub(crate) fn device(&self, (x, y): (f64, f64)) -> (i32, i32) {
@@ -5500,8 +5542,15 @@ fn arc_state(p: &Panel, other: &Panel, busy: bool, cmd: Cmd) -> Option<bool> {
 }
 
 impl CompositorHandler for App {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, factor: i32) {
-        if self.fractional.is_none() {
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: &WlSurface,
+        factor: i32,
+    ) {
+        // Not the scale of a drag's label over another monitor.
+        if self.fractional.is_none() && surface == self.window.wl_surface() {
             self.set_scale(factor.max(1) as u32 * 120);
         }
     }

@@ -1273,6 +1273,59 @@ fn draw_popup(
     }
 }
 
+/// What is dragged, for beside the pointer: the icon and name of the entry held, and how
+/// many go with it when they are more. The top left corner is the pointer's place; the
+/// label stands a little away from it, so it hides neither the pointer nor the row below.
+pub fn drag_label(
+    text: &mut Text,
+    icons: &mut IconCache,
+    look: &Look,
+    s: f32,
+    (dir, entry): (&Path, &Entry),
+    count: usize,
+) -> Option<Pixmap> {
+    let px = look.font_px * s;
+    let (pad, gap, line) = (dp(s, 8.0), dp(s, 6.0), dp(s, 1.0).max(1));
+    let (left, top) = (dp(s, 14.0), dp(s, 10.0));
+    let icon_px = dp(s, 16.0);
+    let st = style(look, px, look.fg);
+    let name = text.ellipsize(&entry.name, &st, dp(s, 260.0));
+    let name_w = text.measure(&name, &st).0;
+    let cs = style(look, px * 0.86, on(look.accent));
+    let count = (count > 1).then(|| count.to_string());
+    let count_w = count.as_ref().map_or(0, |c| text.measure(c, &cs).0 + 2 * gap);
+    let h = line_height(px).max(icon_px) + 2 * dp(s, 4.0);
+    let w = pad + icon_px + gap + name_w + pad + count_w;
+    let mut pm = Pixmap::new(left + w, top + h)?;
+    fill(&mut pm, left, top, w, h, look.bg);
+    if let Some(icon) = icons.get(dir, entry, icon_px) {
+        pm.draw_pixmap(
+            (left + pad) as i32,
+            (top + h.saturating_sub(icon.height()) / 2) as i32,
+            icon.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+    }
+    let clip = Rect {
+        x: left,
+        y: top,
+        w,
+        h,
+    };
+    let middle = |px: f32| (top + h.saturating_sub(line_height(px)) / 2) as i32;
+    let x = (left + pad + icon_px + gap) as i32;
+    text.draw(&mut pm, &name, &st, x, middle(px), clip);
+    if let Some(count) = count {
+        let x = left + w - count_w;
+        fill(&mut pm, x, top, count_w, h, look.accent);
+        text.draw(&mut pm, &count, &cs, (x + gap) as i32, middle(px * 0.86), clip);
+    }
+    outline(&mut pm, left, top, w, h, line, look.accent);
+    Some(pm)
+}
+
 pub fn style<'a>(look: &'a Look, px: f32, color: Color) -> Style<'a> {
     Style {
         font: &look.font,
