@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+  <!-- Jantar's terminal: a dark window with an amber prompt. Drawn by hand, in the colours
+       of jantar-amber.svg, to stay readable at 16 px. -->
+  <rect x="5" y="8" width="54" height="48" rx="5" fill="#2b2320" stroke="#9f2925" stroke-width="3.5"/>
+  <path d="M15 22 L26 32 L15 42" fill="none" stroke="#f29a3a" stroke-width="6"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M32 43 h16" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+</svg>

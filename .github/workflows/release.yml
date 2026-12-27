@@ -51,7 +51,13 @@ jobs:
           previous=$(git tag -l 'v*' --sort=-v:refname | grep -A1 -xF "$GITHUB_REF_NAME" | sed -n 2p)
           python3 tools/release-notes.py "$GITHUB_REF_NAME" $previous > notes.md
       - name: GitHub release
-        run: gh release create "$GITHUB_REF_NAME" out/* --verify-tag --title "Jantar ${GITHUB_REF_NAME#v}" --notes-file notes.md
+        # A tag moved to a newer commit (a rebuild of the same version) replaces the files.
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" out/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" out/* --verify-tag --title "Jantar ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          fi
       - name: Update the package repositories
         run: gh workflow run repo.yml --ref main
       - name: Build the live image (it waits for the packages in the repository)
