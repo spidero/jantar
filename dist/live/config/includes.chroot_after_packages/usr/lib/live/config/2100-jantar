@@ -69,7 +69,7 @@ Name[et]=Paigalda Jantar
 Name[nb]=Installer Jantar
 Comment=Install the system on this computer's disk
 Comment[pl]=Zainstaluj system na dysku tego komputera
-Exec=calamares-install-debian
+Exec=jantar-install
 Icon=system-software-install
 Terminal=false
 CONF

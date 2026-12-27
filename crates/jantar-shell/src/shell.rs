@@ -66,6 +66,7 @@ use crate::appmenu::{self, AppMenu};
 use crate::battery;
 use crate::desktop::{self, tiles};
 use crate::idle;
+use crate::inhibit;
 use crate::ipc;
 use crate::loader::{self, Loader};
 use crate::menu::Opener;
@@ -483,6 +484,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the sleep thread: {e}")))?;
     sleep::watch(sleep_tx);
+    let (inhibit_tx, inhibit_rx) = channel::channel::<bool>();
+    event_loop
+        .handle()
+        .insert_source(inhibit_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(inhibited) = event {
+                shell.idle_inhibited(inhibited);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the inhibitor thread: {e}")))?;
+    inhibit::watch(inhibit_tx);
     // The kernel's view too (NetworkManager may be off or not in charge).
     match network::route_socket() {
         Ok(fd) => {
@@ -2286,6 +2297,10 @@ impl Shell {
 
     /// No use for a while (see `idle`).
     pub fn idled(&mut self, kind: idle::Kind) {
+        if self.idle.inhibited {
+            log::debug!("idle: {kind:?} held back by a program");
+            return;
+        }
         log::info!("idle: {kind:?}");
         match kind {
             idle::Kind::Screensaver => self.show_screensaver(crate::screensaver::Mode::Idle),
@@ -2300,6 +2315,31 @@ impl Shell {
                 self.screensaver.pause();
                 self.lock_screen();
             }
+        }
+    }
+
+    /// A program began (or ended) keeping the computer from going idle, through logind.
+    fn idle_inhibited(&mut self, inhibited: bool) {
+        log::info!(
+            "idle: {}",
+            if inhibited {
+                "held back by a program"
+            } else {
+                "no longer held back"
+            }
+        );
+        self.idle.inhibited = inhibited;
+        // The time without use counts from now, or what came meanwhile would not come again.
+        // Not under a screensaver or on dark screens: the first use must still end those.
+        if !inhibited && !self.screensaver.is_shown() && !self.idle.is_off() {
+            self.idle.disarm();
+            let qh = self.qh.clone();
+            self.idle.arm(
+                &self.config.power,
+                self.config.screensaver.after.get(),
+                self.seat.as_ref(),
+                &qh,
+            );
         }
     }
 

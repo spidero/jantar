@@ -7,7 +7,8 @@
 Inhibit(...) hands out the write end of a pipe and logs "inhibit WHAT MODE". On SIGHUP
 it announces sleep (PrepareForSleep true), logs "released after N ms" when every
 inhibitor fd is closed (or "not released" after 5 s, like logind's delay limit), then
-announces the wake-up (PrepareForSleep false)."""
+announces the wake-up (PrepareForSleep false). On SIGUSR1 a program blocks idleness
+(BlockInhibited "idle:sleep"), on SIGUSR2 it no longer does."""
 import os
 import signal
 import sys
@@ -27,9 +28,11 @@ XML = """<node><interface name="org.freedesktop.login1.Manager">
   <method name="Suspend"><arg name="interactive" type="b" direction="in"/></method>
   <method name="Reboot"><arg name="interactive" type="b" direction="in"/></method>
   <method name="PowerOff"><arg name="interactive" type="b" direction="in"/></method>
+  <property name="BlockInhibited" type="s" access="read"/>
   <signal name="PrepareForSleep"><arg name="start" type="b"/></signal>
 </interface></node>"""
 node = Gio.DBusNodeInfo.new_for_xml(XML)
+blocked = ""  # BlockInhibited
 held = []  # read ends of the inhibitor pipes
 
 
@@ -52,7 +55,18 @@ def call(conn, sender, path, iface, method, params, invocation):
 
 
 def on_bus(conn, _name):
-    conn.register_object(PATH, node.interfaces[0], call, None, None)
+    conn.register_object(PATH, node.interfaces[0], call, lambda *_: GLib.Variant("s", blocked), None)
+
+    def block(what):
+        global blocked
+        blocked = what
+        changed = GLib.Variant("(sa{sv}as)", (IFACE, {"BlockInhibited": GLib.Variant("s", what)}, []))
+        conn.emit_signal(None, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", changed)
+        log("blocked '%s'" % what)
+        return True
+
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, block, "idle:sleep")
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, block, "")
 
     def announce(start):
         conn.emit_signal(None, PATH, IFACE, "PrepareForSleep", GLib.Variant("(b)", (start,)))
