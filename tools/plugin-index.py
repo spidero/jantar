@@ -27,9 +27,9 @@ VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+-]{0,31}$")
 FILE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$")
 MAX_FILE = 1 << 20
 MAX_FILES = 16
-PLACES = {"panel", "desktop", "amber"}
+PLACES = {"panel", "desktop", "screensaver", "amber"}
 # The groups lists show plugins under (jantar-config's Category).
-CATEGORIES = {"system", "information", "tools", "media", "images", "documents", "other"}
+CATEGORIES = {"remote", "system", "information", "tools", "media", "fun", "images", "documents", "other"}
 MAX_COLUMN_WIDTH = 40
 
 
@@ -102,7 +102,7 @@ def plugin(d):
         fail(f"{name}: plugin.toml needs an English title (title.en)")
     places = m.get("places", ["panel"])
     if not isinstance(places, list) or not places or not set(places) <= PLACES:
-        fail(f"{name}: places must be \"panel\", \"desktop\" and/or \"amber\"")
+        fail(f"{name}: places must be \"panel\", \"desktop\", \"screensaver\" and/or \"amber\"")
     multiple = m.get("multiple", False)
     if not isinstance(multiple, bool):
         fail(f"{name}: multiple is true or false")
@@ -137,7 +137,9 @@ def plugin(d):
         "description": texts(m.get("description"), f"{name}: description"),
         "author": str(m.get("author", "")),
         "license": str(m.get("license", "")),
-        "places": places,
+        # Jantar before 0.16 cannot read a plugin.toml with "screensaver": the index gives such
+        # a plugin that place alone, so its lists leave the plugin out.
+        "places": ["screensaver"] if "screensaver" in places else places,
         "category": category,
         "requires": requires,
         "files": files,

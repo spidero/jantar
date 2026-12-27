@@ -3,7 +3,8 @@
 # (JANTAR_IDLE_UNIT_MS=1000): after 2 "minutes" without use the wallpaper comes back
 # blurred and dimmed, with the clock, and the drift lights move; a pointer move ends it;
 # the settings' preview (IPC "screensaver") shows it at once and ignores the first moment;
-# the screens go off later and the lights stop; then the Game of Life in their place.
+# the screens go off later and the lights stop; then a plugin's board of cells in their
+# place, which knows where the clock stands and ends with the screensaver.
 #
 #   tools/scenarios/screensaver.sh [--no-build]
 #   IMAGE=picture.jpg tools/scenarios/screensaver.sh   (screenshots with a real wallpaper;
@@ -16,7 +17,25 @@ if [[ -z ${RESULT:-} ]]; then
     ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
     SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/jantar-saver.XXXXXX")
     trap 'rm -rf "$SCRATCH"' EXIT
-    mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/state" "$SCRATCH/desk" "$SCRATCH/pics"
+    mkdir -p "$SCRATCH/config/jantar" "$SCRATCH/state" "$SCRATCH/desk" "$SCRATCH/pics" "$SCRATCH/data/jantar/plugins"
+    # Green cells wherever no panel stands, every second column moving on; a line in the log
+    # for each step.
+    cat >"$SCRATCH/data/jantar/plugins/stripes.lua" <<'LUA'
+local p = { rows = 54 }
+local n = 0
+local function run() jantar.timer(0.2, function() n = n + 1; print("step " .. n); run() end) end
+function p.init() run() end
+function p.view(place, _, board)
+  if place ~= "screensaver" then return "no board" end
+  local out = {}
+  for i = 1, board.width * board.height do
+    local panel = board.mask and board.mask:sub(i, i) == "1"
+    out[i] = not panel and (i + n) % 2 == 0 and "a" or "."
+  end
+  return { cells = { width = board.width, height = board.height, data = table.concat(out), colors = { a = "#00c000" } } }
+end
+return p
+LUA
     # Yellow on the left, blue on the right: the blur shows at the edge between them.
     python3 -I - "$SCRATCH/pics/split.png" <<'PY'
 import sys
@@ -48,6 +67,7 @@ TOML
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput || exit 1
     fi
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_STATE_HOME=$SCRATCH/state XDG_CACHE_HOME=$SCRATCH/cache \
+        XDG_DATA_HOME=$SCRATCH/data \
         JANTAR_LOG=debug LANG=${LANG_TEST:-en_US.UTF-8} JANTAR_IDLE_UNIT_MS=1000
     "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 60 \
         --script "$ROOT/tools/scenarios/screensaver.sh"
@@ -125,18 +145,29 @@ check "the lights stop then" "grep -q 'screensaver paused' '$LOG'"
 $TI move 800 300 sleep 400 >>"$D/ti.log" 2>&1
 check "a move brings everything back" "[[ \$(count 'screensaver hidden') -eq 3 ]] && grep -q 'idle: screens on' '$LOG'"
 
-# The Game of Life instead of the lights: cells over the picture, another generation each time.
-sed -i 's/^animation = .*/animation = "life"/' "$XDG_CONFIG_HOME/jantar/jantar.toml"
+# A plugin's board instead of the lights: it runs only while the screensaver is shown.
+check "the plugin does not run before" "! grep -q 'stripes' '$LOG'"
+sed -i 's/^animation = .*/animation = "stripes"/' "$XDG_CONFIG_HOME/jantar/jantar.toml"
 sleep 0.8
 "$BIN" msg screensaver >/dev/null 2>&1
 sleep 0.7
-shot "$D/life-1.png"
+shot "$D/cells-1.png"
 sleep 0.9
-shot "$D/life-2.png"
-moved=$(differ "$D/life-1.png" "$D/life-2.png")
-check "the cells live ($moved pixels changed)" "(( moved > 20000 ))"
-w=$(white "$D/life-2.png")
+shot "$D/cells-2.png"
+moved=$(differ "$D/cells-1.png" "$D/cells-2.png")
+check "the cells move ($moved pixels changed)" "(( moved > 20000 ))"
+w=$(white "$D/cells-2.png")
 check "the clock stands over them ($w white pixels)" "(( w > 300 ))"
 $TI move 700 350 sleep 400 >>"$D/ti.log" 2>&1
 check "a move ends it too" "[[ \$(count 'screensaver hidden') -eq 4 ]]"
+sleep 0.3
+steps=$(count 'step ')
+sleep 0.8
+check "and the plugin with it ($steps steps)" "(( steps > 3 )) && [[ \$(count 'step ') -eq $steps ]]"
+# One that is not installed: the picture alone.
+sed -i 's/^animation = .*/animation = "nothing-here"/' "$XDG_CONFIG_HOME/jantar/jantar.toml"
+sleep 0.8
+"$BIN" msg screensaver >/dev/null 2>&1
+sleep 0.7
+check "an unknown animation is named in the log" "grep -q 'nothing-here.*not an installed plugin' '$LOG'"
 check "no panics" "! grep -q panicked '$LOG'"

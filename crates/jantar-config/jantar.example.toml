@@ -201,8 +201,8 @@ lock_before_sleep = true   # lock before the computer sleeps
 after = 5                  # minutes without use until it shows; 0 = never
 dim = 0.45                 # how much darker the picture gets, 0.0-1.0
 clock = true               # false hides the "clock" panel
-animation = "none"         # "none", "drift" (soft lights drifting slowly) or "life"
-                           # (Conway's Game of Life)
+animation = "none"         # "none", "drift" (soft lights drifting slowly) or the name of an
+                           # installed plugin for the screensaver ("life", "ants", ...)
 
 # Panels on the screensaver, placed freely: x and y are the panel's center as a part of the
 # monitor's width and height (0.0-1.0); "Arrange panels..." in the settings (or

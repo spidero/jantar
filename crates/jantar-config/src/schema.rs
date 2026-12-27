@@ -862,16 +862,42 @@ pub struct Screenshot {
 // ---------------------------------------------------------------- screensaver
 
 /// What moves on the screensaver.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(try_from = "String")]
 pub enum ScreensaverAnimation {
     /// Nothing: the picture stays still (no work at all while it is shown).
     #[default]
     None,
     /// Soft lights drifting slowly over the picture.
     Drift,
-    /// Conway's Game of Life.
-    Life,
+    /// A plugin's board of cells (a plugin with "screensaver" in its `places`).
+    Plugin(String),
+}
+
+impl ScreensaverAnimation {
+    /// The name in `jantar.toml`.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::None => "none",
+            Self::Drift => "drift",
+            Self::Plugin(name) => name,
+        }
+    }
+}
+
+impl TryFrom<String> for ScreensaverAnimation {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        match s.as_str() {
+            "none" => Ok(Self::None),
+            "drift" => Ok(Self::Drift),
+            _ if crate::is_plugin_name(&s) => Ok(Self::Plugin(s)),
+            _ => Err(format!(
+                "invalid animation \"{s}\", expected \"none\", \"drift\" or a plugin's name"
+            )),
+        }
+    }
 }
 
 /// `[screensaver]`: after `after` idle minutes the wallpaper, blurred and dimmed, covers
