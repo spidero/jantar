@@ -69,13 +69,13 @@ fn login_in(dir: &Path, input: &mut impl BufRead) -> Result<String> {
     let mut config = read(&dir.join("config"))?;
     config.set_login(&login, &password);
     make_directory(dir)?;
-    if !config.has_key() {
+    // The key first: an error means that the old password still counts.
+    if config.needs_key(dir) {
         add_key(dir, &mut config)?;
-    }
-    store(&dir.join("config"), &config.text())?;
-    if let Some(key) = config.key_file(dir) {
+    } else if let Some(key) = config.key_file(dir) {
         private(&key)?;
     }
+    store(&dir.join("config"), &config.text())?;
     Ok(if made_up {
         format!("password={password}\n")
     } else {
@@ -119,7 +119,7 @@ fn setup(
     let mut config = read(&file)?;
     let say = |out: &mut dyn Write, s: &str| writeln!(out, "{s}").map_err(|e| e.to_string());
     let ask_login = replace || !config.has_login();
-    let make_key = !config.has_key();
+    let make_key = config.needs_key(dir);
 
     let mut made_up = None;
     if ask_login {
@@ -440,6 +440,11 @@ impl Config {
             || (self.get("private_key_file").is_some() && self.get("certificate_file").is_some())
     }
 
+    /// There is no key, or its file is gone.
+    fn needs_key(&self, dir: &Path) -> bool {
+        !self.has_key() || self.key_file(dir).is_some_and(|k| !k.exists())
+    }
+
     fn key_file(&self, dir: &Path) -> Option<PathBuf> {
         let key = self.get("rsa_private_key_file")?;
         // (`join` keeps an absolute path as it is.)
@@ -584,6 +589,12 @@ mod tests {
         );
         assert!(!config.yes("enable_pam"));
         assert_eq!(fs::read(d.join(KEY)).expect("key"), key);
+        // The key's file is gone: another one, not an error after the password changed.
+        let gone = config.text().replace(KEY, "gone.pem");
+        assert!(gone.contains("gone.pem"));
+        fs::write(d.join("config"), gone).expect("write");
+        assert!(login_in(&d, &mut "jan\n\n".as_bytes()).is_ok_and(|s| s.starts_with("password=")));
+        assert!(state(&d).contains("fingerprint="));
         let _ = fs::remove_dir_all(d.parent().expect("parent"));
     }
 

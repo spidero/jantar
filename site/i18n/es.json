@@ -464,5 +464,20 @@
  "56f4df5f": "Un nuevo menú de arranque, con ámbar en la imagen.",
  "78fc0226": "Steam se puede instalar en un sistema instalado desde la imagen live.",
  "d78a6045": "Acceso remoto",
- "5f941ab6": "Diversión"
+ "5f941ab6": "Diversión",
+ "498e8125": "0.16.0 <time datetime=\"2026-12-28\">28 de diciembre de 2026</time>",
+ "73b64c25": "=",
+ "9245aef1": "<strong>Un solo programa o página web en toda la pantalla</strong>, para una recepción, una escuela o una pantalla informativa: la sesión «Jantar Kiosk» en la pantalla de inicio de sesión. No tiene panel ni atajos, y en el propio ordenador no se puede salir de ella.",
+ "42195659": "Se configura en la nueva página «Kiosk» de los ajustes: el navegador y la página o un programa, y tras cuántos minutos sin uso vuelve a empezar. Está desactivado hasta que lo actives.",
+ "49e74090": "Para desactivarlo desde otro ordenador, ejecuta <code>jantar-shell kiosk --off</code> por SSH.",
+ "d660049b": "Accesibilidad",
+ "783b68eb": "<strong>Una página propia en los ajustes</strong>: alto contraste, texto hasta el doble de grande, un puntero mayor y una lupa.",
+ "4d965c63": "El escritorio puede decir la ventana en uso, el programa elegido en el menú, el volumen y las notificaciones. La página también inicia el lector de pantalla Orca, que todavía no lee las ventanas del propio Jantar.",
+ "ded1bb13": "Escritorio y ajustes",
+ "a913ef80": "<strong>Animaciones para el salvapantallas</strong> del catálogo de complementos, elegidas en una lista.",
+ "738200b3": "Un servidor de hora propio en la página «Fecha y hora».",
+ "515d6528": "El usuario y la contraseña del escritorio remoto se pueden definir en los ajustes.",
+ "266ce810": "El salvapantallas ya no tapa el instalador de la imagen live.",
+ "f31d8f69": "Lo que arrastras se ve junto al puntero: el icono, el nombre y el número de archivos.",
+ "53b9935e": "Eliminar a la papelera, mover y cambiar el nombre funcionan en una carpeta personal cifrada."
 }

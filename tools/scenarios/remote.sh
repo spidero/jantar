@@ -336,7 +336,7 @@ check "and putting it back does not turn it on" "quiet"
 sed -i 's/^port = 5977/port = 5977\naddress = "127.0.0.1"/' "$TOML"
 sleep 1
 n=$(lines); click 900
-check "a network address without a password: refused" "refused $n 'no username and password'"
+check "a network address without a password: refused" "refused $n 'no login and password'"
 shot "$D/remote-refused.png"
 printf 'enable_auth=false\nusername=test\npassword=correct horse battery' >"$CONF"
 chmod 644 "$CONF"

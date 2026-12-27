@@ -464,5 +464,20 @@
  "56f4df5f": "Jauna sāknēšanas izvēlne ar dzintaru attēlā.",
  "78fc0226": "Steam var instalēt sistēmā, kas instalēta no live attēla.",
  "d78a6045": "Attālā piekļuve",
- "5f941ab6": "Izklaide"
+ "5f941ab6": "Izklaide",
+ "498e8125": "0.16.0 <time datetime=\"2026-12-28\">2026. gada 28. decembris</time>",
+ "73b64c25": "=",
+ "9245aef1": "<strong>Viena programma vai tīmekļa lapa visā ekrānā</strong> reģistratūrai, skolai vai informācijas ekrānam: sesija “Jantar Kiosk” pieteikšanās ekrānā. Tajā nav paneļa un īsinājumtaustiņu, un pie paša datora no tās iziet nevar.",
+ "42195659": "To iestata jaunajā iestatījumu lapā “Kiosk”: pārlūku un lapu vai programmu un pēc cik minūtēm bez lietošanas sākt no jauna. Kiosks ir izslēgts, līdz jūs to ieslēdzat.",
+ "49e74090": "Lai to izslēgtu no cita datora, caur SSH palaidiet <code>jantar-shell kiosk --off</code>.",
+ "d660049b": "Pieejamība",
+ "783b68eb": "<strong>Atsevišķa lapa iestatījumos</strong>: augsts kontrasts, līdz divām reizēm lielāks teksts, lielāks rādītājs un lupa.",
+ "4d965c63": "Darbvirsma var pateikt lietoto logu, izvēlnē izvēlēto programmu, skaļumu un paziņojumus. Lapā var palaist arī ekrāna lasītāju Orca, kas paša Jantar logus vēl nelasa.",
+ "ded1bb13": "Darbvirsma un iestatījumi",
+ "a913ef80": "<strong>Ekrānsaudzētāja animācijas</strong> no spraudņu kataloga, izvēlamas sarakstā.",
+ "738200b3": "Savs laika serveris lapā “Datums un laiks”.",
+ "515d6528": "Attālās darbvirsmas lietotājvārdu un paroli var iestatīt iestatījumos.",
+ "266ce810": "Ekrānsaudzētājs vairs neaizsedz live attēla instalētāju.",
+ "f31d8f69": "Tas, ko velkat, ir redzams pie rādītāja: ikona, nosaukums un failu skaits.",
+ "53b9935e": "Dzēšana uz atkritni, pārvietošana un pārdēvēšana darbojas šifrētā mājas mapē."
 }

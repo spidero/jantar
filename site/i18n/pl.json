@@ -464,5 +464,20 @@
  "56f4df5f": "Nowe menu startowe z bursztynem na zdjęciu.",
  "78fc0226": "W systemie zainstalowanym z obrazu live można zainstalować Steama.",
  "d78a6045": "Zdalny dostęp",
- "5f941ab6": "Zabawa"
+ "5f941ab6": "Zabawa",
+ "498e8125": "0.16.0 <time datetime=\"2026-12-28\">28 grudnia 2026</time>",
+ "73b64c25": "=",
+ "9245aef1": "<strong>Jeden program albo strona internetowa na całym ekranie</strong>, dla recepcji, szkoły lub ekranu informacyjnego: sesja „Jantar Kiosk” na ekranie logowania. Nie ma w niej paska ani skrótów, a przy samym komputerze nie da się z niej wyjść.",
+ "42195659": "Ustawisz to na nowej stronie „Kiosk” w ustawieniach: przeglądarkę i stronę albo program oraz po ilu minutach bezczynności ma zacząć od nowa. Kiosk jest wyłączony, dopóki go nie włączysz.",
+ "49e74090": "Aby wyłączyć go z innego komputera, uruchom przez SSH <code>jantar-shell kiosk --off</code>.",
+ "d660049b": "Ułatwienia dostępu",
+ "783b68eb": "<strong>Osobna strona w ustawieniach</strong>: wysoki kontrast, tekst do dwóch razy większy, większy wskaźnik i lupa.",
+ "4d965c63": "Pulpit może mówić, które okno jest używane, jaki program wybrano w menu, jaka jest głośność, i czytać powiadomienia. Ze strony uruchomisz też czytnik ekranu Orca, który nie czyta jeszcze okien samego Jantara.",
+ "ded1bb13": "Pulpit i ustawienia",
+ "a913ef80": "<strong>Animacje wygaszacza ekranu</strong> z katalogu pluginów, wybierane z listy.",
+ "738200b3": "Własny serwer czasu na stronie „Data i godzina”.",
+ "515d6528": "Login i hasło zdalnego pulpitu można ustawić w ustawieniach.",
+ "266ce810": "Wygaszacz nie zasłania już instalatora w obrazie live.",
+ "f31d8f69": "To, co przeciągasz, widać przy wskaźniku: ikonę, nazwę i liczbę plików.",
+ "53b9935e": "Usuwanie do Kosza, przenoszenie i zmiana nazwy działają w zaszyfrowanym katalogu domowym."
 }

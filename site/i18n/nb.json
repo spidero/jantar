@@ -464,5 +464,20 @@
  "56f4df5f": "En ny oppstartsmeny, med rav på bildet.",
  "78fc0226": "Steam kan installeres på et system som er installert fra live-bildet.",
  "d78a6045": "Fjerntilgang",
- "5f941ab6": "Moro"
+ "5f941ab6": "Moro",
+ "498e8125": "0.16.0 <time datetime=\"2026-12-28\">28. desember 2026</time>",
+ "73b64c25": "=",
+ "9245aef1": "<strong>Ett program eller én nettside på hele skjermen</strong>, for en resepsjon, en skole eller en informasjonsskjerm: økten «Jantar Kiosk» på innloggingsskjermen. Den har verken panel eller snarveier, og ved selve maskinen finnes det ingen vei ut.",
+ "42195659": "Den settes opp på den nye siden «Kiosk» i innstillingene: nettleseren og siden eller et program, og etter hvor mange minutter uten bruk den starter på nytt. Kiosken er av til du slår den på.",
+ "49e74090": "For å slå den av fra en annen datamaskin, kjør <code>jantar-shell kiosk --off</code> via SSH.",
+ "d660049b": "Tilgjengelighet",
+ "783b68eb": "<strong>En egen side i innstillingene</strong>: høy kontrast, opptil dobbelt så stor tekst, en større peker og et forstørrelsesglass.",
+ "4d965c63": "Skrivebordet kan si hvilket vindu som er i bruk, hvilket program som er valgt i menyen, volumet og varsler. Siden starter også skjermleseren Orca, som ennå ikke leser Jantars egne vinduer.",
+ "ded1bb13": "Skrivebord og innstillinger",
+ "a913ef80": "<strong>Animasjoner for skjermspareren</strong> fra programtilleggskatalogen, valgt fra en liste.",
+ "738200b3": "En egen tidsserver på siden «Dato og klokkeslett».",
+ "515d6528": "Brukernavnet og passordet til det eksterne skrivebordet kan settes i innstillingene.",
+ "266ce810": "Skjermspareren dekker ikke lenger installasjonsprogrammet i live-bildet.",
+ "f31d8f69": "Det du drar, vises ved pekeren: ikonet, navnet og antall filer.",
+ "53b9935e": "Sletting til papirkurven, flytting og nytt navn virker i en kryptert hjemmemappe."
 }

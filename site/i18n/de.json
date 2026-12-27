@@ -464,5 +464,20 @@
  "56f4df5f": "Ein neues Bootmenü mit Bernstein im Bild.",
  "78fc0226": "Steam lässt sich auf einem System installieren, das vom Live-Image installiert wurde.",
  "d78a6045": "Fernzugriff",
- "5f941ab6": "Spaß"
+ "5f941ab6": "Spaß",
+ "498e8125": "0.16.0 <time datetime=\"2026-12-28\">28. Dezember 2026</time>",
+ "73b64c25": "=",
+ "9245aef1": "<strong>Ein Programm oder eine Webseite auf dem ganzen Bildschirm</strong>, für einen Empfang, eine Schule oder einen Infobildschirm: die Sitzung „Jantar Kiosk“ auf dem Anmeldebildschirm. Sie hat keine Leiste und keine Tastenkürzel, und am Computer selbst gibt es keinen Weg heraus.",
+ "42195659": "Eingerichtet wird sie auf der neuen Seite „Kiosk“ der Einstellungen: Browser und Seite oder ein Programm, und nach wie vielen Minuten ohne Benutzung es neu startet. Der Kiosk bleibt aus, bis Sie ihn einschalten.",
+ "49e74090": "Um ihn von einem anderen Computer auszuschalten, führen Sie über SSH <code>jantar-shell kiosk --off</code> aus.",
+ "d660049b": "Barrierefreiheit",
+ "783b68eb": "<strong>Eine eigene Seite in den Einstellungen</strong>: hoher Kontrast, bis zu doppelt so großer Text, ein größerer Zeiger und eine Lupe.",
+ "4d965c63": "Der Desktop kann das benutzte Fenster, das im Menü gewählte Programm, die Lautstärke und Benachrichtigungen vorlesen. Die Seite startet auch den Bildschirmleser Orca, der Jantars eigene Fenster noch nicht liest.",
+ "ded1bb13": "Desktop und Einstellungen",
+ "a913ef80": "<strong>Animationen für den Bildschirmschoner</strong> aus dem Plugin-Katalog, aus einer Liste gewählt.",
+ "738200b3": "Ein eigener Zeitserver auf der Seite „Datum und Uhrzeit“.",
+ "515d6528": "Benutzername und Passwort für den Fernzugriff lassen sich in den Einstellungen festlegen.",
+ "266ce810": "Der Bildschirmschoner verdeckt das Installationsprogramm des Live-Images nicht mehr.",
+ "f31d8f69": "Was Sie ziehen, ist neben dem Zeiger zu sehen: Symbol, Name und Anzahl der Dateien.",
+ "53b9935e": "In den Papierkorb löschen, Verschieben und Umbenennen funktionieren in einem verschlüsselten Benutzerordner."
 }

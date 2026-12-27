@@ -123,6 +123,11 @@ exec foot sh -c 'exec sleep 1000'
 SH
 chmod +x "$SCRATCH/bin/firefox"
 pages() { wc -l <"$SCRATCH/pages" 2>/dev/null || echo 0; }
+cp "$SCRATCH/bin/firefox" "$SCRATCH/bin/google-chrome"
+cp "$SCRATCH/bin/firefox" "$SCRATCH/bin/google-chrome-stable"
+printf '[kiosk]\nenabled = true\nurl = "example.org"\nbrowser = "google-chrome"\n' >"$TOML"
+check "a browser by its other name" 'jantar-shell kiosk --check >/dev/null 2>&1'
+
 printf '[kiosk]\nenabled = true\nurl = "example.org/start"\nbrowser = "firefox"\ncommand = "false"\nrestart_after = 4\n' >"$TOML"
 rm -f "$SCRATCH"/run/wayland-*
 JANTAR_IDLE_UNIT_MS=1000 jantar-kiosk >"$OUT/labwc-3.log" 2>&1 &

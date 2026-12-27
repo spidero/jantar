@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::{Config, DisplayLayout, Profile};
-use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value, value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, TableLike, Value, value};
 
 #[derive(Clone)]
 pub struct ConfigDoc {
@@ -94,9 +94,10 @@ impl ConfigDoc {
         let Some((last, tables)) = keys.split_last() else {
             return;
         };
-        let mut table: &mut Table = self.doc.as_table_mut();
+        // Inline tables too.
+        let mut table: &mut dyn TableLike = self.doc.as_table_mut();
         for key in tables {
-            let Some(t) = table.get_mut(key).and_then(Item::as_table_mut) else {
+            let Some(t) = table.get_mut(key).and_then(Item::as_table_like_mut) else {
                 return;
             };
             table = t;

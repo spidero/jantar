@@ -1640,6 +1640,7 @@ impl TryFrom<RawKeys> for Keys {
 
     fn try_from(raw: RawKeys) -> Result<Self, String> {
         let mut keys = Keys::default();
+        let mut given = vec![false; KEY_ACTIONS.len()];
         for (id, key) in raw.actions {
             let Some(index) = KEY_ACTIONS.iter().position(|(a, _)| *a == id) else {
                 let known: Vec<&str> = KEY_ACTIONS.iter().map(|(a, _)| *a).collect();
@@ -1653,6 +1654,23 @@ impl TryFrom<RawKeys> for Keys {
             } else {
                 Some(KeyCombo::try_from(key).map_err(|e| format!("[keys] {id}: {e}"))?)
             };
+            given[index] = true;
+        }
+        // A key someone chose is not taken away by another action's default, such as that of
+        // an action new in this version.
+        let chosen: Vec<String> = keys
+            .bound
+            .iter()
+            .zip(&given)
+            .filter(|(_, given)| **given)
+            .filter_map(|(key, _)| key.as_ref())
+            .chain(raw.custom.iter().map(|c| &c.key))
+            .map(KeyCombo::normalized)
+            .collect();
+        for (key, given) in keys.bound.iter_mut().zip(given) {
+            if !given && key.as_ref().is_some_and(|k| chosen.contains(&k.normalized())) {
+                *key = None;
+            }
         }
         for c in &raw.custom {
             if c.command.trim().is_empty() {
