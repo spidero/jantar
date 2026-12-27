@@ -566,8 +566,13 @@ fn screensaver() {
     assert!((s.dim.get() - 0.8).abs() < 1e-6);
     assert!(!s.clock);
     assert_eq!(s.animation, ScreensaverAnimation::Drift);
+    let l = ok("[screensaver]\nanimation = \"falling-sand\"\n");
+    assert_eq!(
+        l.config.screensaver.animation,
+        ScreensaverAnimation::Plugin("falling-sand".into())
+    );
     err("[screensaver]\ndim = 1.5\n");
-    err("[screensaver]\nanimation = \"fireworks\"\n");
+    err("[screensaver]\nanimation = \"../fireworks\"\n");
     // The default panels: the clock and the weather; the old switch hides the clock.
     let names: Vec<_> = d
         .screensaver

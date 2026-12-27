@@ -224,7 +224,7 @@ describes it and gives its settings' defaults (the folder form wins over `<name>
 version = "1.0"
 title = { en = "Weather", pl = "Pogoda" }
 description = { en = "Temperature from open-meteo.com", pl = "Temperatura z open-meteo.com" }
-places = ["panel", "desktop"]
+places = ["panel", "desktop"]   # also "screensaver", "amber"
 category = "information"   # where the settings and the website list it
 
 [[settings]]
@@ -237,8 +237,9 @@ label = { en = "City", pl = "Miasto" }
 `init` then gets the defaults with your `[plugins.<name>]` values over them.
 
 `category` groups the plugin in the lists of the settings' Plugins page and of the website:
-`system` (the computer itself), `information` (weather, rates, calendars), `tools`, `media`,
-and for amber `images` and `documents`. Without one, or with a name Jantar does not know,
+`remote` (access from afar, always first), `system` (the computer itself), `information`
+(weather, rates, calendars), `tools`, `media`, `fun` (to look at), and for amber `images` and
+`documents`. Without one, or with a name Jantar does not know,
 the plugin is listed under Other. The lists are split in two as well: plugins for the panel
 and the desktop, and plugins for amber, by `places`.
 
@@ -297,6 +298,41 @@ return p
 Besides `text`, `icon` and `dim`, a view table can have `value` (a level from 0 to 1,
 drawn as a small bar) and `graph` (recent values from 0 to 1, oldest first, at most 120,
 drawn as a small chart). The bundled `cpu` plugin shows one with `graph = true`.
+
+#### Boards of cells: animations for the screensaver
+
+A plugin can draw a picture of colored cells (since Jantar 0.16). With `"screensaver"` in its
+`places` it can be the screensaver's animation (`[screensaver] animation = "<name>"`, or the
+switch on the Plugins page); on the desktop the board fills its tile. The plugin says how
+fine the board is and what each cell is; Jantar draws it and enlarges it to the monitor.
+
+```lua
+local p = { rows = 54 }        -- cells along the shorter side of the monitor, 20 to 180
+local n = 0
+local function run() jantar.timer(0.2, function() n = n + 1; run() end) end
+function p.init() run() end
+
+-- `board` is there only where a board fits: its width and height in cells, and on the
+-- screensaver `mask`, one byte per cell, "1" where a panel (the clock's digits) covers it.
+function p.view(place, id, board)
+  if not board then return nil end
+  local out = {}
+  for i = 1, board.width * board.height do out[i] = (i + n) % 7 == 0 and "a" or "." end
+  return { cells = {
+    width = board.width, height = board.height,
+    data = table.concat(out),                    -- one byte per cell, row by row
+    colors = { a = "#f2b25c", b = "accent80" },  -- "#rrggbb[aa]" or the theme's accent (with
+  } }                                            -- an opacity); a byte without a color is clear
+end
+return p
+```
+
+`gap = true` in `cells` draws rounded cells apart from each other. A board has at most 40000
+cells. On the screensaver a plugin runs only while it is shown, a copy of its own for each
+monitor, and cannot start programs with `jantar.spawn`; cells close to a panel's text are
+drawn fainter, unless `cells` has `shade = false` (for a picture that fills the board). Set a timer only as often as the
+picture needs it, and change few cells at a time: without a graphics card the compositor
+blends every changed part anew, which costs far more than the plugin itself.
 
 Data files live in `~/.local/share/jantar/plugin-data/<plugin>/`, outside `jantar.toml`:
 they are what the user wrote or collected, not settings. A name has 1 to 64 letters,

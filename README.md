@@ -117,7 +117,8 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.
 - **Screensaver:** instead of a black screen, the wallpaper blurred and dimmed with the time and the date,
-  optionally with softly drifting lights; a preview in the settings. The screens go off later.
+  optionally with softly drifting lights or an animation from the plugin catalog (falling sand, an ant
+  colony, an aquarium, snow that settles on the clock...); a preview in the settings. The screens go off later.
 - **Screen lock** with the session password (Super+L, the application menu).
 - **Programs at login:** the system's autostart programs (network and Bluetooth applets, KWallet or
   GNOME Keyring unlocking, your own from `~/.config/autostart`) and a polkit agent, so programs can ask for
