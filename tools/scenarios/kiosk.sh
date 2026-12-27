@@ -91,6 +91,17 @@ pkill -f "^sleep 1000"
 sleep 3
 check "started again when it ends" '[[ $(starts) == 2 ]] && pgrep -f "^sleep 1000" >/dev/null'
 
+# The compositor dies and the login manager starts the session again at once, on the same socket.
+pkill -9 -P "$SESSION" 2>/dev/null
+kill -9 "$SESSION"
+wait "$SESSION" 2>/dev/null
+rm -f "$SCRATCH"/run/wayland-*
+jantar-kiosk >"$OUT/labwc-2.log" 2>&1 &
+SESSION=$!
+sleep 6
+check "one program after a crash and a new session" \
+    '[[ $(pgrep -fc "^jantar-shell kiosk") == 1 && $(pgrep -fc "^sleep 1000") == 1 ]]'
+
 kill "$SESSION"
 wait "$SESSION" 2>/dev/null
 SESSION=

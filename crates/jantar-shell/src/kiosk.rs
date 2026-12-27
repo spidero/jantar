@@ -5,11 +5,15 @@
 //! menus); this process takes the place of the shell and draws nothing itself. The program's
 //! own output is thrown away: a kiosk runs for months, and browsers write a lot.
 
+use std::io::{self, Read};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+use rustix::process::{Pid, Signal, kill_process_group};
 
 /// The pause before the program is started again; doubled every time it ends at once.
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
@@ -56,17 +60,28 @@ fn words(command: &str) -> Result<Vec<String>, String> {
 
 /// Keep the program running until the compositor is gone.
 fn run(mut words: Vec<String>) -> ExitCode {
+    let program = Arc::new(Mutex::new(None));
+    match connect() {
+        Ok(compositor) => end_with(compositor, Arc::clone(&program)),
+        Err(e) => {
+            log::error!("no compositor: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
     let mut pause = FIRST_PAUSE;
     loop {
         let started = Instant::now();
-        match Command::new(&words[0])
+        let mut running = program.lock().unwrap_or_else(PoisonError::into_inner);
+        let child = Command::new(&words[0])
             .args(&words[1..])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0)
-            .spawn()
-        {
+            .spawn();
+        *running = child.as_ref().ok().and_then(|c| Pid::from_raw(c.id() as i32));
+        drop(running);
+        match child {
             Ok(mut child) => {
                 log::info!("started {} (pid {})", words[0], child.id());
                 match child.wait() {
@@ -76,16 +91,13 @@ fn run(mut words: Vec<String>) -> ExitCode {
             }
             Err(e) => log::error!("{}: {e}", words[0]),
         }
+        *program.lock().unwrap_or_else(PoisonError::into_inner) = None;
         let ran = started.elapsed();
         if ran >= RAN_WELL {
             pause = FIRST_PAUSE;
         }
         std::thread::sleep(pause);
         pause = next_pause(pause, ran);
-        if !compositor_runs() {
-            log::info!("the compositor is gone");
-            return ExitCode::SUCCESS;
-        }
         // A changed jantar.toml applies now; a broken one leaves the program as it was.
         match command() {
             Ok(new) => words = new,
@@ -103,12 +115,41 @@ fn next_pause(pause: Duration, ran: Duration) -> Duration {
     }
 }
 
-/// Whether the compositor still answers on its socket.
-fn compositor_runs() -> bool {
+/// A connection to the session's compositor that is only held open: it ends with the
+/// compositor. Asking the socket again later is not enough, a new session answers on the same name.
+fn connect() -> io::Result<UnixStream> {
     let name = std::env::var_os("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into());
     // An absolute name replaces the directory.
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
-    UnixStream::connect(PathBuf::from(runtime).join(name)).is_ok()
+    UnixStream::connect(PathBuf::from(runtime).join(name))
+}
+
+/// Wait until the other side closes the connection.
+fn wait_for_end(mut compositor: UnixStream) {
+    let mut buffer = [0; 256];
+    loop {
+        match compositor.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
+/// End this process, and the program with it, when the compositor is gone: a program left over
+/// would be in the way of the next session's (a browser's profile is locked).
+fn end_with(compositor: UnixStream, program: Arc<Mutex<Option<Pid>>>) {
+    std::thread::spawn(move || {
+        wait_for_end(compositor);
+        log::info!("the compositor is gone");
+        // Held to the end: no program is started any more.
+        let program = program.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(pid) = *program {
+            let _ = kill_process_group(pid, Signal::TERM);
+        }
+        std::process::exit(0);
+    });
 }
 
 #[cfg(test)]
@@ -137,5 +178,16 @@ mod tests {
         assert_eq!(second, Duration::from_secs(2));
         assert_eq!(next_pause(Duration::from_secs(20), short), LONGEST_PAUSE);
         assert_eq!(next_pause(LONGEST_PAUSE, RAN_WELL), FIRST_PAUSE);
+    }
+
+    #[test]
+    fn the_connection_ends_with_the_compositor() -> io::Result<()> {
+        let (ours, theirs) = UnixStream::pair()?;
+        let waiting = std::thread::spawn(move || wait_for_end(ours));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!waiting.is_finished());
+        drop(theirs);
+        assert!(waiting.join().is_ok());
+        Ok(())
     }
 }
