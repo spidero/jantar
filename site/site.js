@@ -86,9 +86,9 @@ if (catalog && here && "fetch" in window) {
       };
       // Two sections, panel and desktop then amber, each under its categories' headings;
       // the order of jantar-config's Category, an unknown category under Other.
-      const categories = ["system", "information", "tools", "media", "images", "documents", "other"];
+      const categories = ["remote", "system", "information", "tools", "media", "fun", "images", "documents", "other"];
       const sections = [
-        ["desktop", (p) => (p.places || []).some((x) => x === "panel" || x === "desktop")],
+        ["desktop", (p) => (p.places || []).some((x) => ["panel", "desktop", "screensaver"].includes(x))],
         ["amber", (p) => (p.places || []).includes("amber")],
       ];
       const list = document.createElement("div");

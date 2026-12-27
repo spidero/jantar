@@ -1,11 +1,11 @@
-version = "1.0.0"
+version = "1.0.1"
 title = { en = "Remote desktop", pl = "Zdalny pulpit", de = "Fernzugriff", es = "Escritorio remoto", lt = "Nuotolinis darbalaukis", lv = "Attālā darbvirsma", et = "Kaugtöölaud", nb = "Eksternt skrivebord", fr = "Bureau à distance" }
 description = { en = "This screen over VNC (wayvnc), only while you want it: two clicks turn it on, one turns it off.", pl = "Ten ekran przez VNC (wayvnc), tylko wtedy, gdy chcesz: dwa kliknięcia włączają, jedno wyłącza.", de = "Dieser Bildschirm über VNC (wayvnc), nur solange Sie es wollen: zwei Klicks schalten ein, einer aus.", es = "Esta pantalla por VNC (wayvnc), solo mientras quieras: dos clics la activan, uno la desactiva.", lt = "Šis ekranas per VNC (wayvnc), tik kol to norite: du spustelėjimai įjungia, vienas išjungia.", lv = "Šis ekrāns caur VNC (wayvnc), tikai kamēr to vēlaties: divi klikšķi ieslēdz, viens izslēdz.", et = "See ekraan VNC kaudu (wayvnc), ainult siis, kui soovid: kaks klõpsu lülitab sisse, üks välja.", nb = "Denne skjermen over VNC (wayvnc), bare så lenge du vil: to klikk slår på, ett slår av.", fr = "Cet écran par VNC (wayvnc), seulement quand vous le voulez : deux clics l’activent, un l’arrête." }
 author = "Jantar"
 license = "GPL-3.0-or-later"
 icon = "preferences-desktop-remote-desktop"
 places = ["panel", "desktop"]
-category = "system"
+category = "remote"
 
 [[settings]]
 key = "address"

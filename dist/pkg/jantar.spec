@@ -88,6 +88,7 @@ cp -a %{staging}/. %{buildroot}/
 /usr/share/applications/jantar-settings.desktop
 /usr/share/applications/jantar-term.desktop
 /usr/share/icons/hicolor/scalable/apps/jantar.svg
+/usr/share/icons/hicolor/scalable/apps/jantar-term.svg
 /usr/share/jantar/
 # In a package of its own.
 %exclude /usr/share/jantar/plugins/remote

@@ -24,6 +24,10 @@
 //! `editable` tile's text was changed), `menu(key, id)` (an entry of the view's `menu`)
 //! and `removed(id)` (the tile was taken off the desktop in its menu).
 //!
+//! A plugin with a number `rows` in its table draws boards of cells: `view(place, id, board)`
+//! gets the board's size and returns `cells` (see `cells`), for a tile or, with "screensaver"
+//! in its `places`, the screensaver's animation.
+//!
 //! Isolation: every plugin runs in a thread of its own, so the shell's event loop never
 //! runs Lua: it sends clicks to the thread and gets views back through the event loop.
 //! A plugin stuck anywhere (an endless loop, a slow pattern inside a C function, a file
@@ -34,7 +38,7 @@
 //! turned off (its widget shows "!"). Commands run in threads of their own, with a time
 //! and an output limit.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -49,6 +53,8 @@ use smithay_client_toolkit::reexports::calloop::channel::Sender;
 use jantar_config::plugin_manifest::Manifest;
 use jantar_config::{Color, Config, Lang};
 
+use crate::cells::{self, Cells};
+
 /// Messages waiting for a plugin's thread (clicks beyond it are dropped).
 const INBOX: usize = 64;
 
@@ -61,7 +67,22 @@ pub enum Place {
     Panel,
     /// A desktop tile (the screensaver shows these too).
     Desktop,
+    /// The screensaver's animation on one monitor (a load of its own; see `Host::animation`).
+    Screensaver,
 }
+
+/// What a plugin on the screensaver plays on: one monitor.
+#[derive(Debug, Default)]
+pub struct Stage {
+    /// Logical size.
+    pub size: (u32, u32),
+    /// The cells the panels cover ("1" or "0" each, row by row), for the board's size then.
+    pub mask: Option<Arc<[u8]>>,
+}
+
+/// The surface a desktop tile's board of cells is for (every tile size has about its shape).
+const TILE_STAGE: (u32, u32) = (230, 140);
+const TILE_ROWS: u32 = 40;
 
 /// What plugins' threads tell the shell, through the event loop.
 #[derive(Debug)]
@@ -73,7 +94,7 @@ pub enum Event {
         place: Place,
         /// The desktop tile's id ("" for the panel and a tile without one).
         tile: String,
-        view: View,
+        view: Box<View>,
     },
     /// Start a program (`jantar.spawn`), through `sh -c`, for a current load.
     Spawn {
@@ -129,6 +150,8 @@ pub struct View {
     pub background: Option<Color>,
     /// Entries for the tile's menu: (key, label); the plugin gets `menu(key, id)`.
     pub menu: Vec<(String, String)>,
+    /// A board of colored cells: the whole tile, or the screensaver's animation.
+    pub cells: Option<Arc<Cells>>,
 }
 
 /// Where a plugin's code came from and what it was given: a change reloads it.
@@ -148,6 +171,42 @@ struct Source {
 }
 
 impl Source {
+    /// Plugin `name` in `path` with `settings`, shown nowhere yet. A folder plugin's
+    /// plugin.toml gives defaults to its settings, and its name.
+    fn find(name: &str, path: Option<PathBuf>, settings: toml::Table, lang: Lang) -> Self {
+        let (settings, title, multiple) = match path.as_deref().and_then(jantar_xdg::dirs::plugin_manifest) {
+            Some(file) => match std::fs::read_to_string(&file)
+                .map_err(|e| e.to_string())
+                .and_then(|text| Manifest::parse(&text))
+            {
+                Ok(manifest) => (
+                    manifest.merged(&settings),
+                    manifest.title.get(lang).to_owned(),
+                    manifest.multiple,
+                ),
+                Err(e) => {
+                    log::warn!("plugin {name}: {}: {e}", file.display());
+                    (settings, String::new(), false)
+                }
+            },
+            None => (settings, String::new(), false),
+        };
+        let modified = path
+            .as_ref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .and_then(|m| m.modified().ok());
+        Self {
+            path,
+            modified,
+            settings,
+            lang,
+            panel: false,
+            desktop: false,
+            title: if title.is_empty() { name.to_owned() } else { title },
+            multiple,
+        }
+    }
+
     /// Whether `new` is the same plugin, shown in the same places: at most its files changed.
     fn same_use(&self, new: &Self) -> bool {
         (&self.path, self.lang, self.panel, self.desktop) == (&new.path, new.lang, new.panel, new.desktop)
@@ -176,6 +235,8 @@ struct Runtime {
     /// To the shell's event loop.
     shell: Option<Sender<Event>>,
     generation: u64,
+    /// The monitor it plays on, for a load made for the screensaver.
+    stage: Option<Arc<Mutex<Stage>>>,
 }
 
 impl Runtime {
@@ -219,7 +280,37 @@ impl Runtime {
             source,
             shell,
             generation,
+            stage: None,
         })
+    }
+
+    /// `view`'s third argument for a board of cells: `width` and `height` in cells, and on
+    /// the screensaver `mask`, the cells its panels cover. Nil where there is no board.
+    fn board(&self, module: &Table, place: Place) -> mlua::Result<Option<Table>> {
+        let rows = || -> mlua::Result<Option<u32>> {
+            Ok(module
+                .get::<Option<f64>>("rows")?
+                .map(|r| r.clamp(1.0, 1000.0) as u32))
+        };
+        let (grid, mask) = match (place, &self.stage) {
+            (Place::Screensaver, Some(stage)) => {
+                let Ok(stage) = stage.lock() else {
+                    return Ok(None);
+                };
+                (cells::grid(stage.size, rows()?), stage.mask.clone())
+            }
+            // Only for a plugin that has boards.
+            (Place::Desktop, _) if rows()?.is_some() => (cells::grid(TILE_STAGE, Some(TILE_ROWS)), None),
+            _ => return Ok(None),
+        };
+        let lua = self.engine.lua();
+        let t = lua.create_table()?;
+        t.set("width", grid.0)?;
+        t.set("height", grid.1)?;
+        if let Some(mask) = mask.filter(|m| m.len() == (grid.0 * grid.1) as usize) {
+            t.set("mask", lua.create_string(&mask[..])?)?;
+        }
+        Ok(Some(t))
     }
 
     /// Read the plugin's code and start it (turned off on an error).
@@ -271,7 +362,8 @@ impl Runtime {
         self.tiles.retain(|id, _| ids.contains(id));
         let panel = self.source.panel.then(|| (Place::Panel, String::new()));
         let tiles = ids.into_iter().map(|id| (Place::Desktop, id));
-        for (place, id) in panel.into_iter().chain(tiles) {
+        let saver = self.stage.is_some().then(|| (Place::Screensaver, String::new()));
+        for (place, id) in panel.into_iter().chain(tiles).chain(saver) {
             let view = (|| -> Result<View, String> {
                 let f: Option<Function> = module.get("view").map_err(|e| e.to_string())?;
                 let Some(f) = f else {
@@ -281,9 +373,11 @@ impl Runtime {
                 let name = match place {
                     Place::Panel => "panel",
                     Place::Desktop => "desktop",
+                    Place::Screensaver => "screensaver",
                 };
                 let tile = (!id.is_empty()).then_some(id.as_str());
-                let v: Value = f.call((name, tile)).map_err(|e| e.to_string())?;
+                let board = self.board(&module, place).map_err(|e| e.to_string())?;
+                let v: Value = f.call((name, tile, board)).map_err(|e| e.to_string())?;
                 view_from(v).map_err(|e| e.to_string())
             })();
             match view {
@@ -300,7 +394,7 @@ impl Runtime {
     fn set_view(&mut self, place: Place, tile: &str, view: View) {
         // A tile's first view is always sent: the shell shows it waiting until then.
         let (current, new) = match place {
-            Place::Panel => (&mut self.view, false),
+            Place::Panel | Place::Screensaver => (&mut self.view, false),
             Place::Desktop => {
                 let new = !self.tiles.contains_key(tile);
                 (self.tiles.entry(tile.to_owned()).or_default(), new)
@@ -316,7 +410,7 @@ impl Runtime {
                 generation: self.generation,
                 place,
                 tile: tile.to_owned(),
-                view,
+                view: Box::new(view),
             });
         }
     }
@@ -335,7 +429,11 @@ impl Runtime {
     }
 
     fn show_failed(&mut self) {
-        self.set_view(Place::Panel, "", failed_view());
+        let own = match self.stage {
+            Some(_) => Place::Screensaver,
+            None => Place::Panel,
+        };
+        self.set_view(own, "", failed_view());
         for id in self.tile_ids() {
             self.set_view(Place::Desktop, &id, failed_view());
         }
@@ -509,6 +607,10 @@ fn view_from(v: Value) -> mlua::Result<View> {
                     .get::<Option<String>>("background")?
                     .and_then(|c| Color::try_from(c).ok()),
                 menu,
+                cells: t
+                    .get::<Option<Table>>("cells")?
+                    .map(|c| Cells::from_lua(&c).map(Arc::new))
+                    .transpose()?,
             }
         }
         other => View {
@@ -593,6 +695,21 @@ impl Plugin {
         &self.source.title
     }
 
+    /// Which load it is (`Event::View`).
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Stop it now (its last view stays with whoever has it).
+    pub fn end(&self) {
+        self.stop();
+    }
+
+    /// Its stage changed (the panels moved): ask for its view again.
+    pub fn stage_changed(&self) {
+        let _ = self.inbox.try_send(Msg::Tiles);
+    }
+
     /// End this load of the plugin, its service first. The panel may hold it a little longer.
     fn stop(&self) {
         // Stops a running call too (at its next instruction). A thread stuck inside a C
@@ -625,7 +742,7 @@ pub struct Host {
     missing: Vec<String>,
     tx: Option<Sender<Event>>,
     /// Loads so far: views from a replaced load are dropped.
-    generations: u64,
+    generations: Cell<u64>,
 }
 
 impl Host {
@@ -720,38 +837,10 @@ impl Host {
             }
             self.missing.retain(|m| m != name);
             let given = settings.clone();
-            // A folder plugin's plugin.toml gives defaults to its settings, and its name.
-            let (settings, title, multiple) =
-                match path.as_deref().and_then(jantar_xdg::dirs::plugin_manifest) {
-                    Some(file) => match std::fs::read_to_string(&file)
-                        .map_err(|e| e.to_string())
-                        .and_then(|text| Manifest::parse(&text))
-                    {
-                        Ok(manifest) => (
-                            manifest.merged(&settings),
-                            manifest.title.get(lang).to_owned(),
-                            manifest.multiple,
-                        ),
-                        Err(e) => {
-                            log::warn!("plugin {name}: {}: {e}", file.display());
-                            (settings, String::new(), false)
-                        }
-                    },
-                    None => (settings, String::new(), false),
-                };
-            let modified = path
-                .as_ref()
-                .and_then(|p| std::fs::metadata(p).ok())
-                .and_then(|m| m.modified().ok());
             let source = Source {
-                path,
-                modified,
-                settings,
-                lang,
                 panel: on_panel(name),
                 desktop: on_desktop(name),
-                title: if title.is_empty() { name.to_owned() } else { title },
-                multiple,
+                ..Source::find(name, path, settings, lang)
             };
             let ids = tile_ids(name);
             let keep = self.plugins.get(name).filter(|p| {
@@ -779,12 +868,11 @@ impl Host {
                 }
                 continue;
             }
-            self.generations += 1;
             // The old load's service ends before the new one could start its own.
             if let Some(old) = self.plugins.remove(name) {
                 old.borrow().stop();
             }
-            let plugin = self.start(name, source, given, ids);
+            let plugin = self.start(name, source, given, ids, None);
             self.plugins
                 .insert(name.to_owned(), Rc::new(RefCell::new(plugin)));
             changed = true;
@@ -792,14 +880,43 @@ impl Host {
         changed
     }
 
+    /// A load of plugin `name` for the screensaver on one monitor, apart from the one of the
+    /// panel and the desktop: it runs only while the caller keeps it, and may not start
+    /// programs. None when it is not installed.
+    pub fn animation(
+        &self,
+        name: &str,
+        config: &Config,
+        lang: Lang,
+        stage: Arc<Mutex<Stage>>,
+    ) -> Option<Plugin> {
+        let path = jantar_xdg::dirs::find_plugin(name)?;
+        let given = config
+            .plugins
+            .get(name)
+            .and_then(|v| v.as_table())
+            .cloned()
+            .unwrap_or_default();
+        let source = Source::find(name, Some(path), given.clone(), lang);
+        Some(self.start(name, source, given, Vec::new(), Some(stage)))
+    }
+
     /// Start plugin `name` in a thread of its own.
-    fn start(&self, name: &str, source: Source, given: toml::Table, ids: Vec<String>) -> Plugin {
+    fn start(
+        &self,
+        name: &str,
+        source: Source,
+        given: toml::Table,
+        ids: Vec<String>,
+        stage: Option<Arc<Mutex<Stage>>>,
+    ) -> Plugin {
         let (inbox, rx) = mpsc::sync_channel(INBOX);
         let ids = Arc::new(Mutex::new(ids));
         let thread_ids = ids.clone();
         let end = End::default();
         let thread_end = end.clone();
-        let generation = self.generations;
+        let generation = self.generations.get() + 1;
+        self.generations.set(generation);
         let (shell, own) = (self.tx.clone(), inbox.clone());
         let (thread_name, thread_source) = (name.to_owned(), source.clone());
         let spawned = std::thread::Builder::new()
@@ -815,7 +932,10 @@ impl Host {
                     thread_end,
                     thread_ids.clone(),
                 ) {
-                    Ok(rt) => rt.serve(&rx),
+                    Ok(mut rt) => {
+                        rt.stage = stage;
+                        rt.serve(&rx);
+                    }
                     Err(e) => {
                         log::error!("plugin {thread_name} turned off: {e}");
                         if let Some(tx) = shell {
@@ -828,7 +948,7 @@ impl Host {
                                     generation,
                                     place,
                                     tile,
-                                    view: failed_view(),
+                                    view: Box::new(failed_view()),
                                 });
                             }
                         }
@@ -884,7 +1004,8 @@ impl Host {
             return false;
         }
         let current = match place {
-            Place::Panel => &mut p.view,
+            // (The screensaver keeps its loads itself.)
+            Place::Panel | Place::Screensaver => &mut p.view,
             Place::Desktop => p.tiles.entry(tile).or_insert_with(|| View {
                 hidden: true,
                 ..View::default()
@@ -973,6 +1094,56 @@ mod tests {
     }
 
     #[test]
+    fn a_board_goes_to_the_screensaver_and_the_tile() {
+        let code = r##"local p = { rows = 20 }
+            function p.view(place, id, board)
+              if not board then return "no board" end
+              local n = board.width * board.height
+              return { text = place, cells = { width = board.width, height = board.height,
+                data = board.mask or string.rep("0", n), colors = { ["1"] = "accent" } } }
+            end
+            return p"##;
+        // The tile gets a board of the tiles' shape, the panel none.
+        let p = plugin(code);
+        assert_eq!(p.view().text, "no board");
+        let tile = p.tile().cells.clone().expect("cells");
+        assert_eq!((tile.width, tile.height), (66, 40));
+        // On the screensaver: the monitor's, with the cells its panels cover.
+        let mut p = Runtime::new(
+            "test",
+            Source {
+                panel: false,
+                desktop: false,
+                ..source("", Lang::En, None)
+            },
+            None,
+            None,
+            0,
+            End::default(),
+            Arc::default(),
+        )
+        .expect("a Lua state");
+        let stage = Arc::new(Mutex::new(Stage {
+            size: (400, 200),
+            mask: None,
+        }));
+        p.stage = Some(stage.clone());
+        p.start(code).expect("started");
+        assert_eq!(p.view().text, "screensaver");
+        let first = p.view().cells.clone().expect("cells");
+        assert_eq!((first.width, first.height), (40, 20));
+        let mut mask = vec![b'0'; 800];
+        mask[5] = b'1';
+        stage.lock().expect("stage").mask = Some(mask.into());
+        p.refresh_view();
+        assert_ne!(p.view().cells.as_ref(), Some(&first));
+        // A mask of another size (the monitor changed) is not given.
+        stage.lock().expect("stage").mask = Some(vec![b'1'; 7].into());
+        p.refresh_view();
+        assert_eq!(p.view().cells.as_ref(), Some(&first));
+    }
+
+    #[test]
     fn the_sandbox_has_no_files_or_processes() {
         let p = plugin(
             r#"assert(io == nil and require == nil and load == nil and dofile == nil)
@@ -1044,6 +1215,7 @@ mod tests {
             source("command = \"echo threaded\"\ninterval = 0", Lang::En, None),
             toml::Table::new(),
             vec![String::new()],
+            None,
         );
         // The command plugin's first view comes from its thread, after the command ran.
         let deadline = Instant::now() + Duration::from_secs(5);

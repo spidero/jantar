@@ -384,7 +384,8 @@
  "1ebe0274": "El sistema se identifica como Jantar (<code>/etc/os-release</code>: <code>ID=jantar</code>, <code>ID_LIKE=debian</code>), y los paquetes de Debian 13 se instalan en él como en Debian.",
  "b76ab659": "Hardware",
  "5505cf6d": "Un equipo x86 de 64 bits (x86_64), BIOS o UEFI.",
- "909347f3": "Al menos 1 GB de memoria, 2 GB o más con un navegador web; el escritorio en sí ocupa unos 15 MB y toda la sesión unos 140 MB.",
+ "451b8a45": "Las versiones numeradas son las estables: cada una se instala y se comprueba en sistemas limpios. Las compilaciones nightly llegan solo a quienes eligen ese canal.",
+ "1e9775c3": "Al menos 1 GB de memoria, 2 GB o más con un navegador web; el escritorio en sí ocupa unos 15 MB y toda la sesión unos 180 MB.",
  "13af54dc": "Al menos 10 GB de disco para instalar y una memoria USB de 4 GB o más para la imagen.",
  "37fc71dc": "En equipos ARM (Raspberry Pi, Orange Pi y otras placas) y en otras distribuciones, instala el escritorio Jantar en ese sistema desde los <a href=\"install.html\">paquetes</a>.",
  "23b66ffb": "El sistema instalado toma sus paquetes de los repositorios de Debian (main y non-free-firmware, con actualizaciones de seguridad) y de los repositorios firmados de Jantar y de Mozilla. El kernel, el firmware y Mesa (los controladores gráficos) vienen de trixie-backports, más nuevos que los de trixie, para portátiles y tarjetas gráficas recientes. Todo, Jantar incluido, se actualiza con el sistema:",
@@ -461,5 +462,7 @@
  "03d6b25a": "Imagen live e instalador",
  "7c399d97": "<strong>Conjuntos de programas en el instalador</strong>: oficina, juegos, multimedia, programación y seguridad, tantos como quieras. Sin red, Jantar los ofrece después de iniciar sesión.",
  "56f4df5f": "Un nuevo menú de arranque, con ámbar en la imagen.",
- "78fc0226": "Steam se puede instalar en un sistema instalado desde la imagen live."
+ "78fc0226": "Steam se puede instalar en un sistema instalado desde la imagen live.",
+ "d78a6045": "Acceso remoto",
+ "5f941ab6": "Diversión"
 }

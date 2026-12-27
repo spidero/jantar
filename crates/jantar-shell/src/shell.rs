@@ -855,6 +855,7 @@ macro_rules! with_saver_look {
         let battery = $shell.shared.battery.borrow();
         let $look = crate::screensaver::Look {
             cfg: &$shell.config.screensaver,
+            all: &$shell.config,
             theme: &$shell.config.theme,
             color: $shell.config.wallpaper.color,
             lang: $shell.lang,
@@ -3240,6 +3241,22 @@ impl Shell {
     fn plugin_event(&mut self, event: plugins::Event) {
         match event {
             plugins::Event::View {
+                generation,
+                place: Place::Screensaver,
+                view,
+                ..
+            } => {
+                if self.screensaver.is_shown() {
+                    with_saver_look!(self, |look| self.screensaver.board_changed(
+                        &self.globals,
+                        look,
+                        &mut self.text,
+                        generation,
+                        *view
+                    ));
+                }
+            }
+            plugins::Event::View {
                 plugin,
                 generation,
                 place,
@@ -3250,9 +3267,11 @@ impl Shell {
                     .shared
                     .plugins
                     .borrow_mut()
-                    .view_changed(&plugin, generation, place, tile, view)
+                    .view_changed(&plugin, generation, place, tile, *view)
                 {
                     match place {
+                        // (Taken care of above.)
+                        Place::Screensaver => {}
                         Place::Panel => self.refresh_panels(),
                         Place::Desktop => {
                             self.redraw_tiles(Some(&plugin));
