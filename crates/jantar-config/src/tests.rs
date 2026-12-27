@@ -773,3 +773,31 @@ fn amber_archivers() {
     let sh = find_program("sh", &["sh"]).expect("sh in PATH");
     assert_eq!(find_program(&sh.display().to_string(), &[]), Some(sh));
 }
+
+#[test]
+fn accessibility_lies_over_the_theme() {
+    let look = "[theme]\nscheme = \"jantar\"\naccent = \"#112233\"\nfont_size = 14\n";
+    let l = ok(&format!(
+        "{look}[accessibility]\nhigh_contrast = true\ntext_scale = 150\n"
+    ));
+    let t = &l.config.theme;
+    assert_eq!(t.scheme, Scheme::Contrast);
+    assert_eq!([t.accent, t.background, t.foreground], Scheme::Contrast.colors());
+    assert_eq!(t.font_size.get(), 21);
+    // Without it the chosen look is as it was.
+    let l = ok(look);
+    assert_eq!(l.config.theme.scheme, Scheme::Jantar);
+    assert_eq!(l.config.theme.font_size.get(), 14);
+    let l = ok("[theme]\nfont_size = 72\n[accessibility]\ntext_scale = 200\n");
+    assert_eq!(l.config.theme.font_size.get(), 72);
+    for bad in [
+        "text_scale = 50",
+        "speech_rate = 101",
+        "[accessibility.magnifier]\nzoom = 100",
+    ] {
+        assert!(
+            crate::parse(&format!("[accessibility]\n{bad}\n")).is_err(),
+            "{bad}"
+        );
+    }
+}

@@ -36,6 +36,8 @@ pub struct Config {
     pub windows: Windows,
     /// `[cursor]`: the mouse pointer's theme and size (labwc, GTK, programs started later).
     pub cursor: Cursor,
+    /// `[accessibility]`: high contrast, larger text, the magnifier and speech.
+    pub accessibility: Accessibility,
     /// `[amber]`: the file manager.
     pub amber: Amber,
     /// `[keys]`: the keyboard shortcuts of the session (written into labwc's configuration).
@@ -283,6 +285,7 @@ impl Default for Config {
             desktops: Desktops::default(),
             windows: Windows::default(),
             cursor: Cursor::default(),
+            accessibility: Accessibility::default(),
             amber: Amber::default(),
             keys: Keys::default(),
             displays: Vec::new(),
@@ -1034,6 +1037,83 @@ impl Default for NightLight {
     }
 }
 
+// ---------------------------------------------------------------- accessibility
+
+/// `[accessibility]`: help for people who see poorly or not at all. High contrast and the
+/// text's size are laid over `[theme]` when the file is read ([`Config::apply_accessibility`]),
+/// so turning them off brings the chosen look back.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Accessibility {
+    /// The colors of the "contrast" scheme and thicker window borders; GTK too.
+    pub high_contrast: bool,
+    /// The size of text in Jantar and GTK programs, in percent.
+    pub text_scale: Bounded<100, 200>,
+    /// The shell says what it shows (through Speech Dispatcher).
+    pub speech: bool,
+    /// How fast: 0 (slowest) to 100, 50 the voice's own speed.
+    pub speech_rate: Bounded<0, 100>,
+    /// Orca runs with the session and reads the programs' windows.
+    pub screen_reader: bool,
+    pub magnifier: Magnifier,
+}
+
+impl Default for Accessibility {
+    fn default() -> Self {
+        Self {
+            high_contrast: false,
+            text_scale: Bounded::new(100),
+            speech: false,
+            speech_rate: Bounded::new(50),
+            screen_reader: false,
+            magnifier: Magnifier::default(),
+        }
+    }
+}
+
+/// `[accessibility.magnifier]`: labwc's magnifier, turned on and off with the shortcuts
+/// `magnifier`, `zoom-in` and `zoom-out` of `[keys]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Magnifier {
+    /// How much larger at first, in percent.
+    pub zoom: Bounded<150, 800>,
+    /// The whole screen instead of a square around the pointer.
+    pub full_screen: bool,
+    /// The square's side in pixels.
+    pub size: Bounded<100, 2000>,
+}
+
+impl Default for Magnifier {
+    fn default() -> Self {
+        Self {
+            zoom: Bounded::new(200),
+            full_screen: false,
+            size: Bounded::new(400),
+        }
+    }
+}
+
+impl Config {
+    /// Lay `[accessibility]` over `[theme]`.
+    pub(crate) fn apply_accessibility(&mut self) {
+        let a = &self.accessibility;
+        if a.high_contrast {
+            self.theme.scheme = Scheme::Contrast;
+            [self.theme.accent, self.theme.background, self.theme.foreground] = Scheme::Contrast.colors();
+        }
+        if let Ok(size) = Bounded::try_from(i64::from(self.larger(self.theme.font_size.get()))) {
+            self.theme.font_size = size;
+        }
+    }
+
+    /// A program's own font size (`[term]`, `[amber]`) with `text_scale`. Not laid over the
+    /// setting itself: the settings window shows and writes the unscaled one.
+    pub fn larger(&self, size: u32) -> u32 {
+        (size * self.accessibility.text_scale.get() / 100).min(72)
+    }
+}
+
 // ---------------------------------------------------------------- keyboard
 
 /// `[keyboard]`: layout and behaviour of the keyboard, applied by the compositor (labwc).
@@ -1473,6 +1553,12 @@ pub const KEY_ACTIONS: &[(&str, &str)] = &[
     ("snap-right", "W-Right"),
     ("snap-up", "W-Up"),
     ("snap-down", "W-Down"),
+    ("magnifier", "W-m"),
+    ("zoom-in", "W-equal"),
+    ("zoom-out", "W-minus"),
+    // As in GNOME, so someone who cannot see the screen may know it already.
+    ("speech", "W-A-s"),
+    ("speak-status", "W-A-w"),
 ];
 
 /// `[keys]`: `<action> = "<key>"` for the actions of [`KEY_ACTIONS`] (`""` = no key; a

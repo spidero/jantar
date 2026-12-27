@@ -61,6 +61,8 @@ pub enum Write {
     Batch(Vec<Write>),
     /// A change to `[[screensaver.panels]]`, made on the list in the file.
     SaverPanels(crate::power_page::PanelEdit),
+    /// `[accessibility] high_contrast`; off also drops a "contrast" scheme chosen by itself.
+    HighContrast(bool),
     /// The user's own terminal scheme `[term.schemes.<id>]` (None removes it), and the
     /// scheme to use afterwards.
     TermScheme {
@@ -107,6 +109,15 @@ impl Write {
                 // The list holds the clock now (`clock = false` of 0.9 hid it).
                 if !config.screensaver.clock {
                     d.set(&["screensaver", "clock"], true);
+                }
+            }
+            Write::HighContrast(true) => d.set(&["accessibility", "high_contrast"], true),
+            Write::HighContrast(false) => {
+                d.remove(&["accessibility", "high_contrast"]);
+                if d.config()
+                    .is_ok_and(|c| c.theme.scheme == jantar_config::Scheme::Contrast)
+                {
+                    d.remove(&["theme", "scheme"]);
                 }
             }
             Write::TermScheme { id, scheme, select } => {

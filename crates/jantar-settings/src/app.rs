@@ -12,10 +12,17 @@ use iced::widget::{
     button, checkbox, column, combo_box, container, image, pick_list, radio, row, rule, scrollable, slider,
     space, text, text_input,
 };
-use iced::{Background, Border, Color as IColor, Element, Length, Task, Theme, theme::Palette};
+use iced::{
+    Background, Border, Color as IColor, Element, Length, Task, Theme,
+    theme::{
+        Palette,
+        palette::{Extended, Pair},
+    },
+};
 use jantar_config::{Color, Config, Fit, Lang, Scheme, Transition, WallpaperMode};
 
 use crate::accent;
+use crate::accessibility_page::{self, AccessibilityPage};
 use crate::amber_page::{self, AmberPage};
 use crate::autostart_page::{self, AutostartPage};
 use crate::cursor_page::{self, CursorPage};
@@ -52,6 +59,7 @@ pub enum Page {
     Wallpaper,
     Displays,
     NightLight,
+    Accessibility,
     Notifications,
     Panel,
     Desktops,
@@ -100,6 +108,7 @@ pub struct App {
     amber: AmberPage,
     power: PowerPage,
     night: NightPage,
+    access: AccessibilityPage,
     notes: NotesPage,
     desktops: DesktopsPage,
     keyboard: KeyboardPage,
@@ -223,6 +232,7 @@ pub enum Message {
     SavedShown(u64),
     Power(power_page::Message),
     Night(night_page::Message),
+    Access(accessibility_page::Message),
     Notes(notes_page::Message),
     Desktops(desktops_page::Message),
     Keys(keys_page::Message),
@@ -378,6 +388,7 @@ impl App {
             amber: AmberPage::default(),
             power: PowerPage::default(),
             night: NightPage::default(),
+            access: AccessibilityPage::default(),
             notes: NotesPage::default(),
             desktops: DesktopsPage::default(),
             keyboard: KeyboardPage::default(),
@@ -507,7 +518,8 @@ impl App {
     /// The window follows the desktop theme from `jantar.toml`.
     pub fn theme(&self) -> Theme {
         let t = &self.config.theme;
-        Theme::custom(
+        let contrast = t.scheme == Scheme::Contrast;
+        Theme::custom_with_fn(
             "Jantar",
             Palette {
                 background: icolor(t.background),
@@ -516,6 +528,19 @@ impl App {
                 success: IColor::from_rgb8(0x7c, 0xb3, 0x6a),
                 warning: IColor::from_rgb8(0xe8, 0xc0, 0x40),
                 danger: IColor::from_rgb8(0xe0, 0x60, 0x50),
+            },
+            move |palette| {
+                let mut all = Extended::generate(palette);
+                if contrast {
+                    // Outlines of fields, lines and scrollers, and the help texts: made
+                    // from the background they are all but black on black.
+                    let line = Pair::new(IColor::from_rgb8(0xa8, 0xa8, 0xa8), palette.background);
+                    all.background.strong = line;
+                    all.background.stronger = line;
+                    all.background.strongest = line;
+                    all.secondary.base = Pair::new(IColor::from_rgb8(0xe0, 0xe0, 0xe0), palette.background);
+                }
+                all
             },
         )
     }
@@ -619,6 +644,9 @@ impl App {
                         },
                         Message::Monitors,
                     );
+                }
+                if page == Page::Accessibility {
+                    self.access.look_for_programs();
                 }
                 if page == Page::Clock {
                     let time = self.time.ensure_loaded().map(Message::Time);
@@ -783,6 +811,11 @@ impl App {
                     self.write(|d| w.apply(d));
                 }
             }
+            Message::Access(m) => {
+                if let Some(w) = self.access.update(m) {
+                    self.write(|d| w.apply(d));
+                }
+            }
             Message::Notes(m) => {
                 if let Some(w) = self.notes.update(m) {
                     self.write(|d| w.apply(d));
@@ -823,6 +856,8 @@ impl App {
                 self.accent = scheme.colors()[0].to_string();
                 self.write(|d| {
                     d.set(&["theme", "scheme"], scheme.name());
+                    // It would hide the scheme just chosen.
+                    d.remove(&["accessibility", "high_contrast"]);
                     // The scheme's own colors.
                     for key in ["accent", "background", "foreground"] {
                         d.remove(&["theme", key]);
@@ -1124,6 +1159,11 @@ impl App {
         row(tiles).spacing(8).wrap().into()
     }
 
+    /// The larger text of `[accessibility]`: the whole window grows with it.
+    pub fn scale_factor(&self) -> f32 {
+        self.config.accessibility.text_scale.get() as f32 / 100.0
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
         let t = |m| tr(self.lang, m);
         let entry = |page: Page, label: Msg| {
@@ -1188,7 +1228,11 @@ impl App {
             ),
             (
                 Msg::GroupSystem,
-                &[(Page::Clock, Msg::DateTime), (Page::About, Msg::About)],
+                &[
+                    (Page::Accessibility, Msg::Access),
+                    (Page::Clock, Msg::DateTime),
+                    (Page::About, Msg::About),
+                ],
             ),
         ];
         let mut sidebar = column![];
@@ -1227,11 +1271,13 @@ impl App {
             | Page::Keys
             | Page::Power
             | Page::NightLight
+            | Page::Accessibility
             | Page::Notifications
             | Page::Desktops => {
                 let view = match self.page {
                     Page::Power => self.power.view(&self.config, self.lang).map(Message::Power),
                     Page::NightLight => self.night.view(&self.config, self.lang).map(Message::Night),
+                    Page::Accessibility => self.access.view(&self.config, self.lang).map(Message::Access),
                     Page::Notifications => self.notes.view(&self.config, self.lang).map(Message::Notes),
                     Page::Desktops => self.desktops.view(&self.config, self.lang).map(Message::Desktops),
                     Page::Keyboard => self.keyboard.view(&self.config, self.lang).map(Message::Keyboard),
@@ -1691,6 +1737,10 @@ impl App {
             rule::horizontal(1),
             text(t(Msg::Scheme)),
             schemes,
+            self.config
+                .accessibility
+                .high_contrast
+                .then(|| text(t(Msg::AccessContrastNote)).size(13)),
             labeled(t(Msg::Accent), accent.into()),
             text(t(Msg::AccentHelp)).size(12).style(text::secondary),
             rule::horizontal(1),

@@ -173,13 +173,14 @@ pub fn load(path: &Path) -> Result<Loaded, ConfigError> {
 
 /// Parse configuration text.
 pub fn parse(text: &str) -> Result<Loaded, ConfigError> {
-    let config: Config = toml::from_str(text).map_err(|e| ConfigError::from_toml(&e, text))?;
+    let mut config: Config = toml::from_str(text).map_err(|e| ConfigError::from_toml(&e, text))?;
     if config.version != SCHEMA_VERSION {
         return Err(ConfigError::message(format!(
             "unsupported schema version {} (this build understands version {SCHEMA_VERSION})",
             config.version
         )));
     }
+    config.apply_accessibility();
     let warnings = config.warnings();
     Ok(Loaded { config, warnings })
 }

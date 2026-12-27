@@ -351,7 +351,7 @@ fn look_of(config: &Config) -> Look {
     let theme = &config.theme;
     let size = match config.amber.font_size.get() {
         0 => theme.font_size.get(),
-        n => n.max(6),
+        n => config.larger(n.max(6)),
     };
     Look {
         bg: theme.background,

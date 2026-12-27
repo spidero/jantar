@@ -113,7 +113,7 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   (Breeze at 24 pixels by default) for the desktop and every program.
 - **Remote desktop**: your screen over VNC, in a package of its own (`jantar-remote`) that nothing installs for
   you: [off until you turn it on](docs/plugins.md#remote-desktop-a-package-of-its-own), through SSH by default.
-- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins and the file manager.
+- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins, the file manager and accessibility.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.
 - **Screensaver:** instead of a black screen, the wallpaper blurred and dimmed with the time and the date,
@@ -123,6 +123,12 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
 - **Programs at login:** the system's autostart programs (network and Bluetooth applets, KWallet or
   GNOME Keyring unlocking, your own from `~/.config/autostart`) and a polkit agent, so programs can ask for
   the administrator password.
+- **Accessibility**, on a page of its own in the settings: high contrast (GTK programs too), text up to twice
+  as large, a larger pointer, a magnifier (Super+M, Super+= and Super+-; a square around the pointer or the whole screen).
+  For people who do not see the screen, the desktop can say the window and desktop in use, the program chosen in the
+  menu, the volume and notifications (Super+Alt+S; Super+Alt+W says the time, the window and the battery), and
+  start the Orca screen reader. Speech needs `speech-dispatcher`; Orca does not read Jantar's own windows
+  (settings, Amber, terminal) yet.
 - **Night light:** warmer colours from sunset to sunrise (worked out for your time zone's main city, with no
   internet), between two times of your choice, or always, fading in and out; `jantar-shell msg night-light-toggle`
   for a key of your own.
@@ -307,6 +313,8 @@ Its colors, the dimming and an optional picture are in `/usr/share/sddm/themes/j
 | Super+L | lock the screen |
 | Ctrl+F1…F4 | switch desktops; with Shift take the window along (Super+1… in the settings) |
 | Ctrl+Alt+←/→ | the previous / next desktop; with Shift take the window along |
+| Super+M, Super+=, Super+- | the magnifier: on and off, larger, smaller |
+| Super+Alt+S, Super+Alt+W | the desktop speaks: on and off; say the time, the window and the battery |
 | Super+Space | labwc's menu |
 | Alt+F2 | run a program: type its name or a command |
 | Alt+Tab, Alt+F4, Super+A, Super+arrows | switch, close, maximize and snap windows |

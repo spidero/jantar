@@ -394,6 +394,12 @@ impl KeysPage {
             .map(action),
         )
         .spacing(8);
+        let access = column(
+            ["magnifier", "zoom-in", "zoom-out", "speech", "speak-status"]
+                .into_iter()
+                .map(action),
+        )
+        .spacing(8);
         let d = config.desktops.keys;
         let desktops = column![
             radio(t(Msg::KeysCtrl), DesktopKeys::Ctrl, Some(d), Message::DesktopKeys),
@@ -480,6 +486,8 @@ impl KeysPage {
             shot,
             text(t(Msg::KeyWindows)).size(18),
             windows,
+            text(t(Msg::Access)).size(18),
+            access,
             text(t(Msg::WDesktops)).size(18),
             desktops,
             text(t(Msg::KeyOwn)).size(18),
@@ -611,6 +619,11 @@ fn action_label(id: &str, lang: Lang) -> &'static str {
         "snap-right" => Msg::KeySnapRight,
         "snap-up" => Msg::KeySnapUp,
         "snap-down" => Msg::KeySnapDown,
+        "magnifier" => Msg::KeyMagnifier,
+        "zoom-in" => Msg::KeyZoomIn,
+        "zoom-out" => Msg::KeyZoomOut,
+        "speech" => Msg::KeySpeech,
+        "speak-status" => Msg::KeySpeakStatus,
         _ => return "",
     };
     tr(lang, msg)
