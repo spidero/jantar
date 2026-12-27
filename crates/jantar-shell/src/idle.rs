@@ -4,7 +4,7 @@
 //!
 //! The notifications respect idle inhibitors: a video player that asks to keep the
 //! screen on holds both back. So does a program that asks logind (see `inhibit`): the
-//! notifications still come then, and are not acted on.
+//! notifications still come then, and are acted on at its end at the latest.
 
 use jantar_config::Power;
 use smithay_client_toolkit::reexports::{
@@ -72,6 +72,8 @@ pub struct Idle {
     off: bool,
     /// A program asked logind to keep the computer from going idle.
     pub inhibited: bool,
+    /// What came while `inhibited` and was not acted on; the first use takes it away.
+    held: Vec<Kind>,
 }
 
 impl Idle {
@@ -87,7 +89,25 @@ impl Idle {
             armed: None,
             off: false,
             inhibited: false,
+            held: Vec::new(),
         }
+    }
+
+    /// `kind` came while a program holds idling back.
+    pub fn hold(&mut self, kind: Kind) {
+        if !self.held.contains(&kind) {
+            self.held.push(kind);
+        }
+    }
+
+    /// In use again: `kind` will come anew.
+    pub fn forget(&mut self, kind: Kind) {
+        self.held.retain(|k| *k != kind);
+    }
+
+    /// What was held back and is still due.
+    pub fn take_held(&mut self) -> Vec<Kind> {
+        std::mem::take(&mut self.held)
     }
 
     /// (Re)make the notifications for `power` and the screensaver shown after `saver`
@@ -106,6 +126,7 @@ impl Idle {
         for n in self.notifications.drain(..) {
             n.destroy();
         }
+        self.held.clear();
         let unit = minute_ms();
         let minutes = |m: u32| m.saturating_mul(unit);
         if want.0 > 0 {
@@ -135,6 +156,7 @@ impl Idle {
         for n in self.notifications.drain(..) {
             n.destroy();
         }
+        self.held.clear();
         self.armed = None;
     }
 

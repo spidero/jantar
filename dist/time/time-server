@@ -84,7 +84,7 @@ show() {
         [ -n "$server" ] && echo "answers=$(echo "$sources" |
             awk -F, -v s="$server" '$3 == s && $6 != 0 { yes = 1 } END { print yes ? "yes" : "no" }')"
     elif [ "$service" = timesyncd ]; then
-        echo "server=$(sed -n 's/^NTP=\(..*\)/\1/p' "$TIMESYNCD" 2>/dev/null)"
+        echo "server=$(sed -n 's/^NTP=\([^ ][^ ]*\).*/\1/p' "$TIMESYNCD" 2>/dev/null)"
         timedatectl show-timesync 2>/dev/null |
             sed -n 's/^FallbackNTPServers=/system=/p; s/^ServerName=/used=/p'
     fi
@@ -102,8 +102,11 @@ set)
     case $service in
     timesyncd)
         mkdir -p "$(dirname "$TIMESYNCD")" || exit 1
-        # The empty line drops the servers of the main file.
-        printf '%s\n[Time]\nNTP=\nNTP=%s\n' "$MARK" "$server" | write "$TIMESYNCD" ;;
+        # The empty line drops the servers of the main file; they come after the chosen one,
+        # with the fallback ones, which timesyncd leaves alone while it knows any other.
+        rest=$({ sed -n 's/^NTP=//p' "$R/etc/systemd/timesyncd.conf"
+            timedatectl show-timesync | sed -n 's/^FallbackNTPServers=//p'; } 2>/dev/null | xargs)
+        printf '%s\n[Time]\nNTP=\nNTP=%s\n' "$MARK" "$server${rest:+ $rest}" | write "$TIMESYNCD" ;;
     chrony)
         if [ -n "$own" ]; then
             printf '%s\nserver %s iburst prefer\n' "$MARK" "$server" | write "$own"

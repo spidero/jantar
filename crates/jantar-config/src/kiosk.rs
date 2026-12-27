@@ -63,6 +63,14 @@ impl fmt::Display for KioskError {
     }
 }
 
+/// A known browser by a program's name that `installed_browsers` leaves out, because the same
+/// browser has another one too (google-chrome beside google-chrome-stable).
+fn other_name(program: &str) -> Option<&'static Browser> {
+    BROWSERS
+        .iter()
+        .find(|b| b.program == program && find_program(b.program, &[]).is_some())
+}
+
 /// The known browsers that are installed, one entry a name.
 pub fn installed_browsers() -> Vec<Browser> {
     let mut found: Vec<Browser> = Vec::new();
@@ -136,6 +144,7 @@ impl Kiosk {
             installed
                 .iter()
                 .find(|b| b.program == wanted)
+                .or_else(|| other_name(wanted))
                 .ok_or_else(|| KioskError::Browser(wanted.to_owned()))?
         };
         Ok(browser.command(url, self.private))

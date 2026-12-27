@@ -63,7 +63,7 @@ SH
     check "Fedora: reset gives the file back" 'on fedora reset && cmp "$SCRATCH/fedora/etc/chrony.conf" "$SCRATCH/fedora.before"'
     ACTIVE="systemd-timesyncd.service"
     check "timesyncd: set and read back" 'on timesyncd set 2001:db8::1 && [[ $(on timesyncd show) == *"server=2001:db8::1"*"system=0.debian"* ]]'
-    check "timesyncd: only this server" '[[ $(grep "^NTP=" "$SCRATCH/timesyncd/etc/systemd/timesyncd.conf.d/jantar.conf" | xargs) == "NTP= NTP=2001:db8::1" ]]'
+    check "timesyncd: this server first, then the system's" '[[ $(grep "^NTP=" "$SCRATCH/timesyncd/etc/systemd/timesyncd.conf.d/jantar.conf" | xargs) == "NTP= NTP=2001:db8::1 0.debian.pool.ntp.org 1.debian.pool.ntp.org" ]]'
     check "timesyncd: reset" 'on timesyncd reset && [[ ! -e $SCRATCH/timesyncd/etc/systemd/timesyncd.conf.d/jantar.conf ]]'
     ACTIVE=
     check "bad names are refused" '! on ubuntu set "a b" 2>/dev/null && ! on ubuntu set "-x" 2>/dev/null && ! on ubuntu set "a

@@ -2329,6 +2329,7 @@ impl Shell {
     pub fn idled(&mut self, kind: idle::Kind) {
         if self.idle.inhibited {
             log::debug!("idle: {kind:?} held back by a program");
+            self.idle.hold(kind);
             return;
         }
         log::info!("idle: {kind:?}");
@@ -2360,8 +2361,18 @@ impl Shell {
         );
         self.idle.inhibited = inhibited;
         // The time without use counts from now, or what came meanwhile would not come again.
-        // Not under a screensaver or on dark screens: the first use must still end those.
-        if !inhibited && !self.screensaver.is_shown() && !self.idle.is_off() {
+        // Not under a screensaver or on dark screens: the first use must still end those, and
+        // nobody was here meanwhile, so what was held back (the lock) is due now.
+        if inhibited {
+            return;
+        }
+        if self.screensaver.is_shown() || self.idle.is_off() {
+            for kind in self.idle.take_held() {
+                if kind != idle::Kind::Screensaver {
+                    self.idled(kind);
+                }
+            }
+        } else {
             self.idle.disarm();
             let qh = self.qh.clone();
             self.idle.arm(
@@ -2375,6 +2386,7 @@ impl Shell {
 
     /// In use again.
     pub fn resumed(&mut self, kind: idle::Kind) {
+        self.idle.forget(kind);
         match kind {
             idle::Kind::ScreenOff => {
                 let outputs: Vec<WlOutput> = self.output_state.outputs().collect();
@@ -2514,11 +2526,12 @@ impl Shell {
         if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("gsettings"), &args) {
             log::debug!("gsettings color-scheme {value}: {e}");
         }
-        let theme = toolkit_theme(self.config.theme.scheme);
+        let mut theme = toolkit_theme(self.config.theme.scheme);
         // GTK 3 has the others built in; the dark one is a package (gnome-themes-extra).
         if theme == "Adwaita-dark" && !jantar_xdg::dirs::gtk3_theme_installed(theme) {
             log::info!("GTK 3 programs stay light: the {theme} theme is not installed");
-            return;
+            // Not in the high contrast that was on before.
+            theme = "Adwaita";
         }
         let args = ["-c", GTK3_THEME, "sh", theme];
         if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("sh"), &args) {

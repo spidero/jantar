@@ -703,6 +703,31 @@ fn keys_and_custom_keys() {
 }
 
 #[test]
+fn a_default_key_does_not_take_a_chosen_one() {
+    let k = ok("[keys]\nfiles = \"W-M\"\n[[keys.custom]]\nkey = \"W-minus\"\ncommand = \"x\"\n")
+        .config
+        .keys;
+    assert_eq!(k.get("files").map(KeyCombo::as_str), Some("W-M"));
+    assert_eq!((k.get("magnifier"), k.get("zoom-out")), (None, None));
+    assert_eq!(k.get("zoom-in").map(KeyCombo::as_str), Some("W-equal"));
+    // Chosen twice: both stay, the settings show the clash.
+    let k = ok("[keys]\nfiles = \"W-m\"\nmagnifier = \"W-m\"\n").config.keys;
+    assert!(k.get("files").is_some() && k.get("magnifier").is_some());
+}
+
+#[test]
+fn removed_from_an_inline_table_too() {
+    let path = std::env::temp_dir().join(format!("jantar-inline-{}.toml", std::process::id()));
+    let text = "accessibility = { high_contrast = true, speech = true }\n[theme]\nscheme = \"dark\"\n";
+    let mut doc = edit::ConfigDoc::from_text(&path, text).expect("doc");
+    let c = doc
+        .change(|d| d.remove(&["accessibility", "high_contrast"]))
+        .expect("valid");
+    assert!(!c.accessibility.high_contrast && c.accessibility.speech);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn custom_keys_are_written_and_removed() {
     let path = std::env::temp_dir().join(format!("jantar-keys-{}.toml", std::process::id()));
     let mut doc = edit::ConfigDoc::from_text(&path, "[keys]\nlock = \"W-x\"\n").expect("doc");

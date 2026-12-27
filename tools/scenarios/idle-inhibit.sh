@@ -41,7 +41,7 @@ TOML
         export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
         python3 "$FAKE" "$FAKE_LOG" & echo $! >"$FAKE_PID"
         for _ in $(seq 30); do grep -q owned "$FAKE_LOG" 2>/dev/null && break; sleep 0.1; done
-        "$0/tools/run-nested.sh" --release --no-build --headless --timeout 40 --script "$0/tools/scenarios/idle-inhibit.sh"
+        "$0/tools/run-nested.sh" --release --no-build --headless --timeout 50 --script "$0/tools/scenarios/idle-inhibit.sh"
         kill $(cat "$FAKE_PID") 2>/dev/null' "$ROOT"
     ! grep -q '^FAIL' "$ROOT/target/run-nested/result.txt"
     exit
@@ -90,4 +90,14 @@ check "the first use still turns the screens on" "[[ \$(count 'idle: screens on'
 grim "$D/idle-inhibit.png"
 sleep 2.4
 check "and they go off again later" "[[ \$(count 'idle: screens off$') -eq 2 ]]"
+
+# It begins under the screensaver and ends after the time of the dark screens: they are due.
+$TI move 600 300 sleep 200 >>"$D/ti.log" 2>&1
+sleep 1.2
+logind USR1
+sleep 1.4
+check "held back under the screensaver" "[[ \$(count 'idle: screens off$') -eq 2 && \$(count 'ScreenOff held back') -ge 2 ]]"
+logind USR2
+sleep 0.4
+check "and done when the program ends" "[[ \$(count 'idle: screens off$') -eq 3 ]]"
 check "no panics" "! grep -q panicked '$LOG'"
