@@ -22,6 +22,7 @@ use jantar_xdg::catalog::{self, Catalog, Entry, Index, Origin};
 use jantar_xdg::icons::Icons;
 
 use crate::autostart_page::render_icon;
+use crate::remote_login::{self, RemoteLogin};
 use crate::tr::{Msg, tr};
 
 /// Panel widgets a new plugin is put in front of (the right end of the panel).
@@ -64,6 +65,8 @@ pub enum Message {
     Remove(String),
     /// An install, update or removal finished: (plugin, removed, result).
     Done(String, bool, Result<(), String>),
+    /// The remote desktop's login and password.
+    Remote(remote_login::Message),
     NewPlugin,
     OpenFolder,
 }
@@ -265,6 +268,7 @@ pub struct PluginsPage {
     busy: HashSet<String>,
     error: Option<String>,
     filter: Filter,
+    remote: RemoteLogin,
 }
 
 impl PluginsPage {
@@ -363,8 +367,16 @@ impl PluginsPage {
                 none(None)
             }
             Message::Expand(name) => {
-                if !self.expanded.remove(&name) {
+                let remote = name == remote_login::PLUGIN;
+                if self.expanded.remove(&name) {
+                    if remote {
+                        self.remote.closed();
+                    }
+                } else {
                     self.expanded.insert(name);
+                    if remote {
+                        return (self.remote.opened().map(Message::Remote), None);
+                    }
                 }
                 none(None)
             }
@@ -452,6 +464,7 @@ impl PluginsPage {
                 }
                 none(None)
             }
+            Message::Remote(m) => (self.remote.update(m).map(Message::Remote), None),
             Message::NewPlugin => {
                 match new_plugin() {
                     Ok(script) => {
@@ -706,6 +719,10 @@ impl PluginsPage {
             card = card.push(row![space().width(ICON_GAP), amber]);
         }
         if self.expanded.contains(&r.name) {
+            if r.name == remote_login::PLUGIN {
+                let login = self.remote.view(lang).map(Message::Remote);
+                card = card.push(row![space().width(ICON_GAP), login]);
+            }
             card = card.push(row![space().width(ICON_GAP), self.settings_view(r, config, lang)]);
         }
         card.into()
