@@ -6,6 +6,7 @@ use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};
+use rustix::io::Errno;
 
 /// Move `path` into directory `dir` under its own name.
 pub fn move_into(path: &Path, dir: &Path) -> io::Result<PathBuf> {
@@ -73,7 +74,34 @@ pub fn valid_name(name: &str) -> io::Result<&str> {
 /// `rename` that fails instead of replacing `to` (renameat2 RENAME_NOREPLACE). Between
 /// file systems it fails with `CrossesDevices`: the desktop moves, it does not copy.
 pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from)
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        // Not every file system knows the flag: encrypted home folders (ecryptfs) and some
+        // network ones do not.
+        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => rename_new_plain(from, to),
+        done => done.map_err(io::Error::from),
+    }
+}
+
+/// `rename_new` without the flag. A hard link never replaces anything, so a file goes
+/// through one; folders, and file systems without hard links, are looked at first.
+fn rename_new_plain(from: &Path, to: &Path) -> io::Result<()> {
+    if !from.symlink_metadata()?.is_dir() {
+        match std::fs::hard_link(from, to) {
+            Ok(()) => {
+                return std::fs::remove_file(from).inspect_err(|_| {
+                    // Not left in both places.
+                    let _ = std::fs::remove_file(to);
+                });
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+            Err(_) => {}
+        }
+    }
+    match to.symlink_metadata() {
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => std::fs::rename(from, to),
+        Err(e) => Err(e),
+    }
 }
 
 /// Local files in a `text/uri-list` (what programs offer when files are dragged): only
@@ -249,6 +277,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         dir
+    }
+
+    #[test]
+    fn rename_without_the_flag() {
+        let d = tmp("plain");
+        let p = |name: &str| d.join(name);
+        let clash = |from: &str, to: &str| {
+            let e = rename_new_plain(&p(from), &p(to)).expect_err("clash");
+            assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{from} {to}");
+        };
+        std::fs::write(p("a"), "a").expect("write");
+        std::fs::write(p("b"), "b").expect("write");
+        std::fs::create_dir(p("dir")).expect("dir");
+        std::fs::create_dir(p("empty")).expect("dir");
+        symlink("nowhere", p("link")).expect("link");
+        for (from, to) in [
+            ("a", "b"),
+            ("a", "empty"),
+            ("a", "link"),
+            ("dir", "empty"),
+            ("dir", "b"),
+        ] {
+            clash(from, to);
+        }
+        assert_eq!(std::fs::read_to_string(p("b")).expect("b"), "b");
+        for (from, to) in [("a", "a2"), ("dir", "dir2"), ("link", "link2")] {
+            rename_new_plain(&p(from), &p(to)).expect("rename");
+            assert!(p(from).symlink_metadata().is_err(), "{from}");
+        }
+        assert_eq!(std::fs::read_to_string(p("a2")).expect("a2"), "a");
+        assert!(p("dir2").is_dir());
+        assert_eq!(
+            std::fs::read_link(p("link2")).expect("link2"),
+            Path::new("nowhere")
+        );
+        assert!(rename_new_plain(&p("none"), &p("x")).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
