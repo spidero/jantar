@@ -43,6 +43,11 @@ pub fn main(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Turned off later, while it runs, it stays: the next start of the session is refused.
+    if !settings().is_ok_and(|k| k.enabled) {
+        eprintln!("jantar-shell kiosk: the kiosk is off ([kiosk] enabled in jantar.toml)");
+        return ExitCode::FAILURE;
+    }
     if check {
         return ExitCode::SUCCESS;
     }

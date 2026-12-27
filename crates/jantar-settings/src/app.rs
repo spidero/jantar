@@ -825,8 +825,10 @@ impl App {
                 }
             }
             Message::Kiosk(m) => {
-                if let Some(w) = self.kiosk.update(m, &self.config) {
-                    self.write(|d| w.apply(d));
+                match self.kiosk.update(m, &self.config) {
+                    Some(w) => self.write(|d| w.apply(d)),
+                    // No "Saved" beside a question that is not answered yet.
+                    None => self.status = Status::Idle,
                 }
             }
             Message::Notes(m) => {

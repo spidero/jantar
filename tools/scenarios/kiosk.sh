@@ -55,6 +55,11 @@ code=$?
 check "no session without a program" '[[ $code == 1 ]] && grep -q "url and command are empty" "$OUT/kiosk-empty.log"'
 
 printf '[kiosk]\ncommand = "%s/program"\n' "$SCRATCH" >"$TOML"
+timeout 10 jantar-kiosk >"$OUT/kiosk-off.log" 2>&1
+code=$?
+check "no session while the kiosk is off" '[[ $code == 1 ]] && grep -q "the kiosk is off" "$OUT/kiosk-off.log"'
+
+printf '[kiosk]\nenabled = true\ncommand = "%s/program"\n' "$SCRATCH" >"$TOML"
 jantar-kiosk >"$OUT/labwc.log" 2>&1 &
 SESSION=$!
 sleep 3
@@ -118,7 +123,7 @@ exec foot sh -c 'exec sleep 1000'
 SH
 chmod +x "$SCRATCH/bin/firefox"
 pages() { wc -l <"$SCRATCH/pages" 2>/dev/null || echo 0; }
-printf '[kiosk]\nurl = "example.org/start"\nbrowser = "firefox"\ncommand = "false"\nrestart_after = 4\n' >"$TOML"
+printf '[kiosk]\nenabled = true\nurl = "example.org/start"\nbrowser = "firefox"\ncommand = "false"\nrestart_after = 4\n' >"$TOML"
 rm -f "$SCRATCH"/run/wayland-*
 JANTAR_IDLE_UNIT_MS=1000 jantar-kiosk >"$OUT/labwc-3.log" 2>&1 &
 SESSION=$!

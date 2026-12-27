@@ -340,6 +340,7 @@ whenever it ends. Set it on the settings' **Kiosk** page, or in `jantar.toml`, o
 
 ```toml
 [kiosk]
+enabled = true               # the session does not start without it
 url = "https://example.org"  # in the first browser found: Firefox, Chromium, Chrome...
 restart_after = 5            # minutes without use, then from the start again; 0 = never
 # browser = "chromium"       # another browser, by its program's name

@@ -872,6 +872,8 @@ pub struct Screenshot {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Kiosk {
+    /// The session starts only when this is on: there is no way out of it at the computer.
+    pub enabled: bool,
     /// A page to show in a browser; comes before `command` (see `kiosk.rs`).
     pub url: String,
     /// The browser for it, by its program's name; empty: the first one installed.
@@ -888,6 +890,7 @@ pub struct Kiosk {
 impl Default for Kiosk {
     fn default() -> Self {
         Self {
+            enabled: false,
             url: String::new(),
             browser: String::new(),
             private: true,
