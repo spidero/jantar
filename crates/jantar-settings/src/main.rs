@@ -28,6 +28,7 @@ mod notes_page;
 mod panel_page;
 mod plugins_page;
 mod power_page;
+mod remote_login;
 mod term_page;
 mod thumbcache;
 mod thumbs;

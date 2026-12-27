@@ -55,7 +55,10 @@ sudo apt install jantar-remote     # Fedora: sudo dnf install, Arch: sudo pacman
 | `autostart` | turn it on once when a session starts (default `false`) |
 
 With an `address` it starts only when `~/.config/wayvnc/config` has a user name, a password
-of at least 12 characters (or `enable_pam=true`) and a key, and nobody else can read them:
+of at least 12 characters (or `enable_pam=true`) and a key, and nobody else can read them.
+Set the login and password in the settings, Plugins, Remote desktop, Settings: the window can
+make a password up, creates the key and shows its fingerprint. The same in a terminal, over
+SSH for one:
 
 ```sh
 jantar-remote setup

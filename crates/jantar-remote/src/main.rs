@@ -3,6 +3,8 @@
 //!
 //!     jantar-remote setup [--replace]     for the user: see `setup`
 //!     jantar-remote fingerprint
+//!     jantar-remote state                 for the settings window: see `setup`
+//!     jantar-remote login
 //!     jantar-remote check LIST
 //!     jantar-remote gate ADDRESS PORT LIST SOCKET PEERS PARENT
 //!     jantar-remote gate-all ADDRESS PORT SOCKET PEERS PARENT
@@ -55,6 +57,8 @@ fn main() -> ExitCode {
         ["setup"] => told(setup::run(false)),
         ["setup", "--replace"] => told(setup::run(true)),
         ["fingerprint"] => told(setup::fingerprint().map(|f| println!("{f}"))),
+        ["state"] => told(setup::state().map(|s| print!("{s}"))),
+        ["login"] => told(setup::login().map(|s| print!("{s}"))),
         ["check", list] => checked(list).map_or_else(|code| code, |_| ExitCode::SUCCESS),
         ["gate", address, port, list, socket, peers, parent] => match checked(list) {
             Ok(l) => open(address, port, Some(l), socket, peers, parent),
@@ -107,7 +111,7 @@ fn usage() -> ExitCode {
     eprintln!(
         "usage: jantar-remote setup [--replace]   login, password and key for a network address\n\
         \x20      jantar-remote fingerprint         the key's, as a viewer shows it\n\
-         (check, gate and gate-all are for the plugin)"
+         (state and login are for the settings window; check, gate and gate-all for the plugin)"
     );
     ExitCode::from(2)
 }
