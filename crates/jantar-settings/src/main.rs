@@ -1,7 +1,7 @@
 //! jantar-settings: the settings window of the Jantar desktop.
 //!
 //!   jantar-settings [--page wallpaper|displays|panel|desktops|clock|appearance|terminal|
-//!                    keyboard|mouse|keys|power|autostart|plugins|accessibility]
+//!                    keyboard|mouse|keys|power|autostart|plugins|kiosk|accessibility]
 //!   jantar-settings --file PATH     a file's properties and the program that opens its type
 //!
 //! Changes are written to `jantar.toml` immediately; the shell reloads it on its own.
@@ -23,6 +23,7 @@ mod gradient_page;
 mod heap;
 mod keyboard_page;
 mod keys_page;
+mod kiosk_page;
 mod mouse_page;
 mod night_page;
 mod notes_page;
@@ -70,6 +71,7 @@ fn main() -> ExitCode {
                 Some("amber") => page = Page::Amber,
                 Some("plugins") => page = Page::Plugins,
                 Some("accessibility") => page = Page::Accessibility,
+                Some("kiosk") => page = Page::Kiosk,
                 Some("about") => page = Page::About,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
@@ -88,7 +90,7 @@ fn main() -> ExitCode {
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|amber|plugins|accessibility|about] [--monitor OUTPUT] [--file PATH] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|amber|plugins|kiosk|accessibility|about] [--monitor OUTPUT] [--file PATH] [--version]"
                 );
                 return ExitCode::from(2);
             }

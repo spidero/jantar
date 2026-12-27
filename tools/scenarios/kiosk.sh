@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The "Jantar Kiosk" session (jantar-kiosk) in headless labwc, from a prefix like the installed
 # one: refused without a program; the program covers the screen, shortcuts do not close it or
-# start anything, it is started again when it ends, and nothing is left after the session.
+# start anything, it is started again when it ends, and nothing is left after the session. Then
+# a page in a browser, started again when a visitor has left.
 #
 #   tools/scenarios/kiosk.sh [--no-build]
 #
@@ -51,7 +52,7 @@ starts() { wc -l <"$SCRATCH/starts" 2>/dev/null || echo 0; }
 
 timeout 10 jantar-kiosk >"$OUT/kiosk-empty.log" 2>&1
 code=$?
-check "no session without a program" '[[ $code == 1 ]] && grep -q "command is empty" "$OUT/kiosk-empty.log"'
+check "no session without a program" '[[ $code == 1 ]] && grep -q "url and command are empty" "$OUT/kiosk-empty.log"'
 
 printf '[kiosk]\ncommand = "%s/program"\n' "$SCRATCH" >"$TOML"
 jantar-kiosk >"$OUT/labwc.log" 2>&1 &
@@ -107,6 +108,36 @@ wait "$SESSION" 2>/dev/null
 SESSION=
 sleep 3
 check "nothing left after the session" '! pgrep -f "^jantar-shell kiosk" >/dev/null && ! pgrep -f "^sleep 1000" >/dev/null'
+
+# A page in a browser (a stand-in that writes down its arguments), started again after 4
+# "minutes" (seconds here) without use, but only when somebody was there.
+cat >"$SCRATCH/bin/firefox" <<SH
+#!/bin/sh
+echo "\$*" >>"$SCRATCH/pages"
+exec foot sh -c 'exec sleep 1000'
+SH
+chmod +x "$SCRATCH/bin/firefox"
+pages() { wc -l <"$SCRATCH/pages" 2>/dev/null || echo 0; }
+printf '[kiosk]\nurl = "example.org/start"\nbrowser = "firefox"\ncommand = "false"\nrestart_after = 4\n' >"$TOML"
+rm -f "$SCRATCH"/run/wayland-*
+JANTAR_IDLE_UNIT_MS=1000 jantar-kiosk >"$OUT/labwc-3.log" 2>&1 &
+SESSION=$!
+sleep 7.5
+check "a page in a private window" '[[ $(cat "$SCRATCH/pages") == "--kiosk --private-window https://example.org/start" ]]'
+check "untouched it stays" '[[ $(pages) == 1 ]]'
+$TI move 300 300 sleep 200 click left sleep 1500 move 320 300 sleep 100 >>"$OUT/ti.log" 2>&1
+sleep 2
+check "in use it stays" '[[ $(pages) == 1 ]]'
+sleep 5
+check "started again when the visitor left" '[[ $(pages) == 2 && $(pgrep -fc "^sleep 1000") == 1 ]]'
+sleep 6
+check "and only once" '[[ $(pages) == 2 ]]'
+kill "$SESSION"
+wait "$SESSION" 2>/dev/null
+SESSION=
+sleep 1.5
+check "nothing left of it" '! pgrep -f "^jantar-shell kiosk" >/dev/null && ! pgrep -f "^sleep 1000" >/dev/null'
+cp "$SCRATCH/state/jantar/jantar-kiosk.log" "$OUT/kiosk-idle.log"
 
 cat "$RESULT"
 ! grep -q '^FAIL' "$RESULT"

@@ -4,6 +4,9 @@
 //! The session is labwc with the configuration in `dist/labwc-kiosk` (no shortcuts and
 //! menus); this process takes the place of the shell and draws nothing itself. The program's
 //! own output is thrown away: a kiosk runs for months, and browsers write a lot.
+//!
+//! With `[kiosk] restart_after` the program is started again when nobody has used it for so
+//! long after somebody did: the next visitor finds the first page.
 
 use std::io::{self, Read};
 use std::os::unix::net::UnixStream;
@@ -20,6 +23,8 @@ const FIRST_PAUSE: Duration = Duration::from_secs(1);
 const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 /// A program that ran this long did not end at once.
 const RAN_WELL: Duration = Duration::from_secs(10);
+/// What a program asked to end gets for it.
+const TIME_TO_END: Duration = Duration::from_secs(5);
 
 pub fn main(args: &[String]) -> ExitCode {
     let check = match args {
@@ -44,16 +49,24 @@ pub fn main(args: &[String]) -> ExitCode {
     run(words)
 }
 
+fn settings() -> Result<jantar_config::Kiosk, String> {
+    let path = jantar_config::default_path().ok_or("HOME not set")?;
+    Ok(crate::read_config(&path)?.kiosk)
+}
+
 /// The program and its arguments from `jantar.toml`.
 fn command() -> Result<Vec<String>, String> {
-    let path = jantar_config::default_path().ok_or("HOME not set")?;
-    words(&crate::read_config(&path)?.kiosk.command)
+    let kiosk = settings()?;
+    match kiosk.page() {
+        Some(page) => page.map_err(|e| e.to_string()),
+        None => words(&kiosk.command),
+    }
 }
 
 fn words(command: &str) -> Result<Vec<String>, String> {
     match jantar_xdg::entry::split_args(command) {
         Some(words) if !words.is_empty() => Ok(words),
-        Some(_) => Err("[kiosk] command is empty in jantar.toml".to_owned()),
+        Some(_) => Err("[kiosk] url and command are empty in jantar.toml".to_owned()),
         None => Err(format!("[kiosk] command: cannot split \"{command}\" into words")),
     }
 }
@@ -67,6 +80,15 @@ fn run(mut words: Vec<String>) -> ExitCode {
             log::error!("no compositor: {e}");
             return ExitCode::FAILURE;
         }
+    }
+    let after = settings().map_or(0, |k| k.restart_after.get());
+    if after > 0 {
+        let program = Arc::clone(&program);
+        std::thread::spawn(move || {
+            if let Err(e) = visitors::watch(after, || start_over(&program)) {
+                log::warn!("cannot tell when nobody uses it: {e}");
+            }
+        });
     }
     let mut pause = FIRST_PAUSE;
     loop {
@@ -103,6 +125,19 @@ fn run(mut words: Vec<String>) -> ExitCode {
             Ok(new) => words = new,
             Err(e) => log::warn!("{e}; starting the same program again"),
         }
+    }
+}
+
+/// End the program; `run` starts it again.
+fn start_over(program: &Mutex<Option<Pid>>) {
+    let running = || *program.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(pid) = running() else { return };
+    log::info!("nobody uses it: starting again");
+    let _ = kill_process_group(pid, Signal::TERM);
+    std::thread::sleep(TIME_TO_END);
+    if running() == Some(pid) {
+        log::warn!("the program did not end in time: killed");
+        let _ = kill_process_group(pid, Signal::KILL);
     }
 }
 
@@ -152,6 +187,113 @@ fn end_with(compositor: UnixStream, program: Arc<Mutex<Option<Pid>>>) {
     });
 }
 
+/// Whether somebody uses the kiosk, from the compositor's idle notifications.
+mod visitors {
+    use smithay_client_toolkit::reexports::client::{
+        Connection, Dispatch, QueueHandle,
+        globals::{GlobalListContents, registry_queue_init},
+        protocol::{wl_registry::WlRegistry, wl_seat::WlSeat},
+    };
+    use smithay_client_toolkit::reexports::protocols::ext::idle_notify::v1::client::{
+        ext_idle_notification_v1::{Event, ExtIdleNotificationV1},
+        ext_idle_notifier_v1::ExtIdleNotifierV1,
+    };
+
+    /// The first use after this long shows that somebody came.
+    const CAME: u32 = 1000;
+
+    /// What a notification is for.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Kind {
+        Came,
+        Left,
+    }
+
+    #[derive(Default)]
+    pub struct State {
+        /// Somebody has used the program since it was started.
+        used: bool,
+        left: bool,
+    }
+
+    impl State {
+        pub fn event(&mut self, kind: Kind, idle: bool) {
+            match (kind, idle) {
+                (Kind::Came, false) => self.used = true,
+                // Nobody touched it since it was started: it is as it should be.
+                (Kind::Left, true) => self.left |= std::mem::take(&mut self.used),
+                _ => {}
+            }
+        }
+
+        /// True once for each visitor who left.
+        pub fn take_left(&mut self) -> bool {
+            std::mem::take(&mut self.left)
+        }
+    }
+
+    impl Dispatch<ExtIdleNotificationV1, Kind> for State {
+        fn event(
+            state: &mut Self,
+            _: &ExtIdleNotificationV1,
+            event: Event,
+            kind: &Kind,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                Event::Idled => state.event(*kind, true),
+                Event::Resumed => state.event(*kind, false),
+                _ => {}
+            }
+        }
+    }
+
+    macro_rules! ignore {
+        ($($proxy:ty, $data:ty);*) => {$(
+            impl Dispatch<$proxy, $data> for State {
+                fn event(
+                    _: &mut Self,
+                    _: &$proxy,
+                    _: <$proxy as smithay_client_toolkit::reexports::client::Proxy>::Event,
+                    _: &$data,
+                    _: &Connection,
+                    _: &QueueHandle<Self>,
+                ) {
+                }
+            }
+        )*};
+    }
+    ignore!(WlRegistry, GlobalListContents; WlSeat, (); ExtIdleNotifierV1, ());
+
+    /// Call `left` whenever nobody has used the kiosk for `minutes` after somebody did.
+    /// Returns only with an error (the compositor is gone).
+    pub fn watch(minutes: u32, left: impl Fn()) -> Result<(), String> {
+        let conn = Connection::connect_to_env().map_err(|e| e.to_string())?;
+        let (globals, mut queue) = registry_queue_init::<State>(&conn).map_err(|e| e.to_string())?;
+        let qh = queue.handle();
+        let seat: WlSeat = globals.bind(&qh, 1..=1, ()).map_err(|e| e.to_string())?;
+        let notifier: ExtIdleNotifierV1 = globals.bind(&qh, 1..=2, ()).map_err(|e| e.to_string())?;
+        let after = minutes.saturating_mul(crate::idle::minute_ms());
+        for (kind, ms) in [(Kind::Came, CAME.min(after / 2)), (Kind::Left, after)] {
+            if smithay_client_toolkit::reexports::client::Proxy::version(&notifier) >= 2 {
+                // Only what people do: a film somebody left playing does not hold it back.
+                notifier.get_input_idle_notification(ms, &seat, &qh, kind);
+            } else {
+                notifier.get_idle_notification(ms, &seat, &qh, kind);
+            }
+        }
+        log::info!("starting again after {minutes} min without use");
+        let mut state = State::default();
+        loop {
+            queue.blocking_dispatch(&mut state).map_err(|e| e.to_string())?;
+            if state.take_left() {
+                left();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +331,22 @@ mod tests {
         drop(theirs);
         assert!(waiting.join().is_ok());
         Ok(())
+    }
+
+    #[test]
+    fn started_again_once_after_each_visitor() {
+        use visitors::{Kind, State};
+        let mut s = State::default();
+        // Nobody came yet.
+        s.event(Kind::Came, true);
+        s.event(Kind::Left, true);
+        assert!(!s.take_left());
+        s.event(Kind::Came, false);
+        s.event(Kind::Left, false);
+        assert!(!s.take_left());
+        s.event(Kind::Came, true);
+        s.event(Kind::Left, true);
+        assert!(s.take_left());
+        assert!(!s.take_left());
     }
 }
