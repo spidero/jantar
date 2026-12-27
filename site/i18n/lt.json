@@ -464,5 +464,20 @@
  "56f4df5f": "Naujas paleidimo meniu su gintaru paveikslėlyje.",
  "78fc0226": "„Steam“ galima įdiegti sistemoje, įdiegtoje iš „live“ atvaizdžio.",
  "d78a6045": "Nuotolinė prieiga",
- "5f941ab6": "Pramogos"
+ "5f941ab6": "Pramogos",
+ "498e8125": "0.16.0 <time datetime=\"2026-12-28\">2026 m. gruodžio 28 d.</time>",
+ "73b64c25": "=",
+ "9245aef1": "<strong>Viena programa arba tinklalapis per visą ekraną</strong> – registratūrai, mokyklai ar informaciniam ekranui: seansas „Jantar Kiosk“ prisijungimo ekrane. Jame nėra skydelio ir sparčiųjų klavišų, o prie paties kompiuterio iš jo išeiti negalima.",
+ "42195659": "Jis nustatomas naujame nustatymų puslapyje „Kiosk“: naršyklė ir tinklalapis arba programa ir po kiek nenaudojimo minučių pradėti iš naujo. Kioskas išjungtas, kol jo neįjungsite.",
+ "49e74090": "Norėdami jį išjungti iš kito kompiuterio, per SSH paleiskite <code>jantar-shell kiosk --off</code>.",
+ "d660049b": "Pritaikymas neįgaliesiems",
+ "783b68eb": "<strong>Atskiras puslapis nustatymuose</strong>: didelis kontrastas, iki dviejų kartų didesnis tekstas, didesnis žymeklis ir didinamasis stiklas.",
+ "4d965c63": "Darbalaukis gali pasakyti naudojamą langą, meniu pasirinktą programą, garsumą ir pranešimus. Puslapyje paleidžiama ir ekrano skaityklė „Orca“, kuri paties „Jantar“ langų dar neskaito.",
+ "ded1bb13": "Darbalaukis ir nustatymai",
+ "a913ef80": "<strong>Ekrano užsklandos animacijos</strong> iš papildinių katalogo, pasirenkamos iš sąrašo.",
+ "738200b3": "Savas laiko serveris puslapyje „Data ir laikas“.",
+ "515d6528": "Nuotolinio darbalaukio vardą ir slaptažodį galima nustatyti nustatymuose.",
+ "266ce810": "Ekrano užsklanda nebeuždengia „live“ atvaizdo diegimo programos.",
+ "f31d8f69": "Tai, ką velkate, matoma prie žymeklio: piktograma, pavadinimas ir failų skaičius.",
+ "53b9935e": "Šalinimas į šiukšlinę, perkėlimas ir pervadinimas veikia šifruotame namų aplanke."
 }

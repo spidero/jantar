@@ -464,5 +464,20 @@
  "56f4df5f": "Un nouveau menu de démarrage, avec de l’ambre sur l’image.",
  "78fc0226": "Steam peut être installé sur un système installé depuis l’image live.",
  "d78a6045": "Accès à distance",
- "5f941ab6": "Amusement"
+ "5f941ab6": "Amusement",
+ "498e8125": "0.16.0 <time datetime=\"2026-12-28\">28 décembre 2026</time>",
+ "73b64c25": "=",
+ "9245aef1": "<strong>Un seul programme ou une page web en plein écran</strong>, pour un accueil, une école ou un écran d’information : la session « Jantar Kiosk » sur l’écran de connexion. Elle n’a ni panneau ni raccourcis, et on ne peut pas la quitter sur l’ordinateur lui-même.",
+ "42195659": "Elle se règle sur la nouvelle page « Kiosk » des paramètres : le navigateur et la page ou un programme, et le nombre de minutes sans utilisation avant de recommencer. Le kiosque reste désactivé tant que vous ne l’activez pas.",
+ "49e74090": "Pour le désactiver depuis un autre ordinateur, lancez <code>jantar-shell kiosk --off</code> par SSH.",
+ "d660049b": "Accessibilité",
+ "783b68eb": "<strong>Une page dédiée dans les paramètres</strong> : contraste élevé, texte jusqu’à deux fois plus grand, pointeur plus grand et loupe.",
+ "4d965c63": "Le bureau peut dire la fenêtre utilisée, le programme choisi dans le menu, le volume et les notifications. La page lance aussi le lecteur d’écran Orca, qui ne lit pas encore les fenêtres de Jantar.",
+ "ded1bb13": "Bureau et paramètres",
+ "a913ef80": "<strong>Des animations pour l’économiseur d’écran</strong>, issues du catalogue de plugins et choisies dans une liste.",
+ "738200b3": "Un serveur de temps personnel sur la page « Date et heure ».",
+ "515d6528": "L’identifiant et le mot de passe du bureau à distance se définissent dans les paramètres.",
+ "266ce810": "L’économiseur d’écran ne cache plus l’installateur de l’image live.",
+ "f31d8f69": "Ce que vous faites glisser s’affiche à côté du pointeur : l’icône, le nom et le nombre de fichiers.",
+ "53b9935e": "La mise à la corbeille, le déplacement et le renommage fonctionnent dans un dossier personnel chiffré."
 }
