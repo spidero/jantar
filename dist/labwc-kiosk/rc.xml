@@ -17,11 +17,22 @@
     <keybind key="W-F35"><action name="Focus" /></keybind>
   </keyboard>
   <mouse>
-    <!-- Likewise: only a click into a window, no menus. -->
+    <!-- Likewise: only clicks that give the program the focus, no menus. -->
     <context name="Client">
       <mousebind button="Left" action="Press">
         <action name="Focus" />
         <action name="Raise" />
+      </mousebind>
+    </context>
+    <!-- The empty screen shows when the program minimized itself: a click brings it back. -->
+    <context name="Root">
+      <mousebind button="Left" action="Press">
+        <action name="ForEach">
+          <then>
+            <action name="Focus" />
+            <action name="Raise" />
+          </then>
+        </action>
       </mousebind>
     </context>
   </mouse>

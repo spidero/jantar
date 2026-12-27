@@ -345,9 +345,17 @@ Session=kiosk-jantar
 Relogin=true
 ```
 
-There is no way out of the session at the computer itself, so set up SSH first. What the program lets
-people do is up to the program: a browser may still open files or other pages. The log is
-`~/.local/state/jantar/jantar-kiosk.log`.
+There is no way out of the session at the computer itself, so set up SSH first. The rest is outside
+Jantar and up to you:
+
+- **Magic SysRq.** On some systems (Debian among them) Alt+SysRq+R gives Ctrl+Alt+F1…F12 back, and with
+  them a console that asks for a login. Turn it off with `kernel.sysrq = 0` in
+  `/etc/sysctl.d/90-kiosk.conf`, then restart the computer.
+- **Restarting the computer.** Whoever can reach the power button or a USB port can start another
+  system or change the boot options: set passwords for the firmware and for GRUB.
+- **The program itself.** A browser may still open files or other pages; limit it with its own policies.
+
+The log is `~/.local/state/jantar/jantar-kiosk.log`.
 
 ### Programs started at login
 

@@ -95,6 +95,8 @@ if [ -z "$labwc_config" ]; then
         if ! labwc_config=$("$here/jantar-shell" labwc-config); then
             unset JANTAR_LABWC_SHIPPED
             labwc_config=$shipped
+            # The kiosk without the console keys all the same (see labwc.rs).
+            [ -z "${JANTAR_KIOSK:-}" ] || export XKB_DEFAULT_OPTIONS="${XKB_DEFAULT_OPTIONS:-},srvrkeys:none"
         fi
     fi
 fi

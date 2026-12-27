@@ -37,8 +37,9 @@ cat >"$SCRATCH/program" <<SH
 #!/bin/sh
 echo "\$XKB_DEFAULT_OPTIONS" >"$SCRATCH/options"
 echo started >>"$SCRATCH/starts"
+# It draws its own title bar, as browsers do: a right click there asks labwc for its window menu.
 # No echo and no text cursor: the pictures would show the keys, which do reach the program.
-exec foot sh -c 'stty -echo; printf "\\033[?25l"; sleep 1; stty size >"$SCRATCH/size"; exec sleep 1000'
+exec foot -o csd.preferred=client sh -c 'stty -echo; printf "\\033[?25l"; sleep 1; stty size >"$SCRATCH/size"; exec sleep 1000'
 SH
 chmod +x "$SCRATCH/program"
 
@@ -61,8 +62,10 @@ TI="$ROOT/target/release/jantar-testinput extent 1280 720"
 check "the program runs" '[[ $(starts) == 1 ]] && pgrep -f "^sleep 1000" >/dev/null'
 check "it covers the screen" '[[ $(cut -d" " -f2 "$SCRATCH/size") -gt 150 ]]'
 check "no shell and no other programs" '! pgrep -f "^jantar-shell$" >/dev/null'
+# Without the option the keys are there: a missing xkbcli must not pass.
+console_keys() { xkbcli compile-keymap --layout pl --options "$1" | grep -A3 "key <FK" | grep -c Switch_VT; }
 check "no console keys on the keyboard" \
-    '! xkbcli compile-keymap --layout pl --options "$(cat "$SCRATCH/options")" | grep -A3 "key <FK" | grep -q Switch_VT'
+    '[[ $(console_keys "") == 12 && $(console_keys "$(cat "$SCRATCH/options")") == 0 ]]'
 # The pointer is in the pictures: at the same place in both.
 $TI move 600 300 sleep 200 click left sleep 500 >"$OUT/ti.log" 2>&1
 grim "$OUT/kiosk-1.png"
@@ -70,6 +73,19 @@ $TI key alt+F4 sleep 400 key super+Return sleep 400 \
     key alt+F2 sleep 400 key F12 sleep 400 move 600 300 sleep 200 click right sleep 800 >>"$OUT/ti.log" 2>&1
 grim "$OUT/kiosk-2.png"
 check "shortcuts and clicks change nothing" '[[ $(starts) == 1 ]] && cmp -s "$OUT/kiosk-1.png" "$OUT/kiosk-2.png"'
+
+# The second click is where labwc's own menu has Minimize; here it closes an empty menu.
+$TI move 600 10 sleep 200 click right sleep 500 move 640 27 sleep 200 click left sleep 500 \
+    move 600 300 sleep 300 >>"$OUT/ti.log" 2>&1
+grim "$OUT/kiosk-3.png"
+check "the window menu does nothing" '[[ $(starts) == 1 ]] && cmp -s "$OUT/kiosk-1.png" "$OUT/kiosk-3.png"'
+# The program's own minimize button leaves an empty screen: a click there brings it back.
+$TI move 1215 13 sleep 200 click left sleep 500 move 600 300 sleep 300 >>"$OUT/ti.log" 2>&1
+grim "$OUT/kiosk-4.png"
+$TI click left sleep 500 >>"$OUT/ti.log" 2>&1
+grim "$OUT/kiosk-5.png"
+check "a minimized program comes back with a click" \
+    '! cmp -s "$OUT/kiosk-1.png" "$OUT/kiosk-4.png" && cmp -s "$OUT/kiosk-1.png" "$OUT/kiosk-5.png"'
 
 pkill -f "^sleep 1000"
 sleep 3
