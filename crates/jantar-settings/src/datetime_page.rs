@@ -5,6 +5,8 @@
 use iced::Task;
 use zbus::{Connection, Proxy};
 
+use crate::time_server::{self, Failure, Server};
+
 const DESTINATION: &str = "org.freedesktop.timedate1";
 const PATH: &str = "/org/freedesktop/timedate1";
 
@@ -15,6 +17,8 @@ pub struct State {
     pub ntp: bool,
     pub can_ntp: bool,
     pub zones: Vec<String>,
+    /// None: not to be set here (an unknown time service).
+    pub server: Option<Server>,
 }
 
 #[derive(Debug, Clone)]
@@ -24,6 +28,13 @@ pub enum Message {
     Ntp(bool),
     TimeText(String),
     SetTime,
+    ServerText(String),
+    /// Use the server typed in.
+    SetServer,
+    /// Only the system's again.
+    ResetServer,
+    ServerSet(Result<Option<Server>, Failure>),
+    ServerRead(Option<Server>),
 }
 
 #[derive(Default)]
@@ -34,7 +45,17 @@ pub struct DateTime {
     pub time_text: String,
     /// The last change's error (polkit refused, no timedated).
     pub error: Option<String>,
+    /// The time server typed in.
+    pub server_text: String,
+    pub server_error: Option<ServerError>,
     pub busy: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerError {
+    BadName,
+    NoPkexec,
+    Other(String),
 }
 
 async fn proxy(conn: &Connection) -> zbus::Result<Proxy<'static>> {
@@ -57,6 +78,7 @@ async fn load() -> Result<State, String> {
         ntp,
         can_ntp,
         zones,
+        server: time_server::read(),
     })
 }
 
@@ -142,6 +164,11 @@ impl DateTime {
                 self.loading = false;
                 self.busy = false;
                 self.error = None;
+                // What is being typed stays.
+                let before = self.server().map_or("", |s| s.own.as_str());
+                if self.server_text == before {
+                    self.server_text = state.server.as_ref().map_or(String::new(), |s| s.own.clone());
+                }
                 self.state = Some(Ok(state));
             }
             Message::Loaded(Err(e)) => {
@@ -161,8 +188,62 @@ impl DateTime {
                 Some(usec) => return run(self, Change::Time(usec)),
                 None => self.error = Some(String::new()),
             },
+            Message::ServerText(t) => {
+                self.server_text = t;
+                self.server_error = None;
+            }
+            Message::SetServer => return self.set_server(),
+            Message::ResetServer => {
+                self.server_text.clear();
+                return self.set_server();
+            }
+            Message::ServerSet(result) => {
+                self.busy = false;
+                match result {
+                    Ok(server) => {
+                        self.server_text = server.as_ref().map_or(String::new(), |s| s.own.clone());
+                        self.show_server(server);
+                        // Whether it answers shows a little later.
+                        return Task::perform(async { time_server::read_later() }, Message::ServerRead);
+                    }
+                    // Nothing happened: what was typed can be tried again.
+                    Err(Failure::Dismissed) => {}
+                    Err(Failure::NoPkexec) => self.server_error = Some(ServerError::NoPkexec),
+                    Err(Failure::Other(e)) => self.server_error = Some(ServerError::Other(e)),
+                }
+            }
+            Message::ServerRead(server) => self.show_server(server),
         }
         Task::none()
+    }
+
+    pub fn server(&self) -> Option<&Server> {
+        match &self.state {
+            Some(Ok(s)) => s.server.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn show_server(&mut self, server: Option<Server>) {
+        if let Some(Ok(state)) = &mut self.state {
+            state.server = server;
+        }
+    }
+
+    fn set_server(&mut self) -> Task<Message> {
+        let name = self.server_text.trim().to_owned();
+        if !name.is_empty() && !time_server::valid(&name) {
+            self.server_error = Some(ServerError::BadName);
+            return Task::none();
+        }
+        self.server_error = None;
+        // Nothing to change: no password asked for.
+        if self.server().is_none_or(|s| s.own == name) {
+            return Task::none();
+        }
+        self.busy = true;
+        let change = async move { time_server::write(&name).map(|()| time_server::read()) };
+        Task::perform(change, Message::ServerSet)
     }
 }
 
@@ -181,5 +262,41 @@ mod tests {
         );
         assert_eq!(parse_time("13.12.2026 14:05"), None);
         assert_eq!(parse_time("2026-12-13"), None);
+    }
+
+    #[test]
+    fn a_typed_server() {
+        let server = |own: &str| Server {
+            own: own.into(),
+            ..Server::default()
+        };
+        let state = |own: &str| State {
+            zone: "UTC".into(),
+            ntp: true,
+            can_ntp: true,
+            zones: Vec::new(),
+            server: Some(server(own)),
+        };
+        let mut page = DateTime::default();
+        let _ = page.update(Message::Loaded(Ok(state("a.org"))));
+        assert_eq!(page.server_text, "a.org");
+        // The same one: no password asked for.
+        let _ = page.update(Message::SetServer);
+        assert!(!page.busy && page.server_error.is_none());
+        let _ = page.update(Message::ServerText("b org".into()));
+        let _ = page.update(Message::SetServer);
+        assert_eq!(page.server_error, Some(ServerError::BadName));
+        assert!(!page.busy);
+        // The zone changed meanwhile: the text being typed stays.
+        let _ = page.update(Message::ServerText("b.org".into()));
+        let _ = page.update(Message::Loaded(Ok(state("a.org"))));
+        assert_eq!(page.server_text, "b.org");
+        let _ = page.update(Message::SetServer);
+        assert!(page.busy);
+        let _ = page.update(Message::ServerSet(Err(Failure::Dismissed)));
+        assert!(!page.busy && page.server_error.is_none());
+        assert_eq!(page.server_text, "b.org");
+        let _ = page.update(Message::ServerSet(Ok(Some(server("b.org")))));
+        assert_eq!(page.server().map(|s| s.own.as_str()), Some("b.org"));
     }
 }
