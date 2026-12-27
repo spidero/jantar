@@ -189,8 +189,24 @@ fn fill_rc(template: &str, config: &Config, bindings: &str) -> String {
     }
     if let Some(at) = rc.find("</labwc_config>") {
         rc.insert_str(at, &libinput_section(&config.input));
+        rc.insert_str(at, &magnifier_section(&config.accessibility.magnifier));
     }
     rc
+}
+
+/// `<magnifier>`; -1 is the whole screen. Every step adds a half (labwc's own fifth takes
+/// many presses, and zooming in from off starts at a single step).
+fn magnifier_section(m: &jantar_config::Magnifier) -> String {
+    let side = if m.full_screen {
+        "-1".to_owned()
+    } else {
+        m.size.get().to_string()
+    };
+    format!(
+        "  <magnifier>\n    <width>{side}</width>\n    <height>{side}</height>\n    \
+         <initScale>{:.2}</initScale>\n    <increment>0.5</increment>\n  </magnifier>\n",
+        f64::from(m.zoom.get()) / 100.0
+    )
 }
 
 /// `<libinput>`: mice ("non-touch") and touchpads. Touchscreens and tablets keep libinput's
@@ -261,8 +277,11 @@ fn render_themerc(config: &Config) -> String {
     let edge = mix(bg, accent, 0.63);
     let on_accent = t.on_accent();
     let soft_accent = mix(bg, accent, 0.22);
+    // High contrast: the window in use has a border that is seen.
+    let contrast = t.scheme == jantar_config::Scheme::Contrast;
+    let (border, edge) = if contrast { ("3", accent) } else { ("1", edge) };
     let lines: [(&str, String); 47] = [
-        ("border.width", "1".into()),
+        ("border.width", border.into()),
         ("padding.height", "4".into()),
         ("window.titlebar.padding.width", "6".into()),
         ("window.titlebar.padding.height", "0".into()),
@@ -355,6 +374,11 @@ fn action_xml(id: &str) -> Option<&'static str> {
         "snap-right" => r#"<action name="SnapToEdge" direction="right" combine="yes" />"#,
         "snap-up" => r#"<action name="SnapToEdge" direction="up" combine="yes" />"#,
         "snap-down" => r#"<action name="SnapToEdge" direction="down" combine="yes" />"#,
+        "magnifier" => r#"<action name="ToggleMagnify" />"#,
+        "zoom-in" => r#"<action name="ZoomIn" />"#,
+        "zoom-out" => r#"<action name="ZoomOut" />"#,
+        "speech" => r#"<action name="Execute" command="jantar-shell msg speech-toggle" />"#,
+        "speak-status" => r#"<action name="Execute" command="jantar-shell msg speak-status" />"#,
         _ => return None,
     })
 }
@@ -596,6 +620,20 @@ mod tests {
         assert!(rc.contains("<naturalScroll>yes</naturalScroll>"));
         assert!(rc.contains("<scrollFactor>2.00</scrollFactor>"));
         assert!(jantar_config::parse("[input.mouse]\nspeed = 2.0\n").is_err());
+    }
+
+    #[test]
+    fn the_magnifier_and_high_contrast() {
+        let rc = render_rc(SHIPPED, &Config::default());
+        assert!(rc.contains("<width>400</width>") && rc.contains("<initScale>2.00</initScale>"));
+        assert!(rc.contains("<keybind key=\"W-m\"><action name=\"ToggleMagnify\" /></keybind>"));
+        let full = config("[accessibility.magnifier]\nfull_screen = true\nzoom = 350\n");
+        let rc = render_rc(SHIPPED, &full);
+        assert!(rc.contains("<height>-1</height>") && rc.contains("<initScale>3.50</initScale>"));
+        assert!(render_themerc(&Config::default()).contains("border.width: 1\n"));
+        let look = render_themerc(&config("[accessibility]\nhigh_contrast = true\n"));
+        assert!(look.contains("\nborder.width: 3\n"));
+        assert!(look.contains("window.active.border.color: #ffd800\n"));
     }
 
     #[test]

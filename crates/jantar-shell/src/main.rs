@@ -46,6 +46,7 @@ mod shell;
 mod sleep;
 mod slideshow;
 mod spawn;
+mod speech;
 mod timechange;
 mod toplevels;
 mod tr;

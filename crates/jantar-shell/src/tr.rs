@@ -5,6 +5,16 @@ pub use jantar_config::Lang;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Msg {
+    SpeechOn,
+    SpeechOff,
+    SpeakMenu,
+    SpeakRun,
+    SpeakNothing,
+    SpeakNoWindow,
+    SpeakDesktop,
+    SpeakMuted,
+    SpeakBrightness,
+    SpeakLocked,
     DesktopSettings,
     AddTile,
     TileSize,
@@ -215,6 +225,16 @@ pub enum Msg {
 pub fn tr(lang: Lang, msg: Msg) -> &'static str {
     use Msg::*;
     lang.pick(match msg {
+        SpeechOn => ["Mowa włączona", "Speech on", "Sprachausgabe ein", "Voz activada", "Kalba įjungta", "Runa ieslēgta", "Kõne sees", "Tale på", "Voix activée"],
+        SpeechOff => ["Mowa wyłączona", "Speech off", "Sprachausgabe aus", "Voz desactivada", "Kalba išjungta", "Runa izslēgta", "Kõne väljas", "Tale av", "Voix désactivée"],
+        SpeakMenu => ["Menu programów", "Application menu", "Anwendungsmenü", "Menú de aplicaciones", "Programų meniu", "Programmu izvēlne", "Rakenduste menüü", "Programmeny", "Menu des applications"],
+        SpeakRun => ["Uruchom program, wpisz nazwę", "Run a program, type its name", "Programm starten, Namen eingeben", "Ejecutar un programa, escribe el nombre", "Paleisti programą, įrašykite pavadinimą", "Palaist programmu, ierakstiet nosaukumu", "Käivita programm, kirjuta nimi", "Kjør et program, skriv navnet", "Lancer un programme, saisissez son nom"],
+        SpeakNothing => ["Nic nie znaleziono", "Nothing found", "Nichts gefunden", "No se encontró nada", "Nieko nerasta", "Nekas nav atrasts", "Midagi ei leitud", "Ingenting funnet", "Aucun résultat"],
+        SpeakNoWindow => ["Brak okien", "No window", "Kein Fenster", "Ninguna ventana", "Langų nėra", "Nav logu", "Aknaid pole", "Ingen vinduer", "Aucune fenêtre"],
+        SpeakDesktop => ["Pulpit {}", "Desktop {}", "Arbeitsfläche {}", "Escritorio {}", "Darbalaukis {}", "Darbvirsma {}", "Töölaud {}", "Skrivebord {}", "Bureau {}"],
+        SpeakMuted => ["Dźwięk wyciszony", "Sound muted", "Ton stumm", "Sonido silenciado", "Garsas nutildytas", "Skaņa izslēgta", "Heli vaigistatud", "Lyden er dempet", "Son coupé"],
+        SpeakBrightness => ["Jasność", "Brightness", "Helligkeit", "Brillo", "Ryškumas", "Spilgtums", "Heledus", "Lysstyrke", "Luminosité"],
+        SpeakLocked => ["Ekran zablokowany, wpisz hasło", "Screen locked, type your password", "Bildschirm gesperrt, Passwort eingeben", "Pantalla bloqueada, escribe tu contraseña", "Ekranas užrakintas, įveskite slaptažodį", "Ekrāns bloķēts, ievadiet paroli", "Ekraan lukus, sisesta parool", "Skjermen er låst, skriv passordet", "Écran verrouillé, saisissez votre mot de passe"],
         DesktopSettings => [
             "Ustawienia pulpitu…",
             "Desktop settings…",

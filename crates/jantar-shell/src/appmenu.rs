@@ -514,6 +514,22 @@ impl AppMenu {
         None
     }
 
+    /// What is chosen now, in words: the question asked, or the program and its place.
+    pub fn spoken(&self) -> String {
+        if let Some(action) = self.confirm {
+            return tr::tr(self.lang, action.question().0).to_owned();
+        }
+        match self.shown.get(self.selected) {
+            Some(&i) => format!(
+                "{}, {}/{}",
+                self.apps[i].entry.name,
+                self.selected + 1,
+                self.shown.len()
+            ),
+            None => tr::tr(self.lang, Msg::SpeakNothing).to_owned(),
+        }
+    }
+
     fn draw(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, icons: &mut Icons) {
         if !self.configured {
             return;

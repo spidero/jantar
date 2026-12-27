@@ -76,6 +76,10 @@ pub fn run(path: PathBuf, lang: Lang) -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
+    // The larger text of the accessibility page.
+    let scale = jantar_config::default_path()
+        .and_then(|p| jantar_config::load(&p).ok())
+        .map_or(1.0, |l| l.config.accessibility.text_scale.get() as f32 / 100.0);
     let window = iced::window::Settings {
         size: iced::Size::new(540.0, 560.0),
         min_size: Some(iced::Size::new(420.0, 380.0)),
@@ -91,6 +95,7 @@ pub fn run(path: PathBuf, lang: Lang) -> ExitCode {
         FileInfo::view,
     )
     .title(FileInfo::title)
+    .scale_factor(move |_| scale)
     .window(window)
     .run();
     match result {
