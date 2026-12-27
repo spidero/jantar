@@ -13,6 +13,9 @@ use crate::tr::{Msg, tr};
 /// Minutes offered; one written by hand shows too.
 const AFTER: [u32; 9] = [0, 1, 2, 3, 5, 10, 15, 30, 60];
 
+/// Turns the kiosk off from another computer (`kiosk.rs` of jantar-shell).
+const OFF: &str = "jantar-shell kiosk --off";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shows {
     Page,
@@ -186,6 +189,10 @@ impl KioskPage {
             text(t(Msg::KioskConfirm)).size(20).style(text::danger),
             text(t(Msg::KioskConfirmText).replace("{}", &self.account)).style(text::danger),
             text(t(Msg::KioskRuns).replace("{}", starts)).size(13),
+            text(t(Msg::KioskHowOff)).style(text::danger),
+            text(t(Msg::KioskOffSsh).replace("{}", &self.account)).size(14),
+            text(OFF).size(14).font(iced::Font::MONOSPACE),
+            text(t(Msg::KioskOffRestart)).size(14),
             row![
                 button(text(t(Msg::KioskYes)))
                     .style(button::danger)

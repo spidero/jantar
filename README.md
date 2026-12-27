@@ -358,7 +358,12 @@ Session=kiosk-jantar
 Relogin=true
 ```
 
-There is no way out of the session at the computer itself, so set up SSH first. The rest is outside
+There is no way out of the session at the computer itself, so set up SSH first. To turn the kiosk off, log in
+to the kiosk's account through SSH and run `jantar-shell kiosk --off`: it ends the session, which does not start
+again. With automatic login, delete `/etc/sddm.conf.d/kiosk.conf` first and restart the computer afterwards.
+Without automatic login, restarting the computer brings the login screen, where another session can be chosen.
+
+The rest is outside
 Jantar and up to you:
 
 - **Magic SysRq.** On some systems (Debian among them) Alt+SysRq+R gives Ctrl+Alt+F1…F12 back, and with

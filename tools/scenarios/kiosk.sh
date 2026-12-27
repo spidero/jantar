@@ -137,10 +137,14 @@ sleep 5
 check "started again when the visitor left" '[[ $(pages) == 2 && $(pgrep -fc "^sleep 1000") == 1 ]]'
 sleep 6
 check "and only once" '[[ $(pages) == 2 ]]'
-kill "$SESSION"
+# From another computer through SSH: nothing of the session in the environment.
+env -u WAYLAND_DISPLAY jantar-shell kiosk --off >"$OUT/kiosk-off.log" 2>&1
+sleep 2
+check "turned off from outside: the session ends" '! kill -0 "$SESSION" 2>/dev/null && grep -q "session was ended" "$OUT/kiosk-off.log"'
+timeout 10 jantar-kiosk >"$OUT/kiosk-off.log" 2>&1
+check "and does not start again" 'grep -q "the kiosk is off" "$OUT/kiosk-off.log"'
 wait "$SESSION" 2>/dev/null
 SESSION=
-sleep 1.5
 check "nothing left of it" '! pgrep -f "^jantar-shell kiosk" >/dev/null && ! pgrep -f "^sleep 1000" >/dev/null'
 cp "$SCRATCH/state/jantar/jantar-kiosk.log" "$OUT/kiosk-idle.log"
 

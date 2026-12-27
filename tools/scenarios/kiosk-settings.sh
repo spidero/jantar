@@ -53,10 +53,10 @@ shot "$D/kiosk-page-2-url.png"
 click 483 534 # turn on kiosk mode: only a warning
 shot "$D/kiosk-page-2-warning.png"
 check "a warning first, nothing written" '! grep -q enabled "$TOML" && ! "$BIN" kiosk --check 2>/dev/null'
-click 638 318 # Cancel
+click 638 476 # Cancel
 check "cancelled: still off" '! grep -q enabled "$TOML"'
 click 483 534
-click 543 318 # Turn on
+click 543 476 # Turn on
 check "confirmed: on, the session would start" 'grep -q "^enabled = true" "$TOML" && "$BIN" kiosk --check'
 shot "$D/kiosk-page-2-on.png"
 click 483 361 # the private window

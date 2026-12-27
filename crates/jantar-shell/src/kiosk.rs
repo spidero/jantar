@@ -16,7 +16,8 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use jantar_config::edit::ConfigDoc;
+use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
 /// The pause before the program is started again; doubled every time it ends at once.
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
@@ -30,8 +31,9 @@ pub fn main(args: &[String]) -> ExitCode {
     let check = match args {
         [] => false,
         [arg] if arg == "--check" => true,
+        [arg] if arg == "--off" => return turn_off(),
         _ => {
-            eprintln!("usage: jantar-shell kiosk [--check]");
+            eprintln!("usage: jantar-shell kiosk [--check | --off]");
             return ExitCode::from(2);
         }
     };
@@ -52,6 +54,53 @@ pub fn main(args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     run(words)
+}
+
+/// `--off`, from another computer through SSH: the kiosk does not start any more, and the
+/// session that runs ends.
+fn turn_off() -> ExitCode {
+    let off = jantar_config::default_path()
+        .ok_or_else(|| "HOME not set".to_owned())
+        .and_then(|path| ConfigDoc::load(&path))
+        .and_then(|mut doc| doc.change(|d| d.set(&["kiosk", "enabled"], false)));
+    if let Err(e) = off {
+        eprintln!("jantar-shell kiosk: {e}");
+        return ExitCode::FAILURE;
+    }
+    println!("The kiosk is off.");
+    let sessions = kiosk_compositors();
+    for &pid in &sessions {
+        if let Err(e) = kill_process(pid, Signal::TERM) {
+            eprintln!("jantar-shell kiosk: cannot end its session: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    if !sessions.is_empty() {
+        println!("Its session was ended.");
+    }
+    ExitCode::SUCCESS
+}
+
+/// The compositors of this user's kiosk sessions; the normal session's is left alone.
+fn kiosk_compositors() -> Vec<Pid> {
+    let Ok(processes) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    processes
+        .flatten()
+        .filter_map(|p| {
+            let pid = Pid::from_raw(p.file_name().to_str()?.parse().ok()?)?;
+            let name = std::fs::read(p.path().join("comm")).ok()?;
+            // Only this user's can be read.
+            let environ = std::fs::read(p.path().join("environ")).ok()?;
+            (name == b"labwc\n" && of_kiosk(&environ)).then_some(pid)
+        })
+        .collect()
+}
+
+/// Whether a process's environment is that of a kiosk session.
+fn of_kiosk(environ: &[u8]) -> bool {
+    environ.split(|&b| b == 0).any(|v| v == b"JANTAR_KIOSK=1")
 }
 
 fn settings() -> Result<jantar_config::Kiosk, String> {
@@ -336,6 +385,12 @@ mod tests {
         drop(theirs);
         assert!(waiting.join().is_ok());
         Ok(())
+    }
+
+    #[test]
+    fn knows_a_kiosk_session() {
+        assert!(of_kiosk(b"HOME=/home/a\0JANTAR_KIOSK=1\0"));
+        assert!(!of_kiosk(b"HOME=/home/a\0XJANTAR_KIOSK=1\0JANTAR_KIOSK=\0"));
     }
 
     #[test]
