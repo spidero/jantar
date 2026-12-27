@@ -33,7 +33,7 @@ use smithay_client_toolkit::{
             globals::GlobalList,
             protocol::{
                 wl_data_device::WlDataDevice, wl_data_device_manager::DndAction,
-                wl_data_source::WlDataSource, wl_seat::WlSeat,
+                wl_data_source::WlDataSource, wl_seat::WlSeat, wl_surface::WlSurface,
             },
         },
     },
@@ -44,6 +44,7 @@ use crate::app::App;
 use crate::archive::{Format, Pick};
 use crate::draw::Hit;
 use crate::ops::Kind;
+use crate::panel::Entry;
 
 const URI_LIST: &str = "text/uri-list";
 /// Files on the clipboard as GTK file managers put them: "copy" or "cut", then URIs.
@@ -78,8 +79,18 @@ struct Clip {
     cut: bool,
 }
 
+/// The label beside the pointer during a drag, gone with it.
+struct Label(WlSurface);
+
+impl Drop for Label {
+    fn drop(&mut self) {
+        self.0.destroy();
+    }
+}
+
 struct Outgoing {
     source: DragSource,
+    _label: Label,
     files: Vec<PathBuf>,
     /// Dragged out of an archive: `files` are where they will be taken out to.
     arc: Option<ArcDrag>,
@@ -174,9 +185,15 @@ fn preferred(files: &[PathBuf], dir: &Path) -> DndAction {
 }
 
 impl App {
-    /// Start dragging `files` out, from the press with `serial`; out of an archive
-    /// with `arc` (only copied then).
-    pub(crate) fn dnd_start(&mut self, files: Vec<PathBuf>, serial: u32, arc: Option<ArcDrag>) {
+    /// Start dragging `files` out, from the press with `serial` on `entry` of `panel`;
+    /// out of an archive with `arc` (only copied then).
+    pub(crate) fn dnd_start(
+        &mut self,
+        files: Vec<PathBuf>,
+        (panel, entry): (usize, &Entry),
+        serial: u32,
+        arc: Option<ArcDrag>,
+    ) {
         let (Some(manager), Some(device)) = (&self.dnd.manager, &self.dnd.device) else {
             return;
         };
@@ -192,11 +209,18 @@ impl App {
                 DndAction::Copy | DndAction::Move
             },
         );
-        source.start_drag(device, self.window.wl_surface(), None, serial);
+        let label = Label(self.compositor.create_surface(&self.qh));
+        source.start_drag(device, self.window.wl_surface(), Some(&label.0), serial);
+        self.draw_drag_label(&label.0, panel, entry, files.len());
         log::debug!("drag and drop: dragging {} file(s)", files.len());
         // A drag left before is over: nobody waits for its files any more.
         self.dnd.waiting.clear();
-        self.dnd.outgoing = Some(Outgoing { source, files, arc });
+        self.dnd.outgoing = Some(Outgoing {
+            source,
+            _label: label,
+            files,
+            arc,
+        });
     }
 
     /// A program asked for the files of a drag out of an archive: send their list once
