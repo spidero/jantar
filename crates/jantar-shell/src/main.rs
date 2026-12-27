@@ -20,6 +20,7 @@ mod fit;
 mod flash;
 mod heap;
 mod idle;
+mod inhibit;
 mod ipc;
 mod kiosk;
 mod labwc;

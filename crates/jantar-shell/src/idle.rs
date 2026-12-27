@@ -3,7 +3,8 @@
 //! so the shell sleeps meanwhile). The screens come back on with the first use.
 //!
 //! The notifications respect idle inhibitors: a video player that asks to keep the
-//! screen on holds both back.
+//! screen on holds both back. So does a program that asks logind (see `inhibit`): the
+//! notifications still come then, and are not acted on.
 
 use jantar_config::Power;
 use smithay_client_toolkit::reexports::{
@@ -59,6 +60,8 @@ pub struct Idle {
     armed: Option<(u32, u32, u32)>,
     /// The screens were turned off here and not yet back on.
     off: bool,
+    /// A program asked logind to keep the computer from going idle.
+    pub inhibited: bool,
 }
 
 impl Idle {
@@ -73,6 +76,7 @@ impl Idle {
             notifications: Vec::new(),
             armed: None,
             off: false,
+            inhibited: false,
         }
     }
 
@@ -127,6 +131,11 @@ impl Idle {
             n.destroy();
         }
         self.armed = None;
+    }
+
+    /// Whether the screens were turned off here.
+    pub fn is_off(&self) -> bool {
+        self.off
     }
 
     /// Turn every screen off.

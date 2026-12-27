@@ -1,0 +1,10 @@
+#!/bin/sh
+# The installer from the desktop icon and the menu. While it runs, no screensaver covers its
+# progress, the screens stay on and the computer does not go to sleep; that ends with it.
+# Without systemd-inhibit's lock it starts all the same.
+
+if systemd-inhibit --what=idle:sleep true 2>/dev/null; then
+    exec systemd-inhibit --what=idle:sleep --who="Install Jantar" --why="The system is being installed" \
+        calamares-install-debian "$@"
+fi
+exec calamares-install-debian "$@"
