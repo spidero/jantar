@@ -324,6 +324,39 @@ Optional per-user files:
 | `~/.config/jantar/autostart` | shell script run at login, e.g. `wlr-randr --output eDP-1 --scale 1.25` |
 | `~/.config/jantar/labwc/` | your own labwc configuration (start from a copy of `/usr/share/jantar/labwc`) |
 
+### Kiosk: a single program
+
+The session "Jantar Kiosk" on the login screen shows one program on the whole screen: no panel, desktop,
+shortcuts or screen lock, and Ctrl+Alt+F1…F12 do not switch to a console. The program is started again
+whenever it ends. Set it in `jantar.toml` of the kiosk's user:
+
+```toml
+[kiosk]
+command = "firefox --kiosk --private-window https://example.org"
+```
+
+To start it with the computer, give the kiosk a user of its own without administrator rights and let
+SDDM log it in, in `/etc/sddm.conf.d/kiosk.conf`:
+
+```ini
+[Autologin]
+User=kiosk
+Session=kiosk-jantar
+Relogin=true
+```
+
+There is no way out of the session at the computer itself, so set up SSH first. The rest is outside
+Jantar and up to you:
+
+- **Magic SysRq.** On some systems (Debian among them) Alt+SysRq+R gives Ctrl+Alt+F1…F12 back, and with
+  them a console that asks for a login. Turn it off with `kernel.sysrq = 0` in
+  `/etc/sysctl.d/90-kiosk.conf`, then restart the computer.
+- **Restarting the computer.** Whoever can reach the power button or a USB port can start another
+  system or change the boot options: set passwords for the firmware and for GRUB.
+- **The program itself.** A browser may still open files or other pages; limit it with its own policies.
+
+The log is `~/.local/state/jantar/jantar-kiosk.log`.
+
 ### Programs started at login
 
 The session starts the XDG autostart programs, as other desktops do: the entries in

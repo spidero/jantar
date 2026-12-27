@@ -1,0 +1,10 @@
+#!/bin/sh
+# Start the "Jantar Kiosk" session: the program of [kiosk] in jantar.toml on the whole screen,
+# without the panel, the desktop and the shortcuts (jantar-session does the rest).
+
+here=$(dirname "$(readlink -f "$0")")
+# Without a program there would be only an empty screen and no way out of it.
+"$here/jantar-shell" kiosk --check || exit 1
+
+export JANTAR_KIOSK=1
+exec "$here/jantar-session" "$@"

@@ -12,6 +12,9 @@
 //! The directory is `$XDG_RUNTIME_DIR/jantar/labwc` (or `$JANTAR_LABWC_DIR`): `rc.xml`,
 //! `environment` and `themerc-override` are written, the other shipped files are links to
 //! the shipped ones.
+//!
+//! In the kiosk session (`JANTAR_KIOSK`, see `kiosk.rs`) no shortcuts are written, and the
+//! keys that switch to another console are taken off the keyboard.
 
 use std::fs;
 use std::io;
@@ -22,6 +25,17 @@ use jantar_config::{Color, Config, DesktopKeys, Desktops, Keys, TitleAlign, WIND
 
 /// Set by jantar-session when labwc runs on the generated configuration.
 const SHIPPED_ENV: &str = "JANTAR_LABWC_SHIPPED";
+
+/// Set by jantar-kiosk: the session of a single program.
+const KIOSK_ENV: &str = "JANTAR_KIOSK";
+
+/// The xkb option without Ctrl+Alt+F1…F12: labwc has no setting of its own against
+/// switching to another console.
+const NO_CONSOLE_KEYS: &str = "srvrkeys:none";
+
+fn is_kiosk() -> bool {
+    std::env::var_os(KIOSK_ENV).is_some_and(|s| !s.is_empty())
+}
 
 /// `jantar-shell labwc-config`: write the configuration and print its directory.
 pub fn main(args: &[String]) -> ExitCode {
@@ -37,7 +51,7 @@ pub fn main(args: &[String]) -> ExitCode {
     let config = jantar_config::default_path()
         .and_then(|p| crate::read_config(&p).ok())
         .unwrap_or_default();
-    match write(&config, &shipped, &dir) {
+    match write(&config, &shipped, &dir, is_kiosk()) {
         Ok(_) => {
             println!("{}", dir.display());
             ExitCode::SUCCESS
@@ -55,7 +69,7 @@ pub fn sync(config: &Config) -> bool {
     let (Some(shipped), Some(dir)) = (shipped_dir(), dir()) else {
         return false;
     };
-    match write(config, &shipped, &dir) {
+    match write(config, &shipped, &dir, is_kiosk()) {
         Ok(changed) => changed,
         Err(e) => {
             log::warn!("labwc configuration {}: {e}", dir.display());
@@ -85,12 +99,19 @@ fn dir() -> Option<PathBuf> {
 const WRITTEN: [&str; 3] = ["rc.xml", "environment", "themerc-override"];
 
 /// Write `dir` from `shipped` and `config`; true when a written file changed.
-fn write(config: &Config, shipped: &Path, dir: &Path) -> io::Result<bool> {
+fn write(config: &Config, shipped: &Path, dir: &Path, kiosk: bool) -> io::Result<bool> {
     let template = fs::read_to_string(shipped.join("rc.xml"))?;
-    let rc = render_rc(&template, config);
+    let (rc, environment) = if kiosk {
+        (
+            render_kiosk_rc(&template, config),
+            render_kiosk_environment(config),
+        )
+    } else {
+        (render_rc(&template, config), render_environment(config))
+    };
     fs::create_dir_all(dir)?;
     let mut changed = replace(&dir.join("rc.xml"), &rc)?;
-    changed |= replace(&dir.join("environment"), &render_environment(config))?;
+    changed |= replace(&dir.join("environment"), &environment)?;
     changed |= replace(&dir.join("themerc-override"), &render_themerc(config))?;
     let shipped = fs::canonicalize(shipped)?;
     for entry in fs::read_dir(&shipped)? {
@@ -125,6 +146,22 @@ fn replace(path: &Path, text: &str) -> io::Result<bool> {
 /// bindings come first in `<keyboard>`: a binding of the shipped file with the same key
 /// comes later and wins (the test configuration's quake key runs a build).
 fn render_rc(template: &str, config: &Config) -> String {
+    let mut bindings = keybinds(&config.keys, config.term.quake.key.as_str());
+    bindings.push_str(&desktop_keybinds(&config.desktops));
+    let mut rc = fill_rc(template, config, &bindings);
+    if let Some(at) = rc.find("</labwc_config>") {
+        rc.insert_str(at, &desktops_section(&config.desktops));
+    }
+    rc
+}
+
+/// The kiosk's `rc.xml`: the keyboard, mouse and window settings, no shortcuts and desktops.
+fn render_kiosk_rc(template: &str, config: &Config) -> String {
+    fill_rc(template, config, "")
+}
+
+/// `template` with the settings both sessions share and `bindings` in `<keyboard>`.
+fn fill_rc(template: &str, config: &Config, bindings: &str) -> String {
     let mut rc = template.to_owned();
     let k = &config.keyboard;
     let mut settings = format!(
@@ -133,8 +170,7 @@ fn render_rc(template: &str, config: &Config) -> String {
         k.repeat_delay.get(),
         k.repeat_rate.get(),
     );
-    settings.push_str(&keybinds(&config.keys, config.term.quake.key.as_str()));
-    settings.push_str(&desktop_keybinds(&config.desktops));
+    settings.push_str(bindings);
     if let Some(at) = rc.find("<keyboard>") {
         // The newline after <keyboard> is part of the replacement.
         let end = at + "<keyboard>".len() + usize::from(rc[at + "<keyboard>".len()..].starts_with('\n'));
@@ -150,9 +186,6 @@ fn render_rc(template: &str, config: &Config) -> String {
                 rc.insert_str(at, &format!("{theme}\n  "));
             }
         }
-    }
-    if let Some(at) = rc.find("</labwc_config>") {
-        rc.insert_str(at, &desktops_section(&config.desktops));
     }
     if let Some(at) = rc.find("</labwc_config>") {
         rc.insert_str(at, &libinput_section(&config.input));
@@ -434,6 +467,17 @@ fn render_environment(config: &Config) -> String {
     environment_text(config, cursor_theme(config))
 }
 
+/// [`render_environment`] without the keys that switch to another console.
+fn render_kiosk_environment(config: &Config) -> String {
+    let mut text = render_environment(config);
+    let key = "XKB_DEFAULT_OPTIONS=";
+    if let Some(start) = text.find(key) {
+        let end = text[start..].find('\n').map_or(text.len(), |n| start + n);
+        text.insert_str(end, &format!(",{NO_CONSOLE_KEYS}"));
+    }
+    text
+}
+
 fn environment_text(config: &Config, cursor_theme: Option<&str>) -> String {
     let k = &config.keyboard;
     let value = |own: &str, system: &str| {
@@ -635,6 +679,32 @@ mod tests {
     }
 
     #[test]
+    fn the_kiosk_has_no_shortcuts() {
+        const KIOSK: &str = include_str!("../../../dist/labwc-kiosk/rc.xml");
+        let c = config("[keyboard]\nnumlock = false\n[[keys.custom]]\nkey = \"W-f\"\ncommand = \"foot\"\n");
+        let rc = render_kiosk_rc(KIOSK, &c);
+        // One binding that does nothing: with none labwc loads its own (Alt+F4, a terminal...).
+        assert_eq!(rc.matches("<keybind ").count(), 1);
+        assert!(rc.contains("<mousebind "));
+        assert!(!rc.contains("Execute"));
+        assert!(!rc.contains("ShowMenu"));
+        assert!(!rc.contains("<desktops>"));
+        // The keyboard and the mouse still follow jantar.toml.
+        assert!(rc.contains("<numlock>off</numlock>"));
+        assert!(rc.contains("<libinput>"));
+        assert_eq!(rc.matches("<keyboard>").count(), 1);
+    }
+
+    #[test]
+    fn the_kiosk_cannot_switch_consoles() {
+        let env = render_kiosk_environment(&Config::default());
+        assert!(env.contains("XKB_DEFAULT_OPTIONS=$JANTAR_SYSTEM_XKB_OPTIONS,srvrkeys:none\n"));
+        let env = render_kiosk_environment(&config("[keyboard]\noptions = \"caps:escape\"\n"));
+        assert!(env.contains("XKB_DEFAULT_OPTIONS=caps:escape,srvrkeys:none\n"));
+        assert!(!render_environment(&Config::default()).contains("srvrkeys"));
+    }
+
+    #[test]
     fn environment_has_the_cursor() {
         let c = config("[cursor]\ntheme = \"Adwaita\"\nsize = 32\n");
         let env = environment_text(&c, Some("Adwaita"));
@@ -658,11 +728,21 @@ mod tests {
         fs::write(shipped.join("rc.xml"), SHIPPED)?;
         fs::write(shipped.join("menu.xml"), "<menu/>")?;
         let c = Config::default();
-        assert!(write(&c, &shipped, &out)?);
-        assert!(!write(&c, &shipped, &out)?);
+        assert!(write(&c, &shipped, &out, false)?);
+        assert!(!write(&c, &shipped, &out, false)?);
         assert_eq!(fs::read_to_string(out.join("menu.xml"))?, "<menu/>");
-        assert!(write(&config("[keyboard]\nnumlock = false\n"), &shipped, &out)?);
-        assert!(write(&config("[theme]\nscheme = \"dark\"\n"), &shipped, &out)?);
+        assert!(write(
+            &config("[keyboard]\nnumlock = false\n"),
+            &shipped,
+            &out,
+            false
+        )?);
+        assert!(write(
+            &config("[theme]\nscheme = \"dark\"\n"),
+            &shipped,
+            &out,
+            false
+        )?);
         assert!(fs::read_to_string(out.join("themerc-override"))?.contains("#232529"));
         fs::remove_dir_all(&root)
     }

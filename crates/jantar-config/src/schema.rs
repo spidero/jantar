@@ -27,6 +27,8 @@ pub struct Config {
     pub screensaver: Screensaver,
     /// `[screenshot]`: what Shift+Print (`screenshot-area`) opens.
     pub screenshot: Screenshot,
+    /// `[kiosk]`: the only program of the "Jantar Kiosk" session.
+    pub kiosk: Kiosk,
     pub keyboard: Keyboard,
     /// `[input]`: mice and touchpads (written into labwc's configuration).
     pub input: Input,
@@ -275,6 +277,7 @@ impl Default for Config {
             night_light: NightLight::default(),
             screensaver: Screensaver::default(),
             screenshot: Screenshot::default(),
+            kiosk: Kiosk::default(),
             keyboard: Keyboard::default(),
             input: Input::default(),
             desktops: Desktops::default(),
@@ -856,6 +859,18 @@ pub struct Screenshot {
     pub editor: ScreenshotEditor,
     /// The command started for `editor = "command"` (split into words like a `.desktop`
     /// file's `Exec`, without a shell).
+    pub command: String,
+}
+
+// ---------------------------------------------------------------- kiosk
+
+/// `[kiosk]`: the "Jantar Kiosk" session, one program on the whole screen without the panel,
+/// the desktop and the shortcuts. The normal session does not read it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Kiosk {
+    /// The program, started again whenever it ends (split into words like a `.desktop`
+    /// file's `Exec`, without a shell). Empty: the session does not start.
     pub command: String,
 }
 

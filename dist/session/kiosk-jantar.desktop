@@ -1,0 +1,8 @@
+[Desktop Entry]
+# The file's name comes after jantar.desktop: SDDM offers the first session to a new user.
+Name=Jantar Kiosk
+Comment=One program on the whole screen ([kiosk] in jantar.toml)
+Exec=jantar-kiosk
+TryExec=jantar-kiosk
+Type=Application
+DesktopNames=jantar;wlroots

@@ -84,6 +84,7 @@ cp -a %{staging}/. %{buildroot}/
 /usr/bin/jantar-lock
 %config(noreplace) /etc/pam.d/jantar-lock
 /usr/bin/jantar-session
+/usr/bin/jantar-kiosk
 /usr/share/applications/jantar-settings.desktop
 /usr/share/applications/jantar-term.desktop
 /usr/share/icons/hicolor/scalable/apps/jantar.svg
@@ -92,6 +93,7 @@ cp -a %{staging}/. %{buildroot}/
 # In a package of its own.
 %exclude /usr/share/jantar/plugins/remote
 /usr/share/wayland-sessions/jantar.desktop
+/usr/share/wayland-sessions/kiosk-jantar.desktop
 /usr/share/sddm/themes/jantar/
 /usr/share/xdg-desktop-portal/jantar-portals.conf
 
