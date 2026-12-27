@@ -1638,6 +1638,9 @@ impl App {
                     .on_toggle_maybe(idle.then_some(|on| Message::Time(datetime_page::Message::Ntp(on)))),
             );
         }
+        if let (true, Some(server)) = (state.ntp, &state.server) {
+            col = col.push(labeled(t(Msg::TimeServer), self.time_server(server)));
+        }
         if !state.ntp {
             let set = button(text(t(Msg::TimeSet)))
                 .on_press_maybe(idle.then_some(Message::Time(datetime_page::Message::SetTime)));
@@ -1659,6 +1662,63 @@ impl App {
         }
         col.push(text(t(Msg::TimeHelp)).size(12).style(text::secondary))
             .into()
+    }
+
+    /// The field for a time server of one's own, and which one is in use.
+    fn time_server<'a>(&'a self, server: &'a crate::time_server::Server) -> Element<'a, Message> {
+        use datetime_page::{Message as Time, ServerError};
+        let t = |m| tr(self.lang, m);
+        let time = &self.time;
+        let idle = !time.busy;
+        let first = server.system.first().map_or("", String::as_str);
+        let entry = row![
+            text_input(first, &time.server_text)
+                .on_input(|s| Message::Time(Time::ServerText(s)))
+                .on_submit(Message::Time(Time::SetServer))
+                .width(220),
+            button(text(t(Msg::TimeSet))).on_press_maybe(idle.then_some(Message::Time(Time::SetServer))),
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
+        let mut col = column![entry].spacing(8);
+        if !server.own.is_empty() {
+            col = col.push(
+                button(text(t(Msg::TimeServerDefault)).size(13))
+                    .style(button::secondary)
+                    .on_press_maybe(idle.then_some(Message::Time(Time::ResetServer))),
+            );
+        }
+        if let Some(e) = &time.server_error {
+            let words = match e {
+                ServerError::BadName => t(Msg::TimeBadServer),
+                ServerError::NoPkexec => t(Msg::TimeNoPkexec),
+                ServerError::Other(e) => e.as_str(),
+            };
+            col = col.push(text(words).size(13).style(text::danger));
+        }
+        if server.silent {
+            col = col.push(text(t(Msg::TimeServerSilent).replace("{}", &server.own)).size(13));
+        }
+        if let Some(used) = &server.used {
+            col = col.push(text(t(Msg::TimeServerUsed).replace("{}", used)).size(13));
+        }
+        let mut names = server
+            .system
+            .iter()
+            .take(2)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if server.system.len() > 2 {
+            names.push('…');
+        }
+        let help = t(Msg::TimeServerHelp);
+        let help = if names.is_empty() {
+            help.replace(" ({})", "")
+        } else {
+            help.replace("{}", &names)
+        };
+        col.push(text(help).size(12).style(text::secondary)).into()
     }
 
     /// Color scheme and accent.

@@ -33,6 +33,7 @@ mod remote_login;
 mod term_page;
 mod thumbcache;
 mod thumbs;
+mod time_server;
 mod tr;
 mod windows_page;
 

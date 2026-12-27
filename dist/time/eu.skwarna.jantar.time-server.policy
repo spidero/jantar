@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- What the administrator is asked when the settings change the time server (pkexec). -->
+<policyconfig>
+  <vendor>Jantar</vendor>
+  <vendor_url>https://github.com/spidero/jantar</vendor_url>
+  <action id="eu.skwarna.jantar.time-server">
+    <description>Change the time server</description>
+    <message>Changing the time server needs the administrator's password.</message>
+    <message xml:lang="pl">Zmiana serwera czasu wymaga hasła administratora.</message>
+    <message xml:lang="de">Zum Ändern des Zeitservers ist das Administratorpasswort nötig.</message>
+    <message xml:lang="es">Cambiar el servidor de hora requiere la contraseña de administrador.</message>
+    <message xml:lang="lt">Laiko serveriui pakeisti reikia administratoriaus slaptažodžio.</message>
+    <message xml:lang="lv">Lai mainītu laika serveri, vajadzīga administratora parole.</message>
+    <message xml:lang="et">Ajaserveri muutmiseks on vaja administraatori parooli.</message>
+    <message xml:lang="nb">Å endre tidsserveren krever administratorpassordet.</message>
+    <message xml:lang="fr">Changer le serveur de temps demande le mot de passe administrateur.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/share/jantar/time-server</annotate>
+  </action>
+</policyconfig>

@@ -21,6 +21,7 @@ Recommends:     xdg-utils
 Recommends:     grim
 Recommends:     wl-clipboard
 Recommends:     udisks2
+Recommends:     polkit
 Recommends:     breeze-cursor-theme
 # Adwaita-dark: GTK 3 programs with a dark Jantar.
 Recommends:     gnome-themes-extra
@@ -98,6 +99,7 @@ cp -a %{staging}/. %{buildroot}/
 /usr/share/wayland-sessions/kiosk-jantar.desktop
 /usr/share/sddm/themes/jantar/
 /usr/share/xdg-desktop-portal/jantar-portals.conf
+/usr/share/polkit-1/actions/eu.skwarna.jantar.time-server.policy
 
 %files -n jantar-amber
 %license /usr/share/licenses/jantar-amber/LICENSE
