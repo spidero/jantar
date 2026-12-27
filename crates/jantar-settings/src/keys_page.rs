@@ -104,7 +104,7 @@ struct Draft {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {
     label: String,
-    command: String,
+    pub command: String,
 }
 
 impl std::fmt::Display for Pick {
@@ -504,15 +504,18 @@ impl KeysPage {
     }
 }
 
-/// Jantar's actions, then the installed programs (with the command that starts them).
+/// Jantar's actions, then the installed programs.
 fn picks(lang: Lang) -> Vec<Pick> {
-    let mut out: Vec<Pick> = JANTAR_ACTIONS
-        .iter()
-        .map(|(command, msg)| Pick {
-            label: format!("Jantar: {}", tr(lang, *msg)),
-            command: (*command).to_owned(),
-        })
-        .collect();
+    let actions = JANTAR_ACTIONS.iter().map(|(command, msg)| Pick {
+        label: format!("Jantar: {}", tr(lang, *msg)),
+        command: (*command).to_owned(),
+    });
+    actions.chain(programs()).collect()
+}
+
+/// The installed programs with the command that starts them.
+pub fn programs() -> Vec<Pick> {
+    let mut out = Vec::new();
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))

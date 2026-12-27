@@ -52,6 +52,16 @@ impl smithay_client_toolkit::dispatch2::Dispatch2<ExtIdleNotificationV1, Shell> 
     }
 }
 
+/// A minute of the settings in milliseconds. Tests shorten it (JANTAR_IDLE_UNIT_MS=1000:
+/// the settings count in seconds).
+pub fn minute_ms() -> u32 {
+    std::env::var("JANTAR_IDLE_UNIT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&ms| ms > 0)
+        .unwrap_or(60_000)
+}
+
 pub struct Idle {
     notifier: Option<ExtIdleNotifierV1>,
     power: Option<ZwlrOutputPowerManagerV1>,
@@ -96,12 +106,7 @@ impl Idle {
         for n in self.notifications.drain(..) {
             n.destroy();
         }
-        // Tests shorten the minute (JANTAR_IDLE_UNIT_MS=1000: the settings count in seconds).
-        let unit = std::env::var("JANTAR_IDLE_UNIT_MS")
-            .ok()
-            .and_then(|v| v.parse::<u32>().ok())
-            .filter(|&ms| ms > 0)
-            .unwrap_or(60_000);
+        let unit = minute_ms();
         let minutes = |m: u32| m.saturating_mul(unit);
         if want.0 > 0 {
             let n =

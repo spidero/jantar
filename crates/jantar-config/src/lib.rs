@@ -9,6 +9,7 @@
 pub mod edit;
 mod error;
 mod gradient;
+mod kiosk;
 mod locale;
 pub mod plugin_manifest;
 mod schema;
@@ -28,6 +29,7 @@ pub use error::ConfigError;
 pub use gradient::{
     GRADIENT_PRESETS, Gradient, GradientColors, GradientKind, GradientPainter, MAX_GRADIENT_COLORS,
 };
+pub use kiosk::{Browser, KioskError, installed_browsers};
 pub use locale::{Lang, full_date, month_name};
 pub use schema::*;
 pub use term_schemes::{

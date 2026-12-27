@@ -542,7 +542,11 @@ fn kiosk() {
     assert_eq!(Config::default().kiosk.command, "");
     let l = ok("[kiosk]\ncommand = \"firefox --kiosk https://example.org\"\n");
     assert_eq!(l.config.kiosk.command, "firefox --kiosk https://example.org");
-    err("[kiosk]\nurl = \"https://example.org\"\n");
+    let l = ok("[kiosk]\nurl = \"example.org\"\nrestart_after = 5\n");
+    assert!(l.config.kiosk.private && !l.config.kiosk.enabled);
+    assert_eq!(l.config.kiosk.restart_after.get(), 5);
+    err("[kiosk]\nrestart_after = -1\n");
+    err("[kiosk]\naddress = \"https://example.org\"\n");
 }
 
 #[test]

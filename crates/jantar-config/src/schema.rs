@@ -869,12 +869,35 @@ pub struct Screenshot {
 
 /// `[kiosk]`: the "Jantar Kiosk" session, one program on the whole screen without the panel,
 /// the desktop and the shortcuts. The normal session does not read it.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Kiosk {
+    /// The session starts only when this is on: there is no way out of it at the computer.
+    pub enabled: bool,
+    /// A page to show in a browser; comes before `command` (see `kiosk.rs`).
+    pub url: String,
+    /// The browser for it, by its program's name; empty: the first one installed.
+    pub browser: String,
+    /// A private window: nothing a visitor did is left for the next one.
+    pub private: bool,
     /// The program, started again whenever it ends (split into words like a `.desktop`
-    /// file's `Exec`, without a shell). Empty: the session does not start.
+    /// file's `Exec`, without a shell). With `url` empty too the session does not start.
     pub command: String,
+    /// Minutes without use after which the program is started again; 0 = never.
+    pub restart_after: Bounded<0, 1440>,
+}
+
+impl Default for Kiosk {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: String::new(),
+            browser: String::new(),
+            private: true,
+            command: String::new(),
+            restart_after: Bounded::new(0),
+        }
+    }
 }
 
 // ---------------------------------------------------------------- screensaver

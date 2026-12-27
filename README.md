@@ -113,7 +113,7 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   (Breeze at 24 pixels by default) for the desktop and every program.
 - **Remote desktop**: your screen over VNC, in a package of its own (`jantar-remote`) that nothing installs for
   you: [off until you turn it on](docs/plugins.md#remote-desktop-a-package-of-its-own), through SSH by default.
-- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet and a time server of your own, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins, the file manager and accessibility.
+- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet and a time server of your own, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins, the file manager, the kiosk and accessibility.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.
 - **Screensaver:** instead of a black screen, the wallpaper blurred and dimmed with the time and the date,
@@ -336,11 +336,16 @@ Optional per-user files:
 
 The session "Jantar Kiosk" on the login screen shows one program on the whole screen: no panel, desktop,
 shortcuts or screen lock, and Ctrl+Alt+F1…F12 do not switch to a console. The program is started again
-whenever it ends. Set it in `jantar.toml` of the kiosk's user:
+whenever it ends. Set it on the settings' **Kiosk** page, or in `jantar.toml`, of the kiosk's user:
 
 ```toml
 [kiosk]
-command = "firefox --kiosk --private-window https://example.org"
+enabled = true               # the session does not start without it
+url = "https://example.org"  # in the first browser found: Firefox, Chromium, Chrome...
+restart_after = 5            # minutes without use, then from the start again; 0 = never
+# browser = "chromium"       # another browser, by its program's name
+# private = false            # keep cookies and logins (a private window otherwise)
+# command = "foot"           # a program instead of a page (without url)
 ```
 
 To start it with the computer, give the kiosk a user of its own without administrator rights and let
@@ -353,7 +358,12 @@ Session=kiosk-jantar
 Relogin=true
 ```
 
-There is no way out of the session at the computer itself, so set up SSH first. The rest is outside
+There is no way out of the session at the computer itself, so set up SSH first. To turn the kiosk off, log in
+to the kiosk's account through SSH and run `jantar-shell kiosk --off`: it ends the session, which does not start
+again. With automatic login, delete `/etc/sddm.conf.d/kiosk.conf` first and restart the computer afterwards.
+Without automatic login, restarting the computer brings the login screen, where another session can be chosen.
+
+The rest is outside
 Jantar and up to you:
 
 - **Magic SysRq.** On some systems (Debian among them) Alt+SysRq+R gives Ctrl+Alt+F1…F12 back, and with

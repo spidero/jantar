@@ -33,6 +33,7 @@ use crate::displays_page::{self, DisplaysPage};
 use crate::gradient_page::{self, GradientEditor};
 use crate::keyboard_page::{self, KeyboardPage};
 use crate::keys_page::{self, KeysPage};
+use crate::kiosk_page::{self, KioskPage};
 use crate::mouse_page::{self, MousePage};
 use crate::night_page::{self, NightPage};
 use crate::notes_page::{self, NotesPage};
@@ -59,6 +60,7 @@ pub enum Page {
     Wallpaper,
     Displays,
     NightLight,
+    Kiosk,
     Accessibility,
     Notifications,
     Panel,
@@ -108,6 +110,7 @@ pub struct App {
     amber: AmberPage,
     power: PowerPage,
     night: NightPage,
+    kiosk: KioskPage,
     access: AccessibilityPage,
     notes: NotesPage,
     desktops: DesktopsPage,
@@ -232,6 +235,7 @@ pub enum Message {
     SavedShown(u64),
     Power(power_page::Message),
     Night(night_page::Message),
+    Kiosk(kiosk_page::Message),
     Access(accessibility_page::Message),
     Notes(notes_page::Message),
     Desktops(desktops_page::Message),
@@ -388,6 +392,7 @@ impl App {
             amber: AmberPage::default(),
             power: PowerPage::default(),
             night: NightPage::default(),
+            kiosk: KioskPage::default(),
             access: AccessibilityPage::default(),
             notes: NotesPage::default(),
             desktops: DesktopsPage::default(),
@@ -645,6 +650,9 @@ impl App {
                         Message::Monitors,
                     );
                 }
+                if page == Page::Kiosk {
+                    self.kiosk.load();
+                }
                 if page == Page::Accessibility {
                     self.access.look_for_programs();
                 }
@@ -814,6 +822,13 @@ impl App {
             Message::Access(m) => {
                 if let Some(w) = self.access.update(m) {
                     self.write(|d| w.apply(d));
+                }
+            }
+            Message::Kiosk(m) => {
+                match self.kiosk.update(m, &self.config) {
+                    Some(w) => self.write(|d| w.apply(d)),
+                    // No "Saved" beside a question that is not answered yet.
+                    None => self.status = Status::Idle,
                 }
             }
             Message::Notes(m) => {
@@ -1224,6 +1239,7 @@ impl App {
                     (Page::Terminal, Msg::Terminal),
                     (Page::Amber, Msg::AmberPage),
                     (Page::Plugins, Msg::Plugins),
+                    (Page::Kiosk, Msg::Kiosk),
                 ],
             ),
             (
@@ -1271,6 +1287,7 @@ impl App {
             | Page::Keys
             | Page::Power
             | Page::NightLight
+            | Page::Kiosk
             | Page::Accessibility
             | Page::Notifications
             | Page::Desktops => {
@@ -1278,6 +1295,7 @@ impl App {
                     Page::Power => self.power.view(&self.config, self.lang).map(Message::Power),
                     Page::NightLight => self.night.view(&self.config, self.lang).map(Message::Night),
                     Page::Accessibility => self.access.view(&self.config, self.lang).map(Message::Access),
+                    Page::Kiosk => self.kiosk.view(&self.config, self.lang).map(Message::Kiosk),
                     Page::Notifications => self.notes.view(&self.config, self.lang).map(Message::Notes),
                     Page::Desktops => self.desktops.view(&self.config, self.lang).map(Message::Desktops),
                     Page::Keyboard => self.keyboard.view(&self.config, self.lang).map(Message::Keyboard),
@@ -1549,7 +1567,14 @@ impl App {
     /// Saved / the error of the last write.
     fn status_line(&self) -> Element<'_, Message> {
         match &self.status {
-            Status::Saved(_) => text(tr(self.lang, Msg::Saved)).style(text::success),
+            Status::Saved(_) => {
+                let words = if self.page == Page::Kiosk {
+                    Msg::KioskSaved
+                } else {
+                    Msg::Saved
+                };
+                text(tr(self.lang, words)).style(text::success)
+            }
             Status::Error(e) => text(e.clone()).style(text::danger),
             Status::Idle | Status::Field(..) => text(""),
         }

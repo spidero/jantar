@@ -81,7 +81,7 @@ fn main() -> ExitCode {
         None => run(),
         Some(other) => {
             eprintln!(
-                "unknown argument: {other}\nusage: jantar-shell [--check-config [PATH] | msg COMMAND | autostart [--list] | labwc-config | kiosk [--check] | plugin ... | --version]"
+                "unknown argument: {other}\nusage: jantar-shell [--check-config [PATH] | msg COMMAND | autostart [--list] | labwc-config | kiosk [--check | --off] | plugin ... | --version]"
             );
             ExitCode::from(2)
         }
