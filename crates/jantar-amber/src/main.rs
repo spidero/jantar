@@ -18,6 +18,7 @@ mod plugins;
 mod rename;
 mod servers;
 mod state;
+mod sums;
 mod sync;
 mod tr;
 mod viewer;

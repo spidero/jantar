@@ -89,7 +89,7 @@ shot "$D/amber-columns-4-size-narrow.png"
 
 # View > Columns…: the first line is Size; Space hides it.
 keys key F9 sleep 200 key Right key Right key Right sleep 200 \
-    key Down key Down key Down key Down key Down key Down sleep 200 key Return sleep 600
+    key Down key Down key Down key Down key Down key Down key Down key Down sleep 200 key Return sleep 600
 shot "$D/amber-columns-5-dialog.png"
 keys key space sleep 300 key Return sleep 1000
 check "View > Columns hides Size" 'grep -q "^size_column = false" "$CONF"'

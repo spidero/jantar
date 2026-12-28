@@ -129,7 +129,7 @@ check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 keys() { $TI key Shift_L sleep 400 "$@" >>"$D/ti.log" 2>&1; }
 # View (the fourth menu), its seventh line: Columns…
 columns() { keys key F9 sleep 200 key Right key Right key Right sleep 200 \
-    key Down key Down key Down key Down key Down key Down sleep 200 key Return sleep 600; }
+    key Down key Down key Down key Down key Down key Down key Down key Down sleep 200 key Return sleep 600; }
 
 : >"$AL"
 $TI move 5 5 sleep 300 >>"$D/ti.log" 2>&1 # warm up the virtual pointer

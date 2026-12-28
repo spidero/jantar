@@ -83,7 +83,9 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   them the type, size, permissions and owner of the file under the cursor (plugins add more: a song's tags, a
   PDF's pages, a photo's camera, a film's codecs), places and drives also in a menu (Alt+F1), favourite folders (Ctrl+D), finding
   files by name and text (Alt+F7), renaming many at once (Ctrl+M), permissions (Alt+A), the clipboard shared with
-  other programs and dragging both ways. **Archives built in**: zip and tar open like folders (7z and RAR through
+  other programs and dragging both ways. Space marks a folder and counts its size, Ctrl+S filters the list
+  as you type, Alt+T opens a terminal there, Shift+F4 makes an empty file, and Checksums… compares a download
+  with its MD5, SHA-1, SHA-256 or SHA-512 sum. Copies keep tags and access lists. **Archives built in**: zip and tar open like folders (7z and RAR through
   the system's programs), files are taken out, added and deleted, and folders packed and unpacked. **Synchronize
   folders** compares the two panels and copies what you choose, never deleting anything. The path line can be
   typed in, with folders and recent places offered, and its folders are links. Columns are made wider or

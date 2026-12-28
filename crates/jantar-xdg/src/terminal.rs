@@ -27,6 +27,23 @@ pub fn wrap(cmd: &[String]) -> Option<Vec<String>> {
     Some(wrap_with(&term, cmd))
 }
 
+/// A terminal window with the user's shell: `$TERMINAL`, else the first known terminal
+/// installed (Jantar's own the last: elsewhere it is not the system's). None when there
+/// is none.
+pub fn shell() -> Option<Vec<String>> {
+    let term = std::env::var("TERMINAL")
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+        .or_else(|| {
+            KNOWN
+                .iter()
+                .chain(&["jantar-term"])
+                .find(|t| in_path(t))
+                .map(|t| t.to_string())
+        })?;
+    Some(term.split_whitespace().map(str::to_string).collect())
+}
+
 /// How each terminal takes the command to run; `term` is the program and its options,
 /// split on whitespace.
 pub fn wrap_with(term: &str, cmd: &[String]) -> Vec<String> {

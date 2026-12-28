@@ -136,9 +136,9 @@ shot "$D/amber-tools-6-favourites.png"
 keys key Return sleep 500 key ctrl+d sleep 300 key Down sleep 100 key Return sleep 600
 check "Ctrl+D removes it again" 'grep -qE "^favourites = \[ *\]" "$TOML"'
 
-# --- Permissions (File, Change permissions: the last item before Quit) ---
+# --- Permissions (File, Change permissions: above Checksums, which only files have, and Quit) ---
 chmod 644 "$H/Dokumenty/inna.txt"
-perms() { keys key F9 sleep 300 key Up sleep 100 key Up sleep 100 key Return sleep 400 "$@"; }
+perms() { keys key F9 sleep 300 key Up sleep 100 key Up sleep 100 key Up sleep 100 key Return sleep 400 "$@"; }
 to inna
 perms key ctrl+u type "u+x,go-r" sleep 300
 shot "$D/amber-tools-7-perms.png"
@@ -150,7 +150,7 @@ check "a wrong mode changes nothing" '[[ $(stat -c %a "$H/Dokumenty/inna.txt") =
 # A folder with what it holds (Ctrl+Space ticks the box).
 keys key BackSpace sleep 400
 to Kopie
-perms key ctrl+u type "go-rwx" key ctrl+space sleep 200 key Return sleep 600
+keys key F9 sleep 300 key Up sleep 100 key Up sleep 100 key Return sleep 400 key ctrl+u type "go-rwx" key ctrl+space sleep 200 key Return sleep 600
 check "go-rwx inside a folder" \
     '[[ $(stat -c %a "$H/Kopie") == 700 && -z $(find "$H/Kopie" -perm /077) && -n $(ls "$H/Kopie") ]]'
 

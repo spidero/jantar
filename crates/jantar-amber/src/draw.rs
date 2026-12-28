@@ -277,6 +277,8 @@ pub struct Scene<'a> {
     pub state: &'a dyn Fn(Cmd) -> menu::State,
     /// What was typed for the quick search in the active panel.
     pub search: Option<&'a str>,
+    /// The active panel's filter is being typed.
+    pub filtering: bool,
     /// Each side's tabs (their labels) and which one is shown.
     pub tabs: [Vec<String>; 2],
     pub tab: [usize; 2],
@@ -1655,7 +1657,7 @@ fn draw_panel(
             }
         }
         let ss = style(look, lay.px, sub);
-        if show_size && !entry.dir {
+        if show_size && (!entry.dir || panel.dir_size_known(&entry.name)) {
             let size = text.ellipsize(&tr::size(scene.lang, entry.size), &ss, size_w);
             let w = text.measure(&size, &ss).0;
             text.draw(pm, &size, &ss, size_right.saturating_sub(w) as i32, ty, clip);
@@ -1703,8 +1705,20 @@ fn draw_panel(
     let fs = style(look, small, muted);
     let foot = text.ellipsize(&foot, &fs, b.w.saturating_sub(2 * pad));
     let fy = (b.foot_y + (lay.bar.y - b.foot_y).saturating_sub(line_height(small)) / 2) as i32;
-    if let (true, Some(search)) = (active, scene.search) {
+    let filtering = active && scene.filtering;
+    let line = if let (true, Some(search)) = (active, scene.search) {
         // The quick search takes the footer: what was typed so far.
+        Some((format!("{} {search}", tr(lang, Msg::Find)), true))
+    } else if filtering || !panel.filter.is_empty() {
+        // So does the filter: it must be seen that something is left out.
+        Some((
+            format!("{} {}", tr(lang, Msg::FilterLabel), panel.filter),
+            filtering,
+        ))
+    } else {
+        None
+    };
+    if let Some((line, typing)) = line {
         let top = b.foot_y + dp(s, 1.0).max(1);
         fill(
             pm,
@@ -1714,18 +1728,28 @@ fn draw_panel(
             lay.bar.y - top,
             mix(look.bg, look.accent, 0.18),
         );
-        let line = format!("{} {search}", tr(lang, Msg::Find));
         let st = style(look, small, look.fg);
         text.draw(pm, &line, &st, (b.x + pad) as i32, fy, clip);
         let cw = text.measure(&line, &st).0;
-        fill(
-            pm,
-            b.x + pad + cw + dp(s, 2.0),
-            fy as u32,
-            dp(s, 1.5).max(1),
-            line_height(small),
-            look.accent,
-        );
+        if typing {
+            fill(
+                pm,
+                b.x + pad + cw + dp(s, 2.0),
+                fy as u32,
+                dp(s, 1.5).max(1),
+                line_height(small),
+                look.accent,
+            );
+        }
+        if !panel.filter.is_empty() {
+            // How many are shown, of how many.
+            let shown = dirs + files;
+            let of = format!("{shown} / {}", shown + panel.left_out());
+            let w = text.measure(&of, &fs).0;
+            if cw + w + 4 * pad < b.w {
+                text.draw(pm, &of, &fs, (b.x + b.w - pad - w) as i32, fy, clip);
+            }
+        }
     } else {
         text.draw(pm, &foot, &fs, (b.x + pad) as i32, fy, clip);
     }
@@ -2106,7 +2130,13 @@ fn draw_dialog(
             text.draw(pm, &v, &st, (lx + col) as i32, ly as i32, full);
         } else {
             let v = text.ellipsize(l, &st, room);
-            text.draw(pm, &v, &style(look, lay.px, muted), lx as i32, ly as i32, full);
+            // A checksum's verdict must not be missed.
+            let color = match l.chars().next() {
+                Some('✓') => Color::rgb(0x2e, 0x9e, 0x4f),
+                Some('✗') => Color::rgb(0xd0, 0x3a, 0x3a),
+                _ => muted,
+            };
+            text.draw(pm, &v, &style(look, lay.px, color), lx as i32, ly as i32, full);
         }
     }
     ty = lines_y + per_col as u32 * lay.lh;

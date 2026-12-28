@@ -486,7 +486,7 @@ fn put(
             };
             let perms = std::fs::Permissions::from_mode(mode.unwrap_or(0o644) & 0o777);
             let mtime = (meta.1 > 0).then(|| SystemTime::UNIX_EPOCH + Duration::from_secs(meta.1 as u64));
-            w.write_from(src, &to, replace, Some(perms), mtime)?;
+            w.write_from(src, None, &to, replace, Some(perms), mtime)?;
             w.progress.items_done += 1;
             Ok(())
         }

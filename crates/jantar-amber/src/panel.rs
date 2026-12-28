@@ -281,6 +281,13 @@ pub struct Panel {
     pub found: Option<String>,
     /// An archive shown in place of the folder; `dir` is then the folder it is in.
     pub arc: Option<ArcView>,
+    /// Only names with this text (or matching these masks) are shown; "" shows all.
+    pub filter: String,
+    /// The entries the filter leaves out.
+    filtered_out: Vec<Entry>,
+    /// Folders whose contents were counted (Space): their bytes, and the folder's time
+    /// then (another one makes the size unknown again).
+    dir_sizes: HashMap<String, (u64, i64)>,
 }
 
 /// How many folders the history keeps.
@@ -313,7 +320,145 @@ impl Panel {
             forward: Vec::new(),
             found: None,
             arc: None,
+            filter: String::new(),
+            filtered_out: Vec::new(),
+            dir_sizes: HashMap::new(),
         }
+    }
+
+    /// Another folder is shown: no filter, no counted sizes.
+    fn forget(&mut self) {
+        self.filter.clear();
+        self.filtered_out.clear();
+        self.dir_sizes.clear();
+    }
+
+    /// Give the counted folders of `entries` their sizes; one changed since is not
+    /// known any more.
+    fn put_sizes(&mut self, entries: &mut [Entry]) {
+        if self.dir_sizes.is_empty() {
+            return;
+        }
+        for e in entries.iter_mut().filter(|e| e.dir && !e.is_parent()) {
+            match self.dir_sizes.get(&e.name) {
+                Some(&(bytes, mtime)) if mtime == e.mtime => e.size = bytes,
+                Some(_) => {
+                    self.dir_sizes.remove(&e.name);
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Whether the size of the folder `name` was counted.
+    pub fn dir_size_known(&self, name: &str) -> bool {
+        self.dir_sizes.contains_key(name)
+    }
+
+    /// The folder at `path` holds `bytes` (so far, until `done`). Whether it is shown here.
+    pub fn set_dir_size(&mut self, path: &Path, bytes: u64, done: bool) -> bool {
+        if self.arc.is_some() {
+            return false;
+        }
+        let dir = &self.dir;
+        let Some(e) = self
+            .entries
+            .iter_mut()
+            .chain(&mut self.filtered_out)
+            .find(|e| e.dir && !e.is_parent() && dir.join(&e.name) == path)
+        else {
+            return false;
+        };
+        e.size = bytes;
+        self.dir_sizes.insert(e.name.clone(), (bytes, e.mtime));
+        if done && self.sort.key == SortKey::Size {
+            self.resort();
+        }
+        true
+    }
+
+    /// The counted sizes are out of date (something was copied, moved or deleted).
+    pub fn forget_sizes(&mut self) {
+        self.dir_sizes.clear();
+        for e in self.entries.iter_mut().chain(&mut self.filtered_out) {
+            if e.dir {
+                e.size = 0;
+            }
+        }
+    }
+
+    /// The folders to count: the marked ones, else (`all`) every folder shown, else
+    /// the one under the cursor.
+    pub fn dirs_to_count(&self, all: bool) -> Vec<PathBuf> {
+        if self.arc.is_some() {
+            return Vec::new();
+        }
+        let marked = self
+            .entries
+            .iter()
+            .any(|e| e.dir && self.marked.contains(&e.name));
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| {
+                e.dir
+                    && !e.is_parent()
+                    && !e.link
+                    && if marked && all {
+                        self.marked.contains(&e.name)
+                    } else {
+                        all || *i == self.cursor
+                    }
+            })
+            .map(|(_, e)| self.dir.join(&e.name))
+            .collect()
+    }
+
+    /// Show only the names with `text` in them, case ignored (or matching it, when it
+    /// has `*` or `?`). What is left out is unmarked too: no command works on what is
+    /// not seen.
+    pub fn set_filter(&mut self, text: &str) {
+        let current = self.current().map(|e| e.name.clone());
+        let mut entries = std::mem::take(&mut self.entries);
+        entries.append(&mut self.filtered_out);
+        let start = usize::from(entries.first().is_some_and(Entry::is_parent));
+        sort_entries(self.sort, &self.sort_values, &mut entries[start..]);
+        self.entries = entries;
+        self.filter = text.to_string();
+        self.sift();
+        self.marked.retain(|m| self.entries.iter().any(|e| &e.name == m));
+        self.top = 0;
+        self.cursor = current
+            .filter(|n| n != "..")
+            .and_then(|n| self.entries.iter().position(|e| e.name == n))
+            // The first one that is left, not "..".
+            .unwrap_or(usize::from(self.entries.len() > 1));
+        self.set_cursor(self.cursor);
+    }
+
+    /// Take out of `entries` what the filter does not let through.
+    fn sift(&mut self) {
+        self.filtered_out.clear();
+        let wanted = self.filter.trim().to_lowercase();
+        if wanted.is_empty() {
+            return;
+        }
+        let masks = wanted.contains(['*', '?']);
+        let (shown, out) = std::mem::take(&mut self.entries).into_iter().partition(|e| {
+            e.is_parent()
+                || if masks {
+                    matches_masks(&wanted, &e.name)
+                } else {
+                    e.name.to_lowercase().contains(&wanted)
+                }
+        });
+        self.entries = shown;
+        self.filtered_out = out;
+    }
+
+    /// How many entries the filter leaves out.
+    pub fn left_out(&self) -> usize {
+        self.filtered_out.len()
     }
 
     /// The archive's listing in place of the folder.
@@ -379,6 +524,7 @@ impl Panel {
         let Some(arc) = &mut self.arc else { return };
         arc.inner = inner.to_string();
         let arc = arc.clone();
+        self.forget();
         self.entries = self.arc_entries(&arc);
         self.marked.clear();
         self.top = 0;
@@ -426,6 +572,7 @@ impl Panel {
     pub fn show_found(&mut self, what: String, mut entries: Vec<Entry>) {
         sort_entries(self.sort, &self.sort_values, &mut entries);
         entries.insert(0, Entry::parent());
+        self.forget();
         self.entries = entries;
         self.found = Some(what);
         self.marked.clear();
@@ -434,10 +581,11 @@ impl Panel {
     }
 
     /// The results again: entries gone are left out, the rest stat'ed anew.
-    fn refresh_found(&self) -> Vec<Entry> {
+    fn refresh_found(&mut self) -> Vec<Entry> {
         let mut entries: Vec<Entry> = self
             .entries
             .iter()
+            .chain(&self.filtered_out)
             .filter(|e| !e.is_parent())
             .filter_map(|e| Entry::of(&self.dir.join(&e.name), e.name.clone()))
             .collect();
@@ -464,6 +612,13 @@ impl Panel {
         } else {
             self.read(&self.dir.clone())?
         };
+        if !self.dir_sizes.is_empty() {
+            let mut entries = std::mem::take(&mut self.entries);
+            self.put_sizes(&mut entries);
+            self.entries = entries;
+            self.resort();
+        }
+        self.sift();
         self.marked.retain(|m| self.entries.iter().any(|e| &e.name == m));
         self.cursor = current
             .and_then(|n| self.entries.iter().position(|e| e.name == n))
@@ -475,6 +630,7 @@ impl Panel {
     /// Show `dir`, the cursor on `select` (by name) or on the first entry.
     pub fn cd(&mut self, dir: &Path, select: Option<&str>) -> io::Result<()> {
         let entries = self.read(dir)?;
+        self.forget();
         self.dir = dir.to_path_buf();
         self.entries = entries;
         self.found = None;
@@ -744,7 +900,7 @@ impl Panel {
         (dirs, files)
     }
 
-    /// Bytes of the marked files.
+    /// Bytes of the marked files, and of the marked folders that were counted.
     pub fn marked_size(&self) -> u64 {
         self.entries
             .iter()
@@ -818,9 +974,14 @@ pub fn list_dir(dir: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
 fn sort_entries(sort: Sort, values: &HashMap<String, String>, entries: &mut [Entry]) {
     entries.sort_by(|a, b| {
         b.dir.cmp(&a.dir).then_with(|| {
-            // Folders have no size, extension or plugin's text: those keep them by name.
-            if a.dir && matches!(sort.key, SortKey::Size | SortKey::Ext | SortKey::Plugin) {
-                Sort::default().cmp(a, b, values)
+            // Folders have no extension or plugin's text, and a size only once counted:
+            // the rest keep them by name.
+            let by_name = || Sort::default().cmp(a, b, values);
+            if a.dir && sort.key == SortKey::Size {
+                let order = a.size.cmp(&b.size);
+                if sort.reverse { order.reverse() } else { order }.then_with(by_name)
+            } else if a.dir && matches!(sort.key, SortKey::Ext | SortKey::Plugin) {
+                by_name()
             } else {
                 sort.cmp(a, b, values)
             }
@@ -1050,6 +1211,82 @@ mod tests {
         assert_eq!((p.cursor, p.top), (5, 5));
         p.scroll(100, 10);
         assert_eq!(p.top, 21);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn filtering_the_list() {
+        let d = tmp("filter");
+        std::fs::create_dir(d.join("Raporty")).expect("mkdir");
+        for f in ["raport.pdf", "lista.txt", "ŻÓŁW.txt"] {
+            std::fs::write(d.join(f), "x").expect("write");
+        }
+        let mut p = Panel::new(&d, None).expect("panel");
+        p.marked = ["raport.pdf", "lista.txt"].map(String::from).into();
+        p.set_cursor(0);
+        p.set_filter("RAPORT");
+        assert_eq!(names(&p), ["..", "Raporty", "raport.pdf"]);
+        assert_eq!((p.left_out(), p.cursor), (2, 1));
+        // What is not seen is not worked on.
+        assert_eq!(p.targets(), [d.join("raport.pdf")]);
+        // Reading the folder again keeps the filter, for new files too.
+        std::fs::write(d.join("nowy raport.txt"), "x").expect("write");
+        std::fs::write(d.join("inny.txt"), "x").expect("write");
+        p.reload().expect("reload");
+        assert_eq!(names(&p), ["..", "Raporty", "nowy raport.txt", "raport.pdf"]);
+        assert_eq!(p.left_out(), 3);
+        p.set_filter("*.txt");
+        assert_eq!(
+            names(&p),
+            ["..", "inny.txt", "lista.txt", "nowy raport.txt", "ŻÓŁW.txt"]
+        );
+        p.set_filter("żółw");
+        assert_eq!(names(&p), ["..", "ŻÓŁW.txt"]);
+        p.set_filter("nothing like it");
+        assert_eq!((names(&p), p.cursor), (vec![".."], 0));
+        p.set_filter("");
+        assert_eq!((p.entries.len(), p.left_out()), (7, 0));
+        // Another folder has no filter.
+        p.set_filter("raport");
+        p.go(&d.join("Raporty"), None).expect("go");
+        assert!(p.filter.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn counted_folders() {
+        let d = tmp("sizes");
+        for f in ["a", "b", "c"] {
+            std::fs::create_dir(d.join(f)).expect("mkdir");
+        }
+        let mut p = Panel::new(&d, None).expect("panel");
+        assert_eq!(p.dirs_to_count(true).len(), 3);
+        p.set_cursor(2);
+        assert_eq!(p.dirs_to_count(false), [d.join("b")]);
+        p.marked.insert("c".into());
+        assert_eq!(p.dirs_to_count(true), [d.join("c")]);
+        assert_eq!(p.dirs_to_count(false), [d.join("b")]);
+
+        p.set_sort(Sort::default().by(SortKey::Size)).expect("sort");
+        // None counted: by name.
+        assert_eq!(names(&p), ["..", "a", "b", "c"]);
+        assert!(p.set_dir_size(&d.join("b"), 10, true));
+        assert!(p.set_dir_size(&d.join("c"), 20, true));
+        assert!(!p.set_dir_size(&d.join("x/c"), 20, true));
+        assert_eq!(names(&p), ["..", "c", "b", "a"]);
+        assert_eq!(p.marked_size(), 20);
+        p.reload().expect("reload");
+        assert_eq!(names(&p), ["..", "c", "b", "a"]);
+        assert!(p.dir_size_known("b") && !p.dir_size_known("a"));
+        // Changed since: not known any more.
+        std::fs::write(d.join("c/new"), "x").expect("write");
+        std::fs::File::open(d.join("c"))
+            .and_then(|f| f.set_modified(std::time::SystemTime::UNIX_EPOCH))
+            .expect("time");
+        p.reload().expect("reload");
+        assert!(!p.dir_size_known("c") && p.dir_size_known("b"));
+        p.forget_sizes();
+        assert_eq!(p.marked_size(), 0);
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -4,6 +4,7 @@
 //! the same name is merged, asking only about the files that clash. A copy into its
 //! own folder gets a free name, "name (2)", without asking.
 
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -87,6 +88,18 @@ pub enum Report {
         path: PathBuf,
         tally: Tally,
         done: bool,
+    },
+    /// Counting the folder at `path` for its line in a panel (Space).
+    DirSize {
+        path: PathBuf,
+        bytes: u64,
+        done: bool,
+    },
+    /// The checksums of `path`: how much is read (0..=1), at the end all of them.
+    Sums {
+        path: PathBuf,
+        part: f32,
+        done: Option<Result<crate::sums::Sums, String>>,
     },
     /// Searching (Alt+F7): entries found since the last report, files looked at so
     /// far, and whether it is over.
@@ -715,7 +728,7 @@ impl Worker<'_> {
             }
             std::fs::create_dir(&to)?;
             self.copy_children(from, &to)?;
-            let _ = std::fs::set_permissions(&to, meta.permissions());
+            copy_dir_extras(from, &to, &meta);
             Ok(())
         } else if kind.is_symlink() {
             if replace {
@@ -754,9 +767,11 @@ impl Worker<'_> {
         meta: &std::fs::Metadata,
         replace: bool,
     ) -> io::Result<()> {
-        let mut src = std::fs::File::open(from)?;
+        let mut src = File::open(from)?;
+        let whole = src.try_clone()?;
         self.write_from(
             &mut src,
+            Some((&whole, meta.len())),
             to,
             replace,
             Some(meta.permissions()),
@@ -765,10 +780,13 @@ impl Worker<'_> {
     }
 
     /// Write what `src` gives to `to` in chunks (progress, cancel), as
-    /// [`Self::copy_file`] does; `perms` and `mtime` are set when given.
+    /// [`Self::copy_file`] does; `perms` and `mtime` are set when given. `whole` is the
+    /// file `src` reads (with its size): cloned at once where the file system can
+    /// (Btrfs, XFS), and its extended attributes are copied.
     pub(crate) fn write_from(
         &mut self,
         src: &mut dyn Read,
+        whole: Option<(&File, u64)>,
         to: &Path,
         replace: bool,
         perms: Option<std::fs::Permissions>,
@@ -782,23 +800,37 @@ impl Worker<'_> {
         };
         let mut dst = std::fs::File::create_new(&write_to)?;
         let copied = (|| {
-            let mut buf = vec![0u8; CHUNK];
-            loop {
-                if self.cancelled() {
-                    return Err(interrupted());
-                }
-                let n = match src.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => n,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(e) => return Err(e),
-                };
-                dst.write_all(&buf[..n])?;
-                self.progress.bytes_done += n as u64;
+            let cloned = whole.is_some_and(|(f, _)| clone_file(f, &dst));
+            if let Some((_, len)) = whole.filter(|_| cloned) {
+                self.progress.bytes_done += len;
                 self.tick(false);
+            }
+            let mut buf = vec![0u8; if cloned { 0 } else { CHUNK }];
+            if !cloned {
+                loop {
+                    if self.cancelled() {
+                        return Err(interrupted());
+                    }
+                    let n = match src.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => n,
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(e) => return Err(e),
+                    };
+                    dst.write_all(&buf[..n])?;
+                    self.progress.bytes_done += n as u64;
+                    self.tick(false);
+                }
+            }
+            // Before the permissions: a read-only file takes none.
+            if let Some((f, _)) = whole {
+                copy_xattrs(f, &dst, "user.");
             }
             if let Some(p) = perms {
                 dst.set_permissions(p)?;
+            }
+            if let Some((f, _)) = whole {
+                copy_xattrs(f, &dst, ACL);
             }
             if let Some(t) = mtime {
                 let _ = dst.set_modified(t);
@@ -863,7 +895,7 @@ impl Worker<'_> {
             }
             std::fs::create_dir(&to)?;
             self.move_children(from, &to)?;
-            let _ = std::fs::set_permissions(&to, meta.permissions());
+            copy_dir_extras(from, &to, &meta);
             std::fs::remove_dir(from)
         } else if kind.is_symlink() {
             if replace {
@@ -892,6 +924,52 @@ impl Worker<'_> {
             }
         }
         Ok(())
+    }
+}
+
+/// Access lists (`setfacl`), beside the plain permissions.
+const ACL: &str = "system.posix_acl_";
+
+/// Make the empty `to` share the data of `from`; false where the file system cannot
+/// (or they are on two of them).
+fn clone_file(from: &File, to: &File) -> bool {
+    rustix::fs::ioctl_ficlone(to, from).is_ok()
+}
+
+/// Copy the extended attributes whose names start with `prefix` (tags, where a file was
+/// downloaded from). One that the target cannot hold is left out: the file matters more.
+fn copy_xattrs(from: &File, to: &File, prefix: &str) {
+    let Ok(size @ 1..) = rustix::fs::flistxattr_query(from) else {
+        return;
+    };
+    let mut names = vec![0u8; size];
+    let Ok(n) = rustix::fs::flistxattr(from, names.as_mut_slice()) else {
+        return;
+    };
+    for name in names[..n].split(|b| *b == 0) {
+        if !name.starts_with(prefix.as_bytes()) {
+            continue;
+        }
+        let copied = rustix::fs::fgetxattr_query(from, name).and_then(|size| {
+            let mut value = vec![0u8; size];
+            let n = rustix::fs::fgetxattr(from, name, value.as_mut_slice())?;
+            rustix::fs::fsetxattr(to, name, &value[..n], rustix::fs::XattrFlags::empty())
+        });
+        if let Err(e) = copied {
+            log::debug!("attribute {} not copied: {e}", String::from_utf8_lossy(name));
+        }
+    }
+}
+
+/// The permissions and attributes of the folder `from` for its copy `to`.
+fn copy_dir_extras(from: &Path, to: &Path, meta: &std::fs::Metadata) {
+    let dirs = File::open(from).and_then(|a| Ok((a, File::open(to)?)));
+    if let Ok((a, b)) = &dirs {
+        copy_xattrs(a, b, "user.");
+    }
+    let _ = std::fs::set_permissions(to, meta.permissions());
+    if let Ok((a, b)) = &dirs {
+        copy_xattrs(a, b, ACL);
     }
 }
 
@@ -1138,6 +1216,44 @@ mod tests {
             (Answer::Skip, false),
         );
         assert_eq!(errors.len(), 1, "{errors:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn attributes_are_copied() {
+        let d = tmp("xattr");
+        std::fs::create_dir_all(d.join("src/in")).expect("mkdir");
+        std::fs::create_dir(d.join("dst")).expect("mkdir");
+        std::fs::write(d.join("src/f"), "abc").expect("write");
+        let set = |p: PathBuf, v: &[u8]| {
+            rustix::fs::setxattr(p, "user.xdg.tags", v, rustix::fs::XattrFlags::empty())
+        };
+        if set(d.join("src/f"), b"work").is_err() {
+            eprintln!("no extended attributes in {}: not tested", d.display());
+            return;
+        }
+        set(d.join("src/in"), b"home").expect("xattr");
+        // Read-only, as downloads sometimes are: the attributes still get there.
+        std::fs::set_permissions(
+            d.join("src/f"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o444),
+        )
+        .expect("chmod");
+        let (errors, _) = run(
+            Kind::Copy,
+            vec![d.join("src")],
+            Some(d.join("dst")),
+            (Answer::Skip, true),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let get = |p: PathBuf| {
+            let mut buf = [0u8; 16];
+            let n = rustix::fs::getxattr(p, "user.xdg.tags", buf.as_mut_slice()).expect("xattr");
+            buf[..n].to_vec()
+        };
+        assert_eq!(get(d.join("dst/src/f")), b"work");
+        assert_eq!(get(d.join("dst/src/in")), b"home");
+        assert_eq!(read(&d.join("dst/src/f")), "abc");
         let _ = std::fs::remove_dir_all(&d);
     }
 

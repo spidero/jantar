@@ -17,6 +17,11 @@ pub enum Cmd {
     Copy,
     Move,
     NewFolder,
+    NewFile,
+    /// A terminal window in the shown folder.
+    Terminal,
+    /// The checksums of the file under the cursor.
+    Checksums,
     Trash,
     Pack,
     Unpack,
@@ -58,6 +63,10 @@ pub enum Cmd {
     SortExt,
     SortDate,
     SortSize,
+    /// Count the folders' sizes for the Size column.
+    FolderSizes,
+    /// Show only the names with the typed text.
+    Filter,
     Hidden,
     Panels,
     /// The sidebar on the left (`[amber] sidebar`).
@@ -99,12 +108,14 @@ pub const MENUS: [Menu; 5] = [
             item(Msg::Copy, "F5", Cmd::Copy),
             item(Msg::Move, "F6", Cmd::Move),
             item(Msg::NewFolder, "F7", Cmd::NewFolder),
+            item(Msg::NewFile, "Shift+F4", Cmd::NewFile),
             item(Msg::ToTrash, "F8", Cmd::Trash),
             item(Msg::Pack, "Alt+F5", Cmd::Pack),
             item(Msg::Unpack, "Alt+F9", Cmd::Unpack),
             item(Msg::WriteImage, "", Cmd::WriteImage),
             item(Msg::Properties, "Alt+Enter", Cmd::Properties),
             item(Msg::ChangePerms, "Alt+A", Cmd::Perms),
+            item(Msg::Checksums, "", Cmd::Checksums),
             None,
             item(Msg::Quit, "F10", Cmd::Quit),
         ],
@@ -134,6 +145,7 @@ pub const MENUS: [Menu; 5] = [
             item(Msg::Connect, "Ctrl+N", Cmd::Connect),
             item(Msg::Search, "Alt+F7", Cmd::Search),
             item(Msg::Sync, "", Cmd::Sync),
+            item(Msg::Terminal, "Alt+T", Cmd::Terminal),
             item(Msg::Favourites, "Ctrl+D", Cmd::Favourites),
             item(Msg::Back, "Alt+←", Cmd::Back),
             item(Msg::Forward, "Alt+→", Cmd::Forward),
@@ -158,6 +170,8 @@ pub const MENUS: [Menu; 5] = [
             item(Msg::SortDate, "Ctrl+F5", Cmd::SortDate),
             item(Msg::SortSize, "Ctrl+F6", Cmd::SortSize),
             None,
+            item(Msg::FolderSizes, "Alt+Shift+Enter", Cmd::FolderSizes),
+            item(Msg::Filter, "Ctrl+S", Cmd::Filter),
             item(Msg::HiddenFiles, "Ctrl+H", Cmd::Hidden),
             item(Msg::TwoPanels, "Ctrl+P", Cmd::Panels),
             item(Msg::Columns, "", Cmd::Columns),
@@ -319,7 +333,7 @@ mod tests {
         o.item = o.step(o.item, -1, &all);
         assert_eq!(o.cmd(), Some(Cmd::Quit));
         o.item = o.step(o.item, -1, &all);
-        assert_eq!(o.cmd(), Some(Cmd::Perms));
+        assert_eq!(o.cmd(), Some(Cmd::Checksums));
         // In the commands menu without the Trash items.
         let no_trash = |c: Cmd| !matches!(c, Cmd::Restore | Cmd::Delete | Cmd::EmptyTrash);
         let mut o = Open::new(2, true, no_trash);

@@ -169,6 +169,13 @@ pub struct App {
     pressed: Option<(usize, usize, (f64, f64), u32)>,
     /// The quick search typed in the active panel.
     search: String,
+    /// The active panel's filter (Ctrl+S) is being typed.
+    filtering: bool,
+    /// Folders waiting to be counted for the Size column, and the one being counted.
+    to_size: std::collections::VecDeque<PathBuf>,
+    sizing: Option<(Arc<AtomicBool>, PathBuf)>,
+    /// The checksums shown: stops their counting, how far it is, and the result.
+    sums: Option<Summing>,
     /// Alt+F7 running.
     searching: Option<Searching>,
     /// Comparing the two folders to synchronize them: set to stop it.
@@ -547,6 +554,10 @@ pub fn run(start: Start) -> Result<(), String> {
         menu: None,
         popup: None,
         viewer: None,
+        filtering: false,
+        to_size: Default::default(),
+        sizing: None,
+        sums: None,
         counting: None,
         search: String::new(),
         searching: None,
@@ -903,6 +914,7 @@ impl App {
             menu: self.menu,
             state: &state,
             search: (!self.search.is_empty()).then_some(self.search.as_str()),
+            filtering: self.filtering,
             tabs,
             tab: self.tab,
             popup: self.popup.as_ref(),
@@ -1204,6 +1216,15 @@ impl App {
         if matches!(d.action, Action::Properties(_)) {
             self.stop_counting();
         }
+        if matches!(d.action, Action::Checksums(_)) {
+            if let Some(s) = self.sums.take() {
+                s.stop.store(true, Ordering::Relaxed);
+                if let (Outcome::Choice(0), Some(Ok(sums))) = (&outcome, &s.done) {
+                    self.clip_put_text(sums.all[crate::sums::SHA256].clone());
+                }
+            }
+            return;
+        }
         if d.action == Action::Searching {
             self.finish_search();
             return;
@@ -1387,6 +1408,7 @@ impl App {
     fn cmd(&mut self, cmd: Cmd) {
         self.menu = None;
         self.search.clear();
+        self.filtering = false;
         self.popup = None;
         let tab_count = self.tabs[self.active].len();
         if !state_of(
@@ -1463,6 +1485,29 @@ impl App {
                     Action::NewFolder,
                 ));
             }
+            Cmd::NewFile => {
+                self.dialog = Some(Dialog::input(
+                    tr(lang, Msg::NewFileAsk).into(),
+                    String::new(),
+                    Action::NewFile,
+                ));
+            }
+            Cmd::Terminal => {
+                let dir = self.panels[a].dir.clone();
+                if !open_terminal(&dir) {
+                    self.show_error(tr(lang, Msg::NoTerminal).into(), Vec::new());
+                }
+            }
+            Cmd::Checksums => {
+                if let Some(path) = self.current_path() {
+                    self.checksums(path);
+                }
+            }
+            Cmd::FolderSizes => {
+                let dirs = self.panels[a].dirs_to_count(true);
+                self.count_dirs(dirs);
+            }
+            Cmd::Filter => self.filtering = true,
             Cmd::Trash if self.panels[a].arc.is_some() => {
                 let panel = &self.panels[a];
                 let remove = panel.arc_targets();
@@ -1556,7 +1601,10 @@ impl App {
                     self.go(&home);
                 }
             }
-            Cmd::Reload => self.reload(),
+            Cmd::Reload => {
+                self.panels.iter_mut().for_each(Panel::forget_sizes);
+                self.reload();
+            }
             Cmd::Swap => {
                 self.panels.swap(0, 1);
                 self.free.swap(0, 1);
@@ -1591,6 +1639,8 @@ impl App {
                 ));
             }
             Cmd::Compare => {
+                // By all the names, not only those a filter shows.
+                self.panels.iter_mut().for_each(|p| p.set_filter(""));
                 let left = self.panels[0].differing(&self.panels[1]);
                 let right = self.panels[1].differing(&self.panels[0]);
                 self.panels[0].marked = left;
@@ -1647,10 +1697,18 @@ impl App {
         match action {
             Action::Columns(list) => self.save_columns(&list),
             Action::Connect => self.connect(&line),
-            Action::NewFolder => {
+            Action::NewFolder | Action::NewFile => {
                 let made = jantar_xdg::files::valid_name(&line)
                     .map(str::to_string)
-                    .and_then(|name| std::fs::create_dir(dir.join(&name)).map(|()| name));
+                    .and_then(|name| {
+                        let path = dir.join(&name);
+                        if action == Action::NewFile {
+                            std::fs::File::create_new(path)?;
+                        } else {
+                            std::fs::create_dir(path)?;
+                        }
+                        Ok(name)
+                    });
                 match made {
                     Ok(name) => {
                         let panel = self.panel();
@@ -1735,6 +1793,7 @@ impl App {
             Action::Conflict
             | Action::About
             | Action::Properties(_)
+            | Action::Checksums(_)
             | Action::Perms(_)
             | Action::MultiRename(_)
             | Action::Searching
@@ -1884,6 +1943,12 @@ impl App {
             d.choices = Some(choices);
             return;
         }
+        if matches!(d.action, Action::Checksums(_)) {
+            if let Some(s) = &self.sums {
+                d.lines = sums_lines(lang, s, d.input.as_deref().unwrap_or_default());
+            }
+            return;
+        }
         let Action::Perms(items) = &d.action else {
             return;
         };
@@ -1918,6 +1983,176 @@ impl App {
             format!("{}\t{after}", tr(lang, Msg::PermsAfter)),
             tr(lang, Msg::PermsHint).into(),
         ];
+    }
+
+    /// File > Checksums…: counted in a thread while the dialog is open.
+    fn checksums(&mut self, path: PathBuf) {
+        let lang = self.lang;
+        let stop = Arc::new(AtomicBool::new(false));
+        let tx = self.reports.clone();
+        let of = path.clone();
+        crate::sums::start(path.clone(), stop.clone(), move |part, done| {
+            let _ = tx.send(Report::Sums {
+                path: of.clone(),
+                part,
+                done,
+            });
+        });
+        self.sums = Some(Summing {
+            stop,
+            part: 0.0,
+            done: None,
+        });
+        let mut d = Dialog::input(
+            tr(lang, Msg::ChecksumsOf).replace("{name}", &file_name(&path)),
+            String::new(),
+            Action::Checksums(path),
+        );
+        d.buttons = vec![(tr(lang, Msg::Close).into(), Press::Cancel)];
+        self.dialog = Some(d);
+        self.dialog_typed();
+    }
+
+    /// The checksums' thread told how far it is, or its result.
+    fn summed(&mut self, path: &Path, part: f32, done: Option<Result<crate::sums::Sums, String>>) {
+        let lang = self.lang;
+        let (Some(s), Some(d)) = (&mut self.sums, &mut self.dialog) else {
+            return;
+        };
+        if d.action != Action::Checksums(path.to_path_buf()) {
+            return;
+        }
+        s.part = part;
+        if let Some(done) = done {
+            if let Ok(sums) = &done {
+                log::debug!("checksums of {}: {:?}", path.display(), sums);
+                // The sum in a file beside it, unless one was typed meanwhile.
+                if let (Some(sum), Some(input)) = (&sums.expected, &mut d.input)
+                    && input.is_empty()
+                {
+                    input.clone_from(sum);
+                }
+                d.buttons
+                    .insert(0, (tr(lang, Msg::CopySum).into(), Press::Choice(0)));
+                d.focus = 1;
+            }
+            s.done = Some(done);
+        }
+        self.dialog_typed();
+    }
+
+    /// Count these folders for the Size column, one after another.
+    fn count_dirs(&mut self, dirs: Vec<PathBuf>) {
+        for d in dirs {
+            if !self.to_size.contains(&d) && self.sizing.as_ref().is_none_or(|s| s.1 != d) {
+                self.to_size.push_back(d);
+            }
+        }
+        self.count_next();
+    }
+
+    fn count_next(&mut self) {
+        if self.sizing.is_some() {
+            return;
+        }
+        let Some(path) = self.to_size.pop_front() else {
+            return;
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        self.sizing = Some((stop.clone(), path.clone()));
+        let tx = self.reports.clone();
+        ops::count(path.clone(), stop, move |tally, done| {
+            let _ = tx.send(Report::DirSize {
+                path: path.clone(),
+                bytes: tally.bytes,
+                done,
+            });
+        });
+    }
+
+    /// A folder counted (so far): into its line, or stopped when no panel shows it.
+    fn dir_sized(&mut self, path: &Path, bytes: u64, done: bool) {
+        if self.sizing.as_ref().is_none_or(|s| s.1 != path) {
+            return;
+        }
+        let mut shown = false;
+        for p in &mut self.panels {
+            shown |= p.set_dir_size(path, bytes, done);
+        }
+        if done {
+            log::debug!("counted {}: {bytes}", path.display());
+        }
+        if done || !shown {
+            if let Some((stop, _)) = self.sizing.take() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            if !shown {
+                // Left: the others waiting there are not wanted either.
+                let parent = path.parent();
+                self.to_size.retain(|d| d.parent() != parent);
+            }
+            self.count_next();
+        }
+    }
+
+    /// Space: mark or unmark, and count a folder just marked (not on a server or a
+    /// network share, where that can take long: Alt+Shift+Enter does it there).
+    fn mark_here(&mut self) {
+        let p = self.panel();
+        p.toggle_mark();
+        let wanted = p
+            .current()
+            .is_some_and(|e| p.marked.contains(&e.name) && !p.dir_size_known(&e.name));
+        if !wanted {
+            return;
+        }
+        let dirs = p.dirs_to_count(false);
+        if dirs
+            .iter()
+            .all(|d| servers::root_of(d).is_none() && !on_network(d))
+        {
+            self.count_dirs(dirs);
+        }
+    }
+
+    /// A key while the filter is typed. Whether it was the filter's.
+    fn filter_key(&mut self, sym: Keysym, utf8: Option<&str>, modified: bool) -> bool {
+        let mut text = self.panel().filter.clone();
+        match sym {
+            Keysym::Escape => {
+                self.filtering = false;
+                text.clear();
+            }
+            Keysym::Return | Keysym::KP_Enter if !modified => {
+                self.filtering = false;
+                return true;
+            }
+            Keysym::BackSpace => {
+                if text.pop().is_none() {
+                    self.filtering = false;
+                }
+            }
+            _ => match utf8 {
+                Some(t) if !modified && !t.is_empty() && t.chars().all(|c| !c.is_control()) => {
+                    text.push_str(t);
+                }
+                _ => return false,
+            },
+        }
+        self.panel().set_filter(&text);
+        true
+    }
+
+    /// Ctrl+V where a line is typed: the clipboard's text into it.
+    fn paste_text(&mut self) {
+        self.clip_text(|app, text| {
+            if let Some(d) = app.dialog.as_mut().filter(|d| d.input.is_some()) {
+                d.key(Key::Text(text));
+                app.dialog_typed();
+            } else if app.path_edit.is_some() {
+                app.path_key(Keysym::NoSymbol, Some(text), false);
+            }
+        });
     }
 
     fn rename_many(&mut self, moves: &[(PathBuf, String)]) {
@@ -2895,6 +3130,10 @@ impl App {
         };
         rows.push((Msg::Type, kind));
         if dir {
+            // Counted with Space.
+            if e.size > 0 {
+                rows.push((Msg::Size, tr::size(lang, e.size)));
+            }
             // Counted only on this computer: a server's folder can take long.
             if !far && let Ok(read) = std::fs::read_dir(path) {
                 let (mut files, mut folders) = (0usize, 0usize);
@@ -3150,6 +3389,8 @@ impl App {
         } else {
             vec![
                 item(Cmd::NewFolder, Msg::NewFolder, "F7", "folder-new", self),
+                item(Cmd::NewFile, Msg::NewFile, "Shift+F4", "document-new", self),
+                item(Cmd::Terminal, Msg::Terminal, "Alt+T", "utilities-terminal", self),
                 item(Cmd::Reload, Msg::Reload, "Ctrl+R", "view-refresh", self),
                 item(Cmd::Paste, Msg::Paste, "Ctrl+V", "edit-paste", self),
                 None,
@@ -3990,6 +4231,8 @@ impl App {
                 target_meta,
             } => self.conflict(&source, &target, (source_meta, target_meta)),
             Report::Size { path, tally, done } => self.counted(&path, tally, done),
+            Report::DirSize { path, bytes, done } => self.dir_sized(&path, bytes, done),
+            Report::Sums { path, part, done } => self.summed(&path, part, done),
             Report::Found {
                 entries,
                 scanned,
@@ -4025,6 +4268,7 @@ impl App {
                 if self.dialog.as_ref().is_some_and(|d| d.action == Action::Conflict) {
                     self.dialog = None;
                 }
+                self.panels.iter_mut().for_each(Panel::forget_sizes);
                 let after = self.after.take();
                 let dragged = self.dnd_taken(errors.is_empty());
                 if after.is_none() && !dragged {
@@ -4059,6 +4303,15 @@ impl App {
             if sym == Keysym::space && ctrl {
                 dialog.toggle_check();
                 self.redraw();
+                return;
+            }
+            let paste = matches!(sym, Keysym::v | Keysym::V) && ctrl
+                || matches!(sym, Keysym::Insert | Keysym::KP_Insert) && shift;
+            if paste {
+                if dialog.input.is_some() {
+                    self.paste_text();
+                    self.redraw();
+                }
                 return;
             }
             if matches!(dialog.action, Action::Columns(_)) && sym == Keysym::space {
@@ -4118,11 +4371,20 @@ impl App {
             return;
         }
         if self.path_edit.is_some() {
-            self.path_key(sym, event.utf8.as_deref(), ctrl);
+            if matches!(sym, Keysym::v | Keysym::V) && ctrl {
+                self.paste_text();
+            } else {
+                self.path_key(sym, event.utf8.as_deref(), ctrl);
+            }
+            self.redraw();
+            return;
+        }
+        if self.filtering && self.filter_key(sym, event.utf8.as_deref(), ctrl || alt) {
             self.redraw();
             return;
         }
         let taken = match sym {
+            Keysym::Return | Keysym::KP_Enter if alt && shift => Some(Cmd::FolderSizes),
             Keysym::KP_Add => Some(Cmd::MarkMask),
             Keysym::KP_Subtract => Some(Cmd::UnmarkMask),
             Keysym::Return | Keysym::KP_Enter if alt => Some(Cmd::Properties),
@@ -4157,6 +4419,8 @@ impl App {
             Keysym::Escape => {
                 if let Some(job) = &self.job {
                     job.stop();
+                } else if !self.panel().filter.is_empty() {
+                    self.panel().set_filter("");
                 }
             }
             Keysym::Left | Keysym::KP_Left if alt => self.cmd(Cmd::Back),
@@ -4181,6 +4445,7 @@ impl App {
             Keysym::Insert | Keysym::KP_Insert if shift => self.cmd(Cmd::Paste),
             Keysym::w | Keysym::W if ctrl => self.cmd(Cmd::CloseTab),
             Keysym::Tab | Keysym::ISO_Left_Tab => {
+                self.filtering = false;
                 if !self.single {
                     self.active = 1 - self.active;
                 }
@@ -4188,7 +4453,7 @@ impl App {
             Keysym::Return | Keysym::KP_Enter => self.enter(),
             Keysym::BackSpace => self.up(),
             Keysym::Insert | Keysym::KP_Insert => self.cmd(Cmd::MarkToggle),
-            Keysym::space => self.panel().toggle_mark(),
+            Keysym::space => self.mark_here(),
             Keysym::KP_Multiply => self.cmd(Cmd::InvertMarks),
             Keysym::F1 => self.cmd(Cmd::Keys),
             Keysym::F2 if shift => self.cmd(Cmd::Compare),
@@ -4196,7 +4461,10 @@ impl App {
             Keysym::F3 if ctrl => self.cmd(Cmd::SortName),
             Keysym::F4 if ctrl => self.cmd(Cmd::SortExt),
             Keysym::F3 => self.cmd(Cmd::View),
+            Keysym::F4 if shift => self.cmd(Cmd::NewFile),
             Keysym::F4 => self.cmd(Cmd::Edit),
+            Keysym::t | Keysym::T if alt => self.cmd(Cmd::Terminal),
+            Keysym::s | Keysym::S if ctrl => self.cmd(Cmd::Filter),
             Keysym::F5 if ctrl => self.cmd(Cmd::SortDate),
             Keysym::F6 if ctrl => self.cmd(Cmd::SortSize),
             Keysym::F5 if alt => self.cmd(Cmd::Pack),
@@ -4391,6 +4659,7 @@ impl App {
     fn click(&mut self) {
         let (x, y) = self.device(self.pointer_at);
         let spot = self.geo.at(x, y);
+        self.filtering = false;
         if self.dialog.is_some() {
             let outcome = match spot {
                 Spot::Button(i) => self.dialog.as_ref().map(|d| d.press(i)),
@@ -4953,6 +5222,55 @@ fn write_image(path: &Path) {
     }
 }
 
+/// A terminal window in `dir`: `$TERMINAL` (Jantar's session sets it), else the first
+/// one installed. False when there is none.
+fn open_terminal(dir: &Path) -> bool {
+    let Some(command) = jantar_xdg::terminal::shell() else {
+        return false;
+    };
+    log::info!("terminal {:?} in {}", command, dir.display());
+    let started = std::process::Command::new(&command[0])
+        .args(&command[1..])
+        .current_dir(dir)
+        .env("PWD", dir)
+        .spawn();
+    match started {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+            true
+        }
+        Err(e) => {
+            log::warn!("{}: {e}", command[0]);
+            false
+        }
+    }
+}
+
+/// The lines of the checksums' dialog, with how `typed` compares.
+fn sums_lines(lang: Lang, s: &Summing, typed: &str) -> Vec<String> {
+    let sums = match &s.done {
+        None => return vec![format!("{} {:.0}%", tr(lang, Msg::Counting), s.part * 100.0)],
+        Some(Err(e)) => return vec![e.clone()],
+        Some(Ok(sums)) => sums,
+    };
+    let mut lines: Vec<String> = crate::sums::KINDS
+        .iter()
+        .zip(&sums.all)
+        .map(|((kind, _), sum)| format!("{kind}\t{sum}"))
+        .collect();
+    lines.push(match crate::sums::parse(typed) {
+        Some((kind, sum)) if sums.all[kind] == sum => {
+            format!("✓ {}", tr(lang, Msg::SumSame)).replace("{kind}", crate::sums::KINDS[kind].0)
+        }
+        Some((kind, _)) => {
+            format!("✗ {}", tr(lang, Msg::SumDiffers)).replace("{kind}", crate::sums::KINDS[kind].0)
+        }
+        None if typed.trim().is_empty() => tr(lang, Msg::SumHint).into(),
+        None => tr(lang, Msg::SumUnknown).into(),
+    });
+    lines
+}
+
 /// Start `program` and leave it running (reaped in a thread).
 /// Another amber showing `dir` in both panels (a server's: as if amber ran there).
 fn open_window(dir: &Path) {
@@ -5430,6 +5748,13 @@ struct Searching {
     scanned: usize,
 }
 
+/// The checksums being counted, or shown.
+struct Summing {
+    stop: Arc<AtomicBool>,
+    part: f32,
+    done: Option<Result<crate::sums::Sums, String>>,
+}
+
 /// Whether `cmd` can be used now, and its tick in the menu.
 fn state_of(
     panels: &[Panel; 2],
@@ -5490,7 +5815,9 @@ fn state_of(
         Cmd::ClipCopy => (has_targets, None),
         Cmd::ClipCut => (has_targets && !in_trash, None),
         Cmd::Search => (!busy, None),
-        Cmd::NewFolder | Cmd::Paste => (!in_trash && !results, None),
+        Cmd::NewFolder | Cmd::NewFile | Cmd::Paste => (!in_trash && !results, None),
+        Cmd::Checksums => (on_file, None),
+        Cmd::FolderSizes => (p.entries.iter().any(|e| e.dir && !e.is_parent()), None),
         Cmd::Back => (!p.back.is_empty(), None),
         Cmd::Forward => (!p.forward.is_empty(), None),
         Cmd::Restore => (at_trash_root && has_targets, None),
@@ -5529,6 +5856,9 @@ fn arc_state(p: &Panel, other: &Panel, busy: bool, cmd: Cmd) -> Option<bool> {
         | Cmd::Rename
         | Cmd::MultiRename
         | Cmd::NewFolder
+        | Cmd::NewFile
+        | Cmd::Checksums
+        | Cmd::FolderSizes
         | Cmd::Pack
         | Cmd::ClipCopy
         | Cmd::ClipCut

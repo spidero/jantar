@@ -7,6 +7,9 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     NewFolder,
+    NewFile,
+    /// The checksums of this file, compared with the typed one.
+    Checksums(PathBuf),
     /// Copy or move these entries to the typed path.
     Copy(Vec<PathBuf>),
     Move(Vec<PathBuf>),
