@@ -804,7 +804,7 @@ impl App {
                 }
             }
             Message::Windows(m) => {
-                if let Some(w) = self.windows.update(m) {
+                if let Some(w) = self.windows.update(m, &self.config) {
                     self.write(|d| w.apply(d));
                 }
             }

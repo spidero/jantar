@@ -1259,6 +1259,8 @@ pub struct Windows {
     pub shadows: bool,
     /// Where the title sits in the title bar.
     pub title_align: TitleAlign,
+    /// Zones of the screen a window can be dropped on, and which the shortcuts use.
+    pub zones: Vec<ZoneSet>,
 }
 
 /// The theme of `[windows]` made from Jantar's colors.
@@ -1273,6 +1275,7 @@ impl Default for Windows {
             corner_radius: Bounded::new(8),
             shadows: true,
             title_align: TitleAlign::Center,
+            zones: ZoneSet::ALL.to_vec(),
         }
     }
 }
@@ -1304,6 +1307,56 @@ impl Default for Cursor {
         Self {
             theme: CursorThemeName::try_from(CURSOR_THEME_DEFAULT.to_owned()).unwrap_or_default(),
             size: Bounded::new(24),
+        }
+    }
+}
+
+/// Parts of the screen for windows (labwc's regions): dragging a window with a modifier
+/// key held shows the one whose middle is nearest to the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ZoneSet {
+    /// Three columns.
+    Thirds,
+    /// Two thirds at the left or at the right.
+    TwoThirds,
+    /// The four corners.
+    Quarters,
+}
+
+/// A zone: its name (that of the action of [`KEY_ACTIONS`] which moves a window there, if
+/// there is one), then x, y, width and height in percent (labwc reads whole numbers).
+pub type Zone = (&'static str, [u8; 4]);
+
+impl ZoneSet {
+    pub const ALL: [ZoneSet; 3] = [ZoneSet::Thirds, ZoneSet::TwoThirds, ZoneSet::Quarters];
+
+    /// The name in `jantar.toml`.
+    pub fn name(self) -> &'static str {
+        match self {
+            ZoneSet::Thirds => "thirds",
+            ZoneSet::TwoThirds => "two-thirds",
+            ZoneSet::Quarters => "quarters",
+        }
+    }
+
+    pub fn zones(self) -> &'static [Zone] {
+        match self {
+            ZoneSet::Thirds => &[
+                ("third-left", [0, 0, 33, 100]),
+                ("third-center", [33, 0, 34, 100]),
+                ("third-right", [67, 0, 33, 100]),
+            ],
+            ZoneSet::TwoThirds => &[
+                ("two-thirds-left", [0, 0, 67, 100]),
+                ("two-thirds-right", [33, 0, 67, 100]),
+            ],
+            ZoneSet::Quarters => &[
+                ("quarter-top-left", [0, 0, 50, 50]),
+                ("quarter-top-right", [50, 0, 50, 50]),
+                ("quarter-bottom-left", [0, 50, 50, 50]),
+                ("quarter-bottom-right", [50, 50, 50, 50]),
+            ],
         }
     }
 }
@@ -1576,6 +1629,11 @@ pub const KEY_ACTIONS: &[(&str, &str)] = &[
     ("snap-right", "W-Right"),
     ("snap-up", "W-Up"),
     ("snap-down", "W-Down"),
+    ("third-left", "W-C-Left"),
+    ("third-center", "W-C-Down"),
+    ("third-right", "W-C-Right"),
+    ("two-thirds-left", "W-S-Left"),
+    ("two-thirds-right", "W-S-Right"),
     ("magnifier", "W-m"),
     ("zoom-in", "W-equal"),
     ("zoom-out", "W-minus"),

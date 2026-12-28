@@ -20,6 +20,7 @@ theme = "jantar"           # "jantar": made from [theme] (follows it), "labwc": 
 corner_radius = 8          # pixels, 0-16
 shadows = true             # a soft shadow behind windows
 title_align = "center"     # left | center | right
+zones = ["thirds", "two-thirds", "quarters"] # where a window dragged with Super held can be dropped; [] = none
 
 # The mouse pointer: labwc, GTK programs (gsettings) and programs started from Jantar.
 [cursor]
@@ -182,6 +183,11 @@ snap-left = "W-Left"       # the window to the left half (and so on)
 snap-right = "W-Right"
 snap-up = "W-Up"
 snap-down = "W-Down"
+third-left = "W-C-Left"    # the window to a third of the screen ([windows] zones)
+third-center = "W-C-Down"
+third-right = "W-C-Right"
+two-thirds-left = "W-S-Left"
+two-thirds-right = "W-S-Right"
 
 # Own shortcuts: a key that runs a command (without a shell: "sh -c '…'" for pipes). The
 # settings page offers Jantar's actions (e.g. "jantar-shell msg run") and the installed programs.

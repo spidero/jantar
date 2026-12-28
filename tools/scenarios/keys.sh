@@ -90,7 +90,7 @@ check "an own shortcut reaches labwc" 'grep -q "key=\"W-y\"" "$RC"'
 keys key super+y sleep 800
 check "an own shortcut runs its command" '[[ -f $SCRATCH/hit ]]'
 
-$TI move 700 400 sleep 200 scroll 20 sleep 800 >>"$D/ti.log" 2>&1
+$TI move 700 400 sleep 200 scroll 40 sleep 800 >>"$D/ti.log" 2>&1
 shot "$D/keys-4-bottom.png"
 # "Super+1, Super+2…" for the desktops (the page scrolled to its end).
 click 483 342
@@ -99,7 +99,7 @@ check "the desktops' Super keys reach labwc" 'grep -q "^keys = \"super\"" "$TOML
 
 # A new own shortcut from the list of actions and programs.
 click "${ADD_X:-528}" "${ADD_Y:-507}"
-$TI move 700 400 sleep 200 scroll 20 sleep 800 >>"$D/ti.log" 2>&1
+$TI move 700 400 sleep 200 scroll 40 sleep 800 >>"$D/ti.log" 2>&1
 shot "$D/keys-5-new.png"
 click 780 412
 shot "$D/keys-6-list.png"

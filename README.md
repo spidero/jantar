@@ -331,6 +331,12 @@ Its colors, the dimming and an optional picture are in `/usr/share/sddm/themes/j
 | Super+Space | labwc's menu |
 | Alt+F2 | run a program: type its name or a command |
 | Alt+Tab, Alt+F4, Super+A, Super+arrows | switch, close, maximize and snap windows |
+| Super+Ctrl+←/↓/→ | the window to the left, middle or right third of the screen |
+| Super+Shift+←/→ | the window to the left or right two thirds |
+
+**Window zones:** take a window by its title bar, hold Super (or Ctrl, Alt, Shift) and drop it on the zone that lights up:
+a third, two thirds or a quarter of the screen. Which zones there are is set on the settings' **Appearance** page
+(`[windows] zones` in `jantar.toml`).
 
 Every shortcut can be changed, turned off or added (a key that runs a command, one of Jantar's
 actions or an installed program, chosen from a list) on the settings' **Keyboard shortcuts** page, or in `[keys]` of `jantar.toml`.

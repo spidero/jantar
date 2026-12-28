@@ -12,7 +12,8 @@
 //!   type TEXT          type TEXT (one argument; US layout characters)
 //!   key NAME           press and release a key by its keysym name (Return, Escape, Down...),
 //!                      with modifiers before it: ctrl+shift+c, alt+Return, super+space
-//!   down / up NAME     press or release a key (no modifiers), e.g. to hold it for repeat
+//!   down / up NAME     press or release a key, e.g. to hold it for repeat, or a modifier
+//!                      (Shift_L, Control_L, Alt_L, Super_L) while the pointer moves
 //!
 //!   jantar-testinput window ...  a test window for drag and drop (see window.rs)
 //!
@@ -216,6 +217,17 @@ fn run(extent: (u32, u32), cmds: &[Cmd]) -> Result<(), String> {
                     .find(sym)
                     .ok_or(format!("{name}: no such key in the US layout"))?;
                 k.kbd.key(now(), code, u32::from(*down));
+                // As a real keyboard: a held modifier counts for the pointer too.
+                let modifier = match name.as_str() {
+                    "Shift_L" => 1,
+                    "Control_L" => 4,
+                    "Alt_L" => 8,
+                    "Super_L" => 64,
+                    _ => 0,
+                };
+                if modifier != 0 {
+                    k.kbd.modifiers(if *down { modifier } else { 0 }, 0, 0, 0);
+                }
             }
             _ => {}
         }
