@@ -64,5 +64,16 @@ ln -sf ../usr/lib/os-release /etc/os-release
 # the folder the installer makes too (bootloaderEntryName in the branding), where Debian's
 # name gave a second folder, EFI/debian, at the first GRUB upgrade.
 
+# The live desktop's tiles (2100-jantar gives them to the live user): plugins from the signed
+# catalog, unless live.sh --plugins put a checkout's there. Not in a folder where Jantar
+# looks for plugins, so an installed system does not get them.
+live=/usr/share/jantar-live
+if [ ! -d "$live/jantar/plugins" ]; then
+    XDG_DATA_HOME=$live jantar-shell plugin install weather sensors
+fi
+# The tile's city = "auto" needs weather 1.2.0.
+grep -q 'geojs' "$live/jantar/plugins/weather/plugin.lua"
+test -f "$live/jantar/plugins/sensors/plugin.lua"
+
 apt-get clean
 rm -f /usr/share/doc/*/changelog*

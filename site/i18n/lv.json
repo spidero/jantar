@@ -486,5 +486,6 @@
  "5da64310": "Iestatījumi, lapa “Kiosk”: rādāmā tīmekļa lapa, pārlūks un kioska ieslēgšanas slēdzis",
  "1882b665": "Viena programma visā ekrānā",
  "2e837742": "Reģistratūrai, skolai vai informācijas ekrānam: sesija “Jantar Kiosk” pieteikšanās ekrānā rāda vienu tīmekļa lapu vai programmu un neko citu, un palaiž to no jauna, ja tā aizveras.",
- "678e0f09": "To iestata iestatījumu lapā “Kiosk”. Kiosks ir izslēgts, līdz jūs to ieslēdzat, un pirms tam brīdinājums paskaidro, kā to atkal izslēgt."
+ "678e0f09": "To iestata iestatījumu lapā “Kiosk”. Kiosks ir izslēgts, līdz jūs to ieslēdzat, un pirms tam brīdinājums paskaidro, kā to atkal izslēgt.",
+ "587a6125": "Live darbvirsma rāda laikapstākļus un datora temperatūras. Pilsētu pēc jūsu interneta adreses nosaka <a href=\"https://www.geojs.io/\">GeoJS</a>, bet prognoze nāk no <a href=\"https://open-meteo.com/\">Open-Meteo</a>; flīzi var noņemt ar labo peles pogu. Instalētajā sistēmā šo flīžu nav."
 }

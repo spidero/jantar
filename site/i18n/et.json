@@ -486,5 +486,6 @@
  "5da64310": "Seaded, leht „Kiosk“: näidatav veebileht, brauser ja kioski sisselülitamise lüliti",
  "1882b665": "Üks programm kogu ekraanil",
  "2e837742": "Vastuvõtu, kooli või infoekraani jaoks: seanss „Jantar Kiosk“ sisselogimiskuval näitab ühte veebilehte või programmi ja ei midagi muud ning käivitab selle uuesti, kui see sulgub.",
- "678e0f09": "Selle saab seadistada seadete lehel „Kiosk“. Kiosk on väljas, kuni selle sisse lülitad, ja enne seda ütleb hoiatus, kuidas see jälle välja lülitada."
+ "678e0f09": "Selle saab seadistada seadete lehel „Kiosk“. Kiosk on väljas, kuni selle sisse lülitad, ja enne seda ütleb hoiatus, kuidas see jälle välja lülitada.",
+ "587a6125": "Live-töölaud näitab ilma ja arvuti temperatuure. Linna hindab sinu internetiaadressi järgi <a href=\"https://www.geojs.io/\">GeoJS</a>, prognoos tuleb <a href=\"https://open-meteo.com/\">Open-Meteo</a> teenusest; paani saab eemaldada paremklõpsuga. Paigaldatud süsteemis neid paane ei ole."
 }

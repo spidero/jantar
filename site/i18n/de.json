@@ -486,5 +486,6 @@
  "5da64310": "Einstellungen, Seite „Kiosk“: die anzuzeigende Webseite, der Browser und der Schalter für den Kiosk",
  "1882b665": "Ein Programm auf dem ganzen Bildschirm",
  "2e837742": "Für einen Empfang, eine Schule oder einen Infobildschirm: Die Sitzung „Jantar Kiosk“ auf dem Anmeldebildschirm zeigt eine Webseite oder ein Programm und sonst nichts, und startet es neu, wenn es sich schließt.",
- "678e0f09": "Eingerichtet wird er auf der Seite „Kiosk“ der Einstellungen. Der Kiosk bleibt aus, bis Sie ihn einschalten; vorher sagt eine Warnung, wie Sie ihn wieder ausschalten."
+ "678e0f09": "Eingerichtet wird er auf der Seite „Kiosk“ der Einstellungen. Der Kiosk bleibt aus, bis Sie ihn einschalten; vorher sagt eine Warnung, wie Sie ihn wieder ausschalten.",
+ "587a6125": "Der Live-Desktop zeigt das Wetter und die Temperaturen des Computers. Die Stadt schätzt <a href=\"https://www.geojs.io/\">GeoJS</a> anhand Ihrer Internetadresse, die Vorhersage kommt von <a href=\"https://open-meteo.com/\">Open-Meteo</a>; per Rechtsklick lässt sich eine Kachel entfernen. Das installierte System bekommt diese Kacheln nicht."
 }

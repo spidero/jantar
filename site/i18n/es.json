@@ -486,5 +486,6 @@
  "5da64310": "Ajustes, página «Kiosk»: la página web que se muestra, el navegador y el interruptor que activa el kiosco",
  "1882b665": "Un solo programa en toda la pantalla",
  "2e837742": "Para una recepción, una escuela o una pantalla informativa: la sesión «Jantar Kiosk» de la pantalla de inicio de sesión muestra una página web o un programa y nada más, y lo vuelve a iniciar si se cierra.",
- "678e0f09": "Se configura en la página «Kiosk» de los ajustes. Está desactivado hasta que lo actives; antes, un aviso explica cómo desactivarlo después."
+ "678e0f09": "Se configura en la página «Kiosk» de los ajustes. Está desactivado hasta que lo actives; antes, un aviso explica cómo desactivarlo después.",
+ "587a6125": "El escritorio en vivo muestra el tiempo y las temperaturas del ordenador. <a href=\"https://www.geojs.io/\">GeoJS</a> estima la ciudad a partir de tu dirección de internet y la previsión viene de <a href=\"https://open-meteo.com/\">Open-Meteo</a>; haz clic derecho en un mosaico para quitarlo. El sistema instalado no recibe estos mosaicos."
 }

@@ -486,5 +486,6 @@
  "5da64310": "Innstillinger, siden «Kiosk»: nettsiden som vises, nettleseren og bryteren som slår på kiosken",
  "1882b665": "Ett program på hele skjermen",
  "2e837742": "For en resepsjon, en skole eller en informasjonsskjerm: økten «Jantar Kiosk» på innloggingsskjermen viser én nettside eller ett program og ingenting annet, og starter det på nytt hvis det lukkes.",
- "678e0f09": "Den settes opp på siden «Kiosk» i innstillingene. Kiosken er av til du slår den på, og før det forteller en advarsel hvordan du slår den av igjen."
+ "678e0f09": "Den settes opp på siden «Kiosk» i innstillingene. Kiosken er av til du slår den på, og før det forteller en advarsel hvordan du slår den av igjen.",
+ "587a6125": "Live-skrivebordet viser været og datamaskinens temperaturer. Byen anslås av <a href=\"https://www.geojs.io/\">GeoJS</a> ut fra internettadressen din, og varselet kommer fra <a href=\"https://open-meteo.com/\">Open-Meteo</a>; høyreklikk på en flis for å fjerne den. Det installerte systemet får ikke disse flisene."
 }

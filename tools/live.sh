@@ -5,10 +5,12 @@
 # container, so the host needs only docker. Downloaded packages stay in the docker volume
 # jantar-live-cache between builds.
 #
-#   tools/live.sh build [--channel stable|nightly] [--out DIR] [--site DIR]
+#   tools/live.sh build [--channel stable|nightly] [--out DIR] [--site DIR] [--plugins DIR]
 #                                 --site: Jantar from a site made by tools/repo.sh, not yet
 #                                 published (serve DIR on port 8123 of this computer while
 #                                 the image is used: in QEMU it is http://10.0.2.2:8123)
+#                                 --plugins: the live desktop's plugins from this checkout
+#                                 of jantar-plugins, not from the published catalog
 #   tools/live.sh test [ISO]      boot it in QEMU (BIOS, then UEFI): screenshots, the
 #                                 session's processes and memory, over the serial console;
 #                                 then twice from a "USB stick" made as install.html says
@@ -25,7 +27,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CACHE=jantar-live-cache
 IMAGE=debian:trixie
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 VM_DIR=${JANTAR_VM_DIR:-$HOME/vm/jantar-live}
 REPORT=$ROOT/target/live/test
@@ -194,6 +196,7 @@ dpkg-query -W jantar calamares libgl1-mesa-dri firmware-misc-nonfree 2>/dev/null
 ls /var/lib/live/config | tr "\n" " "; echo
 head -50 /var/log/live/config.log 2>/dev/null | grep -i jantar
 sudo journalctl -b -u sddm --no-pager | grep -i "autolog\|session\|error" | tail -8
+echo "tiles: $(grep -A1 'desktop.tiles' ~/.config/jantar/jantar.toml | grep -o '"[a-z]*"' | tr "\n" " ")plugins: $(jantar-shell plugin list | grep catalog | tr -s " " | cut -d" " -f1-3 | tr "\n" ";")"
 echo "live: $(ls /run/live | tr "\n" " ")persistence: $(ls /run/live/persistence 2>/dev/null | tr "\n" " ")"
 echo "shell's live note: $(grep -c "live system without persistence" ~/.local/state/jantar/jantar-shell.log 2>/dev/null)"
 """ + sys.argv[2] + r"""
@@ -282,11 +285,13 @@ shift
 channel=stable
 out=$ROOT/target/live
 site=
+plugins=
 while [[ $# -gt 0 ]]; do
     case $1 in
         --channel) channel=$2; shift 2 ;;
         --out) out=$2; shift 2 ;;
         --site) site=$(cd "$2" && pwd); shift 2 ;;
+        --plugins) plugins=$(cd "$2/plugins" && pwd); shift 2 ;;
         -h|--help) usage ;;
         *.iso) iso_arg=$1; shift ;;
         *) echo "unknown argument: $1" >&2; usage 1 ;;
@@ -314,6 +319,14 @@ sed -i "s/@VERSION@/$version/g" "$work/config/includes.chroot_after_packages/etc
 # The sets of programs for the installer's page (branding/jantar/sets.qml).
 python3 "$ROOT/tools/sets.py" js >"$work/config/includes.chroot_after_packages/etc/calamares/branding/jantar/sets.js"
 cp "$ROOT/dist/icons/jantar.svg" "$ROOT/tools/boot-theme.sh" "$work/"
+if [[ -n $plugins ]]; then
+    live_plugins=$work/config/includes.chroot_after_packages/usr/share/jantar-live/jantar/plugins
+    mkdir -p "$live_plugins"
+    for p in weather sensors; do
+        cp -r "$plugins/$p" "$live_plugins/"
+        sed -n 's/^version *= *\(".*"\).*/version = \1/p' "$plugins/$p/plugin.toml" >"$live_plugins/$p/.catalog"
+    done
+fi
 site_mount=()
 if [[ -n $site ]]; then
     sed -i "s|https://spidero.github.io/jantar/|http://10.0.2.2:8123/|" "$work/config/archives/jantar.list"

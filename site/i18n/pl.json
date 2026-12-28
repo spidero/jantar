@@ -486,5 +486,6 @@
  "5da64310": "Ustawienia, strona „Kiosk”: strona internetowa do pokazania, przeglądarka i przełącznik włączający kiosk",
  "1882b665": "Jeden program na całym ekranie",
  "2e837742": "Dla recepcji, szkoły lub ekranu informacyjnego: sesja „Jantar Kiosk” na ekranie logowania pokazuje jedną stronę internetową albo program i nic więcej, a po zamknięciu uruchamia go od nowa.",
- "678e0f09": "Ustawisz to na stronie „Kiosk” w ustawieniach. Kiosk jest wyłączony, dopóki go nie włączysz, a przed włączeniem ostrzeżenie mówi, jak go potem wyłączyć."
+ "678e0f09": "Ustawisz to na stronie „Kiosk” w ustawieniach. Kiosk jest wyłączony, dopóki go nie włączysz, a przed włączeniem ostrzeżenie mówi, jak go potem wyłączyć.",
+ "587a6125": "Pulpit live pokazuje pogodę i temperatury komputera. Miasto szacuje <a href=\"https://www.geojs.io/\">GeoJS</a> na podstawie Twojego adresu internetowego, a prognoza pochodzi z <a href=\"https://open-meteo.com/\">Open-Meteo</a>; kafelek usuniesz z menu pod prawym przyciskiem. Zainstalowany system tych kafelków nie ma."
 }

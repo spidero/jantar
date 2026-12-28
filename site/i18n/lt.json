@@ -486,5 +486,6 @@
  "5da64310": "Nustatymai, puslapis „Kiosk“: rodomas tinklalapis, naršyklė ir kiosko įjungimo jungiklis",
  "1882b665": "Viena programa per visą ekraną",
  "2e837742": "Registratūrai, mokyklai ar informaciniam ekranui: seansas „Jantar Kiosk“ prisijungimo ekrane rodo vieną tinklalapį arba programą ir nieko daugiau, o užsidariusią paleidžia iš naujo.",
- "678e0f09": "Jis nustatomas nustatymų puslapyje „Kiosk“. Kioskas išjungtas, kol jo neįjungsite, o prieš įjungiant įspėjimas paaiškina, kaip jį vėl išjungti."
+ "678e0f09": "Jis nustatomas nustatymų puslapyje „Kiosk“. Kioskas išjungtas, kol jo neįjungsite, o prieš įjungiant įspėjimas paaiškina, kaip jį vėl išjungti.",
+ "587a6125": "Bandomasis darbalaukis rodo orus ir kompiuterio temperatūras. Miestą pagal jūsų interneto adresą nustato <a href=\"https://www.geojs.io/\">GeoJS</a>, o prognozė gaunama iš <a href=\"https://open-meteo.com/\">Open-Meteo</a>; plytelę galima pašalinti dešiniuoju pelės mygtuku. Įdiegtoje sistemoje šių plytelių nėra."
 }
