@@ -3,8 +3,8 @@
 //! keyboard while it is open.
 //!
 //! Layout (logical px): a search field on top, categories on the left, applications
-//! on the right. Typing searches all applications and the open windows, and a calculation
-//! shows its result; arrows, Page Up/Down, Enter and Esc
+//! on the right. Typing searches all applications, the open windows and, a moment later,
+//! the files in the home folder, and a calculation shows its result; arrows, Page Up/Down, Enter and Esc
 //! work as in other menus. Below the categories: lock, sleep, log out, restart and power
 //! off; the last three ask first, in place of the application list.
 
@@ -34,6 +34,7 @@ use smithay_client_toolkit::{
 };
 use tiny_skia::{Paint, Pixmap, PixmapPaint, Transform};
 
+use crate::filesearch::{Answer, Finder, Found};
 use crate::render;
 use crate::scale::SurfaceScale;
 use crate::session::Action;
@@ -64,6 +65,8 @@ pub enum Event {
     Window(u64),
     /// Put this text (a calculation's result) on the clipboard.
     Copy(String),
+    /// Open this file or folder.
+    File(std::path::PathBuf),
     /// The menu of application `App` at this place of the popup (pin, unpin).
     ItemMenu(App, (f64, f64)),
     /// Lock, sleep, log out, restart or power off (asked and confirmed already).
@@ -89,11 +92,15 @@ enum Row {
     Window(usize),
     /// A calculation's result.
     Sum(String),
+    /// Index into `files`.
+    File(usize),
 }
 
 /// At most this many windows among the results, after the best application: Enter does
 /// what it did before there were windows here.
 const MAX_WINDOWS: usize = 5;
+/// How the keys of the files' icons start in `images`.
+const FILE_ID: &str = "file/";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hover {
@@ -130,6 +137,11 @@ pub struct AppMenu {
     lang: Lang,
     apps: Vec<App>,
     windows: Vec<OpenWindow>,
+    /// None: the file search is off.
+    finder: Option<Finder>,
+    /// The number of the last file search; older answers are dropped.
+    search: u64,
+    files: Vec<Found>,
     /// Categories that have applications (None: all).
     categories: Vec<Option<Category>>,
     category: usize,
@@ -153,6 +165,7 @@ impl AppMenu {
         place: Placement,
         apps: Vec<App>,
         windows: Vec<OpenWindow>,
+        finder: Option<Finder>,
         lang: Lang,
     ) -> Option<Self> {
         let xdg = globals.xdg_shell.as_ref()?;
@@ -207,6 +220,9 @@ impl AppMenu {
             lang,
             apps,
             windows,
+            finder,
+            search: 0,
+            files: Vec::new(),
             categories,
             category: 0,
             query: String::new(),
@@ -294,11 +310,36 @@ impl AppMenu {
         };
         self.selected = 0;
         self.scroll = 0;
+        self.files.clear();
+        self.images.retain(|id, _| !id.starts_with(FILE_ID));
+        if let Some(finder) = &self.finder {
+            // Numbers to add up are not a file's name.
+            let sum = matches!(self.shown.first(), Some(Row::Sum(_)));
+            self.search = finder.search(if sum { "" } else { self.query.trim() });
+        }
         log::debug!(
             "application menu: {} shown for {:?}",
             self.shown.len(),
             self.query
         );
+    }
+
+    /// The files found arrived: they go below what is there, so that nothing moves under
+    /// the pointer or the selection.
+    pub fn found(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        icons: &mut Icons,
+        answer: Answer,
+    ) {
+        if answer.search != self.search || answer.files.is_empty() {
+            return;
+        }
+        self.files = answer.files;
+        self.shown.extend((0..self.files.len()).map(Row::File));
+        self.draw(globals, text, theme, icons);
     }
 
     fn visible_rows(&self) -> usize {
@@ -448,6 +489,10 @@ impl AppMenu {
             }
             Hover::Row(i) => match self.shown.get(i) {
                 Some(&Row::App(a)) if right => Some(Event::ItemMenu(self.apps[a].clone(), pos)),
+                // The folder a file is in.
+                Some(&Row::File(f)) if right => {
+                    self.files[f].path.parent().map(|p| Event::File(p.to_owned()))
+                }
                 _ if right => None,
                 _ => self.chosen(i),
             },
@@ -461,6 +506,7 @@ impl AppMenu {
             Row::App(a) => Event::Launch(self.apps[*a].clone()),
             Row::Window(w) => Event::Window(self.windows[*w].key),
             Row::Sum(text) => Event::Copy(text.clone()),
+            Row::File(f) => Event::File(self.files[*f].path.clone()),
         })
     }
 
@@ -573,6 +619,7 @@ impl AppMenu {
                         self.windows[*i].title
                     ),
                     Row::Sum(text) => format!("= {text}"),
+                    Row::File(i) => format!("{}, {}", self.files[*i].name, self.files[*i].place),
                 };
                 format!("{name}, {}/{}", self.selected + 1, self.shown.len())
             }
@@ -890,13 +937,20 @@ impl AppMenu {
                     tr::tr(self.lang, Msg::EnterCopies).into(),
                     "accessories-calculator",
                 ),
+                Row::File(i) => {
+                    let f = &self.files[*i];
+                    (format!("{FILE_ID}{i}"), f.name.clone(), f.place.clone(), "")
+                }
             };
             let image = self.images.entry(id).or_insert_with(|| {
                 let own = match shown {
                     Row::Window(i) => self.windows[*i].icon.clone(),
                     _ => None,
                 };
-                let names = [icon, "application-x-executable"];
+                let names: Vec<&str> = match shown {
+                    Row::File(i) => self.files[*i].icons.iter().map(String::as_str).collect(),
+                    _ => vec![icon, "application-x-executable"],
+                };
                 own.or_else(|| icons.lookup_any(&names, ICON, self.scale.get().div_ceil(120)))
                     .and_then(|p| jantar_xdg::icons::render(&p, icon_px))
             });

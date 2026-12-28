@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The application menu's search: a calculation shows its result and Enter copies it, open
 # windows are found by title and switched to (also a minimized one and one on another
-# desktop), an application still comes before them.
+# desktop), an application still comes before them, files of the home folder come last.
 #
 #   tools/scenarios/menu-search.sh [--no-build]
 #
@@ -23,12 +23,19 @@ if [[ -z ${RESULT:-} ]]; then
             >"$SCRATCH/data/applications/$n.desktop"
     done
     printf '[Desktop Entry]\nType=Application\nName=Hidden\nExec=true\nNoDisplay=true\n' >"$SCRATCH/data/applications/hidden.desktop"
+    # Our own home folder, and an xdg-open that only writes down what it got.
+    mkdir -p "$SCRATCH/home/Dokumenty/Umowy" "$SCRATCH/home/.ukryte" "$SCRATCH/bin"
+    touch "$SCRATCH/home/Dokumenty/Umowy/Umowa najmu 2026.pdf" "$SCRATCH/home/Dokumenty/Umowa o pracę.odt" \
+        "$SCRATCH/home/Dokumenty/stara umowa.txt" "$SCRATCH/home/.ukryte/umowa.txt" "$SCRATCH/home/umowa.desktop"
+    printf '#!/bin/sh\nprintf "%%s\\n" "$1" >>"%s/opened"\n' "$SCRATCH" >"$SCRATCH/bin/xdg-open"
+    chmod +x "$SCRATCH/bin/xdg-open"
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput || exit 1
     fi
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=$SCRATCH/none \
-        XDG_STATE_HOME=$SCRATCH/state XDG_CACHE_HOME=$SCRATCH/cache JANTAR_LOG=debug LANG=en_US.UTF-8 SCRATCH
-    "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 60 \
+        XDG_STATE_HOME=$SCRATCH/state XDG_CACHE_HOME=$SCRATCH/cache JANTAR_LOG=debug LANG=en_US.UTF-8 SCRATCH \
+        HOME=$SCRATCH/home PATH=$SCRATCH/bin:$PATH
+    "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 80 \
         --script "$ROOT/tools/scenarios/menu-search.sh"
     ! grep -q '^FAIL' "$ROOT/target/run-nested/result.txt"
     exit
@@ -44,9 +51,9 @@ fail() { echo "FAIL $1" >>"$RESULT"; }
 shown() { grep -o 'application menu: [0-9]* shown' "$LOG" | tail -1 | grep -o '[0-9]*'; }
 
 
-foot --app-id alpha --title "Raport roczny" sh -c 'sleep 60' >/dev/null 2>&1 &
+foot --app-id alpha --title "Raport roczny" sh -c 'sleep 80' >/dev/null 2>&1 &
 sleep 0.6
-foot --app-id zeta --title "Notatki Zeta" sh -c 'sleep 60' >/dev/null 2>&1 &
+foot --app-id zeta --title "Notatki Zeta" sh -c 'sleep 80' >/dev/null 2>&1 &
 sleep 1.2
 active() { grep 'windows: ' "$LOG" | tail -1 | grep -q "$1\]A"; }
 search() { $TI move 40 700 key Shift_L sleep 400 click left sleep 700 type "$1" sleep 700 "${@:2}" >>"$D/ti.log" 2>&1; }
@@ -56,6 +63,7 @@ check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 search "(12+3)*7" sleep 700 & P=$!
 sleep 2.4; shot "$D/menu-search-1-sum.png"; wait $P
 $TI key Shift_L sleep 400 key Return sleep 500 >>"$D/ti.log" 2>&1
+check "a calculation does not look for files" '! grep -q "file search" "$LOG"'
 check "Enter copies the result" '[[ $(timeout 3 wl-paste -n) == 105 ]]'
 
 # --- Windows ---
@@ -76,6 +84,19 @@ $TI key Shift_L sleep 400 key ctrl+F2 sleep 700 >>"$D/ti.log" 2>&1
 search raport key Return sleep 900
 shot "$D/menu-search-3-desktop.png"
 check "a window of another desktop is switched to" 'active "Raport roczny"'
+
+# --- Files ---
+search umow sleep 900 & P=$!
+sleep 2.8; shot "$D/menu-search-4-files.png"; wait $P
+check "files and a folder are found, no hidden ones, no .desktop" 'grep -q "file search: 4 shown for \"umow\"" "$LOG"'
+$TI key Shift_L sleep 400 key Escape sleep 200 key Escape sleep 400 >>"$D/ti.log" 2>&1
+search "najmu 2026" sleep 500 key Return sleep 700
+check "Enter opens the file" 'grep -qx "$SCRATCH/home/Dokumenty/Umowy/Umowa najmu 2026.pdf" "$SCRATCH/opened"'
+printf 'files = false\n' >"$SCRATCH/files"
+sed -i "/^size = 32/r $SCRATCH/files" "$XDG_CONFIG_HOME/jantar/jantar.toml"
+sleep 0.8
+search stara sleep 900
+check "turned off it finds no files" '! grep -q "file search: .*stara" "$LOG"'
 check "no panics" '! grep -qi panicked "$LOG"'
 [[ -s $D/ti.log ]] && cat "$D/ti.log" >>"$RESULT"
 kill %1 %2 2>/dev/null

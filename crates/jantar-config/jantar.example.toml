@@ -99,6 +99,7 @@ widgets = ["launcher", "pinned", "tasklist", "spacer", "desktops", "tray", "clip
 [panel.widget.launcher]
 size = 52                  # logo, px (16-128); bigger than the panel, it sticks out above it
 label = false              # "Jantar" next to the logo
+files = true               # the menu's search also finds files in your home folder, by name
 
 [panel.widget.clock]
 format = "%H:%M"           # strftime

@@ -43,6 +43,7 @@ pub enum Message {
     Line(bool),
     Autohide(bool),
     LauncherLabel(bool),
+    LauncherFiles(bool),
 }
 
 /// A value for `jantar.toml`.
@@ -220,6 +221,7 @@ impl PanelPage {
             Message::Line(on) => Some(Write::Bool(&["panel", "line"], on)),
             Message::Autohide(on) => Some(Write::Bool(&["panel", "autohide"], on)),
             Message::LauncherLabel(on) => Some(Write::Bool(&["panel", "widget", "launcher", "label"], on)),
+            Message::LauncherFiles(on) => Some(Write::Bool(&["panel", "widget", "launcher", "files"], on)),
             Message::Up(_) | Message::Down(_) | Message::Remove(_) => None,
         }
     }
@@ -352,6 +354,9 @@ impl PanelPage {
             checkbox(l.label)
                 .label(t(Msg::LauncherLabel))
                 .on_toggle(Message::LauncherLabel),
+            checkbox(l.files)
+                .label(t(Msg::LauncherFiles))
+                .on_toggle(Message::LauncherFiles),
         ]
         .spacing(8);
         let outputs = checkbox(p.outputs == Outputs::All)

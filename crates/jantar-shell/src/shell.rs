@@ -320,6 +320,8 @@ pub struct Shell {
     running: bool,
     /// Decodes wallpaper images off the event loop.
     loader: Loader,
+    /// Where the application menu's file search answers.
+    files_tx: channel::Sender<crate::filesearch::Answer>,
     /// The running slideshows: the common one (key None) in `wallpaper.mode = "slideshow"`
     /// and one for each monitor with its own slideshow, each with the timer advancing it.
     slideshows: Vec<Show>,
@@ -465,6 +467,15 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the network thread: {e}")))?;
     network::watch(net_tx);
+    let (files_tx, files_rx) = channel::channel::<crate::filesearch::Answer>();
+    event_loop
+        .handle()
+        .insert_source(files_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(answer) = event {
+                shell.files_found(answer);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the file search: {e}")))?;
     let (bat_tx, bat_rx) = channel::channel::<battery::BatState>();
     event_loop
         .handle()
@@ -704,6 +715,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         reload_pending: false,
         running: true,
         loader: Loader::new(done_tx),
+        files_tx,
         slideshows: Vec::new(),
         desktop,
         tiles,
@@ -2826,12 +2838,22 @@ impl Shell {
                 }
             })
             .collect();
+        let finder = self
+            .config
+            .panel
+            .widget
+            .launcher
+            .files
+            .then(|| std::env::var_os("HOME").map(PathBuf::from))
+            .flatten()
+            .and_then(|home| crate::filesearch::Finder::start(home, self.files_tx.clone()));
         self.app_menu = AppMenu::open(
             &self.globals,
             &self.qh,
             place,
             self.apps.clone(),
             windows,
+            finder,
             self.lang,
         );
         let open = self.app_menu.is_some();
@@ -2845,6 +2867,13 @@ impl Shell {
         if let Some(menu) = &self.app_menu {
             let words = format!("{}. {}", tr(self.lang, Msg::SpeakMenu), menu.spoken());
             self.say(crate::speech::Kind::Now, &words);
+        }
+    }
+
+    fn files_found(&mut self, answer: crate::filesearch::Answer) {
+        if let Some(menu) = &mut self.app_menu {
+            let icons = self.desktop.icons_mut();
+            menu.found(&self.globals, &mut self.text, &self.config.theme, icons, answer);
         }
     }
 
@@ -3123,6 +3152,10 @@ impl Shell {
                 self.close_app_menu();
                 log::debug!("application menu: result copied");
                 self.clipboard.offer(&text, &self.qh);
+            }
+            appmenu::Event::File(path) => {
+                self.close_app_menu();
+                self.open_item(&desktop::Open::Path(path));
             }
             appmenu::Event::ItemMenu(app, at) => self.open_app_item_menu(&app.id, ItemMenuOn::AppMenu(at)),
             appmenu::Event::Session(action) => {

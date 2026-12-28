@@ -2028,6 +2028,8 @@ pub struct LauncherSettings {
     pub size: Bounded<16, 128>,
     /// "Jantar" next to the logo (horizontal panels).
     pub label: bool,
+    /// The menu's search also finds files in the home folder, by name.
+    pub files: bool,
 }
 
 impl Default for LauncherSettings {
@@ -2035,6 +2037,7 @@ impl Default for LauncherSettings {
         Self {
             size: Bounded::new(52),
             label: false,
+            files: true,
         }
     }
 }

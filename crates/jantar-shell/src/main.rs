@@ -17,6 +17,7 @@ mod desktop;
 mod disks;
 mod disks_popup;
 mod displays;
+mod filesearch;
 mod fit;
 mod flash;
 mod heap;
