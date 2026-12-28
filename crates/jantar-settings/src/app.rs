@@ -41,6 +41,7 @@ use crate::notes_page::{self, NotesPage};
 use crate::panel_page::{self, PanelPage, Write};
 use crate::plugins_page::{self, PluginsPage};
 use crate::power_page::{self, PowerPage};
+use crate::sets_page::{self, SetsPage};
 use crate::term_page::{self, TermPage};
 use crate::thumbs::{self, Rgba};
 use crate::tr::{Msg, tr};
@@ -63,6 +64,7 @@ pub enum Page {
     NightLight,
     Kiosk,
     Backup,
+    Sets,
     Accessibility,
     Notifications,
     Panel,
@@ -114,6 +116,9 @@ pub struct App {
     night: NightPage,
     kiosk: KioskPage,
     backup: BackupPage,
+    sets_page: SetsPage,
+    /// This system can have the sets of programs.
+    sets_here: bool,
     access: AccessibilityPage,
     notes: NotesPage,
     desktops: DesktopsPage,
@@ -240,6 +245,7 @@ pub enum Message {
     Night(night_page::Message),
     Kiosk(kiosk_page::Message),
     Backup(backup_page::Message),
+    Sets(sets_page::Message),
     Access(accessibility_page::Message),
     Notes(notes_page::Message),
     Desktops(desktops_page::Message),
@@ -398,6 +404,8 @@ impl App {
             night: NightPage::default(),
             kiosk: KioskPage::default(),
             backup: BackupPage::default(),
+            sets_page: SetsPage::default(),
+            sets_here: sets_page::supported(),
             access: AccessibilityPage::default(),
             notes: NotesPage::default(),
             desktops: DesktopsPage::default(),
@@ -566,6 +574,7 @@ impl App {
         };
         let (mut app, task) = Self::boot(doc, config, self.lang, self.page, None);
         app.backup = std::mem::take(&mut self.backup);
+        app.sets_page = std::mem::take(&mut self.sets_page);
         app.saves = self.saves;
         *self = app;
         task
@@ -670,6 +679,12 @@ impl App {
                         },
                         Message::Monitors,
                     );
+                }
+                if page == Page::Sets {
+                    return self
+                        .sets_page
+                        .load(lang, self.config.theme.accent)
+                        .map(Message::Sets);
                 }
                 if page == Page::Kiosk {
                     self.kiosk.load();
@@ -851,6 +866,12 @@ impl App {
                     // No "Saved" beside a question that is not answered yet.
                     None => self.status = Status::Idle,
                 }
+            }
+            Message::Sets(m) => {
+                return self
+                    .sets_page
+                    .update(m, lang, self.config.theme.accent)
+                    .map(Message::Sets);
             }
             Message::Backup(m) => {
                 let (task, restored) = self.backup.update(m, lang);
@@ -1265,6 +1286,7 @@ impl App {
                 &[
                     (Page::DefaultApps, Msg::DefaultApps),
                     (Page::Autostart, Msg::Autostart),
+                    (Page::Sets, Msg::Sets),
                     (Page::Terminal, Msg::Terminal),
                     (Page::Amber, Msg::AmberPage),
                     (Page::Plugins, Msg::Plugins),
@@ -1289,6 +1311,9 @@ impl App {
                     .padding(iced::Padding::new(0.0).top(top).left(10.0)),
             );
             for &(page, label) in pages {
+                if page == Page::Sets && !self.sets_here {
+                    continue;
+                }
                 sidebar = sidebar.push(entry(page, label));
             }
         }
@@ -1319,6 +1344,7 @@ impl App {
             | Page::NightLight
             | Page::Kiosk
             | Page::Backup
+            | Page::Sets
             | Page::Accessibility
             | Page::Notifications
             | Page::Desktops => {
@@ -1327,6 +1353,7 @@ impl App {
                     Page::NightLight => self.night.view(&self.config, self.lang).map(Message::Night),
                     Page::Accessibility => self.access.view(&self.config, self.lang).map(Message::Access),
                     Page::Kiosk => self.kiosk.view(&self.config, self.lang).map(Message::Kiosk),
+                    Page::Sets => self.sets_page.view(self.lang).map(Message::Sets),
                     Page::Backup => self.backup.view(self.lang).map(Message::Backup),
                     Page::Notifications => self.notes.view(&self.config, self.lang).map(Message::Notes),
                     Page::Desktops => self.desktops.view(&self.config, self.lang).map(Message::Desktops),

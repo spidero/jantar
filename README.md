@@ -116,7 +116,7 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   (Breeze at 24 pixels by default) for the desktop and every program.
 - **Remote desktop**: your screen over VNC, in a package of its own (`jantar-remote`) that nothing installs for
   you: [off until you turn it on](docs/plugins.md#remote-desktop-a-package-of-its-own), through SSH by default.
-- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet and a time server of your own, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins, the file manager, the kiosk, accessibility and a copy of the whole desktop in one file.
+- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet and a time server of your own, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, sets of programs (Debian and Ubuntu), plugins, the file manager, the kiosk, accessibility and a copy of the whole desktop in one file.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.
 - **Screensaver:** instead of a black screen, the wallpaper blurred and dimmed with the time and the date,
@@ -292,7 +292,8 @@ sudo mount /dev/sdX4 /mnt && echo '/ union' | sudo tee /mnt/persistence.conf && 
 
 The installer asks which sets of programs to add: office, games, multimedia, programming or
 security, any number of them. They are downloaded while the system installs; without a network it is
-installed anyway and offers them later. On an installed Debian or Ubuntu with Jantar's apt repository:
+installed anyway and offers them later. On an installed Debian or Ubuntu the same sets are on the settings'
+**Program sets** page, or in a terminal (from Jantar's apt repository):
 
 ```
 sudo apt install jantar-metapackage-installer

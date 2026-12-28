@@ -8,3 +8,4 @@
 644 dist/sets/multimedia.toml         share/jantar/sets/multimedia.toml
 644 dist/sets/dev.toml                share/jantar/sets/dev.toml
 644 dist/sets/security.toml           share/jantar/sets/security.toml
+644 dist/sets/eu.skwarna.jantar.program-sets.policy /usr/share/polkit-1/actions/eu.skwarna.jantar.program-sets.policy

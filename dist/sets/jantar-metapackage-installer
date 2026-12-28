@@ -15,6 +15,9 @@
 # install --installer: started by the live image's installer (dist/live, the module of the
 # same name) in the new system: asks nothing, and reports progress as apt's status lines.
 # What could not be installed stays in /var/lib/jantar-metapackage-installer/pending.
+# install --log: started by the settings' page "Sets of programs" (pkexec): asks nothing too.
+# Everything goes to /var/lib/jantar-metapackage-installer/log, which the page follows, and the
+# file "lock" beside it is locked meanwhile: closing the settings does not stop apt half way.
 set -u
 
 SETS=${JANTAR_SETS_DIR:-/usr/share/jantar/sets}
@@ -182,10 +185,12 @@ install_set() {
 cmd_install() {
     installer=0
     wait=0
+    follow=0
     while :; do
         case ${1:-} in
             --installer) installer=1; shift ;;
             --wait) wait=1; shift ;;
+            --log) follow=1; shift ;;
             *) break ;;
         esac
     done
@@ -202,19 +207,32 @@ cmd_install() {
             -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
         for id in "$@"; do pending_add "$id"; done
     fi
+    if [ $follow = 1 ]; then
+        export DEBIAN_FRONTEND=noninteractive
+        APT_OPTIONS="-o APT::Status-Fd=1 -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=600
+            -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+        umask 022
+        mkdir -p "$STATE" || exit 1
+        exec 9>"$STATE/lock"
+        flock -w 5 9 || die "sets are being installed already"
+        trap '' HUP
+        exec >"$STATE/log" 2>&1 </dev/null
+    fi
     failed=
+    # What a package starts must not hold the lock: 9>&-.
     # One repository that does not answer is no reason to stop.
-    if ! online; then
+    if ! online 9>&-; then
         echo "jantar-metapackage-installer: no connection to the package repositories" >&2
         failed=" $*"
         set --
     fi
     for id in "$@"; do
-        if install_set "$id"; then pending_remove "$id"; else failed="$failed $id"; fi
+        if install_set "$id" 9>&-; then pending_remove "$id"; else failed="$failed $id"; fi
         # The downloaded packages of a set would take the next one's space.
         [ $installer = 0 ] || apt-get clean
     done
     if [ -n "$failed" ]; then echo "jantar-metapackage-installer: not installed:$failed" >&2; fi
+    if [ $follow = 1 ]; then echo "== ${failed:+failed:}${failed:-done}"; fi
     if [ $wait = 1 ]; then printf '\n[Enter] '; read -r _; fi
     [ -z "$failed" ]
 }

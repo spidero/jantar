@@ -1,7 +1,7 @@
 //! jantar-settings: the settings window of the Jantar desktop.
 //!
 //!   jantar-settings [--page wallpaper|displays|panel|desktops|clock|appearance|terminal|
-//!                    keyboard|mouse|keys|power|autostart|plugins|kiosk|accessibility|backup]
+//!                    keyboard|mouse|keys|power|autostart|sets|plugins|kiosk|accessibility|backup]
 //!   jantar-settings --export DIR    write a copy of the desktop (one file) there
 //!   jantar-settings --import FILE   bring such a copy back
 //!   jantar-settings --file PATH     a file's properties and the program that opens its type
@@ -35,6 +35,7 @@ mod panel_page;
 mod plugins_page;
 mod power_page;
 mod remote_login;
+mod sets_page;
 mod term_page;
 mod thumbcache;
 mod thumbs;
@@ -76,6 +77,7 @@ fn main() -> ExitCode {
                 Some("plugins") => page = Page::Plugins,
                 Some("accessibility") => page = Page::Accessibility,
                 Some("kiosk") => page = Page::Kiosk,
+                Some("sets") => page = Page::Sets,
                 Some("backup") => page = Page::Backup,
                 Some("about") => page = Page::About,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
@@ -113,7 +115,7 @@ fn main() -> ExitCode {
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|amber|plugins|kiosk|accessibility|backup|about] [--monitor OUTPUT] [--file PATH] [--export DIR] [--import FILE] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|sets|amber|plugins|kiosk|accessibility|backup|about] [--monitor OUTPUT] [--file PATH] [--export DIR] [--import FILE] [--version]"
                 );
                 return ExitCode::from(2);
             }
