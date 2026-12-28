@@ -3,7 +3,8 @@
 //! keyboard while it is open.
 //!
 //! Layout (logical px): a search field on top, categories on the left, applications
-//! on the right. Typing searches all applications; arrows, Page Up/Down, Enter and Esc
+//! on the right. Typing searches all applications and the open windows, and a calculation
+//! shows its result; arrows, Page Up/Down, Enter and Esc
 //! work as in other menus. Below the categories: lock, sleep, log out, restart and power
 //! off; the last three ask first, in place of the application list.
 
@@ -59,12 +60,40 @@ const WHEEL_ROWS: usize = 3;
 /// What the shell should do after an event on the menu.
 pub enum Event {
     Launch(App),
+    /// Switch to the open window with this key.
+    Window(u64),
+    /// Put this text (a calculation's result) on the clipboard.
+    Copy(String),
     /// The menu of application `App` at this place of the popup (pin, unpin).
     ItemMenu(App, (f64, f64)),
     /// Lock, sleep, log out, restart or power off (asked and confirmed already).
     Session(Action),
     Close,
 }
+
+/// An open window the search can find.
+pub struct OpenWindow {
+    pub key: u64,
+    pub title: String,
+    /// Its application's name.
+    pub app: String,
+    pub icon: Option<std::path::PathBuf>,
+}
+
+/// One line of the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Row {
+    /// Index into `apps`.
+    App(usize),
+    /// Index into `windows`.
+    Window(usize),
+    /// A calculation's result.
+    Sum(String),
+}
+
+/// At most this many windows among the results, after the best application: Enter does
+/// what it did before there were windows here.
+const MAX_WINDOWS: usize = 5;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hover {
@@ -100,19 +129,20 @@ pub struct AppMenu {
     configured: bool,
     lang: Lang,
     apps: Vec<App>,
+    windows: Vec<OpenWindow>,
     /// Categories that have applications (None: all).
     categories: Vec<Option<Category>>,
     category: usize,
     query: String,
-    /// Indices into `apps` shown now.
-    shown: Vec<usize>,
+    /// What the list shows now.
+    shown: Vec<Row>,
     selected: usize,
     /// First visible row.
     scroll: usize,
     hover: Hover,
     /// The session action waiting for confirmation (shown instead of the list).
     confirm: Option<Action>,
-    /// Icon images by desktop file ID at the current device size.
+    /// Icon images by desktop file ID (or a window's key) at the current device size.
     images: HashMap<String, Option<Pixmap>>,
 }
 
@@ -122,6 +152,7 @@ impl AppMenu {
         qh: &QueueHandle<Shell>,
         place: Placement,
         apps: Vec<App>,
+        windows: Vec<OpenWindow>,
         lang: Lang,
     ) -> Option<Self> {
         let xdg = globals.xdg_shell.as_ref()?;
@@ -175,6 +206,7 @@ impl AppMenu {
             configured: false,
             lang,
             apps,
+            windows,
             categories,
             category: 0,
             query: String::new(),
@@ -244,12 +276,21 @@ impl AppMenu {
             let cat = self.categories.get(self.category).copied().flatten();
             (0..self.apps.len())
                 .filter(|&i| cat.is_none_or(|c| self.apps[i].category == c))
+                .map(Row::App)
                 .collect()
         } else {
-            apps::search(&self.apps, &self.query)
+            let mut rows: Vec<Row> = apps::search(&self.apps, &self.query)
                 .into_iter()
                 .filter_map(index)
-                .collect()
+                .map(Row::App)
+                .collect();
+            let windows = matching(&self.windows, &self.query).map(Row::Window);
+            let after = rows.len().min(1);
+            rows.splice(after..after, windows);
+            if let Some(sum) = crate::calc::result(&self.query, self.lang != Lang::En) {
+                rows.insert(0, Row::Sum(sum));
+            }
+            rows
         };
         self.selected = 0;
         self.scroll = 0;
@@ -405,16 +446,22 @@ impl AppMenu {
                 self.draw(globals, text, theme, icons);
                 None
             }
-            Hover::Row(i) => {
-                let app = self.apps[self.shown[i]].clone();
-                Some(if right {
-                    Event::ItemMenu(app, pos)
-                } else {
-                    Event::Launch(app)
-                })
-            }
+            Hover::Row(i) => match self.shown.get(i) {
+                Some(&Row::App(a)) if right => Some(Event::ItemMenu(self.apps[a].clone(), pos)),
+                _ if right => None,
+                _ => self.chosen(i),
+            },
             _ => None,
         }
+    }
+
+    /// What picking line `i` does.
+    fn chosen(&self, i: usize) -> Option<Event> {
+        Some(match self.shown.get(i)? {
+            Row::App(a) => Event::Launch(self.apps[*a].clone()),
+            Row::Window(w) => Event::Window(self.windows[*w].key),
+            Row::Sum(text) => Event::Copy(text.clone()),
+        })
     }
 
     /// Wheel: `steps` > 0 scrolls down.
@@ -479,10 +526,7 @@ impl AppMenu {
                 self.filter();
             }
             Keysym::Return | Keysym::KP_Enter => {
-                return self
-                    .shown
-                    .get(self.selected)
-                    .map(|&i| Event::Launch(self.apps[i].clone()));
+                return self.chosen(self.selected);
             }
             Keysym::Down | Keysym::KP_Down => self.selected = (self.selected + 1).min(last),
             Keysym::Up | Keysym::KP_Up => self.selected = self.selected.saturating_sub(1),
@@ -520,12 +564,18 @@ impl AppMenu {
             return tr::tr(self.lang, action.question().0).to_owned();
         }
         match self.shown.get(self.selected) {
-            Some(&i) => format!(
-                "{}, {}/{}",
-                self.apps[i].entry.name,
-                self.selected + 1,
-                self.shown.len()
-            ),
+            Some(row) => {
+                let name = match row {
+                    Row::App(i) => self.apps[*i].entry.name.clone(),
+                    Row::Window(i) => format!(
+                        "{}, {}",
+                        tr::tr(self.lang, Msg::OpenWindow),
+                        self.windows[*i].title
+                    ),
+                    Row::Sum(text) => format!("= {text}"),
+                };
+                format!("{name}, {}/{}", self.selected + 1, self.shown.len())
+            }
             None => tr::tr(self.lang, Msg::SpeakNothing).to_owned(),
         }
     }
@@ -790,8 +840,7 @@ impl AppMenu {
                 clip,
             );
         }
-        for (row, &ai) in self.shown.iter().enumerate().skip(self.scroll).take(rows) {
-            let app = &self.apps[ai];
+        for (row, shown) in self.shown.iter().enumerate().skip(self.scroll).take(rows) {
             let y = d(ly + (row - self.scroll) as u32 * ROW_H);
             if row == self.selected {
                 render::fill_rounded(
@@ -814,10 +863,41 @@ impl AppMenu {
                     Color { a: 0x30, ..accent },
                 );
             }
-            let image = self.images.entry(app.id.clone()).or_insert_with(|| {
-                let names = [app.entry.icon.as_str(), "application-x-executable"];
-                icons
-                    .lookup_any(&names, ICON, self.scale.get().div_ceil(120))
+            let (id, name, detail, icon) = match shown {
+                Row::App(i) => {
+                    let app = &self.apps[*i];
+                    let detail = if app.entry.generic_name.is_empty() {
+                        &app.entry.comment
+                    } else {
+                        &app.entry.generic_name
+                    };
+                    (
+                        app.id.clone(),
+                        app.entry.name.clone(),
+                        detail.clone(),
+                        app.entry.icon.as_str(),
+                    )
+                }
+                Row::Window(i) => {
+                    let w = &self.windows[*i];
+                    let detail = format!("{} · {}", tr::tr(self.lang, Msg::OpenWindow), w.app);
+                    // Not a desktop file's ID: those have no "/".
+                    (format!("window/{}", w.key), w.title.clone(), detail, "")
+                }
+                Row::Sum(text) => (
+                    "calculator/".into(),
+                    format!("= {text}"),
+                    tr::tr(self.lang, Msg::EnterCopies).into(),
+                    "accessories-calculator",
+                ),
+            };
+            let image = self.images.entry(id).or_insert_with(|| {
+                let own = match shown {
+                    Row::Window(i) => self.windows[*i].icon.clone(),
+                    _ => None,
+                };
+                let names = [icon, "application-x-executable"];
+                own.or_else(|| icons.lookup_any(&names, ICON, self.scale.get().div_ceil(120)))
                     .and_then(|p| jantar_xdg::icons::render(&p, icon_px))
             });
             if let Some(img) = image {
@@ -839,16 +919,11 @@ impl AppMenu {
                 h: d(ROW_H) as u32,
             };
             let name_st = style(fg, body);
-            let detail = if app.entry.generic_name.is_empty() {
-                &app.entry.comment
-            } else {
-                &app.entry.generic_name
-            };
-            let (_, nh) = text.measure(&app.entry.name, &name_st);
+            let (_, nh) = text.measure(&name, &name_st);
             if detail.is_empty() {
                 text.draw(
                     &mut pm,
-                    &app.entry.name,
+                    &name,
                     &name_st,
                     tx as i32,
                     (y + (d(ROW_H - 2) - nh as f32) / 2.0) as i32,
@@ -856,10 +931,17 @@ impl AppMenu {
                 );
             } else {
                 let det_st = style(dim, body * 0.85);
-                let (_, dh) = text.measure(detail, &det_st);
+                let (_, dh) = text.measure(&detail, &det_st);
                 let y0 = y + (d(ROW_H - 2) - (nh + dh) as f32) / 2.0;
-                text.draw(&mut pm, &app.entry.name, &name_st, tx as i32, y0 as i32, clip);
-                text.draw(&mut pm, detail, &det_st, tx as i32, (y0 + nh as f32) as i32, clip);
+                text.draw(&mut pm, &name, &name_st, tx as i32, y0 as i32, clip);
+                text.draw(
+                    &mut pm,
+                    &detail,
+                    &det_st,
+                    tx as i32,
+                    (y0 + nh as f32) as i32,
+                    clip,
+                );
             }
         }
 
@@ -877,6 +959,23 @@ impl AppMenu {
         let target = self.scale.target((lw, lh));
         render::present(pool, self.format, self.popup.wl_surface(), &pm, target, &[]);
     }
+}
+
+/// The windows with every word of `query` in their title or application's name, at most
+/// [`MAX_WINDOWS`]. One letter is in every other title: it finds none.
+fn matching<'a>(windows: &'a [OpenWindow], query: &str) -> impl Iterator<Item = usize> + 'a {
+    let query = apps::fold(query.trim());
+    let words: Vec<String> = query.split_whitespace().map(str::to_string).collect();
+    let long = query.chars().count() > 1;
+    windows
+        .iter()
+        .enumerate()
+        .filter(move |(_, w)| {
+            let of = apps::fold(&format!("{} {}", w.title, w.app));
+            long && words.iter().all(|t| of.contains(t.as_str()))
+        })
+        .map(|(i, _)| i)
+        .take(MAX_WINDOWS)
 }
 
 fn category_label(lang: Lang, cat: Option<Category>) -> &'static str {
@@ -1069,4 +1168,29 @@ fn stroke(pm: &mut Pixmap, w: f32, h: f32, r: f32, width: f32, c: Color) {
         ..Default::default()
     };
     pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_found_by_title_and_program() {
+        let w = |key, title: &str, app: &str| OpenWindow {
+            key,
+            title: title.into(),
+            app: app.into(),
+            icon: None,
+        };
+        let windows = [
+            w(1, "Zażółć gęślą — Firefox", "Firefox"),
+            w(2, "notatki.txt", "Edytor tekstu"),
+            w(3, "Poczta", "Firefox"),
+        ];
+        let found = |q: &str| matching(&windows, q).collect::<Vec<_>>();
+        assert_eq!(found("firefox"), [0, 2]);
+        assert_eq!(found("ZAZOLC fire"), [0]);
+        assert_eq!(found("edytor notatki"), [1]);
+        assert!(found("f").is_empty() && found("  ").is_empty() && found("gimp").is_empty());
+    }
 }

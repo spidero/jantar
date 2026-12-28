@@ -8,6 +8,7 @@ mod brightness;
 mod bt_popup;
 mod bubbles;
 mod bus;
+mod calc;
 mod calendar;
 mod cells;
 mod clip_popup;

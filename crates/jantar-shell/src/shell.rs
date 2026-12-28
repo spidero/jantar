@@ -2811,7 +2811,29 @@ impl Shell {
             serial: self.last_press,
             scale120: entry.wallpaper.scale120(),
         };
-        self.app_menu = AppMenu::open(&self.globals, &self.qh, place, self.apps.clone(), self.lang);
+        let windows = self
+            .toplevels
+            .windows()
+            .filter(|w| !w.has_parent && !(w.title.is_empty() && w.app_id.is_empty()))
+            .map(|w| {
+                let app = jantar_xdg::apps::find_by_app_id(&self.apps, &w.app_id)
+                    .map_or(w.app_id.as_str(), |a| a.entry.name.as_str());
+                appmenu::OpenWindow {
+                    key: w.key,
+                    title: if w.title.is_empty() { app } else { &w.title }.to_owned(),
+                    app: app.to_owned(),
+                    icon: self.task_apps.get(&w.app_id).and_then(|t| t.1.clone()),
+                }
+            })
+            .collect();
+        self.app_menu = AppMenu::open(
+            &self.globals,
+            &self.qh,
+            place,
+            self.apps.clone(),
+            windows,
+            self.lang,
+        );
         let open = self.app_menu.is_some();
         if let Some(panel) = self.outputs.get_mut(&output).and_then(|e| e.panel.as_mut()) {
             panel.set_keyboard(open);
@@ -3090,6 +3112,17 @@ impl Shell {
             appmenu::Event::Launch(app) => {
                 self.close_app_menu();
                 self.launch(&app);
+            }
+            appmenu::Event::Window(key) => {
+                self.close_app_menu();
+                log::debug!("application menu: window {key}");
+                self.toplevels
+                    .act(key, crate::toplevels::Action::Activate, self.seat.as_ref());
+            }
+            appmenu::Event::Copy(text) => {
+                self.close_app_menu();
+                log::debug!("application menu: result copied");
+                self.clipboard.offer(&text, &self.qh);
             }
             appmenu::Event::ItemMenu(app, at) => self.open_app_item_menu(&app.id, ItemMenuOn::AppMenu(at)),
             appmenu::Event::Session(action) => {
