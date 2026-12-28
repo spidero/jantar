@@ -116,7 +116,7 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   (Breeze at 24 pixels by default) for the desktop and every program.
 - **Remote desktop**: your screen over VNC, in a package of its own (`jantar-remote`) that nothing installs for
   you: [off until you turn it on](docs/plugins.md#remote-desktop-a-package-of-its-own), through SSH by default.
-- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet and a time server of your own, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins, the file manager, the kiosk and accessibility.
+- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet and a time server of your own, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins, the file manager, the kiosk, accessibility and a copy of the whole desktop in one file.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.
 - **Screensaver:** instead of a black screen, the wallpaper blurred and dimmed with the time and the date,
@@ -436,6 +436,21 @@ jantar-shell msg screensaver-edit  # show it to drag its panels with the mouse
 jantar-shell msg version
 jantar-shell msg quit
 ```
+
+### A copy of the desktop
+
+The settings' **Desktop copy** page writes the whole desktop to one file, `jantar-<date>.tar.gz`: the settings, your plugins
+with their data, the wallpaper picture and a list of the installed programs. Bring it back there, on this computer or another
+one; the programs that are missing come with a command to install them. The same without a window:
+
+```sh
+jantar-settings --export ~/Documents
+jantar-settings --import ~/Documents/jantar-2026-12-28.tar.gz
+```
+
+Passwords and keys found in the settings are left out; commands you typed and the plugins' data are copied as they are. What
+was there before a restore is saved in `~/.local/state/jantar` first. Restore only files of your own: the plugins and commands in
+them run on your computer. The kiosk mode is never turned on by a copy.
 
 ## Contributing and support
 

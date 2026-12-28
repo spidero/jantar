@@ -1419,6 +1419,7 @@ dependencies = [
 name = "jantar-settings"
 version = "0.16.0"
 dependencies = [
+ "flate2",
  "iced",
  "image",
  "jantar-config",
@@ -1426,6 +1427,7 @@ dependencies = [
  "jantar-xdg",
  "jiff",
  "rustix 1.1.7",
+ "tar",
  "toml",
  "zbus",
 ]

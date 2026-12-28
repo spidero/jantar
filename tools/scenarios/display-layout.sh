@@ -150,10 +150,11 @@ if [[ -n ${ax:-} ]]; then
     grep -q '^scale = 1.5' "$CONF" && fail "undone scale was saved" || pass "undone scale not saved"
     # Again, and "Keep" (where Apply was): it stays and is saved. The window goes to the
     # other monitor first, by its title bar: on the one made 150 % its right side, with
-    # Keep, would leave the screen.
+    # Keep, would leave the screen. Dropped away from the edges: labwc would
+    # snap it there.
     anchor
-    $TI move $((ax - 300)) $((ay - 353)) press left sleep 100 move $((ax - 700)) $((ay - 353)) sleep 100 \
-        move $((ax - 1300)) $((ay - 353)) sleep 100 release left sleep 500
+    $TI move $((ax - 300)) $((ay - 353)) press left sleep 100 move $((ax - 350)) $((ay - 333)) sleep 100 \
+        move 640 $((ay - 313)) sleep 100 release left sleep 500
     shot "$D/scale-keep-moved.png"
     pick_scale keep
     $TI move "$ax" "$ay" click left sleep 1500

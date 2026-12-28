@@ -25,6 +25,7 @@ use crate::accent;
 use crate::accessibility_page::{self, AccessibilityPage};
 use crate::amber_page::{self, AmberPage};
 use crate::autostart_page::{self, AutostartPage};
+use crate::backup_page::{self, BackupPage};
 use crate::cursor_page::{self, CursorPage};
 use crate::datetime_page::{self, DateTime};
 use crate::defaults_page::{self, DefaultsPage};
@@ -61,6 +62,7 @@ pub enum Page {
     Displays,
     NightLight,
     Kiosk,
+    Backup,
     Accessibility,
     Notifications,
     Panel,
@@ -111,6 +113,7 @@ pub struct App {
     power: PowerPage,
     night: NightPage,
     kiosk: KioskPage,
+    backup: BackupPage,
     access: AccessibilityPage,
     notes: NotesPage,
     desktops: DesktopsPage,
@@ -236,6 +239,7 @@ pub enum Message {
     Power(power_page::Message),
     Night(night_page::Message),
     Kiosk(kiosk_page::Message),
+    Backup(backup_page::Message),
     Access(accessibility_page::Message),
     Notes(notes_page::Message),
     Desktops(desktops_page::Message),
@@ -393,6 +397,7 @@ impl App {
             power: PowerPage::default(),
             night: NightPage::default(),
             kiosk: KioskPage::default(),
+            backup: BackupPage::default(),
             access: AccessibilityPage::default(),
             notes: NotesPage::default(),
             desktops: DesktopsPage::default(),
@@ -548,6 +553,22 @@ impl App {
                 all
             },
         )
+    }
+
+    /// Another `jantar.toml` is in place: every page starts from it, only this one stays.
+    fn start_again(&mut self, config: Config) -> Task<Message> {
+        let doc = match ConfigDoc::load(self.doc.path()) {
+            Ok(d) => d,
+            Err(e) => {
+                self.status = Status::Error(e);
+                return Task::none();
+            }
+        };
+        let (mut app, task) = Self::boot(doc, config, self.lang, self.page, None);
+        app.backup = std::mem::take(&mut self.backup);
+        app.saves = self.saves;
+        *self = app;
+        task
     }
 
     fn write(&mut self, edit: impl FnOnce(&mut ConfigDoc)) {
@@ -830,6 +851,14 @@ impl App {
                     // No "Saved" beside a question that is not answered yet.
                     None => self.status = Status::Idle,
                 }
+            }
+            Message::Backup(m) => {
+                let (task, restored) = self.backup.update(m, lang);
+                let task = task.map(Message::Backup);
+                if let Some(config) = restored {
+                    return Task::batch([task, self.start_again(config)]);
+                }
+                return task;
             }
             Message::Notes(m) => {
                 if let Some(w) = self.notes.update(m) {
@@ -1247,6 +1276,7 @@ impl App {
                 &[
                     (Page::Accessibility, Msg::Access),
                     (Page::Clock, Msg::DateTime),
+                    (Page::Backup, Msg::Backup),
                     (Page::About, Msg::About),
                 ],
             ),
@@ -1288,6 +1318,7 @@ impl App {
             | Page::Power
             | Page::NightLight
             | Page::Kiosk
+            | Page::Backup
             | Page::Accessibility
             | Page::Notifications
             | Page::Desktops => {
@@ -1296,6 +1327,7 @@ impl App {
                     Page::NightLight => self.night.view(&self.config, self.lang).map(Message::Night),
                     Page::Accessibility => self.access.view(&self.config, self.lang).map(Message::Access),
                     Page::Kiosk => self.kiosk.view(&self.config, self.lang).map(Message::Kiosk),
+                    Page::Backup => self.backup.view(self.lang).map(Message::Backup),
                     Page::Notifications => self.notes.view(&self.config, self.lang).map(Message::Notes),
                     Page::Desktops => self.desktops.view(&self.config, self.lang).map(Message::Desktops),
                     Page::Keyboard => self.keyboard.view(&self.config, self.lang).map(Message::Keyboard),

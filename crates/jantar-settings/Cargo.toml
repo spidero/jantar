@@ -17,6 +17,8 @@ iced.workspace = true
 image.workspace = true
 zbus.workspace = true
 jiff.workspace = true
+tar.workspace = true
+flate2.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 
 [lints]

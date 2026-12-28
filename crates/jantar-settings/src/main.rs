@@ -1,7 +1,9 @@
 //! jantar-settings: the settings window of the Jantar desktop.
 //!
 //!   jantar-settings [--page wallpaper|displays|panel|desktops|clock|appearance|terminal|
-//!                    keyboard|mouse|keys|power|autostart|plugins|kiosk|accessibility]
+//!                    keyboard|mouse|keys|power|autostart|plugins|kiosk|accessibility|backup]
+//!   jantar-settings --export DIR    write a copy of the desktop (one file) there
+//!   jantar-settings --import FILE   bring such a copy back
 //!   jantar-settings --file PATH     a file's properties and the program that opens its type
 //!
 //! Changes are written to `jantar.toml` immediately; the shell reloads it on its own.
@@ -13,6 +15,8 @@ mod accessibility_page;
 mod amber_page;
 mod app;
 mod autostart_page;
+mod backup;
+mod backup_page;
 mod cursor_page;
 mod datetime_page;
 mod defaults_page;
@@ -72,6 +76,7 @@ fn main() -> ExitCode {
                 Some("plugins") => page = Page::Plugins,
                 Some("accessibility") => page = Page::Accessibility,
                 Some("kiosk") => page = Page::Kiosk,
+                Some("backup") => page = Page::Backup,
                 Some("about") => page = Page::About,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
@@ -84,13 +89,31 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
+            "--export" | "--import" => {
+                let Some(path) = args.next().filter(|p| !p.is_empty()) else {
+                    eprintln!("jantar-settings: {arg} needs a path");
+                    return ExitCode::from(2);
+                };
+                let done = if arg == "--export" {
+                    export(path.as_ref())
+                } else {
+                    import(path.as_ref())
+                };
+                return match done {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(e) => {
+                        eprintln!("jantar-settings: {e}");
+                        ExitCode::FAILURE
+                    }
+                };
+            }
             "--version" => {
                 println!("jantar-settings {}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|amber|plugins|kiosk|accessibility|about] [--monitor OUTPUT] [--file PATH] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|amber|plugins|kiosk|accessibility|backup|about] [--monitor OUTPUT] [--file PATH] [--export DIR] [--import FILE] [--version]"
                 );
                 return ExitCode::from(2);
             }
@@ -161,6 +184,36 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `--export DIR`: the page's "Save a copy…" without a window.
+fn export(dir: &std::path::Path) -> Result<(), String> {
+    let saved = backup_page::save(dir)?;
+    println!("{}", saved.file.display());
+    for s in &saved.secrets {
+        println!("left out (password or key): {s}");
+    }
+    for s in &saved.skipped {
+        println!("too large, left out: {s}");
+    }
+    Ok(())
+}
+
+/// `--import FILE`: bring a copy back.
+fn import(file: &std::path::Path) -> Result<(), String> {
+    let contents = backup_page::look(file)?;
+    let done = backup_page::restore(&contents)?;
+    println!("restored; what was here before: {}", done.before.display());
+    if contents.kiosk && !done.config.kiosk.enabled {
+        println!("the kiosk mode stays off");
+    }
+    for p in &contents.missing {
+        println!("not installed here: {}", p.name);
+    }
+    for c in backup::install_commands(&contents.missing, backup::system_source()) {
+        println!("  {c}");
+    }
+    Ok(())
 }
 
 enum Lock {
