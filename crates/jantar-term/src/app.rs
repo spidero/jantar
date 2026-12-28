@@ -620,7 +620,11 @@ impl App {
     /// surface yet.
     fn new_win(&mut self, command: &[String], cwd: Option<PathBuf>) -> Result<Win, String> {
         let term = &self.config.term;
-        let font = Font::new(self.shaper.clone(), &term.font, term.font_size.get() as f32);
+        let font = Font::new(
+            self.shaper.clone(),
+            &term.font,
+            self.config.larger(term.font_size.get()) as f32,
+        );
         let pad = term.padding.get();
         let width = term.columns.get() * font.cell_w + 2 * pad;
         // The rows below a tab bar shown with one tab too.
@@ -730,12 +734,16 @@ impl App {
             Config::default()
         };
         let (old, new) = (&self.config.term, &config.term);
-        if old == new && self.config.theme == config.theme {
+        if old == new
+            && self.config.theme == config.theme
+            && self.config.accessibility == config.accessibility
+        {
             return;
         }
         log::info!("settings changed");
         let font_changed = old.font != new.font;
-        let size_changed = old.font_size != new.font_size || old.padding != new.padding;
+        let size_changed = self.config.larger(old.font_size.get()) != config.larger(new.font_size.get())
+            || old.padding != new.padding;
         let term_changed = old.scrollback != new.scrollback
             || old.cursor != new.cursor
             || old.cursor_blink != new.cursor_blink;
@@ -1713,7 +1721,7 @@ impl App {
     /// Font size of window `wi`: the configured one plus one logical pixel per zoom
     /// step, times the scale.
     fn apply_font_size(&mut self, wi: usize) {
-        let base = self.config.term.font_size.get() as i32;
+        let base = self.config.larger(self.config.term.font_size.get()) as i32;
         let win = &mut self.wins[wi];
         let px = (base + win.zoom).clamp(6, 72) as f32 * win.scale_factor() as f32;
         win.font.set_size(px);
@@ -1721,7 +1729,7 @@ impl App {
     }
 
     fn set_zoom(&mut self, wi: usize, zoom: i32) {
-        let base = self.config.term.font_size.get() as i32;
+        let base = self.config.larger(self.config.term.font_size.get()) as i32;
         let zoom = (base + zoom).clamp(6, 72) - base;
         if zoom != self.wins[wi].zoom {
             self.wins[wi].zoom = zoom;

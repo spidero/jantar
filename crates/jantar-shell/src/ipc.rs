@@ -55,12 +55,16 @@ pub enum Command {
     NightLightToggle,
     /// "Do not disturb": on, off, or switched (saved in jantar.toml).
     Quiet(Option<bool>),
+    /// Speech on or off (saved in jantar.toml), and the time, the window and the battery said
+    /// once, also with speech off.
+    SpeechToggle,
+    SpeakStatus,
     /// Write a disk image to a USB stick (asks which stick and whether to overwrite it).
     WriteImage(PathBuf),
 }
 
 impl Command {
-    pub const ALL: [&str; 30] = [
+    pub const ALL: [&str; 32] = [
         "reload",
         "run",
         "plugins",
@@ -90,6 +94,8 @@ impl Command {
         "do-not-disturb-on",
         "do-not-disturb-off",
         "do-not-disturb-toggle",
+        "speech-toggle",
+        "speak-status",
         "write-image PATH",
     ];
 
@@ -134,6 +140,8 @@ impl Command {
             "do-not-disturb-on" => Ok(Self::Quiet(Some(true))),
             "do-not-disturb-off" => Ok(Self::Quiet(Some(false))),
             "do-not-disturb-toggle" => Ok(Self::Quiet(None)),
+            "speech-toggle" => Ok(Self::SpeechToggle),
+            "speak-status" => Ok(Self::SpeakStatus),
             "" => Err("empty command".into()),
             other => Err(format!(
                 "unknown command \"{other}\" (known: {})",

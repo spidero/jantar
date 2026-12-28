@@ -17,11 +17,12 @@ use iced::widget::{
 use iced::{Element, Length, Task};
 use jantar_config::edit::ConfigDoc;
 use jantar_config::plugin_manifest::{Category, Manifest, Place, Setting, SettingKind};
-use jantar_config::{Config, Lang, Tile, TileSize};
+use jantar_config::{Config, Lang, ScreensaverAnimation, Tile, TileSize};
 use jantar_xdg::catalog::{self, Catalog, Entry, Index, Origin};
 use jantar_xdg::icons::Icons;
 
 use crate::autostart_page::render_icon;
+use crate::remote_login::{self, RemoteLogin};
 use crate::tr::{Msg, tr};
 
 /// Panel widgets a new plugin is put in front of (the right end of the panel).
@@ -48,6 +49,8 @@ pub enum Message {
     Desktop(String, bool),
     /// A plugin's column in amber (`"<plugin>.<column>"`) shown or hidden.
     AmberColumn(String, bool),
+    /// A plugin as the screensaver's animation, or none.
+    Screensaver(String, bool),
     /// Which plugins the lists show.
     Filter(Filter),
     /// Show or hide a plugin's settings.
@@ -62,6 +65,8 @@ pub enum Message {
     Remove(String),
     /// An install, update or removal finished: (plugin, removed, result).
     Done(String, bool, Result<(), String>),
+    /// The remote desktop's login and password.
+    Remote(remote_login::Message),
     NewPlugin,
     OpenFolder,
 }
@@ -117,7 +122,9 @@ pub enum Edit {
     /// `[amber] columns`.
     AmberColumns(Vec<String>),
     /// A removed plugin leaves the panel, the desktop and amber's columns.
-    Detach(Vec<String>, Vec<Tile>, Vec<String>),
+    Detach(Vec<String>, Vec<Tile>, Vec<String>, ScreensaverAnimation),
+    /// `[screensaver] animation`.
+    Animation(ScreensaverAnimation),
 }
 
 /// Which plugins the lists show: all, those for the panel and the desktop, or those for
@@ -135,7 +142,7 @@ impl Filter {
     fn passes<'a>(self, mut places: impl Iterator<Item = &'a str>) -> bool {
         match self {
             Filter::All => true,
-            Filter::Desktop => places.any(|p| p == "panel" || p == "desktop"),
+            Filter::Desktop => places.any(|p| matches!(p, "panel" | "desktop" | "screensaver")),
             Filter::Amber => places.any(|p| p == "amber"),
         }
     }
@@ -162,10 +169,12 @@ impl Filter {
 
 fn category_name(c: Category) -> Msg {
     match c {
+        Category::Remote => Msg::CategoryRemote,
         Category::System => Msg::CategorySystem,
         Category::Information => Msg::CategoryInformation,
         Category::Tools => Msg::CategoryTools,
         Category::Media => Msg::CategoryMedia,
+        Category::Fun => Msg::CategoryFun,
         Category::Images => Msg::CategoryImages,
         Category::Documents => Msg::CategoryDocuments,
         Category::Other => Msg::CategoryOther,
@@ -207,6 +216,7 @@ fn place_name(p: Place) -> &'static str {
     match p {
         Place::Panel => "panel",
         Place::Desktop => "desktop",
+        Place::Screensaver => "screensaver",
         Place::Amber => "amber",
     }
 }
@@ -234,10 +244,12 @@ impl Edit {
             Edit::Widgets(w) => d.set_strings(&["panel", "widgets"], &w),
             Edit::Tiles(t) => d.set_tiles(&t),
             Edit::AmberColumns(c) => d.set_strings(&["amber", "columns"], &c),
-            Edit::Detach(w, t, c) => {
+            Edit::Animation(a) => d.set(&["screensaver", "animation"], a.name()),
+            Edit::Detach(w, t, c, a) => {
                 d.set_strings(&["panel", "widgets"], &w);
                 d.set_tiles(&t);
                 d.set_strings(&["amber", "columns"], &c);
+                d.set(&["screensaver", "animation"], a.name());
             }
         }
     }
@@ -256,6 +268,7 @@ pub struct PluginsPage {
     busy: HashSet<String>,
     error: Option<String>,
     filter: Filter,
+    remote: RemoteLogin,
 }
 
 impl PluginsPage {
@@ -339,6 +352,11 @@ impl PluginsPage {
                 }
                 none(Some(Edit::Tiles(tiles)))
             }
+            Message::Screensaver(name, on) => none(Some(Edit::Animation(if on {
+                ScreensaverAnimation::Plugin(name)
+            } else {
+                ScreensaverAnimation::None
+            }))),
             Message::AmberColumn(key, on) => none(Some(Edit::AmberColumns(crate::amber_page::toggled(
                 &config.amber.columns,
                 &key,
@@ -349,8 +367,16 @@ impl PluginsPage {
                 none(None)
             }
             Message::Expand(name) => {
-                if !self.expanded.remove(&name) {
+                let remote = name == remote_login::PLUGIN;
+                if self.expanded.remove(&name) {
+                    if remote {
+                        self.remote.closed();
+                    }
+                } else {
                     self.expanded.insert(name);
+                    if remote {
+                        return (self.remote.opened().map(Message::Remote), None);
+                    }
                 }
                 none(None)
             }
@@ -423,12 +449,22 @@ impl PluginsPage {
                     t.retain(|x| x.plugin != name);
                     let mut c = config.amber.columns.clone();
                     c.retain(|k| k.split_once('.').is_none_or(|(p, _)| p != name));
-                    if w != config.panel.widgets || t != config.desktop.tiles || c != config.amber.columns {
-                        return none(Some(Edit::Detach(w, t, c)));
+                    let saver = &config.screensaver.animation;
+                    let a = match saver {
+                        ScreensaverAnimation::Plugin(p) if *p == name => ScreensaverAnimation::None,
+                        other => other.clone(),
+                    };
+                    if w != config.panel.widgets
+                        || t != config.desktop.tiles
+                        || c != config.amber.columns
+                        || a != *saver
+                    {
+                        return none(Some(Edit::Detach(w, t, c, a)));
                     }
                 }
                 none(None)
             }
+            Message::Remote(m) => (self.remote.update(m).map(Message::Remote), None),
             Message::NewPlugin => {
                 match new_plugin() {
                     Ok(script) => {
@@ -650,6 +686,15 @@ impl PluginsPage {
                     .on_toggle(move |on| Message::Desktop(name.clone(), on)),
             );
         }
+        if m.shows_on(Place::Screensaver) {
+            let name = r.name.clone();
+            places = places.push(
+                toggler(config.screensaver.animation.name() == r.name)
+                    .label(t(Msg::OnScreensaver))
+                    .text_size(14)
+                    .on_toggle(move |on| Message::Screensaver(name.clone(), on)),
+            );
+        }
         let mut card = column![head, row![space().width(ICON_GAP), places]].spacing(8);
         // amber: a switch for each column, and a word on the viewer.
         let columns = crate::amber_page::columns_of(&r.name, m, lang);
@@ -674,6 +719,10 @@ impl PluginsPage {
             card = card.push(row![space().width(ICON_GAP), amber]);
         }
         if self.expanded.contains(&r.name) {
+            if r.name == remote_login::PLUGIN {
+                let login = self.remote.view(lang).map(Message::Remote);
+                card = card.push(row![space().width(ICON_GAP), login]);
+            }
             card = card.push(row![space().width(ICON_GAP), self.settings_view(r, config, lang)]);
         }
         card.into()

@@ -5,7 +5,7 @@
 //! Like the terminal page it keeps only slider positions while they are dragged, and
 //! every change becomes one `Write`; the shell applies it at once.
 
-use iced::widget::{button, checkbox, column, pick_list, radio, row, rule, slider, text};
+use iced::widget::{button, checkbox, column, pick_list, row, rule, slider, text};
 use iced::{Element, Length as ILength};
 use jantar_config::{Config, Fraction, Lang, SaverPanel, ScreensaverAnimation, TileSize};
 
@@ -57,6 +57,8 @@ pub struct PowerPage {
     /// Installed plugins with a desktop view (they can stand on the screensaver): name and
     /// title, read when the page opens.
     plugins: Vec<(String, String)>,
+    /// Those with an animation for it, likewise.
+    animations: Vec<(String, String)>,
 }
 
 /// Where a new panel goes: the free corner farthest from the others.
@@ -128,25 +130,58 @@ impl PanelEdit {
 }
 
 impl PowerPage {
-    /// Read the installed plugins that can show a tile.
+    /// Read the installed plugins that can show a tile or an animation.
     pub fn load_plugins(&mut self, lang: Lang) {
         use jantar_config::plugin_manifest::{Manifest, Place};
-        self.plugins = jantar_xdg::catalog::installed()
-            .into_iter()
-            .filter_map(|p| {
-                let file = jantar_xdg::dirs::plugin_manifest(&p.path)?;
-                let m = Manifest::parse(&std::fs::read_to_string(file).ok()?).ok()?;
-                m.shows_on(Place::Desktop).then(|| {
-                    let title = m.title.get(lang);
-                    let title = if title.is_empty() {
-                        p.name.clone()
-                    } else {
-                        title.to_owned()
-                    };
-                    (p.name, title)
-                })
-            })
-            .collect();
+        self.plugins.clear();
+        self.animations.clear();
+        for p in jantar_xdg::catalog::installed() {
+            let manifest = jantar_xdg::dirs::plugin_manifest(&p.path)
+                .and_then(|file| std::fs::read_to_string(file).ok())
+                .and_then(|text| Manifest::parse(&text).ok());
+            let Some(m) = manifest else { continue };
+            let title = match m.title.get(lang) {
+                "" => p.name.clone(),
+                title => title.to_owned(),
+            };
+            // An animation fills the monitor: it is no panel of the screensaver.
+            if m.shows_on(Place::Screensaver) {
+                self.animations.push((p.name, title));
+            } else if m.shows_on(Place::Desktop) {
+                self.plugins.push((p.name, title));
+            }
+        }
+        self.animations.sort_by(|a, b| a.1.cmp(&b.1));
+    }
+
+    /// The built-in animations, then the installed plugins'. A chosen plugin that is not
+    /// installed stays in the list, so that the page tells what the file says.
+    fn animation_choices(
+        &self,
+        lang: Lang,
+        chosen: &ScreensaverAnimation,
+    ) -> Vec<Choice<ScreensaverAnimation>> {
+        let choice = |value, label| Choice { value, label };
+        let mut list = vec![
+            choice(
+                ScreensaverAnimation::None,
+                tr(lang, Msg::AnimationNone).to_owned(),
+            ),
+            choice(
+                ScreensaverAnimation::Drift,
+                tr(lang, Msg::AnimationDrift).to_owned(),
+            ),
+        ];
+        list.extend(
+            self.animations
+                .iter()
+                .map(|(name, title)| choice(ScreensaverAnimation::Plugin(name.clone()), title.clone())),
+        );
+        if !list.iter().any(|c| c.value == *chosen) {
+            let label = format!("{} ({})", chosen.name(), tr(lang, Msg::NotInstalled));
+            list.push(choice(chosen.clone(), label));
+        }
+        list
     }
 
     /// The write a message makes, if any.
@@ -169,14 +204,7 @@ impl PowerPage {
                 name: shown.get(index)?.panel.clone(),
             })),
             Message::PanelAdd(name) => Some(Write::SaverPanels(PanelEdit::Add(name))),
-            Message::Animation(a) => Some(Write::Str(
-                &["screensaver", "animation"],
-                match a {
-                    ScreensaverAnimation::None => "none",
-                    ScreensaverAnimation::Drift => "drift",
-                }
-                .into(),
-            )),
+            Message::Animation(a) => Some(Write::Str(&["screensaver", "animation"], a.name().to_owned())),
             Message::Preview => {
                 tell_shell("screensaver");
                 None
@@ -244,8 +272,8 @@ impl PowerPage {
             el
         };
         let saver = &config.screensaver;
-        let anim =
-            |a: ScreensaverAnimation, m: Msg| radio(t(m), a, Some(saver.animation), Message::Animation);
+        let animations = self.animation_choices(lang, &saver.animation);
+        let animation = animations.iter().find(|c| c.value == saver.animation).cloned();
         column![
             text(t(Msg::Power)).size(22),
             rule::horizontal(1),
@@ -260,11 +288,14 @@ impl PowerPage {
             ),
             labeled(
                 t(Msg::ScreensaverAnimation),
-                row![
-                    anim(ScreensaverAnimation::None, Msg::AnimationNone),
-                    anim(ScreensaverAnimation::Drift, Msg::AnimationDrift),
+                column![
+                    pick_list(animations, animation, |c: Choice<ScreensaverAnimation>| {
+                        Message::Animation(c.value)
+                    })
+                    .width(260),
+                    text(t(Msg::AnimationMore)).size(12).style(text::secondary),
                 ]
-                .spacing(20)
+                .spacing(8)
                 .into(),
             ),
             row![
@@ -410,6 +441,27 @@ fn tell_shell(command: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn animations_to_choose() {
+        let page = PowerPage {
+            animations: vec![("sand".into(), "Falling sand".into())],
+            ..PowerPage::default()
+        };
+        let labels = |chosen| {
+            let list = page.animation_choices(Lang::En, &chosen);
+            assert!(list.iter().any(|c| c.value == chosen));
+            list.into_iter().map(|c| c.label).skip(2).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels(ScreensaverAnimation::Plugin("sand".into())),
+            ["Falling sand"]
+        );
+        assert_eq!(
+            labels(ScreensaverAnimation::Plugin("gone".into())),
+            ["Falling sand", "gone (not installed)"]
+        );
+    }
 
     #[test]
     fn changes_become_writes() {

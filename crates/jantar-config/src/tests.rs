@@ -538,6 +538,18 @@ fn a_monitor_with_its_own_mode() {
 }
 
 #[test]
+fn kiosk() {
+    assert_eq!(Config::default().kiosk.command, "");
+    let l = ok("[kiosk]\ncommand = \"firefox --kiosk https://example.org\"\n");
+    assert_eq!(l.config.kiosk.command, "firefox --kiosk https://example.org");
+    let l = ok("[kiosk]\nurl = \"example.org\"\nrestart_after = 5\n");
+    assert!(l.config.kiosk.private && !l.config.kiosk.enabled);
+    assert_eq!(l.config.kiosk.restart_after.get(), 5);
+    err("[kiosk]\nrestart_after = -1\n");
+    err("[kiosk]\naddress = \"https://example.org\"\n");
+}
+
+#[test]
 fn screenshot() {
     let d = Config::default();
     assert_eq!(d.screenshot.editor, ScreenshotEditor::Builtin);
@@ -566,8 +578,13 @@ fn screensaver() {
     assert!((s.dim.get() - 0.8).abs() < 1e-6);
     assert!(!s.clock);
     assert_eq!(s.animation, ScreensaverAnimation::Drift);
+    let l = ok("[screensaver]\nanimation = \"falling-sand\"\n");
+    assert_eq!(
+        l.config.screensaver.animation,
+        ScreensaverAnimation::Plugin("falling-sand".into())
+    );
     err("[screensaver]\ndim = 1.5\n");
-    err("[screensaver]\nanimation = \"fireworks\"\n");
+    err("[screensaver]\nanimation = \"../fireworks\"\n");
     // The default panels: the clock and the weather; the old switch hides the clock.
     let names: Vec<_> = d
         .screensaver
@@ -686,6 +703,31 @@ fn keys_and_custom_keys() {
 }
 
 #[test]
+fn a_default_key_does_not_take_a_chosen_one() {
+    let k = ok("[keys]\nfiles = \"W-M\"\n[[keys.custom]]\nkey = \"W-minus\"\ncommand = \"x\"\n")
+        .config
+        .keys;
+    assert_eq!(k.get("files").map(KeyCombo::as_str), Some("W-M"));
+    assert_eq!((k.get("magnifier"), k.get("zoom-out")), (None, None));
+    assert_eq!(k.get("zoom-in").map(KeyCombo::as_str), Some("W-equal"));
+    // Chosen twice: both stay, the settings show the clash.
+    let k = ok("[keys]\nfiles = \"W-m\"\nmagnifier = \"W-m\"\n").config.keys;
+    assert!(k.get("files").is_some() && k.get("magnifier").is_some());
+}
+
+#[test]
+fn removed_from_an_inline_table_too() {
+    let path = std::env::temp_dir().join(format!("jantar-inline-{}.toml", std::process::id()));
+    let text = "accessibility = { high_contrast = true, speech = true }\n[theme]\nscheme = \"dark\"\n";
+    let mut doc = edit::ConfigDoc::from_text(&path, text).expect("doc");
+    let c = doc
+        .change(|d| d.remove(&["accessibility", "high_contrast"]))
+        .expect("valid");
+    assert!(!c.accessibility.high_contrast && c.accessibility.speech);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn custom_keys_are_written_and_removed() {
     let path = std::env::temp_dir().join(format!("jantar-keys-{}.toml", std::process::id()));
     let mut doc = edit::ConfigDoc::from_text(&path, "[keys]\nlock = \"W-x\"\n").expect("doc");
@@ -759,4 +801,32 @@ fn amber_archivers() {
     // sh is everywhere: found by name and by path.
     let sh = find_program("sh", &["sh"]).expect("sh in PATH");
     assert_eq!(find_program(&sh.display().to_string(), &[]), Some(sh));
+}
+
+#[test]
+fn accessibility_lies_over_the_theme() {
+    let look = "[theme]\nscheme = \"jantar\"\naccent = \"#112233\"\nfont_size = 14\n";
+    let l = ok(&format!(
+        "{look}[accessibility]\nhigh_contrast = true\ntext_scale = 150\n"
+    ));
+    let t = &l.config.theme;
+    assert_eq!(t.scheme, Scheme::Contrast);
+    assert_eq!([t.accent, t.background, t.foreground], Scheme::Contrast.colors());
+    assert_eq!(t.font_size.get(), 21);
+    // Without it the chosen look is as it was.
+    let l = ok(look);
+    assert_eq!(l.config.theme.scheme, Scheme::Jantar);
+    assert_eq!(l.config.theme.font_size.get(), 14);
+    let l = ok("[theme]\nfont_size = 72\n[accessibility]\ntext_scale = 200\n");
+    assert_eq!(l.config.theme.font_size.get(), 72);
+    for bad in [
+        "text_scale = 50",
+        "speech_rate = 101",
+        "[accessibility.magnifier]\nzoom = 100",
+    ] {
+        assert!(
+            crate::parse(&format!("[accessibility]\n{bad}\n")).is_err(),
+            "{bad}"
+        );
+    }
 }

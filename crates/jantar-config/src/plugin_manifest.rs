@@ -8,7 +8,7 @@
 //! author = "Jantar"
 //! license = "GPL-3.0-or-later"
 //! icon = "weather-few-clouds"
-//! places = ["panel", "desktop"]
+//! places = ["panel", "desktop"]   # also "screensaver" (its animation) and "amber"
 //! category = "information"       # how lists group it; see `Category`
 //! requires = ["curl"]
 //!
@@ -86,6 +86,8 @@ impl Texts {
 pub enum Place {
     Panel,
     Desktop,
+    /// The screensaver's animation: a board of cells over the whole monitor.
+    Screensaver,
     /// amber, the file manager: columns of its panels.
     Amber,
 }
@@ -94,6 +96,8 @@ pub enum Place {
 /// this Jantar does not know, or none, lists it under Other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum Category {
+    /// Others use this computer from afar: first in every list, so that it is never overlooked.
+    Remote,
     /// The computer itself: processor, memory, disks, sensors, updates.
     System,
     /// From the internet or the calendar: weather, rates, name days.
@@ -102,6 +106,8 @@ pub enum Category {
     Tools,
     /// Players and sound.
     Media,
+    /// To look at: the Game of Life, ants, falling sand.
+    Fun,
     /// amber: pictures.
     Images,
     /// amber: texts and data files.
@@ -112,11 +118,13 @@ pub enum Category {
 
 impl Category {
     /// Every category, in the order lists show them.
-    pub const ALL: [Category; 7] = [
+    pub const ALL: [Category; 9] = [
+        Category::Remote,
         Category::System,
         Category::Information,
         Category::Tools,
         Category::Media,
+        Category::Fun,
         Category::Images,
         Category::Documents,
         Category::Other,
@@ -125,10 +133,12 @@ impl Category {
     /// The name used in `plugin.toml` and the catalog's index.
     pub fn name(self) -> &'static str {
         match self {
+            Category::Remote => "remote",
             Category::System => "system",
             Category::Information => "information",
             Category::Tools => "tools",
             Category::Media => "media",
+            Category::Fun => "fun",
             Category::Images => "images",
             Category::Documents => "documents",
             Category::Other => "other",

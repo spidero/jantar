@@ -66,6 +66,7 @@ use crate::appmenu::{self, AppMenu};
 use crate::battery;
 use crate::desktop::{self, tiles};
 use crate::idle;
+use crate::inhibit;
 use crate::ipc;
 use crate::loader::{self, Loader};
 use crate::menu::Opener;
@@ -79,7 +80,7 @@ use crate::slideshow::Slideshow;
 use crate::spawn;
 use crate::timechange::TimeChange;
 use crate::toplevels;
-use crate::tr::{self, Lang, Msg};
+use crate::tr::{self, Lang, Msg, tr};
 use crate::volume_popup::Press;
 use crate::wallpaper::Wallpaper;
 use crate::widgets;
@@ -195,9 +196,9 @@ const DESKTOP_NOTE: u32 = u32::MAX - 2;
 const TRUST_NOTE: u32 = u32::MAX - 3;
 /// The action key of its button.
 const TRUST_ACTION: &str = "trust";
-/// Sets GTK 3's theme to `$1`, unless someone chose another than Adwaita.
+/// Sets GTK 3's theme to `$1`, unless someone chose another than the ones set here.
 const GTK3_THEME: &str = r#"s=org.gnome.desktop.interface; t=$(gsettings get $s gtk-theme) || exit
-case $t in "'$1'") ;; "'Adwaita'"|"'Adwaita-dark'"|"''") exec gsettings set $s gtk-theme "$1" ;; esac"#;
+case $t in "'$1'") ;; "'Adwaita'"|"'Adwaita-dark'"|"'HighContrastInverse'"|"''") exec gsettings set $s gtk-theme "$1" ;; esac"#;
 /// Notification id of the question about files dropped on the trash, and its button.
 const TRASH_NOTE: u32 = u32::MAX - 4;
 const TRASH_ACTION: &str = "trash";
@@ -334,6 +335,11 @@ pub struct Shell {
     last_press: u32,
     /// The application menu, when open.
     app_menu: Option<AppMenu>,
+    speech: crate::speech::Speech,
+    /// The window and desktop said last.
+    spoken: (Option<u64>, Option<usize>),
+    /// The level said last since a media key: the worker's answer mostly confirms it.
+    spoken_level: Option<(crate::osd::Kind, u32)>,
     /// The run dialog (Alt+F2), while open.
     runner: Option<crate::runner::Runner>,
     /// The keyboard's modifiers now.
@@ -483,6 +489,16 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the sleep thread: {e}")))?;
     sleep::watch(sleep_tx);
+    let (inhibit_tx, inhibit_rx) = channel::channel::<bool>();
+    event_loop
+        .handle()
+        .insert_source(inhibit_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(inhibited) = event {
+                shell.idle_inhibited(inhibited);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the inhibitor thread: {e}")))?;
+    inhibit::watch(inhibit_tx);
     // The kernel's view too (NetworkManager may be off or not in charge).
     match network::route_socket() {
         Ok(fd) => {
@@ -693,6 +709,9 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         tiles,
         last_press: 0,
         app_menu: None,
+        speech: crate::speech::Speech::default(),
+        spoken: (None, None),
+        spoken_level: None,
         runner: None,
         mods: Modifiers::default(),
         app_menu_closed: None,
@@ -769,6 +788,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     shell.sync_labwc();
     shell.tell_toolkits();
     shell.tell_cursor();
+    shell.tell_accessibility(&jantar_config::Accessibility::default());
     shell.autostart_terminal();
     shell.sync_volume();
     shell.sync_bluetooth();
@@ -855,6 +875,7 @@ macro_rules! with_saver_look {
         let battery = $shell.shared.battery.borrow();
         let $look = crate::screensaver::Look {
             cfg: &$shell.config.screensaver,
+            all: &$shell.config,
             theme: &$shell.config.theme,
             color: $shell.config.wallpaper.color,
             lang: $shell.lang,
@@ -1516,6 +1537,23 @@ impl Shell {
                 self.update_night();
                 format!("ok: {} K", self.night.kelvin())
             }
+            ipc::Command::SpeechToggle => {
+                let on = !self.config.accessibility.speech;
+                let Some(path) = self.config_path.clone() else {
+                    return "error: no configuration file".into();
+                };
+                match jantar_config::edit::ConfigDoc::load(&path)
+                    .and_then(|mut doc| doc.change(|d| d.set(&["accessibility", "speech"], on)))
+                {
+                    // Said when the file is read again.
+                    Ok(_) => format!("ok: speech {}", if on { "on" } else { "off" }),
+                    Err(e) => format!("error: {e}"),
+                }
+            }
+            ipc::Command::SpeakStatus => {
+                self.say_status();
+                "ok".into()
+            }
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
             ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
                 if self.slideshows.is_empty() {
@@ -1554,11 +1592,15 @@ impl Shell {
             || old.windows != self.config.windows
             || old.theme != self.config.theme
             || old.cursor != self.config.cursor
+            || old.accessibility.magnifier != self.config.accessibility.magnifier
         {
             self.sync_labwc();
         }
         if old.cursor != self.config.cursor {
             self.tell_cursor();
+        }
+        if old.accessibility != self.config.accessibility {
+            self.tell_accessibility(&old.accessibility);
         }
         if old.night_light != self.config.night_light {
             self.night_place = crate::night::place(&self.config.night_light);
@@ -1638,7 +1680,7 @@ impl Shell {
         self.sync_tray();
         self.sync_volume();
         self.sync_bluetooth();
-        if old.theme.scheme.is_light() != self.config.theme.scheme.is_light() {
+        if toolkit_theme(old.theme.scheme) != toolkit_theme(self.config.theme.scheme) {
             self.tell_toolkits();
         }
         if old.notifications != self.config.notifications {
@@ -2285,6 +2327,11 @@ impl Shell {
 
     /// No use for a while (see `idle`).
     pub fn idled(&mut self, kind: idle::Kind) {
+        if self.idle.inhibited {
+            log::debug!("idle: {kind:?} held back by a program");
+            self.idle.hold(kind);
+            return;
+        }
         log::info!("idle: {kind:?}");
         match kind {
             idle::Kind::Screensaver => self.show_screensaver(crate::screensaver::Mode::Idle),
@@ -2302,8 +2349,44 @@ impl Shell {
         }
     }
 
+    /// A program began (or ended) keeping the computer from going idle, through logind.
+    fn idle_inhibited(&mut self, inhibited: bool) {
+        log::info!(
+            "idle: {}",
+            if inhibited {
+                "held back by a program"
+            } else {
+                "no longer held back"
+            }
+        );
+        self.idle.inhibited = inhibited;
+        // The time without use counts from now, or what came meanwhile would not come again.
+        // Not under a screensaver or on dark screens: the first use must still end those, and
+        // nobody was here meanwhile, so what was held back (the lock) is due now.
+        if inhibited {
+            return;
+        }
+        if self.screensaver.is_shown() || self.idle.is_off() {
+            for kind in self.idle.take_held() {
+                if kind != idle::Kind::Screensaver {
+                    self.idled(kind);
+                }
+            }
+        } else {
+            self.idle.disarm();
+            let qh = self.qh.clone();
+            self.idle.arm(
+                &self.config.power,
+                self.config.screensaver.after.get(),
+                self.seat.as_ref(),
+                &qh,
+            );
+        }
+    }
+
     /// In use again.
     pub fn resumed(&mut self, kind: idle::Kind) {
+        self.idle.forget(kind);
         match kind {
             idle::Kind::ScreenOff => {
                 let outputs: Vec<WlOutput> = self.output_state.outputs().collect();
@@ -2411,7 +2494,10 @@ impl Shell {
             shell.lock_screen();
         });
         match spawn::spawn_then(&self.handle, &lock, &[] as &[&str], on_exit) {
-            Ok(()) => self.locking = true,
+            Ok(()) => {
+                self.locking = true;
+                self.say(crate::speech::Kind::Now, tr(self.lang, Msg::SpeakLocked));
+            }
             Err(e) => log::error!("jantar-lock: {e}"),
         }
     }
@@ -2440,16 +2526,144 @@ impl Shell {
         if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("gsettings"), &args) {
             log::debug!("gsettings color-scheme {value}: {e}");
         }
-        let theme = if light { "Adwaita" } else { "Adwaita-dark" };
-        // GTK 3 has the light one built in; the dark one is a package (gnome-themes-extra).
-        if !light && !jantar_xdg::dirs::gtk3_theme_installed(theme) {
+        let mut theme = toolkit_theme(self.config.theme.scheme);
+        // GTK 3 has the others built in; the dark one is a package (gnome-themes-extra).
+        if theme == "Adwaita-dark" && !jantar_xdg::dirs::gtk3_theme_installed(theme) {
             log::info!("GTK 3 programs stay light: the {theme} theme is not installed");
-            return;
+            // Not in the high contrast that was on before.
+            theme = "Adwaita";
         }
         let args = ["-c", GTK3_THEME, "sh", theme];
         if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("sh"), &args) {
             log::debug!("gsettings gtk-theme {theme}: {e}");
         }
+    }
+
+    /// `[accessibility]` changed from `old`: GTK's text size and high contrast (left alone
+    /// while Jantar's are the defaults, someone may have set GTK's own), Orca and speech.
+    fn tell_accessibility(&mut self, old: &jantar_config::Accessibility) {
+        let new = self.config.accessibility.clone();
+        let mut set = Vec::new();
+        if old.text_scale != new.text_scale {
+            let (schema, key) = ("org.gnome.desktop.interface", "text-scaling-factor");
+            set.push(if new.text_scale.get() == 100 {
+                vec!["reset".to_owned(), schema.into(), key.into()]
+            } else {
+                let factor = format!("{:.2}", f64::from(new.text_scale.get()) / 100.0);
+                vec!["set".into(), schema.into(), key.into(), factor]
+            });
+        }
+        if old.high_contrast != new.high_contrast {
+            let on = new.high_contrast.to_string();
+            set.push(vec![
+                "set".into(),
+                "org.gnome.desktop.a11y.interface".into(),
+                "high-contrast".into(),
+                on,
+            ]);
+        }
+        for args in set {
+            if let Err(e) = crate::spawn::spawn(&self.handle, Path::new("gsettings"), &args) {
+                log::debug!("gsettings {}: {e}", args[1..].join(" "));
+            }
+        }
+        self.speech.read_programs(new.screen_reader);
+        if old.speech != new.speech {
+            let msg = if new.speech { Msg::SpeechOn } else { Msg::SpeechOff };
+            // The window in use is not said over it, only the next one.
+            self.spoken = (
+                self.window_words().map(|(k, _)| k),
+                self.desktop_words().map(|(d, _)| d),
+            );
+            self.speech_now(tr(self.lang, msg));
+        }
+    }
+
+    /// Say `text` now, whether speech is on or not.
+    fn speech_now(&mut self, text: &str) {
+        let rate = self.config.accessibility.speech_rate.get();
+        self.speech.say(self.lang, rate, crate::speech::Kind::Now, text);
+    }
+
+    /// Say `text` when speech is on.
+    fn say(&mut self, kind: crate::speech::Kind, text: &str) {
+        let a = &self.config.accessibility;
+        if a.speech {
+            self.speech.say(self.lang, a.speech_rate.get(), kind, text);
+        }
+    }
+
+    /// The window in use in words (None: no window).
+    fn window_words(&self) -> Option<(u64, String)> {
+        let w = self.toplevels.windows().find(|w| w.activated)?;
+        let app = jantar_xdg::apps::find_by_app_id(&self.apps, &w.app_id)
+            .map_or(w.app_id.as_str(), |a| a.entry.name.as_str());
+        let words = if w.title.is_empty() || w.title.contains(app) {
+            if w.title.is_empty() { app } else { &w.title }.to_owned()
+        } else {
+            format!("{}, {app}", w.title)
+        };
+        Some((w.key, words))
+    }
+
+    fn desktop_words(&self) -> Option<(usize, String)> {
+        let at = self.workspaces.active()?;
+        let name = self.workspaces.names().get(at)?;
+        // A name of one's own says enough; a number needs the word.
+        let words = if name.chars().all(|c| c.is_ascii_digit()) {
+            tr(self.lang, Msg::SpeakDesktop).replace("{}", name)
+        } else {
+            name.clone()
+        };
+        Some((at, words))
+    }
+
+    /// Say the window and the desktop when others than before are in use.
+    fn say_window(&mut self) {
+        if !self.config.accessibility.speech || self.locking || self.desktop_settling.is_some() {
+            return;
+        }
+        let window = self.window_words();
+        let desktop = self.desktop_words();
+        let now = (
+            window.as_ref().map(|(k, _)| *k),
+            desktop.as_ref().map(|(d, _)| *d),
+        );
+        let before = std::mem::replace(&mut self.spoken, now);
+        let mut words = Vec::new();
+        if now.1 != before.1 && before.1.is_some() {
+            words.extend(desktop.map(|(_, w)| w));
+        }
+        if now.0 != before.0 || !words.is_empty() {
+            match window {
+                Some((_, w)) => words.push(w),
+                // Between two windows there may be none for a moment.
+                None if !words.is_empty() => words.push(tr(self.lang, Msg::SpeakNoWindow).into()),
+                None => {}
+            }
+        }
+        self.say(crate::speech::Kind::Now, &words.join(". "));
+    }
+
+    /// The time, the window, the desktop and the battery, on a key.
+    fn say_status(&mut self) {
+        let mut words = vec![jantar_config::time::now().strftime("%H:%M").to_string()];
+        if !self.locking {
+            words.push(
+                self.window_words()
+                    .map_or_else(|| tr(self.lang, Msg::SpeakNoWindow).into(), |(_, w)| w),
+            );
+            words.extend(self.desktop_words().map(|(_, w)| w));
+        }
+        let battery = self.shared.battery.borrow().clone();
+        if battery.present {
+            words.push(format!(
+                "{} {}%",
+                crate::tr::widget_label(self.lang, "battery"),
+                battery.percent
+            ));
+        }
+        self.speech_now(&words.join(". "));
     }
 
     /// The cursor of `[cursor]` for GTK (gsettings, running programs follow it) and for the
@@ -2606,6 +2820,10 @@ impl Shell {
             "application menu opened on output {output} ({} applications)",
             self.apps.len()
         );
+        if let Some(menu) = &self.app_menu {
+            let words = format!("{}. {}", tr(self.lang, Msg::SpeakMenu), menu.spoken());
+            self.say(crate::speech::Kind::Now, &words);
+        }
     }
 
     /// Show the run dialog (Alt+F2); again: close it.
@@ -2627,6 +2845,7 @@ impl Shell {
             self.lang,
             scale120,
         ));
+        self.say(crate::speech::Kind::Now, tr(self.lang, Msg::SpeakRun));
     }
 
     fn close_runner(&mut self) {
@@ -2961,6 +3180,7 @@ impl Shell {
     fn update_tasks(&mut self) {
         self.windows_dirty = false;
         let desks = self.update_desktops();
+        self.say_window();
         let current = desks.active;
         if log::log_enabled!(log::Level::Debug) {
             let list: Vec<String> = self
@@ -3097,6 +3317,11 @@ impl Shell {
             notifications::Event::Show(note) => {
                 let max = self.config.notifications.history.get() as usize;
                 self.shared.notes.borrow_mut().add(&note, max);
+                // Not under the lock: whoever passes by would hear it.
+                if !self.locking && (note.critical || !self.shared.notes.borrow().quiet) {
+                    let words = format!("{}. {}", note.summary, note.body);
+                    self.say(crate::speech::Kind::Whole, &words);
+                }
                 self.notes_changed();
                 if self.shared.notes.borrow().quiet && !note.critical {
                     log::debug!("notification {} only in the history (do not disturb)", note.id);
@@ -3240,6 +3465,22 @@ impl Shell {
     fn plugin_event(&mut self, event: plugins::Event) {
         match event {
             plugins::Event::View {
+                generation,
+                place: Place::Screensaver,
+                view,
+                ..
+            } => {
+                if self.screensaver.is_shown() {
+                    with_saver_look!(self, |look| self.screensaver.board_changed(
+                        &self.globals,
+                        look,
+                        &mut self.text,
+                        generation,
+                        *view
+                    ));
+                }
+            }
+            plugins::Event::View {
                 plugin,
                 generation,
                 place,
@@ -3250,9 +3491,11 @@ impl Shell {
                     .shared
                     .plugins
                     .borrow_mut()
-                    .view_changed(&plugin, generation, place, tile, view)
+                    .view_changed(&plugin, generation, place, tile, *view)
                 {
                     match place {
+                        // (Taken care of above.)
+                        Place::Screensaver => {}
                         Place::Panel => self.refresh_panels(),
                         Place::Desktop => {
                             self.redraw_tiles(Some(&plugin));
@@ -3624,6 +3867,7 @@ impl Shell {
     /// known level), and correct it when the worker answers.
     fn media_key(&mut self, command: ipc::Command) -> String {
         use crate::osd::Kind;
+        self.spoken_level = None;
         match command {
             ipc::Command::BrightnessUp | ipc::Command::BrightnessDown => {
                 let Some(control) = &self.brightness else {
@@ -3678,6 +3922,16 @@ impl Shell {
 
     /// Show the on-screen display on the main monitor for a moment.
     fn show_osd(&mut self, kind: crate::osd::Kind, level: u32) {
+        let words = match kind {
+            crate::osd::Kind::Volume { muted: true } => tr(self.lang, Msg::SpeakMuted).to_owned(),
+            crate::osd::Kind::Volume { .. } => {
+                format!("{} {level}%", crate::tr::widget_label(self.lang, "volume"))
+            }
+            crate::osd::Kind::Brightness => format!("{} {level}%", tr(self.lang, Msg::SpeakBrightness)),
+        };
+        if self.spoken_level.replace((kind, level)) != Some((kind, level)) {
+            self.say(crate::speech::Kind::Now, &words);
+        }
         let output = self
             .primary_output()
             .and_then(|id| self.outputs.get(&id))
@@ -6050,9 +6304,23 @@ impl Shell {
             return;
         };
         let icons = self.desktop.icons_mut();
+        let before = menu.spoken();
         if let Some(e) = menu.key(&self.globals, &mut self.text, &self.config.theme, icons, &ev) {
             self.app_menu_event(e);
+        } else if let Some(words) = self.app_menu.as_ref().map(AppMenu::spoken)
+            && words != before
+        {
+            self.say(crate::speech::Kind::Now, &words);
         }
+    }
+}
+
+/// GTK 3's theme that goes with a color scheme.
+fn toolkit_theme(scheme: jantar_config::Scheme) -> &'static str {
+    match scheme {
+        jantar_config::Scheme::Contrast => "HighContrastInverse",
+        s if s.is_light() => "Adwaita",
+        _ => "Adwaita-dark",
     }
 }
 

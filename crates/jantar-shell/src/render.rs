@@ -1,5 +1,7 @@
 //! Putting a tiny-skia pixmap on a surface through wl_shm.
 
+use std::sync::LazyLock;
+
 use jantar_ui::Rect;
 use smithay_client_toolkit::{
     reexports::{
@@ -13,11 +15,20 @@ use tiny_skia::{Pixmap, PixmapPaint, Transform};
 /// Pick the shm format: tiny-skia stores premultiplied RGBA bytes, which is `Abgr8888`
 /// on little-endian, so no conversion is needed when the compositor supports it.
 pub fn pick_format(shm: &Shm) -> Format {
-    if cfg!(target_endian = "little") && shm.formats().contains(&Format::Abgr8888) {
+    if cfg!(target_endian = "little") && !on_pixman() && shm.formats().contains(&Format::Abgr8888) {
         Format::Abgr8888
     } else {
         Format::Argb8888
     }
+}
+
+/// Whether the compositor draws on the processor (jantar-session sets this where there is no
+/// hardware GL). Pixman blends quickly only pictures in the screen's own order of colors,
+/// Argb8888: a moving picture as large as the monitor then takes an eighth of the time.
+fn on_pixman() -> bool {
+    static PIXMAN: LazyLock<bool> =
+        LazyLock::new(|| std::env::var_os("WLR_RENDERER").is_some_and(|r| r == "pixman"));
+    *PIXMAN
 }
 
 /// How the buffer maps to the surface's logical size.

@@ -1,6 +1,9 @@
 //! `jantar-remote setup`: the login, the password and the key that wayvnc needs before the
 //! plugin opens the screen to a network, in ~/.config/wayvnc/config. It adds what is
 //! missing and leaves what is there; only `--replace` changes the login and password.
+//!
+//! `state` and `login` are the same for a program, the settings window: it neither parses the
+//! file nor writes it.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -28,6 +31,56 @@ pub fn run(replace: bool) -> Result<()> {
     let stdin = io::stdin();
     let secret = stdin.is_terminal();
     setup(&dir, replace, &mut stdin.lock(), secret, &mut io::stdout())
+}
+
+/// What is set up, as `name=value` lines. Never the password itself.
+pub fn state() -> Result<String> {
+    state_in(&directory()?)
+}
+
+fn state_in(dir: &Path) -> Result<String> {
+    let config = read(&dir.join("config"))?;
+    let login = config.get("username").map_or_else(user, str::to_owned);
+    let password = if config.has_login() { "set" } else { "missing" };
+    let mut text = format!("login={login}\npassword={password}\n");
+    if let Some(print) = config.key_file(dir).and_then(|k| print_of(&k).ok()) {
+        text.push_str(&format!("fingerprint={print}\n"));
+    }
+    Ok(text)
+}
+
+/// Set the login and the password, a line each on the standard input (arguments could be read
+/// by other users), and make the key if there is none. An empty password: one is made up and
+/// printed, as `password=…`.
+pub fn login() -> Result<String> {
+    if rustix::process::getuid().is_root() {
+        return Err("run it as the user whose screen it is, not as root".into());
+    }
+    login_in(&directory()?, &mut io::stdin().lock())
+}
+
+fn login_in(dir: &Path, input: &mut impl BufRead) -> Result<String> {
+    let login = ask("", input, &mut io::sink())?;
+    let password = ask("", input, &mut io::sink())?;
+    fits("the login", &login, 1)?;
+    let made_up = password.is_empty();
+    let password = if made_up { random()? } else { password };
+    fits("the password", &password, SHORTEST)?;
+    let mut config = read(&dir.join("config"))?;
+    config.set_login(&login, &password);
+    make_directory(dir)?;
+    // The key first: an error means that the old password still counts.
+    if config.needs_key(dir) {
+        add_key(dir, &mut config)?;
+    } else if let Some(key) = config.key_file(dir) {
+        private(&key)?;
+    }
+    store(&dir.join("config"), &config.text())?;
+    Ok(if made_up {
+        format!("password={password}\n")
+    } else {
+        String::new()
+    })
 }
 
 /// The fingerprint of the key in use.
@@ -66,7 +119,7 @@ fn setup(
     let mut config = read(&file)?;
     let say = |out: &mut dyn Write, s: &str| writeln!(out, "{s}").map_err(|e| e.to_string());
     let ask_login = replace || !config.has_login();
-    let make_key = !config.has_key();
+    let make_key = config.needs_key(dir);
 
     let mut made_up = None;
     if ask_login {
@@ -105,26 +158,12 @@ fn setup(
         } else {
             password
         };
-        config.remove("enable_pam");
-        config.set("username", &login);
-        config.set("password", &password);
+        config.set_login(&login, &password);
     }
 
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    make_directory(dir)?;
     if make_key {
-        let key = dir.join(KEY);
-        // One left from before is as good as a new one.
-        if !key.exists() {
-            generate(&key)?;
-        }
-        private(&key)?;
-        // A path of its own does not change what other paths in the file mean.
-        let key = key.to_str().ok_or("the path is not UTF-8")?;
-        config.set("rsa_private_key_file", key);
+        add_key(dir, &mut config)?;
     }
     if ask_login || make_key {
         store(&file, &config.text())?;
@@ -157,6 +196,27 @@ fn setup(
         out,
         "address, then click VNC on the panel twice. If it is on now, turn it off and on.",
     )
+}
+
+fn make_directory(dir: &Path) -> Result<()> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+fn add_key(dir: &Path, config: &mut Config) -> Result<()> {
+    let key = dir.join(KEY);
+    // One left from before is as good as a new one.
+    if !key.exists() {
+        generate(&key)?;
+    }
+    private(&key)?;
+    // A path of its own does not change what other paths in the file mean.
+    let key = key.to_str().ok_or("the path is not UTF-8")?;
+    config.set("rsa_private_key_file", key);
+    Ok(())
 }
 
 fn user() -> String {
@@ -364,6 +424,12 @@ impl Config {
         self.0.push(format!("{key}={value}"));
     }
 
+    fn set_login(&mut self, login: &str, password: &str) {
+        self.remove("enable_pam");
+        self.set("username", login);
+        self.set("password", password);
+    }
+
     fn has_login(&self) -> bool {
         self.yes("enable_pam")
             || (self.get("username").is_some() && self.get("password").is_some_and(|p| p.len() >= SHORTEST))
@@ -372,6 +438,11 @@ impl Config {
     fn has_key(&self) -> bool {
         self.get("rsa_private_key_file").is_some()
             || (self.get("private_key_file").is_some() && self.get("certificate_file").is_some())
+    }
+
+    /// There is no key, or its file is gone.
+    fn needs_key(&self, dir: &Path) -> bool {
+        !self.has_key() || self.key_file(dir).is_some_and(|k| !k.exists())
     }
 
     fn key_file(&self, dir: &Path) -> Option<PathBuf> {
@@ -474,6 +545,56 @@ mod tests {
             format!("{text}rsa_private_key_file={}\n", d.join(KEY).display())
         );
         assert_eq!(mode(&d.join("config")), 0o600);
+        let _ = fs::remove_dir_all(d.parent().expect("parent"));
+    }
+
+    #[test]
+    fn for_the_settings_window() {
+        let d = dir("window");
+        let state = |d: &Path| state_in(d).expect("state");
+        assert!(state(&d).contains("password=missing\n") && !state(&d).contains("fingerprint="));
+        for typed in [
+            "anna\nshort\n",
+            "\na long password\n",
+            "anna\n a long password\n",
+            "anna\n",
+        ] {
+            assert!(login_in(&d, &mut typed.as_bytes()).is_err(), "{typed:?}");
+            assert!(!d.exists(), "{typed:?}");
+        }
+        assert_eq!(
+            login_in(&d, &mut "anna\na long password\n".as_bytes()),
+            Ok(String::new())
+        );
+        let now = state(&d);
+        assert!(now.starts_with("login=anna\npassword=set\nfingerprint=") && !now.contains("a long"));
+        assert_eq!(mode(&d.join("config")), 0o600);
+        // Made up: told once; the key stays, and so does the rest of the file.
+        let key = fs::read(d.join(KEY)).expect("key");
+        let text = fs::read_to_string(d.join("config")).expect("config");
+        fs::write(
+            d.join("config"),
+            format!("xkb_layout=pl\nenable_pam=true\n{text}"),
+        )
+        .expect("write");
+        let said = login_in(&d, &mut "jan\n\n".as_bytes()).expect("made up");
+        let config = read(&d.join("config")).expect("config");
+        assert_eq!(
+            said,
+            format!("password={}\n", config.get("password").expect("password"))
+        );
+        assert_eq!(
+            (config.get("username"), config.get("xkb_layout")),
+            (Some("jan"), Some("pl"))
+        );
+        assert!(!config.yes("enable_pam"));
+        assert_eq!(fs::read(d.join(KEY)).expect("key"), key);
+        // The key's file is gone: another one, not an error after the password changed.
+        let gone = config.text().replace(KEY, "gone.pem");
+        assert!(gone.contains("gone.pem"));
+        fs::write(d.join("config"), gone).expect("write");
+        assert!(login_in(&d, &mut "jan\n\n".as_bytes()).is_ok_and(|s| s.starts_with("password=")));
+        assert!(state(&d).contains("fingerprint="));
         let _ = fs::remove_dir_all(d.parent().expect("parent"));
     }
 

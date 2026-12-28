@@ -104,7 +104,7 @@ struct Draft {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {
     label: String,
-    command: String,
+    pub command: String,
 }
 
 impl std::fmt::Display for Pick {
@@ -394,6 +394,12 @@ impl KeysPage {
             .map(action),
         )
         .spacing(8);
+        let access = column(
+            ["magnifier", "zoom-in", "zoom-out", "speech", "speak-status"]
+                .into_iter()
+                .map(action),
+        )
+        .spacing(8);
         let d = config.desktops.keys;
         let desktops = column![
             radio(t(Msg::KeysCtrl), DesktopKeys::Ctrl, Some(d), Message::DesktopKeys),
@@ -480,6 +486,8 @@ impl KeysPage {
             shot,
             text(t(Msg::KeyWindows)).size(18),
             windows,
+            text(t(Msg::Access)).size(18),
+            access,
             text(t(Msg::WDesktops)).size(18),
             desktops,
             text(t(Msg::KeyOwn)).size(18),
@@ -496,15 +504,18 @@ impl KeysPage {
     }
 }
 
-/// Jantar's actions, then the installed programs (with the command that starts them).
+/// Jantar's actions, then the installed programs.
 fn picks(lang: Lang) -> Vec<Pick> {
-    let mut out: Vec<Pick> = JANTAR_ACTIONS
-        .iter()
-        .map(|(command, msg)| Pick {
-            label: format!("Jantar: {}", tr(lang, *msg)),
-            command: (*command).to_owned(),
-        })
-        .collect();
+    let actions = JANTAR_ACTIONS.iter().map(|(command, msg)| Pick {
+        label: format!("Jantar: {}", tr(lang, *msg)),
+        command: (*command).to_owned(),
+    });
+    actions.chain(programs()).collect()
+}
+
+/// The installed programs with the command that starts them.
+pub fn programs() -> Vec<Pick> {
+    let mut out = Vec::new();
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
@@ -611,6 +622,11 @@ fn action_label(id: &str, lang: Lang) -> &'static str {
         "snap-right" => Msg::KeySnapRight,
         "snap-up" => Msg::KeySnapUp,
         "snap-down" => Msg::KeySnapDown,
+        "magnifier" => Msg::KeyMagnifier,
+        "zoom-in" => Msg::KeyZoomIn,
+        "zoom-out" => Msg::KeyZoomOut,
+        "speech" => Msg::KeySpeech,
+        "speak-status" => Msg::KeySpeakStatus,
         _ => return "",
     };
     tr(lang, msg)

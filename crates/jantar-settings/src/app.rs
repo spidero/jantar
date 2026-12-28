@@ -12,10 +12,17 @@ use iced::widget::{
     button, checkbox, column, combo_box, container, image, pick_list, radio, row, rule, scrollable, slider,
     space, text, text_input,
 };
-use iced::{Background, Border, Color as IColor, Element, Length, Task, Theme, theme::Palette};
+use iced::{
+    Background, Border, Color as IColor, Element, Length, Task, Theme,
+    theme::{
+        Palette,
+        palette::{Extended, Pair},
+    },
+};
 use jantar_config::{Color, Config, Fit, Lang, Scheme, Transition, WallpaperMode};
 
 use crate::accent;
+use crate::accessibility_page::{self, AccessibilityPage};
 use crate::amber_page::{self, AmberPage};
 use crate::autostart_page::{self, AutostartPage};
 use crate::cursor_page::{self, CursorPage};
@@ -26,6 +33,7 @@ use crate::displays_page::{self, DisplaysPage};
 use crate::gradient_page::{self, GradientEditor};
 use crate::keyboard_page::{self, KeyboardPage};
 use crate::keys_page::{self, KeysPage};
+use crate::kiosk_page::{self, KioskPage};
 use crate::mouse_page::{self, MousePage};
 use crate::night_page::{self, NightPage};
 use crate::notes_page::{self, NotesPage};
@@ -52,6 +60,8 @@ pub enum Page {
     Wallpaper,
     Displays,
     NightLight,
+    Kiosk,
+    Accessibility,
     Notifications,
     Panel,
     Desktops,
@@ -100,6 +110,8 @@ pub struct App {
     amber: AmberPage,
     power: PowerPage,
     night: NightPage,
+    kiosk: KioskPage,
+    access: AccessibilityPage,
     notes: NotesPage,
     desktops: DesktopsPage,
     keyboard: KeyboardPage,
@@ -223,6 +235,8 @@ pub enum Message {
     SavedShown(u64),
     Power(power_page::Message),
     Night(night_page::Message),
+    Kiosk(kiosk_page::Message),
+    Access(accessibility_page::Message),
     Notes(notes_page::Message),
     Desktops(desktops_page::Message),
     Keys(keys_page::Message),
@@ -378,6 +392,8 @@ impl App {
             amber: AmberPage::default(),
             power: PowerPage::default(),
             night: NightPage::default(),
+            kiosk: KioskPage::default(),
+            access: AccessibilityPage::default(),
             notes: NotesPage::default(),
             desktops: DesktopsPage::default(),
             keyboard: KeyboardPage::default(),
@@ -507,7 +523,8 @@ impl App {
     /// The window follows the desktop theme from `jantar.toml`.
     pub fn theme(&self) -> Theme {
         let t = &self.config.theme;
-        Theme::custom(
+        let contrast = t.scheme == Scheme::Contrast;
+        Theme::custom_with_fn(
             "Jantar",
             Palette {
                 background: icolor(t.background),
@@ -516,6 +533,19 @@ impl App {
                 success: IColor::from_rgb8(0x7c, 0xb3, 0x6a),
                 warning: IColor::from_rgb8(0xe8, 0xc0, 0x40),
                 danger: IColor::from_rgb8(0xe0, 0x60, 0x50),
+            },
+            move |palette| {
+                let mut all = Extended::generate(palette);
+                if contrast {
+                    // Outlines of fields, lines and scrollers, and the help texts: made
+                    // from the background they are all but black on black.
+                    let line = Pair::new(IColor::from_rgb8(0xa8, 0xa8, 0xa8), palette.background);
+                    all.background.strong = line;
+                    all.background.stronger = line;
+                    all.background.strongest = line;
+                    all.secondary.base = Pair::new(IColor::from_rgb8(0xe0, 0xe0, 0xe0), palette.background);
+                }
+                all
             },
         )
     }
@@ -619,6 +649,12 @@ impl App {
                         },
                         Message::Monitors,
                     );
+                }
+                if page == Page::Kiosk {
+                    self.kiosk.load();
+                }
+                if page == Page::Accessibility {
+                    self.access.look_for_programs();
                 }
                 if page == Page::Clock {
                     let time = self.time.ensure_loaded().map(Message::Time);
@@ -783,6 +819,18 @@ impl App {
                     self.write(|d| w.apply(d));
                 }
             }
+            Message::Access(m) => {
+                if let Some(w) = self.access.update(m) {
+                    self.write(|d| w.apply(d));
+                }
+            }
+            Message::Kiosk(m) => {
+                match self.kiosk.update(m, &self.config) {
+                    Some(w) => self.write(|d| w.apply(d)),
+                    // No "Saved" beside a question that is not answered yet.
+                    None => self.status = Status::Idle,
+                }
+            }
             Message::Notes(m) => {
                 if let Some(w) = self.notes.update(m) {
                     self.write(|d| w.apply(d));
@@ -823,6 +871,8 @@ impl App {
                 self.accent = scheme.colors()[0].to_string();
                 self.write(|d| {
                     d.set(&["theme", "scheme"], scheme.name());
+                    // It would hide the scheme just chosen.
+                    d.remove(&["accessibility", "high_contrast"]);
                     // The scheme's own colors.
                     for key in ["accent", "background", "foreground"] {
                         d.remove(&["theme", key]);
@@ -1124,6 +1174,11 @@ impl App {
         row(tiles).spacing(8).wrap().into()
     }
 
+    /// The larger text of `[accessibility]`: the whole window grows with it.
+    pub fn scale_factor(&self) -> f32 {
+        self.config.accessibility.text_scale.get() as f32 / 100.0
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
         let t = |m| tr(self.lang, m);
         let entry = |page: Page, label: Msg| {
@@ -1184,11 +1239,16 @@ impl App {
                     (Page::Terminal, Msg::Terminal),
                     (Page::Amber, Msg::AmberPage),
                     (Page::Plugins, Msg::Plugins),
+                    (Page::Kiosk, Msg::Kiosk),
                 ],
             ),
             (
                 Msg::GroupSystem,
-                &[(Page::Clock, Msg::DateTime), (Page::About, Msg::About)],
+                &[
+                    (Page::Accessibility, Msg::Access),
+                    (Page::Clock, Msg::DateTime),
+                    (Page::About, Msg::About),
+                ],
             ),
         ];
         let mut sidebar = column![];
@@ -1227,11 +1287,15 @@ impl App {
             | Page::Keys
             | Page::Power
             | Page::NightLight
+            | Page::Kiosk
+            | Page::Accessibility
             | Page::Notifications
             | Page::Desktops => {
                 let view = match self.page {
                     Page::Power => self.power.view(&self.config, self.lang).map(Message::Power),
                     Page::NightLight => self.night.view(&self.config, self.lang).map(Message::Night),
+                    Page::Accessibility => self.access.view(&self.config, self.lang).map(Message::Access),
+                    Page::Kiosk => self.kiosk.view(&self.config, self.lang).map(Message::Kiosk),
                     Page::Notifications => self.notes.view(&self.config, self.lang).map(Message::Notes),
                     Page::Desktops => self.desktops.view(&self.config, self.lang).map(Message::Desktops),
                     Page::Keyboard => self.keyboard.view(&self.config, self.lang).map(Message::Keyboard),
@@ -1503,7 +1567,14 @@ impl App {
     /// Saved / the error of the last write.
     fn status_line(&self) -> Element<'_, Message> {
         match &self.status {
-            Status::Saved(_) => text(tr(self.lang, Msg::Saved)).style(text::success),
+            Status::Saved(_) => {
+                let words = if self.page == Page::Kiosk {
+                    Msg::KioskSaved
+                } else {
+                    Msg::Saved
+                };
+                text(tr(self.lang, words)).style(text::success)
+            }
             Status::Error(e) => text(e.clone()).style(text::danger),
             Status::Idle | Status::Field(..) => text(""),
         }
@@ -1592,6 +1663,9 @@ impl App {
                     .on_toggle_maybe(idle.then_some(|on| Message::Time(datetime_page::Message::Ntp(on)))),
             );
         }
+        if let (true, Some(server)) = (state.ntp, &state.server) {
+            col = col.push(labeled(t(Msg::TimeServer), self.time_server(server)));
+        }
         if !state.ntp {
             let set = button(text(t(Msg::TimeSet)))
                 .on_press_maybe(idle.then_some(Message::Time(datetime_page::Message::SetTime)));
@@ -1613,6 +1687,63 @@ impl App {
         }
         col.push(text(t(Msg::TimeHelp)).size(12).style(text::secondary))
             .into()
+    }
+
+    /// The field for a time server of one's own, and which one is in use.
+    fn time_server<'a>(&'a self, server: &'a crate::time_server::Server) -> Element<'a, Message> {
+        use datetime_page::{Message as Time, ServerError};
+        let t = |m| tr(self.lang, m);
+        let time = &self.time;
+        let idle = !time.busy;
+        let first = server.system.first().map_or("", String::as_str);
+        let entry = row![
+            text_input(first, &time.server_text)
+                .on_input(|s| Message::Time(Time::ServerText(s)))
+                .on_submit(Message::Time(Time::SetServer))
+                .width(220),
+            button(text(t(Msg::TimeSet))).on_press_maybe(idle.then_some(Message::Time(Time::SetServer))),
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
+        let mut col = column![entry].spacing(8);
+        if !server.own.is_empty() {
+            col = col.push(
+                button(text(t(Msg::TimeServerDefault)).size(13))
+                    .style(button::secondary)
+                    .on_press_maybe(idle.then_some(Message::Time(Time::ResetServer))),
+            );
+        }
+        if let Some(e) = &time.server_error {
+            let words = match e {
+                ServerError::BadName => t(Msg::TimeBadServer),
+                ServerError::NoPkexec => t(Msg::TimeNoPkexec),
+                ServerError::Other(e) => e.as_str(),
+            };
+            col = col.push(text(words).size(13).style(text::danger));
+        }
+        if server.silent {
+            col = col.push(text(t(Msg::TimeServerSilent).replace("{}", &server.own)).size(13));
+        }
+        if let Some(used) = &server.used {
+            col = col.push(text(t(Msg::TimeServerUsed).replace("{}", used)).size(13));
+        }
+        let mut names = server
+            .system
+            .iter()
+            .take(2)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if server.system.len() > 2 {
+            names.push('…');
+        }
+        let help = t(Msg::TimeServerHelp);
+        let help = if names.is_empty() {
+            help.replace(" ({})", "")
+        } else {
+            help.replace("{}", &names)
+        };
+        col.push(text(help).size(12).style(text::secondary)).into()
     }
 
     /// Color scheme and accent.
@@ -1691,6 +1822,10 @@ impl App {
             rule::horizontal(1),
             text(t(Msg::Scheme)),
             schemes,
+            self.config
+                .accessibility
+                .high_contrast
+                .then(|| text(t(Msg::AccessContrastNote)).size(13)),
             labeled(t(Msg::Accent), accent.into()),
             text(t(Msg::AccentHelp)).size(12).style(text::secondary),
             rule::horizontal(1),

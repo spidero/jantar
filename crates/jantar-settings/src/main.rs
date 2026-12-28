@@ -1,7 +1,7 @@
 //! jantar-settings: the settings window of the Jantar desktop.
 //!
 //!   jantar-settings [--page wallpaper|displays|panel|desktops|clock|appearance|terminal|
-//!                    keyboard|mouse|keys|power|autostart|plugins]
+//!                    keyboard|mouse|keys|power|autostart|plugins|kiosk|accessibility]
 //!   jantar-settings --file PATH     a file's properties and the program that opens its type
 //!
 //! Changes are written to `jantar.toml` immediately; the shell reloads it on its own.
@@ -9,6 +9,7 @@
 
 mod about_page;
 mod accent;
+mod accessibility_page;
 mod amber_page;
 mod app;
 mod autostart_page;
@@ -22,15 +23,18 @@ mod gradient_page;
 mod heap;
 mod keyboard_page;
 mod keys_page;
+mod kiosk_page;
 mod mouse_page;
 mod night_page;
 mod notes_page;
 mod panel_page;
 mod plugins_page;
 mod power_page;
+mod remote_login;
 mod term_page;
 mod thumbcache;
 mod thumbs;
+mod time_server;
 mod tr;
 mod windows_page;
 
@@ -66,6 +70,8 @@ fn main() -> ExitCode {
                 Some("autostart") => page = Page::Autostart,
                 Some("amber") => page = Page::Amber,
                 Some("plugins") => page = Page::Plugins,
+                Some("accessibility") => page = Page::Accessibility,
+                Some("kiosk") => page = Page::Kiosk,
                 Some("about") => page = Page::About,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
             },
@@ -84,7 +90,7 @@ fn main() -> ExitCode {
             }
             _ => {
                 eprintln!(
-                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|amber|plugins|about] [--monitor OUTPUT] [--file PATH] [--version]"
+                    "usage: jantar-settings [--page wallpaper|displays|panel|clock|appearance|terminal|keyboard|mouse|keys|power|night-light|notifications|default-apps|autostart|amber|plugins|kiosk|accessibility|about] [--monitor OUTPUT] [--file PATH] [--version]"
                 );
                 return ExitCode::from(2);
             }
@@ -145,6 +151,7 @@ fn main() -> ExitCode {
     .title(App::title)
     .subscription(App::subscription)
     .theme(App::theme)
+    .scale_factor(App::scale_factor)
     .window(window)
     .run();
     match result {

@@ -182,6 +182,10 @@ K=$!
 sleep 1.6
 shot "$D/amber-13-drag.png"
 wait $K
+# Beside the pointer (at 900 420): the label's edge, in the accent color.
+label() { python3 -I -c 'from PIL import Image; import sys; im = Image.open(sys.argv[1]).convert("RGB")
+r, g, b = im.getpixel((960, 430)); sys.exit(not (b > 150 and r < 90))' "$1"; }
+check "what is dragged shows at the pointer" 'label "$D/amber-13-drag.png"'
 check "dragged to the other panel" '[[ -f $SCRATCH/kopie/notatki.txt && ! -e $H/notatki.txt ]]'
 # raport-2026.pdf onto the Dokumenty row: into that folder.
 $TI move 230 319 press left sleep 100 move 250 319 sleep 100 move 230 200 sleep 200 \
@@ -191,6 +195,21 @@ check "dragged into a folder" '[[ -f $H/Dokumenty/raport-2026.pdf && ! -e $H/rap
 $TI move 230 345 press left sleep 100 move 250 345 sleep 100 move 90 450 sleep 200 \
     move 80 460 sleep 600 release left sleep 1000 >>"$D/ti.log" 2>&1
 check "dragged to the desktop" '[[ -f "$SCRATCH/desk/skrypt (2).sh" ]]'
+
+# Two marked folders: the label counts them. Let go on their own panel, they stay.
+keys key Home key Down key Insert key Insert
+$TI move 230 163 press left sleep 100 move 250 163 sleep 100 move 700 420 sleep 200 \
+    move 900 420 sleep 1500 move 400 560 sleep 300 release left sleep 800 >>"$D/ti.log" 2>&1 &
+K=$!
+sleep 1.6
+shot "$D/amber-13b-drag-two.png"
+wait $K
+check "the label shows for two" 'label "$D/amber-13b-drag-two.png"'
+check "let go at home they stay" '[[ -d $H/Dokumenty && -d $H/Muzyka ]]'
+keys sleep 300
+shot "$D/amber-13c-drag-over.png"
+check "the label goes with the drag" '! label "$D/amber-13c-drag-over.png"'
+keys key Home key Down key Insert key Insert
 
 # Marking by mask (+ on the keypad), then Shift+F2: what differs between the panels.
 $TI move 400 520 click left sleep 300 >>"$D/ti.log" 2>&1

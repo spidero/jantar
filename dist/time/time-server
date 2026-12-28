@@ -1,0 +1,127 @@
+#!/bin/sh
+# The computer's own time server, for the "Date and time" page of jantar-settings.
+#
+#   time-server show         what is set, as KEY=VALUE lines; needs no rights
+#   time-server set SERVER   use SERVER (a name or an address); as root, through pkexec
+#   time-server reset        back to the system's servers; as root, through pkexec
+#
+# chrony (Ubuntu, Fedora) and systemd-timesyncd (Debian, Arch) are known. The server goes
+# into a file of its own; where chrony reads no such files (Fedora), into two marked lines
+# at the end of its configuration. The system's servers stay for when it does not answer.
+set -u
+LC_ALL=C
+export LC_ALL
+R=
+if [ "$(id -u)" = 0 ]; then
+    PATH=/usr/sbin:/usr/bin:/sbin:/bin
+    export PATH
+else
+    # The tests' tree in place of "/".
+    R=${JANTAR_TIME_ROOT:-}
+fi
+MARK='# Jantar: the time server chosen in the settings (Date and time).'
+TIMESYNCD=$R/etc/systemd/timesyncd.conf.d/jantar.conf
+
+die() { echo "$1" >&2; exit 1; }
+active() { systemctl is-active -q "$1" 2>/dev/null; }
+
+conf=
+for f in "$R/etc/chrony/chrony.conf" "$R/etc/chrony.conf"; do
+    [ -f "$f" ] && { conf=$f; break; }
+done
+if active systemd-timesyncd.service; then service=timesyncd
+elif active ntpsec.service || active ntp.service || active ntpd.service || active openntpd.service; then service=
+elif [ -n "$conf" ] && command -v chronyd >/dev/null; then service=chrony
+elif [ -e "$R/usr/lib/systemd/systemd-timesyncd" ]; then service=timesyncd
+else service=
+fi
+
+# A directory of *.sources files under /etc that chrony reads, if there is one.
+own=
+if [ "$service" = chrony ]; then
+    dir=$(awk '$1 == "sourcedir" && $2 ~ "^/etc/" { print $2; exit }' "$conf")
+    [ -n "$dir" ] && [ -d "$R$dir" ] && own=$R$dir/jantar.sources
+fi
+
+# The configuration without the two marked lines.
+without_mark() { awk -v mark="$MARK" '$0 == mark { skip = 1; next } skip { skip = 0; next } { print }' "$conf"; }
+
+# write FILE: the standard input, whole or not at all, readable by everyone.
+write() {
+    new=$(mktemp "$1.XXXXXX") && cat >"$new" && chmod 644 "$new" && mv "$new" "$1" ||
+        { rm -f "${new:-}"; die "cannot write $1"; }
+}
+
+apply() {
+    if [ "$service" = timesyncd ]; then
+        systemctl try-restart systemd-timesyncd.service
+        return
+    fi
+    for unit in chronyd.service chrony.service; do
+        active "$unit" || continue
+        if [ -n "$own" ]; then chronyc reload sources >/dev/null; else systemctl restart "$unit"; fi
+        return
+    done
+}
+
+show() {
+    echo "service=$service"
+    if [ "$service" = chrony ]; then
+        if [ -n "$own" ]; then
+            server=$(awk '$1 == "server" { print $2; exit }' "$own" 2>/dev/null)
+            files=$(find "$(dirname "$own")" -maxdepth 1 -name '*.sources' ! -name jantar.sources)
+        else
+            server=$(awk -v mark="$MARK" 'at { print $2; exit } $0 == mark { at = 1 }' "$conf")
+            files=
+        fi
+        echo "server=$server"
+        # shellcheck disable=SC2086 # names without spaces, one word each
+        echo "system=$({ without_mark; [ -n "$files" ] && cat $files; } |
+            awk '$1 == "server" || $1 == "pool" { print $2 }' | xargs)"
+        # Mode, state, name, stratum, poll, reach.
+        sources=$(chronyc -N -c sources 2>/dev/null)
+        echo "used=$(echo "$sources" | awk -F, '$2 == "*" { print $3; exit }')"
+        [ -n "$server" ] && echo "answers=$(echo "$sources" |
+            awk -F, -v s="$server" '$3 == s && $6 != 0 { yes = 1 } END { print yes ? "yes" : "no" }')"
+    elif [ "$service" = timesyncd ]; then
+        echo "server=$(sed -n 's/^NTP=\([^ ][^ ]*\).*/\1/p' "$TIMESYNCD" 2>/dev/null)"
+        timedatectl show-timesync 2>/dev/null |
+            sed -n 's/^FallbackNTPServers=/system=/p; s/^ServerName=/used=/p'
+    fi
+    return 0
+}
+
+case "${1:-}" in
+show) show ;;
+set)
+    server=${2:-}
+    case $server in
+    '' | -* | .* | *[!A-Za-z0-9.:-]*) die "not a server's name or address: $server" ;;
+    esac
+    [ ${#server} -le 253 ] || die "the name is too long"
+    case $service in
+    timesyncd)
+        mkdir -p "$(dirname "$TIMESYNCD")" || exit 1
+        # The empty line drops the servers of the main file; they come after the chosen one,
+        # with the fallback ones, which timesyncd leaves alone while it knows any other.
+        rest=$({ sed -n 's/^NTP=//p' "$R/etc/systemd/timesyncd.conf"
+            timedatectl show-timesync | sed -n 's/^FallbackNTPServers=//p'; } 2>/dev/null | xargs)
+        printf '%s\n[Time]\nNTP=\nNTP=%s\n' "$MARK" "$server${rest:+ $rest}" | write "$TIMESYNCD" ;;
+    chrony)
+        if [ -n "$own" ]; then
+            printf '%s\nserver %s iburst prefer\n' "$MARK" "$server" | write "$own"
+        else
+            { without_mark; printf '%s\nserver %s iburst prefer\n' "$MARK" "$server"; } | write "$conf"
+        fi ;;
+    *) die "no known time service (chrony or systemd-timesyncd)" ;;
+    esac || exit 1
+    apply ;;
+reset)
+    case $service in
+    timesyncd) rm -f "$TIMESYNCD" ;;
+    chrony) if [ -n "$own" ]; then rm -f "$own"; else without_mark | write "$conf"; fi ;;
+    *) die "no known time service (chrony or systemd-timesyncd)" ;;
+    esac || exit 1
+    apply ;;
+*) echo "usage: time-server show | set SERVER | reset" >&2; exit 2 ;;
+esac

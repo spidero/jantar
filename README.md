@@ -113,15 +113,22 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   (Breeze at 24 pixels by default) for the desktop and every program.
 - **Remote desktop**: your screen over VNC, in a package of its own (`jantar-remote`) that nothing installs for
   you: [off until you turn it on](docs/plugins.md#remote-desktop-a-package-of-its-own), through SSH by default.
-- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins and the file manager.
+- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet and a time server of your own, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins, the file manager, the kiosk and accessibility.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.
 - **Screensaver:** instead of a black screen, the wallpaper blurred and dimmed with the time and the date,
-  optionally with softly drifting lights; a preview in the settings. The screens go off later.
+  optionally with softly drifting lights or an animation from the plugin catalog (falling sand, an ant
+  colony, an aquarium, snow that settles on the clock...); a preview in the settings. The screens go off later.
 - **Screen lock** with the session password (Super+L, the application menu).
 - **Programs at login:** the system's autostart programs (network and Bluetooth applets, KWallet or
   GNOME Keyring unlocking, your own from `~/.config/autostart`) and a polkit agent, so programs can ask for
   the administrator password.
+- **Accessibility**, on a page of its own in the settings: high contrast (GTK programs too), text up to twice
+  as large, a larger pointer, a magnifier (Super+M, Super+= and Super+-; a square around the pointer or the whole screen).
+  For people who do not see the screen, the desktop can say the window and desktop in use, the program chosen in the
+  menu, the volume and notifications (Super+Alt+S; Super+Alt+W says the time, the window and the battery), and
+  start the Orca screen reader. Speech needs `speech-dispatcher`; Orca does not read Jantar's own windows
+  (settings, Amber, terminal) yet.
 - **Night light:** warmer colours from sunset to sunrise (worked out for your time zone's main city, with no
   internet), between two times of your choice, or always, fading in and out; `jantar-shell msg night-light-toggle`
   for a key of your own.
@@ -187,6 +194,16 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
 <td><img src="docs/screenshots/usb-image.png" alt="A Linux image being written to a USB stick: a notification with a progress bar"></td>
 </tr>
 <tr><td align="center">Network: Wi-Fi and VPN</td><td align="center">Writing an image to a USB stick</td></tr>
+<tr>
+<td><img src="docs/screenshots/settings-accessibility.png" alt="Settings: high contrast, the size of the text and the pointer, the magnifier"></td>
+<td><img src="docs/screenshots/settings-kiosk.png" alt="Settings: the kiosk's web page, its browser and the switch that turns it on"></td>
+</tr>
+<tr><td align="center">Settings: accessibility</td><td align="center">Settings: kiosk</td></tr>
+<tr>
+<td><img src="docs/screenshots/screensaver-aquarium.png" alt="The screensaver with an animation: an aquarium behind the clock"></td>
+<td><img src="docs/screenshots/terminal.png" alt="jantar-term as a window with two tabs"></td>
+</tr>
+<tr><td align="center">Screensaver with an animation from the plugin catalog</td><td align="center">Terminal with tabs</td></tr>
 </table>
 
 ## Performance
@@ -196,7 +213,7 @@ Memory and CPU use of a whole session at idle, compared with other desktops.
 | Desktop | Memory used | Session PSS | Processes | Idle CPU |
 |---|---|---|---|---|
 | console only (baseline) | 404 MB | 9 MB | 3 | 0.06% |
-| **Jantar 0.15** (labwc, pixman renderer) | 451 MB | 78 MB | 15 | 0.01% |
+| **Jantar 0.16** (labwc, pixman renderer) | 461 MB | 78 MB | 15 | 0.01% |
 | Fluxbox 1.3.7 (Xorg) | 440 MB | 122 MB | 6 | 0.09% |
 | Xfce 4.20 | 587 MB | 261 MB | 30 | 0.03% |
 | MATE 1.26 (core) | 581 MB | 275 MB | 32 | 0.11% |
@@ -204,12 +221,12 @@ Memory and CPU use of a whole session at idle, compared with other desktops.
 | GNOME 50 (core, Wayland) | 1003 MB | 624 MB | 68 | 0.15% |
 | KDE Plasma 6 (Wayland) | 1079 MB | 832 MB | 38 | 0.03% |
 
-How it was measured (2026-12-06; Jantar 0.15 and GNOME on 2026-12-26):
+How it was measured (2026-12-06; GNOME on 2026-12-26, Jantar 0.16 on 2026-12-28):
 
 - **Machine:** the same virtual machine for all (Ubuntu 26.04, 2 cores, 4 GB RAM, 1280x800, no GPU), each
   desktop started from the console without a login manager, measured after 90 s of idle.
-- **Jantar's session** (the packages built before the 0.15 release): wallpaper, desktop icons, the panel and jantar-term
-  (minimized). jantar-shell takes 13 MB, jantar-term 8 MB, the compositor (labwc) 25 MB and the polkit agent,
+- **Jantar's session** (the packages built before the 0.16 release): wallpaper, desktop icons, the panel and jantar-term
+  (minimized). jantar-shell takes 13 MB, jantar-term 8 MB, the compositor (labwc) 24 MB and the polkit agent,
   which the other desktops run too, 14 MB. Without a GPU the session picks the pixman renderer by itself.
 - **Fluxbox:** the window manager with its toolbar only.
 - **GNOME:** the `gnome-core` package, its welcome window dismissed; gnome-shell takes 302 MB, the Software
@@ -306,6 +323,8 @@ Its colors, the dimming and an optional picture are in `/usr/share/sddm/themes/j
 | Super+L | lock the screen |
 | Ctrl+F1…F4 | switch desktops; with Shift take the window along (Super+1… in the settings) |
 | Ctrl+Alt+←/→ | the previous / next desktop; with Shift take the window along |
+| Super+M, Super+=, Super+- | the magnifier: on and off, larger, smaller |
+| Super+Alt+S, Super+Alt+W | the desktop speaks: on and off; say the time, the window and the battery |
 | Super+Space | labwc's menu |
 | Alt+F2 | run a program: type its name or a command |
 | Alt+Tab, Alt+F4, Super+A, Super+arrows | switch, close, maximize and snap windows |
@@ -322,6 +341,49 @@ Optional per-user files:
 | `~/.config/jantar/session.env` | `KEY=VALUE` lines for the session, e.g. `XKB_DEFAULT_LAYOUT=pl` |
 | `~/.config/jantar/autostart` | shell script run at login, e.g. `wlr-randr --output eDP-1 --scale 1.25` |
 | `~/.config/jantar/labwc/` | your own labwc configuration (start from a copy of `/usr/share/jantar/labwc`) |
+
+### Kiosk: a single program
+
+The session "Jantar Kiosk" on the login screen shows one program on the whole screen: no panel, desktop,
+shortcuts or screen lock, and Ctrl+Alt+F1…F12 do not switch to a console. The program is started again
+whenever it ends. Set it on the settings' **Kiosk** page, or in `jantar.toml`, of the kiosk's user:
+
+```toml
+[kiosk]
+enabled = true               # the session does not start without it
+url = "https://example.org"  # in the first browser found: Firefox, Chromium, Chrome...
+restart_after = 5            # minutes without use, then from the start again; 0 = never
+# browser = "chromium"       # another browser, by its program's name
+# private = false            # keep cookies and logins (a private window otherwise)
+# command = "foot"           # a program instead of a page (without url)
+```
+
+To start it with the computer, give the kiosk a user of its own without administrator rights and let
+SDDM log it in, in `/etc/sddm.conf.d/kiosk.conf`:
+
+```ini
+[Autologin]
+User=kiosk
+Session=kiosk-jantar
+Relogin=true
+```
+
+There is no way out of the session at the computer itself, so set up SSH first. To turn the kiosk off, log in
+to the kiosk's account through SSH and run `jantar-shell kiosk --off`: it ends the session, which does not start
+again. With automatic login, delete `/etc/sddm.conf.d/kiosk.conf` first and restart the computer afterwards.
+Without automatic login, restarting the computer brings the login screen, where another session can be chosen.
+
+The rest is outside
+Jantar and up to you:
+
+- **Magic SysRq.** On some systems (Debian among them) Alt+SysRq+R gives Ctrl+Alt+F1…F12 back, and with
+  them a console that asks for a login. Turn it off with `kernel.sysrq = 0` in
+  `/etc/sysctl.d/90-kiosk.conf`, then restart the computer.
+- **Restarting the computer.** Whoever can reach the power button or a USB port can start another
+  system or change the boot options: set passwords for the firmware and for GRUB.
+- **The program itself.** A browser may still open files or other pages; limit it with its own policies.
+
+The log is `~/.local/state/jantar/jantar-kiosk.log`.
 
 ### Programs started at login
 

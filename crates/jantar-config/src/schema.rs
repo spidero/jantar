@@ -27,6 +27,8 @@ pub struct Config {
     pub screensaver: Screensaver,
     /// `[screenshot]`: what Shift+Print (`screenshot-area`) opens.
     pub screenshot: Screenshot,
+    /// `[kiosk]`: the only program of the "Jantar Kiosk" session.
+    pub kiosk: Kiosk,
     pub keyboard: Keyboard,
     /// `[input]`: mice and touchpads (written into labwc's configuration).
     pub input: Input,
@@ -34,6 +36,8 @@ pub struct Config {
     pub windows: Windows,
     /// `[cursor]`: the mouse pointer's theme and size (labwc, GTK, programs started later).
     pub cursor: Cursor,
+    /// `[accessibility]`: high contrast, larger text, the magnifier and speech.
+    pub accessibility: Accessibility,
     /// `[amber]`: the file manager.
     pub amber: Amber,
     /// `[keys]`: the keyboard shortcuts of the session (written into labwc's configuration).
@@ -275,11 +279,13 @@ impl Default for Config {
             night_light: NightLight::default(),
             screensaver: Screensaver::default(),
             screenshot: Screenshot::default(),
+            kiosk: Kiosk::default(),
             keyboard: Keyboard::default(),
             input: Input::default(),
             desktops: Desktops::default(),
             windows: Windows::default(),
             cursor: Cursor::default(),
+            accessibility: Accessibility::default(),
             amber: Amber::default(),
             keys: Keys::default(),
             displays: Vec::new(),
@@ -859,17 +865,80 @@ pub struct Screenshot {
     pub command: String,
 }
 
+// ---------------------------------------------------------------- kiosk
+
+/// `[kiosk]`: the "Jantar Kiosk" session, one program on the whole screen without the panel,
+/// the desktop and the shortcuts. The normal session does not read it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Kiosk {
+    /// The session starts only when this is on: there is no way out of it at the computer.
+    pub enabled: bool,
+    /// A page to show in a browser; comes before `command` (see `kiosk.rs`).
+    pub url: String,
+    /// The browser for it, by its program's name; empty: the first one installed.
+    pub browser: String,
+    /// A private window: nothing a visitor did is left for the next one.
+    pub private: bool,
+    /// The program, started again whenever it ends (split into words like a `.desktop`
+    /// file's `Exec`, without a shell). With `url` empty too the session does not start.
+    pub command: String,
+    /// Minutes without use after which the program is started again; 0 = never.
+    pub restart_after: Bounded<0, 1440>,
+}
+
+impl Default for Kiosk {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: String::new(),
+            browser: String::new(),
+            private: true,
+            command: String::new(),
+            restart_after: Bounded::new(0),
+        }
+    }
+}
+
 // ---------------------------------------------------------------- screensaver
 
 /// What moves on the screensaver.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(try_from = "String")]
 pub enum ScreensaverAnimation {
     /// Nothing: the picture stays still (no work at all while it is shown).
     #[default]
     None,
     /// Soft lights drifting slowly over the picture.
     Drift,
+    /// A plugin's board of cells (a plugin with "screensaver" in its `places`).
+    Plugin(String),
+}
+
+impl ScreensaverAnimation {
+    /// The name in `jantar.toml`.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::None => "none",
+            Self::Drift => "drift",
+            Self::Plugin(name) => name,
+        }
+    }
+}
+
+impl TryFrom<String> for ScreensaverAnimation {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        match s.as_str() {
+            "none" => Ok(Self::None),
+            "drift" => Ok(Self::Drift),
+            _ if crate::is_plugin_name(&s) => Ok(Self::Plugin(s)),
+            _ => Err(format!(
+                "invalid animation \"{s}\", expected \"none\", \"drift\" or a plugin's name"
+            )),
+        }
+    }
 }
 
 /// `[screensaver]`: after `after` idle minutes the wallpaper, blurred and dimmed, covers
@@ -988,6 +1057,83 @@ impl Default for NightLight {
             longitude: None,
             fade: Bounded::new(30),
         }
+    }
+}
+
+// ---------------------------------------------------------------- accessibility
+
+/// `[accessibility]`: help for people who see poorly or not at all. High contrast and the
+/// text's size are laid over `[theme]` when the file is read ([`Config::apply_accessibility`]),
+/// so turning them off brings the chosen look back.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Accessibility {
+    /// The colors of the "contrast" scheme and thicker window borders; GTK too.
+    pub high_contrast: bool,
+    /// The size of text in Jantar and GTK programs, in percent.
+    pub text_scale: Bounded<100, 200>,
+    /// The shell says what it shows (through Speech Dispatcher).
+    pub speech: bool,
+    /// How fast: 0 (slowest) to 100, 50 the voice's own speed.
+    pub speech_rate: Bounded<0, 100>,
+    /// Orca runs with the session and reads the programs' windows.
+    pub screen_reader: bool,
+    pub magnifier: Magnifier,
+}
+
+impl Default for Accessibility {
+    fn default() -> Self {
+        Self {
+            high_contrast: false,
+            text_scale: Bounded::new(100),
+            speech: false,
+            speech_rate: Bounded::new(50),
+            screen_reader: false,
+            magnifier: Magnifier::default(),
+        }
+    }
+}
+
+/// `[accessibility.magnifier]`: labwc's magnifier, turned on and off with the shortcuts
+/// `magnifier`, `zoom-in` and `zoom-out` of `[keys]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Magnifier {
+    /// How much larger at first, in percent.
+    pub zoom: Bounded<150, 800>,
+    /// The whole screen instead of a square around the pointer.
+    pub full_screen: bool,
+    /// The square's side in pixels.
+    pub size: Bounded<100, 2000>,
+}
+
+impl Default for Magnifier {
+    fn default() -> Self {
+        Self {
+            zoom: Bounded::new(200),
+            full_screen: false,
+            size: Bounded::new(400),
+        }
+    }
+}
+
+impl Config {
+    /// Lay `[accessibility]` over `[theme]`.
+    pub(crate) fn apply_accessibility(&mut self) {
+        let a = &self.accessibility;
+        if a.high_contrast {
+            self.theme.scheme = Scheme::Contrast;
+            [self.theme.accent, self.theme.background, self.theme.foreground] = Scheme::Contrast.colors();
+        }
+        if let Ok(size) = Bounded::try_from(i64::from(self.larger(self.theme.font_size.get()))) {
+            self.theme.font_size = size;
+        }
+    }
+
+    /// A program's own font size (`[term]`, `[amber]`) with `text_scale`. Not laid over the
+    /// setting itself: the settings window shows and writes the unscaled one.
+    pub fn larger(&self, size: u32) -> u32 {
+        (size * self.accessibility.text_scale.get() / 100).min(72)
     }
 }
 
@@ -1430,6 +1576,12 @@ pub const KEY_ACTIONS: &[(&str, &str)] = &[
     ("snap-right", "W-Right"),
     ("snap-up", "W-Up"),
     ("snap-down", "W-Down"),
+    ("magnifier", "W-m"),
+    ("zoom-in", "W-equal"),
+    ("zoom-out", "W-minus"),
+    // As in GNOME, so someone who cannot see the screen may know it already.
+    ("speech", "W-A-s"),
+    ("speak-status", "W-A-w"),
 ];
 
 /// `[keys]`: `<action> = "<key>"` for the actions of [`KEY_ACTIONS`] (`""` = no key; a
@@ -1488,6 +1640,7 @@ impl TryFrom<RawKeys> for Keys {
 
     fn try_from(raw: RawKeys) -> Result<Self, String> {
         let mut keys = Keys::default();
+        let mut given = vec![false; KEY_ACTIONS.len()];
         for (id, key) in raw.actions {
             let Some(index) = KEY_ACTIONS.iter().position(|(a, _)| *a == id) else {
                 let known: Vec<&str> = KEY_ACTIONS.iter().map(|(a, _)| *a).collect();
@@ -1501,6 +1654,23 @@ impl TryFrom<RawKeys> for Keys {
             } else {
                 Some(KeyCombo::try_from(key).map_err(|e| format!("[keys] {id}: {e}"))?)
             };
+            given[index] = true;
+        }
+        // A key someone chose is not taken away by another action's default, such as that of
+        // an action new in this version.
+        let chosen: Vec<String> = keys
+            .bound
+            .iter()
+            .zip(&given)
+            .filter(|(_, given)| **given)
+            .filter_map(|(key, _)| key.as_ref())
+            .chain(raw.custom.iter().map(|c| &c.key))
+            .map(KeyCombo::normalized)
+            .collect();
+        for (key, given) in keys.bound.iter_mut().zip(given) {
+            if !given && key.as_ref().is_some_and(|k| chosen.contains(&k.normalized())) {
+                *key = None;
+            }
         }
         for c in &raw.custom {
             if c.command.trim().is_empty() {

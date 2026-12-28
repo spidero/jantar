@@ -3,7 +3,8 @@
 //! so the shell sleeps meanwhile). The screens come back on with the first use.
 //!
 //! The notifications respect idle inhibitors: a video player that asks to keep the
-//! screen on holds both back.
+//! screen on holds both back. So does a program that asks logind (see `inhibit`): the
+//! notifications still come then, and are acted on at its end at the latest.
 
 use jantar_config::Power;
 use smithay_client_toolkit::reexports::{
@@ -51,6 +52,16 @@ impl smithay_client_toolkit::dispatch2::Dispatch2<ExtIdleNotificationV1, Shell> 
     }
 }
 
+/// A minute of the settings in milliseconds. Tests shorten it (JANTAR_IDLE_UNIT_MS=1000:
+/// the settings count in seconds).
+pub fn minute_ms() -> u32 {
+    std::env::var("JANTAR_IDLE_UNIT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&ms| ms > 0)
+        .unwrap_or(60_000)
+}
+
 pub struct Idle {
     notifier: Option<ExtIdleNotifierV1>,
     power: Option<ZwlrOutputPowerManagerV1>,
@@ -59,6 +70,10 @@ pub struct Idle {
     armed: Option<(u32, u32, u32)>,
     /// The screens were turned off here and not yet back on.
     off: bool,
+    /// A program asked logind to keep the computer from going idle.
+    pub inhibited: bool,
+    /// What came while `inhibited` and was not acted on; the first use takes it away.
+    held: Vec<Kind>,
 }
 
 impl Idle {
@@ -73,7 +88,26 @@ impl Idle {
             notifications: Vec::new(),
             armed: None,
             off: false,
+            inhibited: false,
+            held: Vec::new(),
         }
+    }
+
+    /// `kind` came while a program holds idling back.
+    pub fn hold(&mut self, kind: Kind) {
+        if !self.held.contains(&kind) {
+            self.held.push(kind);
+        }
+    }
+
+    /// In use again: `kind` will come anew.
+    pub fn forget(&mut self, kind: Kind) {
+        self.held.retain(|k| *k != kind);
+    }
+
+    /// What was held back and is still due.
+    pub fn take_held(&mut self) -> Vec<Kind> {
+        std::mem::take(&mut self.held)
     }
 
     /// (Re)make the notifications for `power` and the screensaver shown after `saver`
@@ -92,12 +126,8 @@ impl Idle {
         for n in self.notifications.drain(..) {
             n.destroy();
         }
-        // Tests shorten the minute (JANTAR_IDLE_UNIT_MS=1000: the settings count in seconds).
-        let unit = std::env::var("JANTAR_IDLE_UNIT_MS")
-            .ok()
-            .and_then(|v| v.parse::<u32>().ok())
-            .filter(|&ms| ms > 0)
-            .unwrap_or(60_000);
+        self.held.clear();
+        let unit = minute_ms();
         let minutes = |m: u32| m.saturating_mul(unit);
         if want.0 > 0 {
             let n =
@@ -126,7 +156,13 @@ impl Idle {
         for n in self.notifications.drain(..) {
             n.destroy();
         }
+        self.held.clear();
         self.armed = None;
+    }
+
+    /// Whether the screens were turned off here.
+    pub fn is_off(&self) -> bool {
+        self.off
     }
 
     /// Turn every screen off.

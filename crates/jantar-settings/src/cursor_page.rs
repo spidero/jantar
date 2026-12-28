@@ -36,6 +36,16 @@ impl fmt::Display for SizeChoice {
     }
 }
 
+/// The sizes for the list, with the one in use.
+pub fn sizes(now: u32) -> Vec<SizeChoice> {
+    let mut sizes = SIZES.to_vec();
+    if !SIZES.contains(&now) {
+        sizes.push(now);
+        sizes.sort_unstable();
+    }
+    sizes.into_iter().map(SizeChoice).collect()
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Theme(ThemeChoice),
@@ -89,11 +99,6 @@ impl CursorPage {
         let choices = self.choices(lang, c.theme.as_str());
         let selected = choices.iter().find(|ch| ch.id == c.theme.as_str()).cloned();
         let size = c.size.get();
-        let mut sizes: Vec<SizeChoice> = SIZES.iter().map(|&s| SizeChoice(s)).collect();
-        if !SIZES.contains(&size) {
-            sizes.push(SizeChoice(size));
-            sizes.sort_by_key(|s| s.0);
-        }
         column![
             text(t(Msg::Cursor)).size(18),
             labeled(
@@ -104,7 +109,7 @@ impl CursorPage {
             ),
             labeled(
                 t(Msg::CursorSize),
-                pick_list(sizes, Some(SizeChoice(size)), Message::Size)
+                pick_list(sizes(size), Some(SizeChoice(size)), Message::Size)
                     .width(200)
                     .into()
             ),

@@ -32,6 +32,8 @@ lines and screenshots to `target/run-nested/`.
 Jantar the way the website says, logs in through SDDM, checks the session, locks the screen and unlocks it
 with the password. `tools/vm-test.sh base` builds the machine once; then `tools/vm-test.sh test nightly`
 before merging a release, `tools/vm-test.sh test stable` after it. Results in `target/vm-test/`.
+`--arch` or `--fedora` as the first argument (`tools/vm-test.sh --fedora base`, then `--fedora test
+nightly`) does the same on Arch Linux or the newest Fedora, with SELinux on.
 
 ## Releases
 

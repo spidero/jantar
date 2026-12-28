@@ -20,9 +20,10 @@ use smithay_client_toolkit::{
     seat::pointer::{PointerEvent, PointerEventKind},
     shm::slot::SlotPool,
 };
-use tiny_skia::{Pixmap, PixmapPaint, Transform};
+use tiny_skia::{FilterQuality, Mask, MaskType, Pixmap, PixmapPaint, Transform};
 
 use super::{BTN_LEFT, BTN_RIGHT, DRAG_START, Host, Spot, spot_at};
+use crate::cells::{Cells, Picture};
 use crate::plugins::{self, View};
 use crate::render::{self, Target};
 use crate::shell::{Globals, Ignore, Shell};
@@ -670,6 +671,11 @@ pub fn paint_tile(
     let card = view.background.unwrap_or(card);
     let ink = view.background.map_or(theme.foreground, readable_on);
     render::fill_rounded(pm, 0.0, 0.0, w, h, 12.0 * f, card);
+    if let Some(cells) = &view.cells {
+        // The board is the whole tile.
+        paint_cells(pm, cells, theme.accent, 12.0 * f);
+        return;
+    }
     let fade = if view.dim || view.hidden { 0.5 } else { 1.0 };
     let fg = faded(ink, fade);
     let pad = PAD * f;
@@ -835,6 +841,46 @@ pub fn paint_tile(
             y += lh;
         }
     }
+}
+
+/// A plugin's board of cells over all of `pm`, whose corners are rounded by `radius`.
+fn paint_cells(pm: &mut Pixmap, cells: &Cells, accent: Color, radius: f32) {
+    let mut picture = Picture::default();
+    let Some(board) = picture.update(cells, &[], accent) else {
+        return;
+    };
+    let (w, h) = (pm.width(), pm.height());
+    let Some(mut layer) = Pixmap::new(w, h) else {
+        return;
+    };
+    let paint = PixmapPaint {
+        quality: FilterQuality::Bilinear,
+        ..PixmapPaint::default()
+    };
+    let scale = Transform::from_scale(w as f32 / board.width() as f32, h as f32 / board.height() as f32);
+    layer.draw_pixmap(0, 0, board.as_ref(), &paint, scale, None);
+    // Not over the card's round corners.
+    let Some(mut shape) = Pixmap::new(w, h) else {
+        return;
+    };
+    render::fill_rounded(
+        &mut shape,
+        0.0,
+        0.0,
+        w as f32,
+        h as f32,
+        radius,
+        Color::rgb(0, 0, 0),
+    );
+    let mask = Mask::from_pixmap(shape.as_ref(), MaskType::Alpha);
+    pm.draw_pixmap(
+        0,
+        0,
+        layer.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        Some(&mask),
+    );
 }
 
 /// Black or white text on `bg`, whichever has more contrast.

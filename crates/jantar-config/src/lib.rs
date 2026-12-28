@@ -9,6 +9,7 @@
 pub mod edit;
 mod error;
 mod gradient;
+mod kiosk;
 mod locale;
 pub mod plugin_manifest;
 mod schema;
@@ -28,6 +29,7 @@ pub use error::ConfigError;
 pub use gradient::{
     GRADIENT_PRESETS, Gradient, GradientColors, GradientKind, GradientPainter, MAX_GRADIENT_COLORS,
 };
+pub use kiosk::{Browser, KioskError, installed_browsers};
 pub use locale::{Lang, full_date, month_name};
 pub use schema::*;
 pub use term_schemes::{
@@ -173,13 +175,14 @@ pub fn load(path: &Path) -> Result<Loaded, ConfigError> {
 
 /// Parse configuration text.
 pub fn parse(text: &str) -> Result<Loaded, ConfigError> {
-    let config: Config = toml::from_str(text).map_err(|e| ConfigError::from_toml(&e, text))?;
+    let mut config: Config = toml::from_str(text).map_err(|e| ConfigError::from_toml(&e, text))?;
     if config.version != SCHEMA_VERSION {
         return Err(ConfigError::message(format!(
             "unsupported schema version {} (this build understands version {SCHEMA_VERSION})",
             config.version
         )));
     }
+    config.apply_accessibility();
     let warnings = config.warnings();
     Ok(Loaded { config, warnings })
 }

@@ -7,7 +7,7 @@
 # panel.png (a close-up of the panel), terminal.png, menu.png, calendar.png,
 # tray-notifications.png (notifications), panel-edit.png, desktop-select.png, desktop-rename.png,
 # screenshot-editor.png (Shift+Print's editor, marked up), terminal-quake.png, settings.png, appearance.png, settings-desktops.png, settings-terminal.png,
-# amber.png (the file manager, two panels), settings-autostart.png, settings-gradient.png, tiles.png, settings-plugins.png, screensaver.png
+# amber.png (the file manager, two panels), settings-autostart.png, settings-accessibility.png, settings-kiosk.png, settings-gradient.png, tiles.png, settings-plugins.png, screensaver.png, screensaver-aquarium.png
 # (with the catalog's plugins from ../jantar-plugins), lock.png and network.png (the network
 # popup with Wi-Fi and VPN, from a stand-in NetworkManager: tools/scenarios/fake-nm.py, a
 # second run). Needs dbus-run-session, notify-send and python3-gi.
@@ -63,6 +63,9 @@ opacity = 0.55
 apps = ["brave-browser.desktop", "org.gnome.Nautilus.desktop", "libreoffice-writer.desktop", "vlc.desktop", "org.kde.kate.desktop"]
 [term]
 autostart = false
+# The Kiosk page filled in, the kiosk itself off.
+[kiosk]
+url = "https://example.org"
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     # The catalog's plugins (../jantar-plugins) for the tiles, with recorded answers: the
@@ -73,7 +76,7 @@ TOML
     # The bundled plugins from this tree, not an installed Jantar's.
     cp -r "$ROOT/dist/plugins" "$SCRATCH/share/jantar/"
     if [[ -d $PLUGINS/plugins ]]; then
-        for p in cpu-temp devices memory weather; do
+        for p in cpu-temp devices memory weather aquarium; do
             cp -r "$PLUGINS/plugins/$p" "$SCRATCH/data/jantar/plugins/"
             # Installed from the catalog, as the settings show it.
             sed -n 's/^version *= *\(".*"\).*/version = \1/p' "$PLUGINS/plugins/$p/plugin.toml" \
@@ -278,7 +281,7 @@ pkill -f -- "$HOME_DEMO/Pictures/Holidays" 2>/dev/null
 sleep 0.5
 
 # Settings pages.
-for page in wallpaper appearance desktops terminal autostart; do
+for page in wallpaper appearance desktops terminal autostart accessibility kiosk; do
     "$REL/jantar-settings" --page "$page" >>"$D/settings.log" 2>&1 &
     SP=$!
     sleep 2.5
@@ -377,6 +380,17 @@ TOML
     shot "$OUT/screensaver.png"
     $TI move 640 300 sleep 300 move 650 310 sleep 300 >>"$D/ti.log" 2>&1
     sleep 1
+    # The same with an animation from the catalog.
+    if [[ -d $XDG_DATA_HOME/jantar/plugins/aquarium ]]; then
+        sed -i '0,/^\[\[screensaver.panels\]\]/s//[screensaver]\nanimation = "aquarium"\n&/' \
+            "$XDG_CONFIG_HOME/jantar/jantar.toml"
+        sleep 2
+        "$BIN" msg screensaver >>"$D/ti.log" 2>&1
+        sleep 8
+        shot "$OUT/screensaver-aquarium.png"
+        $TI move 640 300 sleep 300 move 650 310 sleep 300 >>"$D/ti.log" 2>&1
+        sleep 1
+    fi
 fi
 
 # The screen lock, last (it stays locked).
