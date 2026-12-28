@@ -440,7 +440,7 @@
  "6d0026ff": "Spustelėjus tinklo piktogramą, rodomi Wi-Fi tinklai ir VPN ryšiai. Jungiklis įjungia arba išjungia VPN; spustelėjus jį, galima nustatyti, kad jis jungtųsi automatiškai, arba jį pašalinti.",
  "ff94c5b1": "<em>Pridėti iš failo…</em> prideda jūsų VPN tiekėjo WireGuard failą (.conf). Jo privatusis raktas keliauja tiesiai į NetworkManager, darbalaukis jo niekur neįrašo ir neregistruoja.",
  "b131c683": "<strong>Apie 80&nbsp;MB</strong> visam seansui",
- "2db6644f": "Seanso procesų proporcinis rinkinio dydis (PSS), išmatuotas Ubuntu 26.04: Jantar 0.15 (su polkit agentu) ir GNOME – 2026-12-26, kiti – 2026-12-06. Fluxbox matuotas tik su įrankių juosta, GNOME, MATE ir LXQt – su baziniais paketais. Išsamiau – <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
+ "19d073d7": "Seanso procesų proporcinis rinkinio dydis (PSS), išmatuotas Ubuntu 26.04: Jantar 0.16 (su polkit agentu) – 2026-12-28, GNOME – 2026-12-26, kiti – 2026-12-06. Fluxbox matuotas tik su įrankių juosta, GNOME, MATE ir LXQt – su baziniais paketais. Išsamiau – <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
  "18d8b5c9": "Juostą, meniu ir foną piešia viena maža programa, kuri nenaudoja procesoriaus, kol jos nenaudojate. Visai sesijai, įskaitant kompozitorių, reikia apie 80&nbsp;MB atminties.",
  "bd8dfa3b": "Kopijuokite ir perkelkite failus tarp dviejų greta esančių aplankų pele arba klavišais, kuriuos galbūt žinote iš Total Commander. Archyvai atsidaro kaip aplankai, jūsų serveriai – taip pat.",
  "17b8d617": "Šoninė juosta rodo failo po žymekliu informaciją. <a href=\"features.html#amber\">Daugiau apie Amber</a>.",
@@ -479,5 +479,12 @@
  "515d6528": "Nuotolinio darbalaukio vardą ir slaptažodį galima nustatyti nustatymuose.",
  "266ce810": "Ekrano užsklanda nebeuždengia „live“ atvaizdo diegimo programos.",
  "f31d8f69": "Tai, ką velkate, matoma prie žymeklio: piktograma, pavadinimas ir failų skaičius.",
- "53b9935e": "Šalinimas į šiukšlinę, perkėlimas ir pervadinimas veikia šifruotame namų aplanke."
+ "53b9935e": "Šalinimas į šiukšlinę, perkėlimas ir pervadinimas veikia šifruotame namų aplanke.",
+ "5a7197b8": "Nustatymai, pritaikymo neįgaliesiems puslapis: didelis kontrastas, teksto ir žymeklio dydis, didinamasis stiklas",
+ "cb78a7cf": "Lengviau matyti ir girdėti",
+ "a6bc14d1": "Atskiras nustatymų puslapis įjungia didelį kontrastą ir didesnį žymeklį, o tekstą padidina iki dviejų kartų. Super+M paleidžia didinamąjį stiklą: kvadratą aplink žymeklį arba visą ekraną.",
+ "5da64310": "Nustatymai, puslapis „Kiosk“: rodomas tinklalapis, naršyklė ir kiosko įjungimo jungiklis",
+ "1882b665": "Viena programa per visą ekraną",
+ "2e837742": "Registratūrai, mokyklai ar informaciniam ekranui: seansas „Jantar Kiosk“ prisijungimo ekrane rodo vieną tinklalapį arba programą ir nieko daugiau, o užsidariusią paleidžia iš naujo.",
+ "678e0f09": "Jis nustatomas nustatymų puslapyje „Kiosk“. Kioskas išjungtas, kol jo neįjungsite, o prieš įjungiant įspėjimas paaiškina, kaip jį vėl išjungti."
 }

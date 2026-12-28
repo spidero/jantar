@@ -440,7 +440,7 @@
  "6d0026ff": "Ein Klick auf das Netzwerksymbol listet die WLAN-Netze und die VPN-Verbindungen. Ein Schalter schaltet ein VPN ein oder aus; ein Klick darauf lässt es automatisch verbinden oder entfernt es.",
  "ff94c5b1": "<em>Aus Datei hinzufügen…</em> fügt die WireGuard-Datei (.conf) Ihres VPN-Anbieters hinzu. Ihr privater Schlüssel geht direkt an NetworkManager und wird vom Desktop nie gespeichert oder protokolliert.",
  "b131c683": "<strong>Etwa 80&nbsp;MB</strong> für die ganze Sitzung",
- "2db6644f": "Proportional Set Size (PSS) der Prozesse der Sitzung, gemessen auf Ubuntu 26.04: Jantar 0.15 (mit seinem polkit-Agenten) und GNOME am 26.12.2026, die anderen am 06.12.2026. Fluxbox wurde nur mit seiner Werkzeugleiste gemessen, GNOME, MATE und LXQt mit ihren Grundpaketen. Einzelheiten stehen in der <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
+ "19d073d7": "Proportional Set Size (PSS) der Prozesse der Sitzung, gemessen auf Ubuntu 26.04: Jantar 0.16 (mit seinem polkit-Agenten) am 28.12.2026, GNOME am 26.12.2026, die anderen am 06.12.2026. Fluxbox wurde nur mit seiner Werkzeugleiste gemessen, GNOME, MATE und LXQt mit ihren Grundpaketen. Einzelheiten stehen in der <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
  "18d8b5c9": "Leiste, Menü und Hintergrund zeichnet ein einziges kleines Programm, das ohne CPU-Last ruht, solange Sie es nicht benutzen. Die ganze Sitzung samt Compositor braucht etwa 80&nbsp;MB Speicher.",
  "bd8dfa3b": "Kopiere und verschiebe Dateien zwischen zwei Ordnern nebeneinander, mit der Maus oder den Tasten, die du vielleicht vom Total Commander kennst. Archive öffnen sich wie Ordner, deine Server ebenso.",
  "17b8d617": "Die Seitenleiste zeigt die Details der Datei unter dem Cursor. <a href=\"features.html#amber\">Mehr über Amber</a>.",
@@ -479,5 +479,12 @@
  "515d6528": "Benutzername und Passwort für den Fernzugriff lassen sich in den Einstellungen festlegen.",
  "266ce810": "Der Bildschirmschoner verdeckt das Installationsprogramm des Live-Images nicht mehr.",
  "f31d8f69": "Was Sie ziehen, ist neben dem Zeiger zu sehen: Symbol, Name und Anzahl der Dateien.",
- "53b9935e": "In den Papierkorb löschen, Verschieben und Umbenennen funktionieren in einem verschlüsselten Benutzerordner."
+ "53b9935e": "In den Papierkorb löschen, Verschieben und Umbenennen funktionieren in einem verschlüsselten Benutzerordner.",
+ "5a7197b8": "Einstellungen, Seite „Barrierefreiheit“: hoher Kontrast, Größe von Text und Zeiger, Lupe",
+ "cb78a7cf": "Leichter zu sehen und zu hören",
+ "a6bc14d1": "Eine eigene Seite in den Einstellungen schaltet hohen Kontrast und einen größeren Zeiger ein und macht den Text bis zu doppelt so groß. Super+M startet eine Lupe, für ein Quadrat um den Zeiger oder den ganzen Bildschirm.",
+ "5da64310": "Einstellungen, Seite „Kiosk“: die anzuzeigende Webseite, der Browser und der Schalter für den Kiosk",
+ "1882b665": "Ein Programm auf dem ganzen Bildschirm",
+ "2e837742": "Für einen Empfang, eine Schule oder einen Infobildschirm: Die Sitzung „Jantar Kiosk“ auf dem Anmeldebildschirm zeigt eine Webseite oder ein Programm und sonst nichts, und startet es neu, wenn es sich schließt.",
+ "678e0f09": "Eingerichtet wird er auf der Seite „Kiosk“ der Einstellungen. Der Kiosk bleibt aus, bis Sie ihn einschalten; vorher sagt eine Warnung, wie Sie ihn wieder ausschalten."
 }

@@ -194,6 +194,16 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
 <td><img src="docs/screenshots/usb-image.png" alt="A Linux image being written to a USB stick: a notification with a progress bar"></td>
 </tr>
 <tr><td align="center">Network: Wi-Fi and VPN</td><td align="center">Writing an image to a USB stick</td></tr>
+<tr>
+<td><img src="docs/screenshots/settings-accessibility.png" alt="Settings: high contrast, the size of the text and the pointer, the magnifier"></td>
+<td><img src="docs/screenshots/settings-kiosk.png" alt="Settings: the kiosk's web page, its browser and the switch that turns it on"></td>
+</tr>
+<tr><td align="center">Settings: accessibility</td><td align="center">Settings: kiosk</td></tr>
+<tr>
+<td><img src="docs/screenshots/screensaver-aquarium.png" alt="The screensaver with an animation: an aquarium behind the clock"></td>
+<td><img src="docs/screenshots/terminal.png" alt="jantar-term as a window with two tabs"></td>
+</tr>
+<tr><td align="center">Screensaver with an animation from the plugin catalog</td><td align="center">Terminal with tabs</td></tr>
 </table>
 
 ## Performance
@@ -203,7 +213,7 @@ Memory and CPU use of a whole session at idle, compared with other desktops.
 | Desktop | Memory used | Session PSS | Processes | Idle CPU |
 |---|---|---|---|---|
 | console only (baseline) | 404 MB | 9 MB | 3 | 0.06% |
-| **Jantar 0.15** (labwc, pixman renderer) | 451 MB | 78 MB | 15 | 0.01% |
+| **Jantar 0.16** (labwc, pixman renderer) | 461 MB | 78 MB | 15 | 0.01% |
 | Fluxbox 1.3.7 (Xorg) | 440 MB | 122 MB | 6 | 0.09% |
 | Xfce 4.20 | 587 MB | 261 MB | 30 | 0.03% |
 | MATE 1.26 (core) | 581 MB | 275 MB | 32 | 0.11% |
@@ -211,12 +221,12 @@ Memory and CPU use of a whole session at idle, compared with other desktops.
 | GNOME 50 (core, Wayland) | 1003 MB | 624 MB | 68 | 0.15% |
 | KDE Plasma 6 (Wayland) | 1079 MB | 832 MB | 38 | 0.03% |
 
-How it was measured (2026-12-06; Jantar 0.15 and GNOME on 2026-12-26):
+How it was measured (2026-12-06; GNOME on 2026-12-26, Jantar 0.16 on 2026-12-28):
 
 - **Machine:** the same virtual machine for all (Ubuntu 26.04, 2 cores, 4 GB RAM, 1280x800, no GPU), each
   desktop started from the console without a login manager, measured after 90 s of idle.
-- **Jantar's session** (the packages built before the 0.15 release): wallpaper, desktop icons, the panel and jantar-term
-  (minimized). jantar-shell takes 13 MB, jantar-term 8 MB, the compositor (labwc) 25 MB and the polkit agent,
+- **Jantar's session** (the packages built before the 0.16 release): wallpaper, desktop icons, the panel and jantar-term
+  (minimized). jantar-shell takes 13 MB, jantar-term 8 MB, the compositor (labwc) 24 MB and the polkit agent,
   which the other desktops run too, 14 MB. Without a GPU the session picks the pixman renderer by itself.
 - **Fluxbox:** the window manager with its toolbar only.
 - **GNOME:** the `gnome-core` package, its welcome window dismissed; gnome-shell takes 302 MB, the Software
