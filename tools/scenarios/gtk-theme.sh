@@ -21,7 +21,7 @@ if [[ -z ${RESULT:-} ]]; then
     chmod 700 "$SCRATCH/run"
     printf 'version = 1\n[theme]\nscheme = "dark"\n[term]\nautostart = false\n' >"$SCRATCH/config/jantar/jantar.toml"
     # dconf keeps its database in XDG_CONFIG_HOME and its cache in XDG_RUNTIME_DIR.
-    env -u GTK_THEME -u GSETTINGS_BACKEND XDG_CONFIG_HOME="$SCRATCH/config" XDG_STATE_HOME="$SCRATCH/state" \
+    env -u GTK_THEME GSETTINGS_BACKEND=dconf XDG_CONFIG_HOME="$SCRATCH/config" XDG_STATE_HOME="$SCRATCH/state" \
         XDG_RUNTIME_DIR="$SCRATCH/run" JANTAR_LOG=debug \
         dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 40 \
         --script "$ROOT/tools/scenarios/gtk-theme.sh"

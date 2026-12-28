@@ -133,6 +133,10 @@ chmod +x "$INNER"
 # (and the test's settings would land there): only into a directory of the test's own.
 [[ -z ${JANTAR_LABWC_DIR:-} ]] && unset JANTAR_LABWC_SHIPPED
 
+# The shell tells GTK its theme, cursor and text size with gsettings: not to the session
+# this runs in. A scenario that reads them back sets "dconf" and its own D-Bus session.
+export GSETTINGS_BACKEND=${GSETTINGS_BACKEND:-memory}
+
 ENVV=()
 if [[ $HEADLESS -eq 1 ]]; then
     # The scenarios click at fixed places in a settings window of the old size.
