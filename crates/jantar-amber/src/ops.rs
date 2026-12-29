@@ -138,6 +138,10 @@ pub enum Report {
         result: Result<(), String>,
         then_connect: Option<String>,
     },
+    /// Two files compared (F3's place shows how they differ).
+    Diffed(std::io::Result<crate::compare::Outcome>),
+    /// A small picture for the icon view, or that there is none.
+    Thumb(crate::thumbs::Done),
     /// The picture for the viewer, decoded in a thread.
     Picture {
         path: PathBuf,
@@ -192,15 +196,64 @@ pub fn count(dir: PathBuf, stop: Arc<AtomicBool>, send: impl Fn(Tally, bool) + S
 }
 
 /// What Alt+F7 looks for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Search {
     pub root: PathBuf,
-    /// Name masks (see [`crate::panel::matches_masks`]); empty or `*` takes every name.
-    pub masks: String,
-    /// Text the files contain, case ignored; empty for any.
-    pub text: String,
+    pub names: Names,
+    pub text: Holds,
+    /// Bytes, from and to (both included); with either, only files are found.
+    pub size: (Option<u64>, Option<u64>),
+    /// Modification time in Unix seconds, from and to (both included).
+    pub time: (Option<i64>, Option<i64>),
     /// Hidden files and folders too.
     pub hidden: bool,
+}
+
+/// Which names a search takes.
+#[derive(Debug, Clone)]
+pub enum Names {
+    All,
+    /// See [`crate::panel::matches_masks`].
+    Masks(String),
+    Regex(regex::Regex),
+}
+
+/// What the files found hold.
+#[derive(Debug, Clone)]
+pub enum Holds {
+    Anything,
+    /// This text, case ignored.
+    Text(String),
+    /// A line matching it.
+    Regex(regex::bytes::Regex),
+}
+
+impl Search {
+    fn takes_name(&self, name: &str) -> bool {
+        match &self.names {
+            Names::All => true,
+            Names::Masks(m) => crate::panel::matches_masks(m, name),
+            Names::Regex(re) => re.is_match(name),
+        }
+    }
+
+    fn takes_entry(&self, e: &crate::panel::Entry) -> bool {
+        fn within<T: PartialOrd>(v: T, (from, to): (Option<T>, Option<T>)) -> bool {
+            from.is_none_or(|f| v >= f) && to.is_none_or(|t| v <= t)
+        }
+        let sized = self.size.0.is_some() || self.size.1.is_some();
+        (!sized || (!e.dir && within(e.size, self.size))) && within(e.mtime, self.time)
+    }
+
+    /// Whether the regular file at `path` holds what is looked for.
+    fn takes_file(&self, path: &Path, stop: &AtomicBool) -> bool {
+        match &self.text {
+            Holds::Anything => true,
+            // Lower case once here for all files: see `search`.
+            Holds::Text(needle) => contains(path, needle, stop).unwrap_or(false),
+            Holds::Regex(re) => has_line(path, re, stop).unwrap_or(false),
+        }
+    }
 }
 
 /// At most this many results; the search stops there.
@@ -213,13 +266,14 @@ const PSEUDO: [&str; 4] = ["/proc", "/sys", "/dev", "/run"];
 /// was found about ten times a second and once more at the end (`true`). Setting
 /// `stop` ends it early, without the last call. Names are paths under the root.
 pub fn search(
-    what: Search,
+    mut what: Search,
     stop: Arc<AtomicBool>,
     send: impl Fn(Vec<crate::panel::Entry>, usize, bool) + Send + 'static,
 ) {
     std::thread::spawn(move || {
-        let all = what.masks.trim().is_empty() || what.masks.trim() == "*";
-        let needle = what.text.to_lowercase();
+        if let Holds::Text(t) = &mut what.text {
+            *t = t.to_lowercase();
+        }
         let mut found = Vec::new();
         let (mut total, mut scanned) = (0, 0);
         let mut todo = vec![what.root.clone()];
@@ -242,12 +296,12 @@ pub fn search(
                     todo.push(path.clone());
                 }
                 scanned += 1;
-                let hit = (all || crate::panel::matches_masks(&what.masks, &name))
-                    && (needle.is_empty()
-                        || (kind.is_file() && contains(&path, &needle, &stop).unwrap_or(false)));
-                if hit
+                if what.takes_name(&name)
                     && let Ok(rel) = path.strip_prefix(&what.root)
                     && let Some(entry) = crate::panel::Entry::of(&path, rel.to_string_lossy().into_owned())
+                    && what.takes_entry(&entry)
+                    && (matches!(what.text, Holds::Anything)
+                        || (kind.is_file() && what.takes_file(&path, &stop)))
                 {
                     found.push(entry);
                     total += 1;
@@ -292,6 +346,29 @@ fn contains(path: &Path, needle: &str, stop: &AtomicBool) -> io::Result<bool> {
         }
         let cut = buf.len().saturating_sub(keep);
         buf.drain(..cut);
+    }
+}
+
+/// Whether a line of the file at `path` matches `re`; a line longer than a piece (a
+/// binary file) is matched piece by piece.
+fn has_line(path: &Path, re: &regex::bytes::Regex, stop: &AtomicBool) -> io::Result<bool> {
+    use std::io::BufRead;
+    const PIECE: u64 = 1 << 20;
+    let mut file = io::BufReader::with_capacity(64 * 1024, File::open(path)?);
+    let mut line = Vec::new();
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        line.clear();
+        if (&mut file).take(PIECE).read_until(b'\n', &mut line)? == 0 {
+            return Ok(false);
+        }
+        // Without its end, so `$` is the end of the text also in a Windows file.
+        let text = line.strip_suffix(b"\n").unwrap_or(&line);
+        if re.is_match(text.strip_suffix(b"\r").unwrap_or(text)) {
+            return Ok(true);
+        }
     }
 }
 
@@ -1061,14 +1138,38 @@ mod tests {
         std::fs::write(root.join("a/big.log"), big).expect("write");
         let what = |masks: &str, text: &str, hidden| Search {
             root: root.clone(),
-            masks: masks.into(),
-            text: text.into(),
+            names: match masks {
+                "" => Names::All,
+                m => Names::Masks(m.into()),
+            },
+            text: match text {
+                "" => Holds::Anything,
+                t => Holds::Text(t.into()),
+            },
+            size: (None, None),
+            time: (None, None),
             hidden,
         };
         assert_eq!(found(what("*.txt", "", false)), ["a/b/y.txt", "x.txt"]);
         assert_eq!(found(what("", "Mleko", false)), ["a/big.log", "a/z.md", "x.txt"]);
         assert_eq!(found(what("*.txt", "mleko", true)), [".hidden/w.txt", "x.txt"]);
         assert_eq!(found(what("b", "", false)), ["a/b"]);
+
+        // By size (files only), by time, by regular expressions.
+        let mut w = what("", "", false);
+        w.size = (Some(5), Some(100));
+        assert_eq!(found(w), ["a/z.md", "x.txt"]);
+        let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        File::open(root.join("a/z.md"))
+            .and_then(|f| f.set_modified(old))
+            .expect("time");
+        let mut w = what("", "", false);
+        w.time = (Some(900), Some(1000));
+        assert_eq!(found(w), ["a/z.md"]);
+        let mut w = what("", "", false);
+        w.names = Names::Regex(crate::query::regex(r"^[xyz]\.(txt|md)$").expect("regex"));
+        w.text = Holds::Regex(crate::query::bytes_regex(r"mleko( i|$)").expect("regex"));
+        assert_eq!(found(w), ["a/z.md", "x.txt"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

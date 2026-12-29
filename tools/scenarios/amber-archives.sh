@@ -28,7 +28,7 @@ length = "100%"
 widgets = ["launcher", "spacer", "clock"]
 [amber]
 sidebar = false         # the clicks below are measured without it
-confirm_quit = false    # F10 quits at once
+confirm_quit = false    # Ctrl+Q quits at once
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     H=$SCRATCH/home
@@ -167,7 +167,7 @@ keys key F8 sleep 600
 check "a tar.gz stays as it was" 'tar -tzf "$H/zrodla.tar.gz" | grep -q Dokumenty/lista.txt'
 shot "$D/amber-arc-8-tar.png"
 
-keys key F10 sleep 500
+keys key ctrl+q sleep 500
 sleep 0.5
 check "amber closed" '! kill -0 $A 2>/dev/null'
 check "no warnings" '! grep -q "WARN" "$D/amber-arc.log"'

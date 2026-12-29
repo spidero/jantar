@@ -1427,7 +1427,7 @@ pub struct Amber {
     pub font_size: Bounded<0, 72>,
     /// Ask before moving files to the Trash (F8, Delete).
     pub confirm_trash: bool,
-    /// Ask before quitting (F10, Ctrl+Q); the question's "Do not ask again" turns it off.
+    /// Ask before quitting (Ctrl+Q); the question's "Do not ask again" turns it off.
     pub confirm_quit: bool,
     /// Open the tabs and folders of the last session (kept in `~/.local/state/jantar/`).
     pub remember: bool,
@@ -1450,6 +1450,24 @@ pub struct Amber {
     /// Servers connected to lately, newest first (`sftp://user@host/path`, …); amber
     /// keeps them (never passwords), at most [`AMBER_SERVERS`].
     pub servers: Vec<String>,
+    /// How the panels show a folder when amber starts (Alt+I switches the active one).
+    pub view: AmberView,
+    /// The size of the icons and thumbnails in the icon view, in logical pixels.
+    pub icon_size: Bounded<48, 256>,
+    /// Small pictures of images instead of icons in the icon view.
+    pub thumbnails: bool,
+    /// Own shortcuts, by the command's name: `rename = "F2"`, several separated by
+    /// spaces, `""` for none. They replace all the usual ones of that command.
+    pub keys: std::collections::BTreeMap<String, String>,
+}
+
+/// `[amber] view`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AmberView {
+    #[default]
+    List,
+    Icons,
 }
 
 /// How many servers `[amber] servers` keeps.
@@ -1546,6 +1564,10 @@ impl Default for Amber {
             widths: std::collections::BTreeMap::new(),
             sidebar: true,
             servers: Vec::new(),
+            view: AmberView::List,
+            icon_size: Bounded::new(96),
+            thumbnails: true,
+            keys: std::collections::BTreeMap::new(),
         }
     }
 }

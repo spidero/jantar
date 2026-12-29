@@ -47,7 +47,7 @@ length = "100%"
 widgets = ["launcher", "spacer", "clock"]
 [amber]
 sidebar = false         # the keys below are counted without it
-confirm_quit = false    # F10 quits at once
+confirm_quit = false    # Ctrl+Q quits at once
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     printf 'z serwera ftps\n' >"$FTP/root/z-ftps.txt"
@@ -135,6 +135,6 @@ shot "$D/amber-ftps-6-places.png"
 keys key Up sleep 200 key Return sleep 2500
 check "the places disconnect it" '! ftp_mounted'
 
-keys key F10 sleep 500
+keys key ctrl+q sleep 500
 grep -iE 'panic' "$AL" >>"$RESULT" && fail "panic" || pass "no panics"
 kill "$A" 2>/dev/null || true

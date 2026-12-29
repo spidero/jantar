@@ -29,7 +29,7 @@ length = "100%"
 widgets = ["launcher", "spacer", "clock"]
 [amber]
 sidebar = false         # the clicks below are measured without it
-confirm_quit = false    # F10 quits at once
+confirm_quit = false    # Ctrl+Q quits at once
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     printf '[Default Applications]\nimage/png=view.desktop;\n' >"$SCRATCH/config/mimeapps.list"
@@ -139,7 +139,7 @@ keys key Escape sleep 300
 keys key shift+Return sleep 500 key Return sleep 600
 check "a text file opens in the text editor" 'ran "fake-edit $H/notatki.txt"'
 
-keys key F10 sleep 500
+keys key ctrl+q sleep 500
 sleep 0.5
 check "amber closed" '! kill -0 $A 2>/dev/null'
 check "xdg-open never used" '! grep -q "^xdg-open" "$RAN" 2>/dev/null'

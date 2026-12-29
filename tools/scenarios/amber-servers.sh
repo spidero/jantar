@@ -52,7 +52,7 @@ length = "100%"
 widgets = ["launcher", "spacer", "clock"]
 [amber]
 sidebar = false         # the clicks below are measured without it
-confirm_quit = false    # F10 quits at once
+confirm_quit = false    # Ctrl+Q quits at once
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     # The server: sshd as the user on a free port, key login only.
@@ -170,7 +170,7 @@ check "F5 copies a file from the server" '[[ $(cat "$H/Kopie/raport.txt" 2>/dev/
 # there (a server has no Trash).
 MP=$(grep -o "mounted at [^ ]*" "$AL" | head -1 | cut -d' ' -f3)
 check "the connection is shared" '[[ -S $RT/jantar/ssh/$(ls "$RT/jantar/ssh" | head -1) ]]'
-keys key Tab sleep 200 key ctrl+l sleep 300 key ctrl+a type "$MP/archiwum" sleep 200 key Return sleep 1500
+keys key Tab sleep 200 key ctrl+g sleep 300 key ctrl+a type "$MP/archiwum" sleep 200 key Return sleep 1500
 keys key Tab sleep 200 key End sleep 300 key F5 sleep 600 key Return sleep 2000
 check "a copy within the server is made there" 'grep -q "on the server test-server: .cp. .-a. .--." "$AL"'
 check "the copy is on the server" '[[ $(cat "$SSHD/srv/archiwum/raport.txt" 2>/dev/null) == "raport z serwera" ]]'
@@ -181,7 +181,7 @@ keys key Return sleep 2000
 check "F8 on the server deletes there" 'grep -q "on the server test-server: .rm. .-rf." "$AL" && [[ ! -e $SSHD/srv/archiwum/raport.txt ]]'
 shot "$D/amber-servers-4e-deleted.png"
 # The right panel back home, the left one active on raport.txt again.
-keys key ctrl+l sleep 300 key ctrl+a type "$H/Kopie" sleep 200 key Return sleep 800 key Tab sleep 200 key End
+keys key ctrl+g sleep 300 key ctrl+a type "$H/Kopie" sleep 200 key Return sleep 800 key Tab sleep 200 key End
 
 # The server goes away (sshd and its sessions stopped): entering a folder says the
 # connection is gone; with the server back, "Connect again" mounts it anew.
@@ -279,6 +279,6 @@ check "the root has no .." \
 shot "$D/amber-servers-7c-root.png"
 keys key alt+F1 sleep 600 key Up sleep 200 key Return sleep 1500
 
-keys key F10 sleep 500
+keys key ctrl+q sleep 500
 grep -iE 'panic' "$AL" >>"$RESULT" && fail "panic" || pass "no panics"
 kill "$A" 2>/dev/null || true

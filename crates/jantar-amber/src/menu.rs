@@ -4,7 +4,7 @@
 use crate::tr::Msg;
 
 /// Everything amber can be told to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Cmd {
     Open,
     OpenWith,
@@ -33,13 +33,18 @@ pub enum Cmd {
     InvertMarks,
     MarkMask,
     UnmarkMask,
+    /// Mark what differs between the two folders.
     Compare,
+    /// Two files side by side.
+    CompareFiles,
     Sync,
     ClipCopy,
     ClipCut,
     Paste,
     Goto,
     Places,
+    /// The right panel's list of places.
+    PlacesRight,
     /// Mount a server and show it.
     Connect,
     /// Unmount the server the active panel is on.
@@ -51,8 +56,11 @@ pub enum Cmd {
     NewTab,
     CloseTab,
     NextTab,
+    PrevTab,
     Back,
     Forward,
+    /// The folder above.
+    Up,
     Home,
     Reload,
     Swap,
@@ -63,6 +71,9 @@ pub enum Cmd {
     SortExt,
     SortDate,
     SortSize,
+    /// The active panel as a list, or with icons and thumbnails.
+    ListView,
+    Icons,
     /// Count the folders' sizes for the Size column.
     FolderSizes,
     /// Show only the names with the typed text.
@@ -74,7 +85,11 @@ pub enum Cmd {
     /// View > Columns…: which plugins' columns the panels show.
     Columns,
     Menu,
+    /// The menu of the entry under the cursor.
+    ContextMenu,
     Keys,
+    /// Help > Change shortcuts…
+    Shortcuts,
     About,
     Settings,
 }
@@ -83,13 +98,11 @@ pub enum Cmd {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Item {
     pub msg: Msg,
-    /// Its key, as shown ("" without one).
-    pub key: &'static str,
     pub cmd: Cmd,
 }
 
-const fn item(msg: Msg, key: &'static str, cmd: Cmd) -> Option<Item> {
-    Some(Item { msg, key, cmd })
+const fn item(msg: Msg, cmd: Cmd) -> Option<Item> {
+    Some(Item { msg, cmd })
 }
 
 /// `None` is a separator.
@@ -99,92 +112,97 @@ pub const MENUS: [Menu; 5] = [
     (
         Msg::MenuFile,
         &[
-            item(Msg::Open, "Enter", Cmd::Open),
-            item(Msg::OpenWith, "Shift+Enter", Cmd::OpenWith),
-            item(Msg::View, "F3", Cmd::View),
-            item(Msg::Edit, "F4", Cmd::Edit),
-            item(Msg::Rename, "F2", Cmd::Rename),
-            item(Msg::MultiRename, "Ctrl+M", Cmd::MultiRename),
-            item(Msg::Copy, "F5", Cmd::Copy),
-            item(Msg::Move, "F6", Cmd::Move),
-            item(Msg::NewFolder, "F7", Cmd::NewFolder),
-            item(Msg::NewFile, "Shift+F4", Cmd::NewFile),
-            item(Msg::ToTrash, "F8", Cmd::Trash),
-            item(Msg::Pack, "Alt+F5", Cmd::Pack),
-            item(Msg::Unpack, "Alt+F9", Cmd::Unpack),
-            item(Msg::WriteImage, "", Cmd::WriteImage),
-            item(Msg::Properties, "Alt+Enter", Cmd::Properties),
-            item(Msg::ChangePerms, "Alt+A", Cmd::Perms),
-            item(Msg::Checksums, "", Cmd::Checksums),
+            item(Msg::Open, Cmd::Open),
+            item(Msg::OpenWith, Cmd::OpenWith),
+            item(Msg::View, Cmd::View),
+            item(Msg::Edit, Cmd::Edit),
+            item(Msg::Rename, Cmd::Rename),
+            item(Msg::MultiRename, Cmd::MultiRename),
+            item(Msg::Copy, Cmd::Copy),
+            item(Msg::Move, Cmd::Move),
+            item(Msg::NewFolder, Cmd::NewFolder),
+            item(Msg::NewFile, Cmd::NewFile),
+            item(Msg::ToTrash, Cmd::Trash),
+            item(Msg::Pack, Cmd::Pack),
+            item(Msg::Unpack, Cmd::Unpack),
+            item(Msg::WriteImage, Cmd::WriteImage),
+            item(Msg::Properties, Cmd::Properties),
+            item(Msg::ChangePerms, Cmd::Perms),
+            item(Msg::Checksums, Cmd::Checksums),
             None,
-            item(Msg::Quit, "F10", Cmd::Quit),
+            item(Msg::Quit, Cmd::Quit),
         ],
     ),
     (
         Msg::MenuMark,
         &[
-            item(Msg::MarkToggle, "Insert", Cmd::MarkToggle),
-            item(Msg::MarkAll, "Ctrl+A", Cmd::MarkAll),
-            item(Msg::UnmarkAll, "Ctrl+Shift+A", Cmd::UnmarkAll),
-            item(Msg::InvertMarks, "Num *", Cmd::InvertMarks),
+            item(Msg::MarkToggle, Cmd::MarkToggle),
+            item(Msg::MarkAll, Cmd::MarkAll),
+            item(Msg::UnmarkAll, Cmd::UnmarkAll),
+            item(Msg::InvertMarks, Cmd::InvertMarks),
             None,
-            item(Msg::MarkMask, "Num +", Cmd::MarkMask),
-            item(Msg::UnmarkMask, "Num −", Cmd::UnmarkMask),
-            item(Msg::Compare, "Shift+F2", Cmd::Compare),
+            item(Msg::MarkMask, Cmd::MarkMask),
+            item(Msg::UnmarkMask, Cmd::UnmarkMask),
+            item(Msg::Compare, Cmd::Compare),
+            item(Msg::CompareFiles, Cmd::CompareFiles),
             None,
-            item(Msg::ClipCopy, "Ctrl+C", Cmd::ClipCopy),
-            item(Msg::ClipCut, "Ctrl+X", Cmd::ClipCut),
-            item(Msg::Paste, "Ctrl+V", Cmd::Paste),
+            item(Msg::ClipCopy, Cmd::ClipCopy),
+            item(Msg::ClipCut, Cmd::ClipCut),
+            item(Msg::Paste, Cmd::Paste),
         ],
     ),
     (
         Msg::MenuCommands,
         &[
-            item(Msg::Goto, "Ctrl+L", Cmd::Goto),
-            item(Msg::Places, "Alt+F1", Cmd::Places),
-            item(Msg::Connect, "Ctrl+N", Cmd::Connect),
-            item(Msg::Search, "Alt+F7", Cmd::Search),
-            item(Msg::Sync, "", Cmd::Sync),
-            item(Msg::Terminal, "Alt+T", Cmd::Terminal),
-            item(Msg::Favourites, "Ctrl+D", Cmd::Favourites),
-            item(Msg::Back, "Alt+←", Cmd::Back),
-            item(Msg::Forward, "Alt+→", Cmd::Forward),
-            item(Msg::HomeDir, "Alt+Home", Cmd::Home),
-            item(Msg::Swap, "Ctrl+U", Cmd::Swap),
-            item(Msg::Reload, "Ctrl+R", Cmd::Reload),
+            item(Msg::Goto, Cmd::Goto),
+            item(Msg::Places, Cmd::Places),
+            item(Msg::Connect, Cmd::Connect),
+            item(Msg::Search, Cmd::Search),
+            item(Msg::Sync, Cmd::Sync),
+            item(Msg::Terminal, Cmd::Terminal),
+            item(Msg::Favourites, Cmd::Favourites),
+            item(Msg::Back, Cmd::Back),
+            item(Msg::Forward, Cmd::Forward),
+            item(Msg::HomeDir, Cmd::Home),
+            item(Msg::Swap, Cmd::Swap),
+            item(Msg::Reload, Cmd::Reload),
             None,
-            item(Msg::NewTab, "Ctrl+T", Cmd::NewTab),
-            item(Msg::CloseTab, "Ctrl+W", Cmd::CloseTab),
-            item(Msg::NextTab, "Ctrl+Tab", Cmd::NextTab),
+            item(Msg::NewTab, Cmd::NewTab),
+            item(Msg::CloseTab, Cmd::CloseTab),
+            item(Msg::NextTab, Cmd::NextTab),
             None,
-            item(Msg::Restore, "", Cmd::Restore),
-            item(Msg::DeleteForever, "", Cmd::Delete),
-            item(Msg::EmptyTrash, "", Cmd::EmptyTrash),
+            item(Msg::Restore, Cmd::Restore),
+            item(Msg::DeleteForever, Cmd::Delete),
+            item(Msg::EmptyTrash, Cmd::EmptyTrash),
         ],
     ),
     (
         Msg::MenuView,
         &[
-            item(Msg::SortName, "Ctrl+F3", Cmd::SortName),
-            item(Msg::SortExt, "Ctrl+F4", Cmd::SortExt),
-            item(Msg::SortDate, "Ctrl+F5", Cmd::SortDate),
-            item(Msg::SortSize, "Ctrl+F6", Cmd::SortSize),
+            item(Msg::SortName, Cmd::SortName),
+            item(Msg::SortExt, Cmd::SortExt),
+            item(Msg::SortDate, Cmd::SortDate),
+            item(Msg::SortSize, Cmd::SortSize),
             None,
-            item(Msg::FolderSizes, "Alt+Shift+Enter", Cmd::FolderSizes),
-            item(Msg::Filter, "Ctrl+S", Cmd::Filter),
-            item(Msg::HiddenFiles, "Ctrl+H", Cmd::Hidden),
-            item(Msg::TwoPanels, "Ctrl+P", Cmd::Panels),
-            item(Msg::Columns, "", Cmd::Columns),
-            item(Msg::Sidebar, "Ctrl+B", Cmd::Sidebar),
+            item(Msg::ListView, Cmd::ListView),
+            item(Msg::IconView, Cmd::Icons),
             None,
-            item(Msg::Settings, "", Cmd::Settings),
+            item(Msg::FolderSizes, Cmd::FolderSizes),
+            item(Msg::Filter, Cmd::Filter),
+            item(Msg::HiddenFiles, Cmd::Hidden),
+            item(Msg::TwoPanels, Cmd::Panels),
+            item(Msg::Columns, Cmd::Columns),
+            item(Msg::Sidebar, Cmd::Sidebar),
+            None,
+            item(Msg::Settings, Cmd::Settings),
         ],
     ),
     (
         Msg::MenuHelp,
         &[
-            item(Msg::KeysHelp, "F1", Cmd::Keys),
-            item(Msg::About, "", Cmd::About),
+            item(Msg::KeysHelp, Cmd::Keys),
+            item(Msg::Shortcuts, Cmd::Shortcuts),
+            item(Msg::About, Cmd::About),
         ],
     ),
 ];

@@ -29,13 +29,12 @@ pub enum Action {
     Mask(bool),
     /// The properties of this entry (its size is counted while it is open).
     Properties(PathBuf),
-    /// Give these entries the names the typed pattern makes.
+    /// Give these entries the names the form's pattern makes.
     MultiRename(Vec<PathBuf>),
     /// Give these entries the typed permissions.
     Perms(Vec<PathBuf>),
-    /// Alt+F7, first the names to look for, then (with them) the text.
+    /// Alt+F7: the form says what to look for.
     Search,
-    SearchText(String),
     /// The search running: any button stops it and shows what it found.
     Searching,
     /// Take `pick` out of the archive `file` into the typed folder.
@@ -72,6 +71,13 @@ pub enum Action {
     Columns(Vec<(String, bool)>),
     /// Connect to the server at the typed address.
     Connect,
+    /// Help > Change shortcuts…: the list's lines are [`crate::keys::BOUND`]; `waiting`
+    /// for the new key of the picked one.
+    Shortcuts {
+        waiting: bool,
+    },
+    /// Two files being compared: any button stops it.
+    ComparingFiles,
     /// A server being mounted: any button gives up.
     Connecting,
     /// A server's folder being read: any button stops waiting.
@@ -121,6 +127,125 @@ pub struct Dialog {
     /// Where typing goes in the line, a byte offset; `None` (or one no longer in the
     /// line) is its end.
     pub caret: Option<usize>,
+    /// Several things to fill in instead of one line.
+    pub form: Option<Form>,
+}
+
+/// What a dialog with several fields asks for: its rows and the one being filled in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Form {
+    pub rows: Vec<Row>,
+    pub at: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Row {
+    /// A line to type.
+    Line {
+        label: String,
+        text: String,
+        caret: Option<usize>,
+    },
+    /// A check box.
+    Tick { label: String, on: bool },
+    /// One of several (Left and Right, a click takes the next one).
+    Pick {
+        label: String,
+        options: Vec<String>,
+        at: usize,
+    },
+}
+
+impl Row {
+    pub fn line(label: &str, text: &str) -> Self {
+        Row::Line {
+            label: label.into(),
+            text: text.into(),
+            caret: None,
+        }
+    }
+
+    pub fn tick(label: &str, on: bool) -> Self {
+        Row::Tick {
+            label: label.into(),
+            on,
+        }
+    }
+}
+
+impl Form {
+    pub fn new(rows: Vec<Row>) -> Self {
+        Self { rows, at: 0 }
+    }
+
+    /// The text of line `i`.
+    pub fn text(&self, i: usize) -> &str {
+        match self.rows.get(i) {
+            Some(Row::Line { text, .. }) => text,
+            _ => "",
+        }
+    }
+
+    pub fn on(&self, i: usize) -> bool {
+        matches!(self.rows.get(i), Some(Row::Tick { on: true, .. }))
+    }
+
+    pub fn picked(&self, i: usize) -> usize {
+        match self.rows.get(i) {
+            Some(Row::Pick { at, .. }) => *at,
+            _ => 0,
+        }
+    }
+
+    /// Move to row `i`; a tick or a pick there changes too, a line gets its caret at
+    /// byte `caret`.
+    pub fn click(&mut self, i: usize, caret: usize) {
+        if i >= self.rows.len() {
+            return;
+        }
+        self.at = i;
+        if let Some(Row::Line { text, caret: c, .. }) = self.rows.get_mut(i) {
+            let mut at = caret.min(text.len());
+            while !text.is_char_boundary(at) {
+                at -= 1;
+            }
+            *c = Some(at);
+        } else {
+            self.change(1);
+        }
+    }
+
+    /// The tick turned over, the next (`by` 1) or previous (-1) option taken.
+    fn change(&mut self, by: isize) {
+        match self.rows.get_mut(self.at) {
+            Some(Row::Tick { on, .. }) => *on = !*on,
+            Some(Row::Pick { options, at, .. }) if !options.is_empty() => {
+                *at = (*at as isize + by).rem_euclid(options.len() as isize) as usize;
+            }
+            _ => {}
+        }
+    }
+
+    fn key(&mut self, key: Key<'_>) -> Outcome {
+        let n = self.rows.len().max(1);
+        match key {
+            Key::Enter => return Outcome::Accept(String::new()),
+            Key::Escape => return Outcome::Cancel,
+            Key::Tab | Key::Down => self.at = (self.at + 1) % n,
+            Key::BackTab | Key::Up => self.at = (self.at + n - 1) % n,
+            key => match self.rows.get_mut(self.at) {
+                Some(Row::Line { text, caret, .. }) => {
+                    edit_line(text, caret, key);
+                }
+                _ => match key {
+                    Key::Text(" ") | Key::Right => self.change(1),
+                    Key::Left => self.change(-1),
+                    _ => {}
+                },
+            },
+        }
+        Outcome::Open
+    }
 }
 
 /// One line of a list: a program.
@@ -217,6 +342,22 @@ impl Dialog {
             choices: None,
             secret: false,
             caret: None,
+            form: None,
+        }
+    }
+
+    /// A form with `yes` and `no` buttons; Enter accepts it from any row.
+    pub fn form(prompt: String, rows: Vec<Row>, action: Action, yes: &str, no: &str) -> Self {
+        let mut d = Self::ask(prompt, action, yes, no);
+        d.form = Some(Form::new(rows));
+        d
+    }
+
+    /// Whether typed text goes somewhere in it (so a paste does too).
+    pub fn types(&self) -> bool {
+        match &self.form {
+            Some(f) => matches!(f.rows.get(f.at), Some(Row::Line { .. })),
+            None => self.input.is_some(),
         }
     }
 
@@ -248,11 +389,7 @@ impl Dialog {
 
     /// The caret in the line (its end when not set or no longer valid).
     pub fn caret(&self) -> usize {
-        let Some(t) = &self.input else { return 0 };
-        match self.caret {
-            Some(c) if c <= t.len() && t.is_char_boundary(c) => c,
-            _ => t.len(),
-        }
+        self.input.as_deref().map_or(0, |t| caret_in(t, self.caret))
     }
 
     /// Put the caret at byte `at` of the line (a click on it).
@@ -277,6 +414,9 @@ impl Dialog {
     /// it there and Ctrl+U clears it; without one, Space toggles the check box, or
     /// closes a message.
     pub fn key(&mut self, key: Key<'_>) -> Outcome {
+        if let Some(form) = &mut self.form {
+            return form.key(key);
+        }
         let n = self.buttons.len();
         if self.input.is_some() && self.edit(key) {
             return Outcome::Open;
@@ -285,7 +425,7 @@ impl Dialog {
             Key::Enter if n > 0 => self.press(self.focus),
             Key::Enter => Outcome::Accept(self.input.clone().unwrap_or_default()),
             Key::Escape => Outcome::Cancel,
-            Key::Left if n > 0 => {
+            Key::Left | Key::BackTab if n > 0 => {
                 self.focus = (self.focus + n - 1) % n;
                 Outcome::Open
             }
@@ -293,7 +433,9 @@ impl Dialog {
                 self.focus = (self.focus + 1) % n;
                 Outcome::Open
             }
-            Key::Left | Key::Right | Key::Tab | Key::Home | Key::End | Key::Delete => Outcome::Open,
+            Key::Left | Key::Right | Key::Tab | Key::BackTab | Key::Home | Key::End | Key::Delete => {
+                Outcome::Open
+            }
             Key::Up | Key::Down => {
                 if let Some(c) = &mut self.choices {
                     c.step(if key == Key::Up { -1 } else { 1 });
@@ -324,40 +466,54 @@ impl Dialog {
 impl Dialog {
     /// `key` as an edit of the line at the caret; whether it was one.
     fn edit(&mut self, key: Key<'_>) -> bool {
-        let at = self.caret();
-        let Some(t) = &mut self.input else { return false };
-        let caret = match key {
-            Key::Text(s) => {
-                let s: String = s.chars().filter(|c| !c.is_control()).collect();
-                t.insert_str(at, &s);
-                at + s.len()
-            }
-            Key::Backspace => match t[..at].chars().next_back() {
-                Some(c) => {
-                    t.remove(at - c.len_utf8());
-                    at - c.len_utf8()
-                }
-                None => at,
-            },
-            Key::Delete => {
-                if at < t.len() {
-                    t.remove(at);
-                }
-                at
-            }
-            Key::Clear => {
-                t.clear();
-                0
-            }
-            Key::Left => t[..at].chars().next_back().map_or(at, |c| at - c.len_utf8()),
-            Key::Right => t[at..].chars().next().map_or(at, |c| at + c.len_utf8()),
-            Key::Home => 0,
-            Key::End => t.len(),
-            _ => return false,
-        };
-        self.caret = Some(caret);
-        true
+        match &mut self.input {
+            Some(t) => edit_line(t, &mut self.caret, key),
+            None => false,
+        }
     }
+}
+
+/// `caret` in `t`: its end when not set or no longer valid.
+pub fn caret_in(t: &str, caret: Option<usize>) -> usize {
+    match caret {
+        Some(c) if c <= t.len() && t.is_char_boundary(c) => c,
+        _ => t.len(),
+    }
+}
+
+/// `key` as an edit of the line `t` at `caret`; whether it was one.
+fn edit_line(t: &mut String, caret: &mut Option<usize>, key: Key<'_>) -> bool {
+    let at = caret_in(t, *caret);
+    *caret = Some(match key {
+        Key::Text(s) => {
+            let s: String = s.chars().filter(|c| !c.is_control()).collect();
+            t.insert_str(at, &s);
+            at + s.len()
+        }
+        Key::Backspace => match t[..at].chars().next_back() {
+            Some(c) => {
+                t.remove(at - c.len_utf8());
+                at - c.len_utf8()
+            }
+            None => at,
+        },
+        Key::Delete => {
+            if at < t.len() {
+                t.remove(at);
+            }
+            at
+        }
+        Key::Clear => {
+            t.clear();
+            0
+        }
+        Key::Left => t[..at].chars().next_back().map_or(at, |c| at - c.len_utf8()),
+        Key::Right => t[at..].chars().next().map_or(at, |c| at + c.len_utf8()),
+        Key::Home => 0,
+        Key::End => t.len(),
+        _ => return false,
+    });
+    true
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -372,6 +528,7 @@ pub enum Key<'a> {
     Home,
     End,
     Tab,
+    BackTab,
     Up,
     Down,
     PageUp,
@@ -440,6 +597,44 @@ mod tests {
         d.check = Some(("All".into(), false));
         d.key(Key::Text(" "));
         assert_eq!(d.check, Some(("All".into(), true)));
+    }
+
+    #[test]
+    fn filling_in_a_form() {
+        let mut d = Dialog::form(
+            "Find".into(),
+            vec![
+                Row::line("Names", "*"),
+                Row::tick("Regex", false),
+                Row::Pick {
+                    label: "Letters".into(),
+                    options: vec!["same".into(), "small".into(), "LARGE".into()],
+                    at: 0,
+                },
+            ],
+            Action::Search,
+            "OK",
+            "Cancel",
+        );
+        assert!(d.types());
+        d.key(Key::Text(".txt"));
+        d.key(Key::Tab);
+        assert!(!d.types());
+        d.key(Key::Text("x"));
+        d.key(Key::Text(" "));
+        d.key(Key::Down);
+        d.key(Key::Left);
+        assert_eq!(d.key(Key::Enter), Outcome::Accept(String::new()));
+        let f = d.form.as_mut().expect("form");
+        assert_eq!((f.text(0), f.on(1), f.picked(2)), ("*.txt", true, 2));
+        f.click(2, 0);
+        assert_eq!(f.picked(2), 0);
+        f.click(0, 1);
+        d.key(Key::Text("a"));
+        d.key(Key::BackTab);
+        let f = d.form.as_ref().expect("form");
+        assert_eq!((f.text(0), f.at), ("*a.txt", 2));
+        assert_eq!(d.key(Key::Escape), Outcome::Cancel);
     }
 
     #[test]

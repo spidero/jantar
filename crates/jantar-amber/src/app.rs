@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use jantar_config::{Amber, AmberSort, Config, Lang};
+use jantar_config::{Amber, AmberSort, AmberView, Config, Lang};
 use jantar_ui::Text;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData},
@@ -63,16 +63,20 @@ use smithay_client_toolkit::{
 use tiny_skia::Pixmap;
 
 use crate::archive::{self, Format, Pick};
-use crate::dialog::{Action, CHOICE_ROWS, Choice, Choices, Dialog, Key, Outcome, Press};
+use crate::dialog::{Action, CHOICE_ROWS, Choice, Choices, Dialog, Form, Key, Outcome, Press, Row};
 use crate::draw::{self, Geometry, Hit, IconCache, Layout, Look, Scene, Spot};
+use crate::encoding::Encoding;
+use crate::keys::{BOUND, Chord, Keymap};
 use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
 use crate::ops::{self, Answer, Job, Kind, Meta, Report, Tally, Worker};
 use crate::panel::{self, Activate, Entry, Panel, Sort, SortKey};
 use crate::perms;
+use crate::query;
 use crate::rename;
 use crate::servers;
+use crate::thumbs::{self, Thumbs};
 use crate::tr::{self, Msg, tr};
-use crate::viewer::{self, Body, Viewer};
+use crate::viewer::{self, Body, How, Viewer};
 use crate::watch::Watch;
 
 /// The project's home page, for About.
@@ -193,8 +197,15 @@ pub struct App {
     last_server: String,
     /// "Open in a new window" ticked when connecting last.
     connect_window: bool,
-    /// The names and the text looked for last.
-    last_search: (String, String),
+    /// The search form as filled in last.
+    last_search: Option<Vec<Row>>,
+    /// The shortcuts, with those of `[amber.keys]`.
+    keys: Keymap,
+    /// Small pictures for the icon view, and which panels show them now.
+    thumbs: Thumbs,
+    pictured: [bool; 2],
+    /// Whether the folder last shown as icons in each panel is on a network.
+    net: [Option<(PathBuf, bool)>; 2],
     watch: Option<Watch>,
     /// `[amber]` of `jantar.toml`, followed while the window is open.
     prefs: Amber,
@@ -328,6 +339,7 @@ fn blank_panel(dir: &Path, trash_root: Option<PathBuf>, prefs: &Amber) -> Panel 
     let mut p = Panel::empty(dir, trash_root);
     p.show_hidden = prefs.hidden;
     p.sort = sort_of(prefs);
+    p.icons = prefs.view == AmberView::Icons;
     p
 }
 
@@ -388,6 +400,12 @@ fn restore(saved: crate::state::Saved, prefs: &Amber) -> Restored {
             } else {
                 tabs[side].push(blank_panel(dir, trash_root.clone(), prefs));
             }
+        }
+    }
+    for (side, icons) in saved.icons.into_iter().enumerate() {
+        if let Some(icons) = icons {
+            panels[side].icons = icons;
+            tabs[side].iter_mut().for_each(|p| p.icons = icons);
         }
     }
     (panels, tabs, shown, saved.active.min(1))
@@ -501,6 +519,10 @@ pub fn run(start: Start) -> Result<(), String> {
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .and_then(|dir| watch_config(&handle, &dir));
     let free = [free_space(&panels[0].dir), free_space(&panels[1].dir)];
+    let tx = reports.clone();
+    let thumbs = Thumbs::new(move |done| {
+        let _ = tx.send(Report::Thumb(done));
+    });
     let mut plugins = crate::plugins::Plugins::new(reports.clone(), Lang::detect());
     plugins.configure(&config);
     let mut app = App {
@@ -569,7 +591,11 @@ pub fn run(start: Start) -> Result<(), String> {
         server_addresses: HashMap::new(),
         last_server: String::new(),
         connect_window: false,
-        last_search: ("*".into(), String::new()),
+        last_search: None,
+        keys: Keymap::new(&prefs.keys),
+        thumbs,
+        pictured: [false; 2],
+        net: [None, None],
         watch,
         prefs,
         config_watch,
@@ -660,7 +686,9 @@ impl App {
                 })
                 .collect()
         };
+        let usual = self.prefs.view == AmberView::Icons;
         crate::state::Saved {
+            icons: [0, 1].map(|i| Some(self.panels[i].icons).filter(|on| *on != usual)),
             tabs: [dirs(0), dirs(1)],
             shown: self.tab,
             active: self.active,
@@ -696,6 +724,15 @@ impl App {
                 self.active = 0;
             }
         }
+        if new.keys != old.keys {
+            self.keys = Keymap::new(&new.keys);
+        }
+        if new.view != old.view {
+            let icons = new.view == AmberView::Icons;
+            for p in self.panels.iter_mut().chain(self.tabs.iter_mut().flatten()) {
+                p.icons = icons;
+            }
+        }
         let hidden = new.hidden != old.hidden;
         let sort = (new.sort, new.sort_reverse) != (old.sort, old.sort_reverse);
         if hidden || sort {
@@ -723,21 +760,63 @@ impl App {
         }
     }
 
-    /// Ask the plugins for the columns of the files shown (`rows` per panel); files in
+    /// Which panels show thumbnails, and those needed now. None of files on servers and
+    /// network disks: each would be read whole.
+    fn want_thumbs(&mut self) {
+        self.pictured = [false; 2];
+        if self.viewer.is_some() {
+            return;
+        }
+        let mut wanted = Vec::new();
+        for b in &self.layout.panels {
+            let (i, Some(g)) = (b.index, b.grid) else {
+                continue;
+            };
+            let p = &self.panels[i];
+            if !self.prefs.thumbnails || p.arc.is_some() || servers::root_of(&p.dir).is_some() {
+                continue;
+            }
+            let net = match &self.net[i] {
+                Some((dir, net)) if *dir == p.dir => *net,
+                _ => {
+                    let net = on_network(&p.dir);
+                    self.net[i] = Some((p.dir.clone(), net));
+                    net
+                }
+            };
+            if net {
+                continue;
+            }
+            self.pictured[i] = true;
+            let shown = p.entries.iter().skip(p.top).take(b.rows * g.cols);
+            wanted.extend(shown.filter(|e| !e.dir).map(|e| thumbs::Key {
+                path: p.dir.join(&e.name),
+                mtime: e.mtime,
+                px: g.icon,
+            }));
+        }
+        if self.pictured == [false; 2] {
+            self.thumbs.clear();
+        } else {
+            self.thumbs.want(wanted);
+        }
+    }
+
+    /// Ask the plugins for the columns of the files shown; icons have none. Files in
     /// an archive have no path of their own and get none. A panel sorted by a plugin's
     /// column asks for all its files (up to [`MAX_SORTED`]) and is sorted again as the
     /// answers come.
-    fn ask_columns(&mut self, rows: usize) {
+    fn ask_columns(&mut self) {
         if self.plugins.shown().is_empty() || self.viewer.is_some() {
             return;
         }
-        let shown: Vec<&Panel> = self
+        let shown: Vec<(&Panel, usize)> = self
             .visible()
             .into_iter()
-            .map(|i| &self.panels[i])
-            .filter(|p| p.arc.is_none())
+            .map(|i| (&self.panels[i], self.layout.rows_of(i)))
+            .filter(|(p, _)| p.arc.is_none() && (!p.icons || p.sort.key == SortKey::Plugin))
             .collect();
-        let files = shown.iter().flat_map(|p| {
+        let files = shown.iter().flat_map(|&(p, rows)| {
             let (skip, take) = if p.sort.key == SortKey::Plugin {
                 (0, sorted_limit(&p.dir))
             } else {
@@ -840,12 +919,19 @@ impl App {
             self.split,
             self.prefs.sidebar,
         );
-        let rows = self.layout.rows();
-        self.follow_plugin_sort();
-        for p in &mut self.panels {
-            p.keep_visible(rows);
+        for i in self.visible() {
+            if self.panels[i].icons {
+                self.layout.set_grid(i, self.prefs.icon_size.get());
+            }
         }
-        self.ask_columns(rows);
+        self.follow_plugin_sort();
+        for (i, p) in self.panels.iter_mut().enumerate() {
+            let shown = self.layout.panels.iter().find(|b| b.index == i);
+            p.cols = shown.and_then(|b| b.grid).map_or(1, |g| g.cols);
+            p.keep_visible(self.layout.rows_of(i));
+        }
+        self.ask_columns();
+        self.want_thumbs();
         if let Some(watch) = &mut self.watch {
             watch.set(&[&self.panels[0].dir, &self.panels[1].dir]);
         }
@@ -928,6 +1014,8 @@ impl App {
             places: &self.places,
             place_hover: self.place_hover,
             info: self.info.as_ref(),
+            keys: &self.keys,
+            thumbs: self.pictured.map(|on| on.then_some(&self.thumbs)),
         };
         self.geo = draw::draw(
             pixmap,
@@ -1114,7 +1202,7 @@ impl App {
         let mut lines = vec![
             format!("Tab\t{}", tr(lang, Msg::OtherPanel)),
             format!("a…z\t{}", tr(lang, Msg::QuickSearch)),
-            format!("F9\t{}", tr(lang, Msg::Menu)),
+            format!("{}\t{}", self.keys.all_shown(Cmd::Menu), tr(lang, Msg::Menu)),
             tr(lang, Msg::HelpPath).into(),
             tr(lang, Msg::HelpCrumb).into(),
             tr(lang, Msg::HelpDivider).into(),
@@ -1125,28 +1213,40 @@ impl App {
                 (Cmd::MarkAll, Cmd::UnmarkAll),
                 (Cmd::MarkMask, Cmd::UnmarkMask),
                 (Cmd::Back, Cmd::Forward),
+                (Cmd::View, Cmd::Edit),
+                (Cmd::NewFolder, Cmd::NewFile),
+                (Cmd::ClipCopy, Cmd::ClipCut),
+                (Cmd::NewTab, Cmd::CloseTab),
+                (Cmd::ListView, Cmd::Icons),
+                (Cmd::Hidden, Cmd::Panels),
             ]
             .into_iter()
             .find(|&(x, y)| x == a && y == b)
         };
         for (_, items) in &MENUS[..MENUS.len() - 1] {
-            let items: Vec<_> = items.iter().flatten().filter(|it| !it.key.is_empty()).collect();
+            let items: Vec<_> = items
+                .iter()
+                .flatten()
+                .map(|it| (it, self.keys.shown(it.cmd)))
+                .filter(|(_, key)| !key.is_empty())
+                .collect();
             let mut i = 0;
             while i < items.len() {
-                let it = items[i];
-                match items.get(i + 1).filter(|next| pair(it.cmd, next.cmd).is_some()) {
-                    Some(next) => {
+                let (it, key) = &items[i];
+                match items
+                    .get(i + 1)
+                    .filter(|(next, _)| pair(it.cmd, next.cmd).is_some())
+                {
+                    Some((next, next_key)) => {
                         lines.push(format!(
-                            "{} / {}\t{} / {}",
-                            it.key,
-                            next.key,
+                            "{key} / {next_key}\t{} / {}",
                             tr(lang, it.msg),
                             tr(lang, next.msg)
                         ));
                         i += 2;
                     }
                     None => {
-                        lines.push(format!("{}\t{}", it.key, tr(lang, it.msg)));
+                        lines.push(format!("{key}\t{}", tr(lang, it.msg)));
                         i += 1;
                     }
                 }
@@ -1229,7 +1329,7 @@ impl App {
             self.finish_search();
             return;
         }
-        if d.action == Action::Comparing {
+        if matches!(d.action, Action::Comparing | Action::ComparingFiles) {
             if let Some(stop) = self.comparing.take() {
                 stop.store(true, Ordering::Relaxed);
             }
@@ -1276,8 +1376,31 @@ impl App {
             return;
         }
         let all = d.check.as_ref().is_some_and(|c| c.1);
-        if let (Action::MultiRename(items), Outcome::Accept(line)) = (&d.action, &outcome) {
-            let (moves, problem) = rename::plan(items, line);
+        if matches!(d.action, Action::Shortcuts { .. }) {
+            // A double click on a line: its new key is waited for.
+            if matches!(outcome, Outcome::Accept(_)) {
+                self.dialog = Some(d);
+                self.wait_shortcut(true);
+            }
+            return;
+        }
+        if d.action == Action::Search {
+            if let (Outcome::Accept(_), Some(form)) = (&outcome, &d.form) {
+                let side = self.active;
+                let (root, hidden) = (self.panels[side].dir.clone(), self.panels[side].show_hidden);
+                match search_of(self.lang, form, root, hidden) {
+                    Ok((search, what)) => {
+                        self.last_search = Some(form.rows.clone());
+                        self.start_search(search, what);
+                    }
+                    // Typed wrong: the dialog stays, its line says what.
+                    Err(_) => self.dialog = Some(d),
+                }
+            }
+            return;
+        }
+        if let (Action::MultiRename(items), Outcome::Accept(_)) = (&d.action, &outcome) {
+            let (moves, problem) = rename::plan(items, &rule_of(d.form.as_ref()));
             if problem.is_some() {
                 self.dialog = Some(d);
             } else {
@@ -1441,11 +1564,25 @@ impl App {
             Cmd::MultiRename => {
                 let items = self.panels[a].targets();
                 let n = items.len().to_string();
-                self.dialog = Some(Dialog::input(
+                let case = rename::Case::ALL.map(|c| tr(lang, case_name(c)).to_string());
+                let d = Dialog::form(
                     tr(lang, Msg::MultiRenameAsk).replace("{n}", &n),
-                    "[N].[E]".into(),
+                    vec![
+                        Row::line(tr(lang, Msg::FormMask), "[N].[E]"),
+                        Row::line(tr(lang, Msg::FormFind), ""),
+                        Row::line(tr(lang, Msg::FormReplace), ""),
+                        Row::tick(tr(lang, Msg::FormRegex), false),
+                        Row::Pick {
+                            label: tr(lang, Msg::FormCase).into(),
+                            options: case.into(),
+                            at: 0,
+                        },
+                    ],
                     Action::MultiRename(items),
-                ));
+                    tr(lang, Msg::Rename),
+                    tr(lang, Msg::Cancel),
+                );
+                self.dialog = Some(d);
                 self.dialog_typed();
             }
             Cmd::Rename => {
@@ -1632,12 +1769,19 @@ impl App {
             Cmd::RemoveFavourite => self.set_favourite(false),
             Cmd::Search => {
                 let shown = draw::shown_path(&self.panels[a], lang, self.home.as_deref());
-                self.dialog = Some(Dialog::input(
+                let rows = self.last_search.clone().unwrap_or_else(|| search_rows(lang));
+                let mut d = Dialog::form(
                     tr(lang, Msg::SearchAsk).replace("{dir}", &shown),
-                    self.last_search.0.clone(),
+                    rows,
                     Action::Search,
-                ));
+                    tr(lang, Msg::Search).trim_end_matches('…'),
+                    tr(lang, Msg::Cancel),
+                );
+                d.icon = Some("system-search");
+                self.dialog = Some(d);
+                self.dialog_typed();
             }
+            Cmd::CompareFiles => self.compare_files(),
             Cmd::Compare => {
                 // By all the names, not only those a filter shows.
                 self.panels.iter_mut().for_each(|p| p.set_filter(""));
@@ -1647,7 +1791,23 @@ impl App {
                 self.panels[1].marked = right;
             }
             Cmd::Sync => self.start_sync(),
+            // The active panel's: the session takes Alt+F2 (run a command), so with the left
+            // one's here, as in Total Commander, the right panel would be left without.
             Cmd::Places => self.places(a),
+            Cmd::PlacesRight => self.places(if self.single { a } else { 1 }),
+            Cmd::Up => self.up(),
+            Cmd::ContextMenu => {
+                let at = self.under_cursor(a);
+                let cursor = self.panels[a].cursor;
+                self.context_menu(at, a, Some(cursor));
+            }
+            Cmd::ListView | Cmd::Icons => {
+                // The icons' key goes back to the list too.
+                let icons = cmd == Cmd::Icons && !self.panels[a].icons;
+                self.panels[a].icons = icons;
+                log::info!("panel {a}: icons {icons}");
+            }
+            Cmd::Shortcuts => self.shortcuts_dialog(),
             Cmd::Connect => self.connect_dialog(),
             Cmd::Disconnect => self.disconnect(),
             Cmd::NewTab => self.new_tab(a),
@@ -1655,6 +1815,10 @@ impl App {
             Cmd::NextTab => {
                 let n = self.tabs[a].len();
                 self.switch_tab(a, (self.tab[a] + 1) % n);
+            }
+            Cmd::PrevTab => {
+                let n = self.tabs[a].len();
+                self.switch_tab(a, (self.tab[a] + n - 1) % n);
             }
             Cmd::SortName => self.sort(a, SortKey::Name),
             Cmd::SortExt => self.sort(a, SortKey::Ext),
@@ -1774,18 +1938,6 @@ impl App {
                 }
                 Err(e) => self.show_error(e.to_string(), Vec::new()),
             },
-            Action::Search => {
-                self.last_search.0 = line.clone();
-                self.dialog = Some(Dialog::input(
-                    tr(self.lang, Msg::SearchTextAsk).into(),
-                    self.last_search.1.clone(),
-                    Action::SearchText(line),
-                ));
-            }
-            Action::SearchText(masks) => {
-                self.last_search.1 = line.clone();
-                self.start_search(masks, line);
-            }
             Action::Mask(on) => {
                 self.panel().mark_mask(&line, on);
             }
@@ -1796,6 +1948,9 @@ impl App {
             | Action::Checksums(_)
             | Action::Perms(_)
             | Action::MultiRename(_)
+            | Action::Search
+            | Action::Shortcuts { .. }
+            | Action::ComparingFiles
             | Action::Searching
             | Action::Opening
             | Action::Connecting
@@ -1839,7 +1994,7 @@ impl App {
     }
 
     fn view_path(&mut self, path: PathBuf) {
-        let mut v = Viewer::open(&path);
+        let mut v = Viewer::open(&path, self.lang);
         // A plugin's view first, when one shows such files.
         if let Ok(meta) = std::fs::metadata(&path)
             && meta.is_file()
@@ -1857,15 +2012,22 @@ impl App {
                 v.preview = Some(viewer::Preview::waiting(plugin, title));
             }
         }
-        if matches!(v.body, Body::Loading) {
+        self.viewer = Some(v);
+        self.decode_viewed();
+    }
+
+    /// Decode the picture the viewer waits for (if it does) in a thread.
+    fn decode_viewed(&self) {
+        if let Some(v) = &self.viewer
+            && matches!(v.body, Body::Loading)
+        {
             let tx = self.reports.clone();
-            let p = path.clone();
+            let path = v.path.clone();
             std::thread::spawn(move || {
-                let picture = viewer::decode(&p);
-                let _ = tx.send(Report::Picture { path: p, picture });
+                let picture = viewer::decode(&path);
+                let _ = tx.send(Report::Picture { path, picture });
             });
         }
-        self.viewer = Some(v);
     }
 
     /// Keys while the viewer is open.
@@ -1876,7 +2038,39 @@ impl App {
             return;
         };
         let page = rows.saturating_sub(1).max(1) as isize;
+        let alt = self.modifiers.alt;
+        // As in Total Commander's Lister.
+        let how = match sym {
+            Keysym::_1 | Keysym::KP_1 => Some(How::Text(None)),
+            Keysym::_3 | Keysym::KP_3 => Some(How::Hex),
+            Keysym::_4 | Keysym::KP_4 => Some(How::Auto),
+            Keysym::_7 | Keysym::KP_7 => Some(How::Text(Some(Encoding::Utf8))),
+            Keysym::a | Keysym::A => Some(How::Text(Some(Encoding::windows(self.lang)))),
+            Keysym::s | Keysym::S => Some(How::Text(Some(Encoding::Cp852))),
+            Keysym::e | Keysym::E => {
+                let next = v.encoding.map_or(Encoding::Utf8, Encoding::next);
+                Some(How::Text(Some(next)))
+            }
+            _ => None,
+        };
+        if let Some(how) = how {
+            if v.show_as(how) {
+                log::info!("viewer: {how:?}, {:?}", v.encoding);
+                self.decode_viewed();
+                self.redraw();
+            }
+            return;
+        }
         match sym {
+            Keysym::n | Keysym::N if !v.go_to_difference(1, rows) => return,
+            Keysym::Down if alt && !v.go_to_difference(1, rows) => return,
+            Keysym::p | Keysym::P if !v.go_to_difference(-1, rows) => return,
+            Keysym::Up if alt && !v.go_to_difference(-1, rows) => return,
+            Keysym::n | Keysym::N | Keysym::p | Keysym::P => {}
+            Keysym::Up | Keysym::Down if alt => {}
+            Keysym::Left | Keysym::KP_Left if !v.sideways(-4) => return,
+            Keysym::Right | Keysym::KP_Right if !v.sideways(4) => return,
+            Keysym::Left | Keysym::KP_Left | Keysym::Right | Keysym::KP_Right => {}
             Keysym::Escape | Keysym::F3 | Keysym::F10 | Keysym::q | Keysym::Q => self.viewer = None,
             Keysym::Up | Keysym::KP_Up => v.scroll(-1, rows),
             Keysym::Down | Keysym::KP_Down | Keysym::Return => v.scroll(1, rows),
@@ -1923,7 +2117,16 @@ impl App {
             return;
         };
         if let Action::MultiRename(items) = &d.action {
-            d.lines = rename_preview(lang, items, d.input.as_deref().unwrap_or_default());
+            d.lines = rename_preview(lang, items, &rule_of(d.form.as_ref()));
+            return;
+        }
+        if let (Action::Search, Some(form)) = (&d.action, &d.form) {
+            // Always two lines: the dialog keeps its place while what is typed is wrong.
+            let wrong = search_of(lang, form, PathBuf::new(), false).err();
+            d.lines = vec![
+                tr(lang, Msg::SearchHint).into(),
+                wrong.map(|w| format!("✗ {w}")).unwrap_or_default(),
+            ];
             return;
         }
         if d.action == Action::Connect {
@@ -2146,7 +2349,7 @@ impl App {
     /// Ctrl+V where a line is typed: the clipboard's text into it.
     fn paste_text(&mut self) {
         self.clip_text(|app, text| {
-            if let Some(d) = app.dialog.as_mut().filter(|d| d.input.is_some()) {
+            if let Some(d) = app.dialog.as_mut().filter(|d| d.types()) {
                 d.key(Key::Text(text));
                 app.dialog_typed();
             } else if app.path_edit.is_some() {
@@ -2346,37 +2549,19 @@ impl App {
         }
     }
 
-    /// Alt+F7 with these masks and text, from the active panel's folder.
-    fn start_search(&mut self, masks: String, text: String) {
+    /// Look for `search`, called `what`, from the active panel's folder.
+    fn start_search(&mut self, search: ops::Search, what: String) {
         let side = self.active;
-        let root = self.panels[side].dir.clone();
-        let mut what = if masks.trim().is_empty() {
-            "*".to_string()
-        } else {
-            masks.trim().to_string()
-        };
-        if !text.is_empty() {
-            what.push_str(&format!(" „{text}”"));
-        }
-        log::info!("search: {what} in {}", root.display());
+        log::info!("search: {what} in {}", search.root.display());
         let stop = Arc::new(AtomicBool::new(false));
         let tx = self.reports.clone();
-        ops::search(
-            ops::Search {
-                root,
-                masks,
-                text,
-                hidden: self.panels[side].show_hidden,
-            },
-            stop.clone(),
-            move |entries, scanned, done| {
-                let _ = tx.send(Report::Found {
-                    entries,
-                    scanned,
-                    done,
-                });
-            },
-        );
+        ops::search(search, stop.clone(), move |entries, scanned, done| {
+            let _ = tx.send(Report::Found {
+                entries,
+                scanned,
+                done,
+            });
+        });
         self.searching = Some(Searching {
             stop,
             side,
@@ -2424,6 +2609,279 @@ impl App {
             self.finish_search();
         } else {
             self.searching_lines();
+        }
+    }
+
+    /// The two files to compare: marked in the active panel, or one marked in each, or
+    /// those under the cursors of both. The left panel's comes first.
+    fn compare_pair(&self) -> Option<(PathBuf, PathBuf)> {
+        let marked = |p: &Panel| -> Vec<PathBuf> {
+            let marked = p.entries.iter().filter(|e| p.marked.contains(&e.name));
+            marked.map(|e| p.dir.join(&e.name)).collect()
+        };
+        let (pair, needed) = match marked(&self.panels[self.active]) {
+            two if two.len() == 2 => (two, 1),
+            _ if self.single => return None,
+            _ => {
+                let marks = [marked(&self.panels[0]), marked(&self.panels[1])];
+                if marks.iter().all(|m| m.len() == 1) {
+                    (marks.concat(), 2)
+                } else {
+                    let under = self.panels.iter().filter_map(|p| {
+                        let e = p.current().filter(|e| !e.is_parent())?;
+                        Some(p.dir.join(&e.name))
+                    });
+                    (under.collect(), 2)
+                }
+            }
+        };
+        // What is in an archive is not on the disk.
+        if needed == 2 && self.panels.iter().any(|p| p.arc.is_some()) {
+            return None;
+        }
+        let [left, right] = <[PathBuf; 2]>::try_from(pair).ok()?;
+        (left != right && left.is_file() && right.is_file()).then_some((left, right))
+    }
+
+    /// Mark > Compare files: in a thread, the difference shown in the viewer.
+    fn compare_files(&mut self) {
+        let lang = self.lang;
+        let Some((left, right)) = self.compare_pair() else {
+            self.show_error(tr(lang, Msg::CompareNeedsTwo).into(), Vec::new());
+            return;
+        };
+        log::info!("comparing {} and {}", left.display(), right.display());
+        let stop = Arc::new(AtomicBool::new(false));
+        self.comparing = Some(stop.clone());
+        let (tx, flag) = (self.reports.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let result = crate::compare::compare(&left, &right, lang, &flag);
+            // Stopped: nobody waits for it.
+            if !flag.load(Ordering::Relaxed) {
+                let _ = tx.send(Report::Diffed(result));
+            }
+        });
+        // Only when it takes longer: "Comparing…", with Stop.
+        let shown = self
+            .handle
+            .insert_source(Timer::from_duration(OPENING_SHOWN), move |_, _, app| {
+                let going = app.comparing.as_ref().is_some_and(|c| Arc::ptr_eq(c, &stop));
+                if going && app.dialog.is_none() {
+                    let mut d = Dialog::message(tr(app.lang, Msg::ComparingFiles).into(), Vec::new());
+                    d.action = Action::ComparingFiles;
+                    d.buttons = vec![(tr(app.lang, Msg::Stop).into(), Press::Cancel)];
+                    app.dialog = Some(d);
+                    app.redraw();
+                }
+                TimeoutAction::Drop
+            });
+        if let Err(e) = shown {
+            log::warn!("event loop: {e}");
+        }
+    }
+
+    fn diffed(&mut self, result: std::io::Result<crate::compare::Outcome>) {
+        // Stopped just as it ended.
+        if self.comparing.take().is_none() {
+            return;
+        }
+        if self
+            .dialog
+            .as_ref()
+            .is_some_and(|d| d.action == Action::ComparingFiles)
+        {
+            self.dialog = None;
+        }
+        match result {
+            Ok(crate::compare::Outcome::Same) => {
+                log::info!("compared: the same");
+                let mut d = Dialog::message(tr(self.lang, Msg::FilesSame).into(), Vec::new());
+                d.icon = Some("dialog-information");
+                self.dialog = Some(d);
+            }
+            Ok(crate::compare::Outcome::Differ(diff)) => {
+                log::info!("compared: {} differences", diff.marks.len());
+                self.viewer = Some(Viewer::of_diff(diff, self.lang));
+            }
+            Err(e) => self.show_error(e.to_string(), Vec::new()),
+        }
+    }
+
+    /// Help > Change shortcuts…: every command with its keys.
+    fn shortcuts_dialog(&mut self) {
+        let lang = self.lang;
+        let mut d = Dialog::message(tr(lang, Msg::Shortcuts).trim_end_matches('…').into(), Vec::new());
+        d.action = Action::Shortcuts { waiting: false };
+        d.icon = Some("preferences-desktop-keyboard-shortcuts");
+        d.buttons = vec![(tr(lang, Msg::Close).into(), Press::Cancel)];
+        let mut choices = Choices::new(self.shortcut_rows());
+        // As many as the window has room for beside the rest of the dialog.
+        let room = (self.layout.h / self.layout.row_h.max(1)) as usize;
+        choices.shown = room.saturating_sub(9).clamp(4, 14);
+        d.choices = Some(choices);
+        self.dialog = Some(d);
+        self.wait_shortcut(false);
+    }
+
+    fn shortcut_rows(&self) -> Vec<Choice> {
+        BOUND
+            .iter()
+            .map(|b| Choice {
+                name: tr(self.lang, b.msg).trim_end_matches('…').into(),
+                icon: String::new(),
+                id: b.id.into(),
+                note: self.keys.all_shown(b.cmd),
+                lead: String::new(),
+            })
+            .collect()
+    }
+
+    /// The shortcuts' dialog waits for the picked command's new key, or no more.
+    fn wait_shortcut(&mut self, wait: bool) {
+        let lang = self.lang;
+        let Some(d) = &mut self.dialog else { return };
+        let picked = d.choices.as_ref().and_then(Choices::picked);
+        let name = picked.map(|c| c.name.clone()).unwrap_or_default();
+        d.action = Action::Shortcuts { waiting: wait };
+        d.lines = vec![if wait {
+            tr(lang, Msg::ShortcutPress).replace("{name}", &name)
+        } else {
+            tr(lang, Msg::ShortcutsKeys).into()
+        }];
+    }
+
+    /// A key in the shortcuts' dialog.
+    fn shortcuts_key(&mut self, sym: Keysym, waiting: bool) {
+        let chord = Chord::new(sym, &self.modifiers);
+        let plain = !chord.ctrl && !chord.alt && !chord.shift;
+        if waiting {
+            if sym.is_modifier_key() {
+                return;
+            }
+            if sym == Keysym::Escape && plain {
+                self.wait_shortcut(false);
+                return;
+            }
+            let Some(name) = chord.name() else { return };
+            if chord.is_fixed() {
+                let line = tr(self.lang, Msg::ShortcutFixed).replace("{key}", &chord.shown());
+                if let Some(d) = &mut self.dialog {
+                    d.lines = vec![format!("✗ {line}")];
+                }
+                return;
+            }
+            self.set_shortcut(Some((chord, name)));
+            return;
+        }
+        let page = self
+            .dialog
+            .as_ref()
+            .and_then(|d| d.choices.as_ref())
+            .map_or(1, |c| c.shown as isize);
+        let step = match sym {
+            Keysym::Escape => {
+                self.dialog = None;
+                return;
+            }
+            Keysym::Return | Keysym::KP_Enter => {
+                self.wait_shortcut(true);
+                return;
+            }
+            Keysym::Delete | Keysym::KP_Delete => {
+                self.set_shortcut(None);
+                return;
+            }
+            Keysym::BackSpace => {
+                self.usual_shortcut();
+                return;
+            }
+            Keysym::Up | Keysym::KP_Up => -1,
+            Keysym::Down | Keysym::KP_Down => 1,
+            Keysym::Page_Up | Keysym::KP_Page_Up => -page,
+            Keysym::Page_Down | Keysym::KP_Page_Down => page,
+            Keysym::Home | Keysym::KP_Home => -(BOUND.len() as isize),
+            Keysym::End | Keysym::KP_End => BOUND.len() as isize,
+            _ => return,
+        };
+        if let Some(c) = self.dialog.as_mut().and_then(|d| d.choices.as_mut()) {
+            c.step(step);
+        }
+    }
+
+    fn picked_shortcut(&self) -> Option<String> {
+        let choices = self.dialog.as_ref()?.choices.as_ref()?;
+        Some(choices.picked()?.id.clone())
+    }
+
+    /// The picked command gets the key `new` (`None`: no key at all) and no other; the
+    /// command that had it is told.
+    fn set_shortcut(&mut self, new: Option<(Chord, String)>) {
+        let Some(id) = self.picked_shortcut() else {
+            return;
+        };
+        let mut keys = self.prefs.keys.clone();
+        let mut told = None;
+        if let Some((chord, _)) = &new {
+            let had = self.keys.cmd(*chord);
+            told = BOUND.iter().find(|b| Some(b.cmd) == had && b.id != id).map(|b| {
+                tr(self.lang, Msg::ShortcutTaken)
+                    .replace("{key}", &chord.shown())
+                    .replace("{name}", tr(self.lang, b.msg).trim_end_matches('…'))
+            });
+            // Out of the other commands' own keys; a usual one gives way by itself.
+            for own in keys.values_mut() {
+                let left = own.split_whitespace().filter(|w| Chord::parse(w) != Some(*chord));
+                *own = left.collect::<Vec<_>>().join(" ");
+            }
+        }
+        keys.insert(id, new.map(|(_, name)| name).unwrap_or_default());
+        self.keep_shortcuts(keys, told);
+    }
+
+    /// The picked command's usual keys again.
+    fn usual_shortcut(&mut self) {
+        let Some(id) = self.picked_shortcut() else {
+            return;
+        };
+        let mut keys = self.prefs.keys.clone();
+        keys.remove(&id);
+        self.keep_shortcuts(keys, None);
+    }
+
+    /// Write what changed to `[amber.keys]` and show the list again, `told` under it.
+    fn keep_shortcuts(&mut self, keys: std::collections::BTreeMap<String, String>, told: Option<String>) {
+        let Some(path) = jantar_config::default_path() else {
+            return;
+        };
+        let old = &self.prefs.keys;
+        let kept = jantar_config::edit::ConfigDoc::load(&path).and_then(|mut doc| {
+            doc.change(|d| {
+                for id in old.keys().filter(|id| !keys.contains_key(*id)) {
+                    d.remove(&["amber", "keys", id]);
+                }
+                for (id, text) in keys.iter().filter(|(id, text)| old.get(*id) != Some(text)) {
+                    d.set(&["amber", "keys", id], text.as_str());
+                }
+            })
+        });
+        match kept {
+            Ok(config) => {
+                self.prefs.keys = config.amber.keys;
+                self.keys = Keymap::new(&self.prefs.keys);
+                log::info!("shortcuts: {:?}", self.prefs.keys);
+            }
+            Err(e) => {
+                self.show_error(e, Vec::new());
+                return;
+            }
+        }
+        let rows = self.shortcut_rows();
+        if let Some(c) = self.dialog.as_mut().and_then(|d| d.choices.as_mut()) {
+            c.rows = rows;
+        }
+        self.wait_shortcut(false);
+        if let (Some(told), Some(d)) = (told, &mut self.dialog) {
+            d.lines = vec![told];
         }
     }
 
@@ -2710,6 +3168,7 @@ impl App {
         p.sort = old.sort;
         p.sort_column = old.sort_column.clone();
         p.sort_values = old.sort_values.clone();
+        p.icons = old.icons;
         if let Err(e) = p.reload() {
             log::info!("{e}");
         }
@@ -2856,8 +3315,25 @@ impl App {
             .map_or((0, 0), |b| (b.x + (4.0 * self.layout.s) as u32, b.head_y))
     }
 
-    /// Ctrl+B: the sidebar shown or not, kept in `[amber] sidebar`.
-    /// F10: quit, after asking when [amber] confirm_quit says so.
+    /// Where the menu of the entry under the cursor of panel `side` opens.
+    fn under_cursor(&self, side: usize) -> (u32, u32) {
+        let Some(b) = self.layout.panels.iter().find(|b| b.index == side) else {
+            return (0, 0);
+        };
+        let p = &self.panels[side];
+        let at = p.cursor.saturating_sub(p.top) as u32;
+        let indent = (30.0 * self.layout.s) as u32;
+        match b.grid {
+            Some(g) => {
+                let cols = g.cols as u32;
+                let (x, y) = (b.x + at % cols * g.cell_w, b.rows_y + at / cols * g.cell_h);
+                (x + g.cell_w / 2, y + g.cell_h / 2)
+            }
+            None => (b.x + indent, b.rows_y + (at + 1) * self.layout.row_h),
+        }
+    }
+
+    /// Quit, after asking when [amber] confirm_quit says so.
     fn quit(&mut self) {
         if !self.prefs.confirm_quit {
             self.exit = true;
@@ -2891,6 +3367,7 @@ impl App {
         self.exit = true;
     }
 
+    /// Ctrl+B: the sidebar shown or not, kept in `[amber] sidebar`.
     fn toggle_sidebar(&mut self) {
         let show = !self.prefs.sidebar;
         self.prefs.sidebar = show;
@@ -3298,11 +3775,11 @@ impl App {
     fn context_menu(&mut self, at: (u32, u32), panel: usize, index: Option<usize>) {
         self.active = panel;
         let lang = self.lang;
-        let item = |cmd: Cmd, msg: Msg, key: &str, icon: &'static str, this: &Self| {
+        let item = |cmd: Cmd, msg: Msg, icon: &'static str, this: &Self| {
             let tab_count = this.tabs[panel].len();
             Some(PopItem {
                 label: tr(lang, msg).into(),
-                key: key.into(),
+                key: this.keys.shown(cmd),
                 icon: Some(icon),
                 enabled: state_of(
                     &this.panels,
@@ -3324,30 +3801,24 @@ impl App {
             }
             let trash = self.panels[panel].in_trash();
             let mut items = vec![
-                item(Cmd::Open, Msg::Open, "Enter", "document-open", self),
-                item(Cmd::OpenWith, Msg::OpenWith, "Shift+Enter", "system-run", self),
-                item(Cmd::View, Msg::View, "F3", "document-preview", self),
-                item(Cmd::Edit, Msg::Edit, "F4", "document-edit", self),
+                item(Cmd::Open, Msg::Open, "document-open", self),
+                item(Cmd::OpenWith, Msg::OpenWith, "system-run", self),
+                item(Cmd::View, Msg::View, "document-preview", self),
+                item(Cmd::Edit, Msg::Edit, "document-edit", self),
                 None,
-                item(Cmd::Copy, Msg::Copy, "F5", "edit-copy", self),
-                item(Cmd::Move, Msg::Move, "F6", "go-next", self),
-                item(Cmd::Rename, Msg::Rename, "F2", "edit-rename", self),
-                item(Cmd::MultiRename, Msg::MultiRename, "Ctrl+M", "edit-rename", self),
-                item(Cmd::Trash, Msg::ToTrash, "F8", "user-trash", self),
-                item(Cmd::Pack, Msg::Pack, "Alt+F5", "package-x-generic", self),
-                item(Cmd::Unpack, Msg::Unpack, "Alt+F9", "package-x-generic", self),
+                item(Cmd::Copy, Msg::Copy, "edit-copy", self),
+                item(Cmd::Move, Msg::Move, "go-next", self),
+                item(Cmd::Rename, Msg::Rename, "edit-rename", self),
+                item(Cmd::MultiRename, Msg::MultiRename, "edit-rename", self),
+                item(Cmd::Trash, Msg::ToTrash, "user-trash", self),
+                item(Cmd::Pack, Msg::Pack, "package-x-generic", self),
+                item(Cmd::Unpack, Msg::Unpack, "package-x-generic", self),
                 None,
-                item(Cmd::ClipCopy, Msg::ClipCopy, "Ctrl+C", "edit-copy", self),
-                item(Cmd::ClipCut, Msg::ClipCut, "Ctrl+X", "edit-cut", self),
+                item(Cmd::ClipCopy, Msg::ClipCopy, "edit-copy", self),
+                item(Cmd::ClipCut, Msg::ClipCut, "edit-cut", self),
                 None,
-                item(
-                    Cmd::Properties,
-                    Msg::Properties,
-                    "Alt+Enter",
-                    "document-properties",
-                    self,
-                ),
-                item(Cmd::Perms, Msg::ChangePerms, "Alt+A", "emblem-readonly", self),
+                item(Cmd::Properties, Msg::Properties, "document-properties", self),
+                item(Cmd::Perms, Msg::ChangePerms, "emblem-readonly", self),
             ];
             // Only for disk images (the File menu has it always, greyed out).
             if self.panels[panel]
@@ -3355,13 +3826,7 @@ impl App {
                 .is_some_and(|e| !e.dir && is_disk_image(Path::new(&e.name)))
             {
                 let at = items.iter().position(|it| it.is_none()).unwrap_or(items.len());
-                let write = item(
-                    Cmd::WriteImage,
-                    Msg::WriteImage,
-                    "",
-                    "drive-removable-media",
-                    self,
-                );
+                let write = item(Cmd::WriteImage, Msg::WriteImage, "drive-removable-media", self);
                 items.insert(at, write);
             }
             // A folder on this computer can be added to the sidebar.
@@ -3388,13 +3853,13 @@ impl App {
             items
         } else {
             vec![
-                item(Cmd::NewFolder, Msg::NewFolder, "F7", "folder-new", self),
-                item(Cmd::NewFile, Msg::NewFile, "Shift+F4", "document-new", self),
-                item(Cmd::Terminal, Msg::Terminal, "Alt+T", "utilities-terminal", self),
-                item(Cmd::Reload, Msg::Reload, "Ctrl+R", "view-refresh", self),
-                item(Cmd::Paste, Msg::Paste, "Ctrl+V", "edit-paste", self),
+                item(Cmd::NewFolder, Msg::NewFolder, "folder-new", self),
+                item(Cmd::NewFile, Msg::NewFile, "document-new", self),
+                item(Cmd::Terminal, Msg::Terminal, "utilities-terminal", self),
+                item(Cmd::Reload, Msg::Reload, "view-refresh", self),
+                item(Cmd::Paste, Msg::Paste, "edit-paste", self),
                 None,
-                item(Cmd::NewTab, Msg::NewTab, "Ctrl+T", "tab-new", self),
+                item(Cmd::NewTab, Msg::NewTab, "tab-new", self),
             ]
         };
         self.popup = Some(Popup::new(at, panel, items));
@@ -4245,6 +4710,8 @@ impl App {
                 inner,
                 items,
             } => self.listed(side, file, format, inner, items),
+            Report::Diffed(result) => self.diffed(result),
+            Report::Thumb(done) => self.thumbs.done(done),
             Report::Compared { left, right, result } => self.compared(left, right, result),
             Report::Server(id, event) => self.server_event(id, event),
             Report::Disconnected {
@@ -4254,8 +4721,10 @@ impl App {
             } => self.disconnected(&name, result, then_connect),
             Report::DirRead { id, entries } => self.dir_read(id, entries),
             Report::Picture { path, picture } => {
+                // Unless shown another way (hex) since.
                 if let Some(v) = &mut self.viewer
                     && v.path == path
+                    && matches!(v.body, Body::Loading)
                 {
                     v.body = match picture {
                         Ok(p) => Body::Picture(p),
@@ -4294,6 +4763,11 @@ impl App {
     fn key(&mut self, event: &KeyEvent) {
         let sym = event.keysym;
         let (ctrl, alt, shift) = (self.modifiers.ctrl, self.modifiers.alt, self.modifiers.shift);
+        if let Some(Action::Shortcuts { waiting }) = self.dialog.as_ref().map(|d| &d.action) {
+            self.shortcuts_key(sym, *waiting);
+            self.redraw();
+            return;
+        }
         if self.viewer.is_some() {
             self.viewer_key(sym);
             return;
@@ -4308,7 +4782,7 @@ impl App {
             let paste = matches!(sym, Keysym::v | Keysym::V) && ctrl
                 || matches!(sym, Keysym::Insert | Keysym::KP_Insert) && shift;
             if paste {
-                if dialog.input.is_some() {
+                if dialog.types() {
                     self.paste_text();
                     self.redraw();
                 }
@@ -4343,7 +4817,8 @@ impl App {
                 Keysym::Right | Keysym::KP_Right => Key::Right,
                 Keysym::Home | Keysym::KP_Home => Key::Home,
                 Keysym::End | Keysym::KP_End => Key::End,
-                Keysym::Tab | Keysym::ISO_Left_Tab => Key::Tab,
+                Keysym::ISO_Left_Tab => Key::BackTab,
+                Keysym::Tab => Key::Tab,
                 Keysym::Up | Keysym::KP_Up => Key::Up,
                 Keysym::Down | Keysym::KP_Down => Key::Down,
                 Keysym::Page_Up | Keysym::KP_Page_Up => Key::PageUp,
@@ -4383,30 +4858,9 @@ impl App {
             self.redraw();
             return;
         }
-        let taken = match sym {
-            Keysym::Return | Keysym::KP_Enter if alt && shift => Some(Cmd::FolderSizes),
-            Keysym::KP_Add => Some(Cmd::MarkMask),
-            Keysym::KP_Subtract => Some(Cmd::UnmarkMask),
-            Keysym::Return | Keysym::KP_Enter if alt => Some(Cmd::Properties),
-            Keysym::Return | Keysym::KP_Enter if shift && !ctrl => Some(Cmd::OpenWith),
-            Keysym::F1 if alt => Some(Cmd::Places),
-            Keysym::F2 if alt => Some(Cmd::Places),
-            _ => None,
-        };
-        if let Some(cmd) = taken {
-            self.search.clear();
-            if cmd == Cmd::Places {
-                // Alt+F1 opens the active panel's list: the session takes Alt+F2 (run a
-                // command), so the Total Commander way (Alt+F1 left, Alt+F2 right) would
-                // leave the right panel without one. Alt+F2, when it gets here, is the right.
-                let side = match sym {
-                    Keysym::F2 if !self.single => 1,
-                    _ => self.active,
-                };
-                self.places(side);
-            } else {
-                self.cmd(cmd);
-            }
+        if let Some(cmd) = self.keys.cmd(Chord::new(sym, &self.modifiers)) {
+            self.cmd(cmd);
+            self.keep_cursor_visible();
             self.redraw();
             return;
         }
@@ -4414,7 +4868,7 @@ impl App {
             self.redraw();
             return;
         }
-        let rows = self.layout.rows() as isize;
+        let page = (self.layout.rows_of(self.active) as isize - 1).max(1);
         match sym {
             Keysym::Escape => {
                 if let Some(job) = &self.job {
@@ -4423,77 +4877,31 @@ impl App {
                     self.panel().set_filter("");
                 }
             }
-            Keysym::Left | Keysym::KP_Left if alt => self.cmd(Cmd::Back),
-            Keysym::Right | Keysym::KP_Right if alt => self.cmd(Cmd::Forward),
-            Keysym::Home | Keysym::KP_Home if alt => self.cmd(Cmd::Home),
-            Keysym::Up | Keysym::KP_Up => self.panel().move_by(-1),
-            Keysym::Down | Keysym::KP_Down => self.panel().move_by(1),
-            Keysym::Page_Up | Keysym::KP_Page_Up => self.panel().move_by(-(rows - 1).max(1)),
-            Keysym::Page_Down | Keysym::KP_Page_Down => self.panel().move_by((rows - 1).max(1)),
+            Keysym::Up | Keysym::KP_Up => self.panel().move_rows(-1),
+            Keysym::Down | Keysym::KP_Down => self.panel().move_rows(1),
+            Keysym::Left | Keysym::KP_Left if self.panel().icons => self.panel().move_by(-1),
+            Keysym::Right | Keysym::KP_Right if self.panel().icons => self.panel().move_by(1),
+            Keysym::Page_Up | Keysym::KP_Page_Up => self.panel().move_rows(-page),
+            Keysym::Page_Down | Keysym::KP_Page_Down => self.panel().move_rows(page),
             Keysym::Home | Keysym::KP_Home => self.panel().set_cursor(0),
             Keysym::End | Keysym::KP_End => self.panel().set_cursor(usize::MAX),
-            Keysym::Tab if ctrl => self.cmd(Cmd::NextTab),
-            Keysym::ISO_Left_Tab if ctrl => {
-                let a = self.active;
-                let n = self.tabs[a].len();
-                self.switch_tab(a, (self.tab[a] + n - 1) % n);
-            }
-            Keysym::t | Keysym::T if ctrl => self.cmd(Cmd::NewTab),
-            Keysym::c | Keysym::C | Keysym::Insert | Keysym::KP_Insert if ctrl => self.cmd(Cmd::ClipCopy),
-            Keysym::x | Keysym::X if ctrl => self.cmd(Cmd::ClipCut),
-            Keysym::v | Keysym::V if ctrl => self.cmd(Cmd::Paste),
-            Keysym::Insert | Keysym::KP_Insert if shift => self.cmd(Cmd::Paste),
-            Keysym::w | Keysym::W if ctrl => self.cmd(Cmd::CloseTab),
             Keysym::Tab | Keysym::ISO_Left_Tab => {
                 self.filtering = false;
                 if !self.single {
                     self.active = 1 - self.active;
                 }
             }
-            Keysym::Return | Keysym::KP_Enter => self.enter(),
             Keysym::BackSpace => self.up(),
-            Keysym::Insert | Keysym::KP_Insert => self.cmd(Cmd::MarkToggle),
             Keysym::space => self.mark_here(),
-            Keysym::KP_Multiply => self.cmd(Cmd::InvertMarks),
-            Keysym::F1 => self.cmd(Cmd::Keys),
-            Keysym::F2 if shift => self.cmd(Cmd::Compare),
-            Keysym::F2 => self.cmd(Cmd::Rename),
-            Keysym::F3 if ctrl => self.cmd(Cmd::SortName),
-            Keysym::F4 if ctrl => self.cmd(Cmd::SortExt),
-            Keysym::F3 => self.cmd(Cmd::View),
-            Keysym::F4 if shift => self.cmd(Cmd::NewFile),
-            Keysym::F4 => self.cmd(Cmd::Edit),
-            Keysym::t | Keysym::T if alt => self.cmd(Cmd::Terminal),
-            Keysym::s | Keysym::S if ctrl => self.cmd(Cmd::Filter),
-            Keysym::F5 if ctrl => self.cmd(Cmd::SortDate),
-            Keysym::F6 if ctrl => self.cmd(Cmd::SortSize),
-            Keysym::F5 if alt => self.cmd(Cmd::Pack),
-            Keysym::F9 if alt => self.cmd(Cmd::Unpack),
-            Keysym::F5 => self.cmd(Cmd::Copy),
-            Keysym::F6 => self.cmd(Cmd::Move),
-            Keysym::F7 if alt => self.cmd(Cmd::Search),
-            Keysym::F7 => self.cmd(Cmd::NewFolder),
-            Keysym::F8 | Keysym::Delete | Keysym::KP_Delete => self.cmd(Cmd::Trash),
-            Keysym::F9 => self.cmd(Cmd::Menu),
-            Keysym::F10 => self.cmd(Cmd::Quit),
-            Keysym::h | Keysym::H if ctrl => self.cmd(Cmd::Hidden),
-            Keysym::p | Keysym::P if ctrl => self.cmd(Cmd::Panels),
-            Keysym::b | Keysym::B if ctrl => self.cmd(Cmd::Sidebar),
-            Keysym::n | Keysym::N if ctrl => self.cmd(Cmd::Connect),
-            Keysym::q | Keysym::Q if ctrl => self.cmd(Cmd::Quit),
-            Keysym::r | Keysym::R if ctrl => self.cmd(Cmd::Reload),
-            Keysym::l | Keysym::L if ctrl => self.cmd(Cmd::Goto),
-            Keysym::d | Keysym::D if ctrl => self.cmd(Cmd::Favourites),
-            Keysym::m | Keysym::M if ctrl => self.cmd(Cmd::MultiRename),
-            Keysym::u | Keysym::U if ctrl => self.cmd(Cmd::Swap),
-            Keysym::a | Keysym::A if alt => self.cmd(Cmd::Perms),
-            Keysym::a | Keysym::A if ctrl && shift => self.cmd(Cmd::UnmarkAll),
-            Keysym::a | Keysym::A if ctrl => self.cmd(Cmd::MarkAll),
             _ => return,
         }
-        let rows = self.layout.rows();
-        self.panel().keep_visible(rows);
+        self.keep_cursor_visible();
         self.redraw();
+    }
+
+    fn keep_cursor_visible(&mut self) {
+        let rows = self.layout.rows_of(self.active);
+        self.panel().keep_visible(rows);
     }
 
     /// Typed letters jump to the first name starting with them; a letter that matches
@@ -4530,8 +4938,7 @@ impl App {
         if let Some(i) = self.panels[self.active].find(&wanted) {
             self.search = wanted;
             self.panel().set_cursor(i);
-            let rows = self.layout.rows();
-            self.panel().keep_visible(rows);
+            self.keep_cursor_visible();
         }
         true
     }
@@ -4562,8 +4969,7 @@ impl App {
             Keysym::Return | Keysym::KP_Enter | Keysym::space => {
                 if let Some(cmd) = open.cmd() {
                     self.cmd(cmd);
-                    let rows = self.layout.rows();
-                    self.panel().keep_visible(rows);
+                    self.keep_cursor_visible();
                 }
             }
             _ => {}
@@ -4667,6 +5073,13 @@ impl App {
                     if let Some(d) = &mut self.dialog {
                         d.toggle_check();
                     }
+                    None
+                }
+                Spot::Row(i, at) => {
+                    if let Some(f) = self.dialog.as_mut().and_then(|d| d.form.as_mut()) {
+                        f.click(i, at);
+                    }
+                    self.dialog_typed();
                     None
                 }
                 Spot::Field(at) => {
@@ -5048,12 +5461,14 @@ impl App {
     fn update_shape(&mut self) {
         let (x, y) = self.device(self.pointer_at);
         let over = || {
+            let mut lines = self.geo.rows.iter().filter(|(_, _, stops)| !stops.is_empty());
             if self.dialog.is_some()
-                && self
+                && (self
                     .geo
                     .field
                     .as_ref()
                     .is_some_and(|(r, _)| draw::inside(r, x, y))
+                    || lines.any(|(r, _, _)| draw::inside(r, x, y)))
             {
                 return Shape::Text;
             }
@@ -5182,8 +5597,9 @@ impl App {
             Hit::Row { panel, .. } | Hit::Panel(panel) => panel,
             _ => return,
         };
-        let rows = self.layout.rows();
-        self.panels[panel].scroll(steps * WHEEL_ROWS, rows);
+        let rows = self.layout.rows_of(panel);
+        let by = if self.panels[panel].icons { 1 } else { WHEEL_ROWS };
+        self.panels[panel].scroll(steps * by, rows);
         self.redraw();
     }
 }
@@ -5715,18 +6131,105 @@ fn id_name(file: &str, id: u32) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
+fn case_name(case: rename::Case) -> Msg {
+    match case {
+        rename::Case::Same => Msg::CaseSame,
+        rename::Case::Lower => Msg::CaseLower,
+        rename::Case::Upper => Msg::CaseUpper,
+        rename::Case::First => Msg::CaseFirst,
+        rename::Case::Words => Msg::CaseWords,
+    }
+}
+
+/// What the form of the Ctrl+M dialog says.
+fn rule_of(form: Option<&Form>) -> rename::Rule {
+    let Some(f) = form else {
+        return rename::Rule::default();
+    };
+    rename::Rule {
+        mask: f.text(0).into(),
+        find: f.text(1).into(),
+        replace: f.text(2).into(),
+        regex: f.on(3),
+        case: rename::Case::ALL[f.picked(4).min(rename::Case::ALL.len() - 1)],
+    }
+}
+
+/// The search form (Alt+F7), empty.
+fn search_rows(lang: Lang) -> Vec<Row> {
+    let line = |msg, text| Row::line(tr(lang, msg), text);
+    vec![
+        line(Msg::FormNames, "*"),
+        line(Msg::FormText, ""),
+        line(Msg::FormSizeFrom, ""),
+        line(Msg::FormSizeTo, ""),
+        line(Msg::FormDateFrom, ""),
+        line(Msg::FormDateTo, ""),
+        Row::tick(tr(lang, Msg::FormRegexNames), false),
+        Row::tick(tr(lang, Msg::FormRegexText), false),
+    ]
+}
+
+/// The search [`search_rows`] ask for, from `root`, and what to call it; the error of the
+/// first row filled in wrong.
+fn search_of(lang: Lang, f: &Form, root: PathBuf, hidden: bool) -> Result<(ops::Search, String), String> {
+    let bad = |msg: Msg, text: &str| tr(lang, msg).replace("{text}", text);
+    let names = f.text(0).trim();
+    let text = f.text(1);
+    let size = |i: usize| match f.text(i).trim() {
+        "" => Ok(None),
+        t => query::size(t).map(Some).ok_or_else(|| bad(Msg::BadSize, t)),
+    };
+    let now = jiff::Timestamp::now().as_second();
+    let time = |i: usize, end: bool| match f.text(i).trim() {
+        "" => Ok(None),
+        t => query::moment(t, end, now)
+            .map(Some)
+            .ok_or_else(|| bad(Msg::BadDate, t)),
+    };
+    let search = ops::Search {
+        names: match names {
+            "" => ops::Names::All,
+            n if f.on(6) => ops::Names::Regex(query::regex(n).map_err(|e| bad(Msg::BadRegex, &e))?),
+            n => ops::Names::Masks(n.into()),
+        },
+        text: match text {
+            "" => ops::Holds::Anything,
+            t if f.on(7) => ops::Holds::Regex(query::bytes_regex(t).map_err(|e| bad(Msg::BadRegex, &e))?),
+            t => ops::Holds::Text(t.into()),
+        },
+        size: (size(2)?, size(3)?),
+        time: (time(4, false)?, time(5, true)?),
+        root,
+        hidden,
+    };
+    let mut what = if names.is_empty() { "*" } else { names }.to_string();
+    if !text.is_empty() {
+        what += &format!(" „{text}”");
+    }
+    for (from, to) in [(2, 3), (4, 5)] {
+        let (from, to) = (f.text(from).trim(), f.text(to).trim());
+        if !from.is_empty() || !to.is_empty() {
+            what += &format!(" · {from} … {to}");
+        }
+    }
+    Ok((search, what))
+}
+
 /// The lines of the Ctrl+M dialog: what is wrong, the first renames, the tokens.
-fn rename_preview(lang: Lang, items: &[PathBuf], pattern: &str) -> Vec<String> {
-    const SHOWN: usize = 8;
-    let (moves, problem) = rename::plan(items, pattern);
+fn rename_preview(lang: Lang, items: &[PathBuf], rule: &rename::Rule) -> Vec<String> {
+    const SHOWN: usize = 6;
+    let (moves, problem) = rename::plan(items, rule);
     let mut lines = Vec::new();
     if let Some(p) = problem {
         let (msg, name) = match p {
             rename::Problem::Invalid(n) => (Msg::BadName, n),
             rename::Problem::Twice(n) => (Msg::NameTwice, n),
             rename::Problem::Taken(n) => (Msg::NameTaken, n),
+            rename::Problem::Regex(e) => (Msg::BadRegex, e),
         };
-        lines.push(format!("⚠\t{}", tr(lang, msg).replace("{name}", &name)));
+        let told = tr(lang, msg).replace("{name}", &name).replace("{text}", &name);
+        lines.push(format!("✗ {told}"));
     }
     for (path, new) in moves.iter().take(SHOWN) {
         let old = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
@@ -5735,7 +6238,18 @@ fn rename_preview(lang: Lang, items: &[PathBuf], pattern: &str) -> Vec<String> {
     if moves.len() > SHOWN {
         lines.push(tr(lang, Msg::AndMore).replace("{n}", &(moves.len() - SHOWN).to_string()));
     }
-    lines.push(tr(lang, Msg::RenameHint).into());
+    // The tokens in lines as wide as the dialog.
+    let mut line = String::new();
+    for part in tr(lang, Msg::RenameHint).split(", ") {
+        if !line.is_empty() && line.chars().count() + part.chars().count() > 58 {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line += ", ";
+        }
+        line += part;
+    }
+    lines.push(line);
     lines
 }
 
@@ -5802,7 +6316,9 @@ fn state_of(
                     .all(|q| q.arc.is_none() && q.found.is_none() && !q.in_trash()),
             None,
         ),
-        Cmd::CloseTab | Cmd::NextTab => (tabs > 1, None),
+        Cmd::CloseTab | Cmd::NextTab | Cmd::PrevTab => (tabs > 1, None),
+        Cmd::ListView => (true, Some(!p.icons)),
+        Cmd::Icons => (true, Some(p.icons)),
         Cmd::Copy => (has_targets && !busy, None),
         // Into an archive only by copying (to a ZIP).
         Cmd::Move => (has_targets && !busy && other.arc.is_none(), None),
@@ -5858,6 +6374,7 @@ fn arc_state(p: &Panel, other: &Panel, busy: bool, cmd: Cmd) -> Option<bool> {
         | Cmd::NewFolder
         | Cmd::NewFile
         | Cmd::Checksums
+        | Cmd::CompareFiles
         | Cmd::FolderSizes
         | Cmd::Pack
         | Cmd::ClipCopy
@@ -6041,6 +6558,7 @@ impl KeyboardHandler for App {
         self.key(&event);
         if let Some((delay, interval)) = self.repeat_info
             && is_repeating(event.keysym)
+            && !self.modifiers.alt
         {
             let code = event.raw_code;
             let token = self
@@ -6115,8 +6633,12 @@ fn is_repeating(sym: Keysym) -> bool {
             | Keysym::Down
             | Keysym::Page_Up
             | Keysym::Page_Down
+            | Keysym::Left
+            | Keysym::Right
             | Keysym::KP_Up
             | Keysym::KP_Down
+            | Keysym::KP_Left
+            | Keysym::KP_Right
             | Keysym::Insert
             | Keysym::BackSpace
     ) || sym.key_char().is_some_and(|c| !c.is_control())

@@ -285,6 +285,9 @@ pub struct Panel {
     pub filter: String,
     /// The entries the filter leaves out.
     filtered_out: Vec<Entry>,
+    /// Shown as icons with names under them, `cols` in a row (a list has one).
+    pub icons: bool,
+    pub cols: usize,
     /// Folders whose contents were counted (Space): their bytes, and the folder's time
     /// then (another one makes the size unknown again).
     dir_sizes: HashMap<String, (u64, i64)>,
@@ -322,6 +325,8 @@ impl Panel {
             arc: None,
             filter: String::new(),
             filtered_out: Vec::new(),
+            icons: false,
+            cols: 1,
             dir_sizes: HashMap::new(),
         }
     }
@@ -840,25 +845,40 @@ impl Panel {
 
     /// Scroll so that the cursor is among the `rows` shown.
     pub fn keep_visible(&mut self, rows: usize) {
-        let rows = rows.max(1);
-        if self.cursor < self.top {
-            self.top = self.cursor;
-        } else if self.cursor >= self.top + rows {
-            self.top = self.cursor + 1 - rows;
+        let (rows, cols) = (rows.max(1), self.cols.max(1));
+        let at = self.cursor / cols;
+        let mut top = self.top / cols;
+        if at < top {
+            top = at;
+        } else if at >= top + rows {
+            top = at + 1 - rows;
         }
-        let max_top = self.entries.len().saturating_sub(rows);
-        self.top = self.top.min(max_top);
+        self.top = top.min(self.last_top(rows)) * cols;
+    }
+
+    /// The first row shown when scrolled to the end.
+    fn last_top(&self, rows: usize) -> usize {
+        self.entries.len().div_ceil(self.cols.max(1)).saturating_sub(rows)
+    }
+
+    /// Move the cursor by `delta` rows, in its column of the icon view (from the last full
+    /// row down to the last entry).
+    pub fn move_rows(&mut self, delta: isize) {
+        let cols = self.cols.max(1);
+        let last = self.entries.len().saturating_sub(1);
+        let row = (self.cursor / cols) as isize + delta;
+        let row = row.clamp(0, (last / cols) as isize) as usize;
+        self.cursor = (row * cols + self.cursor % cols).min(last);
     }
 
     /// Scroll by `delta` rows (the wheel); the cursor follows into the view.
     pub fn scroll(&mut self, delta: isize, rows: usize) {
-        let max_top = self.entries.len().saturating_sub(rows.max(1)) as isize;
-        self.top = (self.top as isize + delta).clamp(0, max_top.max(0)) as usize;
-        if self.cursor < self.top {
-            self.cursor = self.top;
-        } else if self.cursor >= self.top + rows {
-            self.cursor = self.top + rows.max(1) - 1;
-        }
+        let (rows, cols) = (rows.max(1), self.cols.max(1));
+        let top = (self.top / cols) as isize + delta;
+        let top = top.clamp(0, self.last_top(rows) as isize) as usize;
+        self.top = top * cols;
+        let at = (self.cursor / cols).clamp(top, top + rows - 1);
+        self.cursor = at * cols + self.cursor % cols;
         self.set_cursor(self.cursor);
     }
 
@@ -1212,6 +1232,42 @@ mod tests {
         p.scroll(100, 10);
         assert_eq!(p.top, 21);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn moving_among_icons() {
+        let mut p = Panel::empty(Path::new("/x"), None);
+        p.entries = (0..23)
+            .map(|i| Entry {
+                name: format!("f{i}"),
+                dir: false,
+                link: false,
+                size: 0,
+                mtime: 0,
+            })
+            .collect();
+        p.cols = 5;
+        p.set_cursor(7);
+        p.move_rows(1);
+        assert_eq!(p.cursor, 12);
+        p.move_rows(9);
+        // The last row has three entries: the column of the third is there.
+        assert_eq!(p.cursor, 22);
+        p.keep_visible(2);
+        assert_eq!(p.top, 15);
+        p.move_rows(-9);
+        assert_eq!(p.cursor, 2);
+        p.keep_visible(2);
+        assert_eq!(p.top, 0);
+        p.scroll(1, 2);
+        assert_eq!((p.top, p.cursor), (5, 7));
+        p.scroll(100, 2);
+        assert_eq!((p.top, p.cursor), (15, 17));
+        // Fewer columns after a resize: the top is a row's start again.
+        p.cols = 4;
+        p.keep_visible(2);
+        assert_eq!(p.top % 4, 0);
+        assert!(p.cursor >= p.top && p.cursor < p.top + 8);
     }
 
     #[test]

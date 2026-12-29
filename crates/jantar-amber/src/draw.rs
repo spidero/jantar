@@ -9,25 +9,26 @@ use jantar_ui::{Rect, Style, Text, line_height};
 use jantar_xdg::{icons::Icons, mime::MimeDb};
 use tiny_skia::{Paint, Pixmap, PixmapPaint, Transform};
 
-use crate::dialog::{Dialog, Press};
+use crate::dialog::{Dialog, Press, Row, caret_in};
+use crate::keys::Keymap;
 use crate::menu::{self, Cmd, MENUS, PopAct, PopItem, Popup};
 use crate::ops::{Job, Kind};
 use crate::panel::{Entry, Panel, SortKey};
 use crate::pathbar::{self, PathEdit};
+use crate::thumbs::{self, Thumbs};
 use crate::tr::{self, Msg, tr};
 
-/// The bar: key label, text, command.
-pub const KEYS: [(&str, Msg, Cmd); 10] = [
-    ("F1", Msg::MenuHelp, Cmd::Keys),
-    ("F2", Msg::Rename, Cmd::Rename),
-    ("F3", Msg::View, Cmd::View),
-    ("F4", Msg::Edit, Cmd::Edit),
-    ("F5", Msg::Copy, Cmd::Copy),
-    ("F6", Msg::Move, Cmd::Move),
-    ("F7", Msg::NewFolder, Cmd::NewFolder),
-    ("F8", Msg::ToTrash, Cmd::Trash),
-    ("F9", Msg::Menu, Cmd::Menu),
-    ("F10", Msg::Quit, Cmd::Quit),
+/// The bar: a command and what it is called there; its key is the one it has now.
+pub const KEYS: [(Cmd, Msg); 9] = [
+    (Cmd::Keys, Msg::MenuHelp),
+    (Cmd::Reload, Msg::Reload),
+    (Cmd::View, Msg::View),
+    (Cmd::Edit, Msg::Edit),
+    (Cmd::Copy, Msg::Copy),
+    (Cmd::Move, Msg::Move),
+    (Cmd::NewFolder, Msg::NewFolder),
+    (Cmd::Trash, Msg::ToTrash),
+    (Cmd::Menu, Msg::Menu),
 ];
 
 /// Theme colors and font.
@@ -54,6 +55,17 @@ pub struct PanelBox {
     pub rows_y: u32,
     pub rows: usize,
     pub foot_y: u32,
+    /// The entries as icons ([`Layout::set_grid`]); `rows` are then rows of cells.
+    pub grid: Option<Grid>,
+}
+
+/// The icon view of a panel, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Grid {
+    pub cols: usize,
+    pub cell_w: u32,
+    pub cell_h: u32,
+    pub icon: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +99,9 @@ pub const SIDEBAR_LEAST: f32 = 640.0;
 
 /// How far each panel can be narrowed: a share of the width.
 pub const SPLIT_MIN: f32 = 0.15;
+
+/// The names under icons: this part of the font's size.
+const GRID_TEXT: f32 = 0.9;
 
 /// What is under the pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +206,7 @@ impl Layout {
                     rows_y,
                     rows: rows.max(1),
                     foot_y,
+                    grid: None,
                 }
             })
             .collect();
@@ -220,8 +236,31 @@ impl Layout {
         }
     }
 
-    pub fn rows(&self) -> usize {
-        self.panels.first().map_or(1, |p| p.rows)
+    /// Panel `index` as icons `icon` logical pixels large, the cells filling its width
+    /// and height.
+    pub fn set_grid(&mut self, index: usize, icon: u32) {
+        let icon = dp(self.s, icon as f32);
+        let least_w = (icon + dp(self.s, 24.0)).max(dp(self.s, 96.0));
+        let least_h = icon + 2 * line_height(self.px * GRID_TEXT) + dp(self.s, 14.0);
+        let Some(p) = self.panels.iter_mut().find(|p| p.index == index) else {
+            return;
+        };
+        let cols = (p.w / least_w).max(1);
+        let high = p.foot_y.saturating_sub(p.rows_y);
+        let rows = (high / least_h).max(1);
+        p.rows = rows as usize;
+        p.grid = Some(Grid {
+            cols: cols as usize,
+            cell_w: p.w / cols,
+            cell_h: (high / rows).clamp(least_h, least_h * 5 / 4),
+            icon,
+        });
+    }
+
+    /// The rows panel `index` shows at once (a hidden panel: those of the other).
+    pub fn rows_of(&self, index: usize) -> usize {
+        let p = self.panels.iter().find(|p| p.index == index);
+        p.or(self.panels.first()).map_or(1, |p| p.rows)
     }
 
     pub fn hit(&self, x: i32, y: i32) -> Hit {
@@ -233,7 +272,7 @@ impl Layout {
             let each = self.w / KEYS.len() as u32;
             // The last cell takes the rest of the width.
             let i = ((x / each.max(1)) as usize).min(KEYS.len() - 1);
-            return KEYS.get(i).map_or(Hit::Nothing, |k| Hit::Key(k.2));
+            return KEYS.get(i).map_or(Hit::Nothing, |k| Hit::Key(k.0));
         }
         if self
             .divider
@@ -249,6 +288,19 @@ impl Layout {
             if x >= p.x && x < p.x + p.w {
                 if y >= p.top_y && y < p.top_y + self.path_h {
                     return Hit::Path(p.index);
+                }
+                if let Some(g) = p.grid {
+                    let (col, row) = (
+                        (x - p.x) / g.cell_w,
+                        y.checked_sub(p.rows_y).map(|y| y / g.cell_h),
+                    );
+                    return match row {
+                        Some(row) if (row as usize) < p.rows && (col as usize) < g.cols => Hit::Row {
+                            panel: p.index,
+                            row: row as usize * g.cols + col as usize,
+                        },
+                        _ => Hit::Panel(p.index),
+                    };
                 }
                 if y >= p.rows_y && y < p.rows_y + p.rows as u32 * self.row_h {
                     let row = ((y - p.rows_y) / self.row_h) as usize;
@@ -301,6 +353,9 @@ pub struct Scene<'a> {
     pub place_hover: Option<usize>,
     /// What the sidebar tells of the entry under the active panel's cursor.
     pub info: Option<&'a Info>,
+    pub keys: &'a Keymap,
+    /// Where each panel's icon view has thumbnails from (`None`: icons only).
+    pub thumbs: [Option<&'a Thumbs>; 2],
 }
 
 /// The entry under the active panel's cursor, as the sidebar tells of it.
@@ -346,6 +401,9 @@ impl Edge {
     }
 }
 
+/// The places for the caret in a line (x, byte).
+type Stops = Vec<(i32, usize)>;
+
 /// Where the drawn controls are, for the pointer.
 #[derive(Debug, Clone, Default)]
 pub struct Geometry {
@@ -364,7 +422,9 @@ pub struct Geometry {
     pub buttons: Vec<Rect>,
     pub check: Option<Rect>,
     /// The dialog's line, and where each place for the caret is in it (x, byte).
-    pub field: Option<(Rect, Vec<(i32, usize)>)>,
+    pub field: Option<(Rect, Stops)>,
+    /// The rows of the dialog's form (rectangle, index, places for the caret).
+    pub rows: Vec<(Rect, usize, Stops)>,
     /// The lines of the dialog's list (rectangle, index).
     pub choices: Vec<(Rect, usize)>,
     /// Tabs (rectangle, panel, index).
@@ -397,6 +457,8 @@ pub enum Spot {
     Check,
     /// The dialog's line: the caret goes to the byte at that place.
     Field(usize),
+    /// A row of the dialog's form, and the byte of its line at that place.
+    Row(usize, usize),
     /// A line of the dialog's list.
     Choice(usize),
     /// In the dialog, on nothing.
@@ -429,6 +491,14 @@ pub fn inside(r: &Rect, x: i32, y: i32) -> bool {
     x >= r.x as i32 && y >= r.y as i32 && x < (r.x + r.w) as i32 && y < (r.y + r.h) as i32
 }
 
+/// The byte of the caret's place nearest to `x`.
+fn nearest(stops: &[(i32, usize)], x: i32) -> usize {
+    stops
+        .iter()
+        .min_by_key(|(sx, _)| (sx - x).abs())
+        .map_or(0, |&(_, b)| b)
+}
+
 impl Geometry {
     pub fn at(&self, x: i32, y: i32) -> Spot {
         if let Some(d) = &self.dialog {
@@ -441,11 +511,10 @@ impl Geometry {
             if let Some((r, stops)) = &self.field
                 && inside(r, x, y)
             {
-                let at = stops
-                    .iter()
-                    .min_by_key(|(sx, _)| (sx - x).abs())
-                    .map_or(0, |&(_, b)| b);
-                return Spot::Field(at);
+                return Spot::Field(nearest(stops, x));
+            }
+            if let Some((_, i, stops)) = self.rows.iter().find(|(r, _, _)| inside(r, x, y)) {
+                return Spot::Row(*i, nearest(stops, x));
             }
             if let Some(&(_, i)) = self.choices.iter().find(|(r, _)| inside(r, x, y)) {
                 return Spot::Choice(i);
@@ -502,11 +571,13 @@ impl Geometry {
 /// amber's icon (installed as `jantar-amber` in the hicolor theme).
 const OWN_ICON: &[u8] = include_bytes!("../../../dist/icons/jantar-amber.svg");
 
+/// Icons kept before all are let go (sizes change with the scale and the settings).
+const ICONS_KEPT: usize = 512;
+
 /// File type icons, rendered once per size.
 pub struct IconCache {
     icons: Icons,
     mime: MimeDb,
-    px: u32,
     map: HashMap<String, Option<Pixmap>>,
     /// The text's color: symbolic icons (drawn in black) are drawn in it, so they show
     /// on a dark theme too.
@@ -518,7 +589,6 @@ impl IconCache {
         Self {
             icons: Icons::new(),
             mime: MimeDb::load(),
-            px: 0,
             map: HashMap::new(),
             fg: Color::rgb(0, 0, 0),
         }
@@ -532,11 +602,11 @@ impl IconCache {
         }
     }
 
-    fn size(&mut self, px: u32) {
-        if px != self.px {
+    fn keep(&mut self, key: &str, icon: Option<Pixmap>) {
+        if self.map.len() >= ICONS_KEPT {
             self.map.clear();
-            self.px = px;
         }
+        self.map.insert(key.to_string(), icon);
     }
 
     /// The MIME type of a file by its name.
@@ -546,14 +616,13 @@ impl IconCache {
 
     /// An icon of the theme by its name.
     pub fn named(&mut self, name: &str, px: u32) -> Option<&Pixmap> {
-        self.size(px);
-        let key = format!("#{name}");
+        let key = format!("#{name}@{px}");
         if !self.map.contains_key(&key) {
             // amber's own icon is built in: a theme looking for it falls back to
             // "jantar" (the name cut at its dash), Jantar's logo.
             if name == "jantar-amber" {
                 let icon = jantar_xdg::icons::render_svg_data(OWN_ICON, px);
-                self.map.insert(key.clone(), icon);
+                self.keep(&key, icon);
                 return self.map.get(&key).and_then(Option::as_ref);
             }
             // Some themes (Adwaita) have only the symbolic one.
@@ -565,13 +634,12 @@ impl IconCache {
             if symbolic && let Some(icon) = &mut icon {
                 tint(icon, self.fg);
             }
-            self.map.insert(key.clone(), icon);
+            self.keep(&key, icon);
         }
         self.map.get(&key).and_then(Option::as_ref)
     }
 
     fn get(&mut self, dir: &Path, e: &Entry, px: u32) -> Option<&Pixmap> {
-        self.size(px);
         let names: Vec<String> = if e.is_parent() {
             vec!["go-up".into(), "folder".into()]
         } else if e.dir {
@@ -579,14 +647,14 @@ impl IconCache {
         } else {
             self.mime.icon_names(&dir.join(&e.name))
         };
-        let key = names.join(",");
+        let key = format!("{}@{px}", names.join(","));
         if !self.map.contains_key(&key) {
             let refs: Vec<&str> = names.iter().map(String::as_str).collect();
             let icon = self
                 .icons
                 .lookup_any(&refs, px, 1)
                 .and_then(|p| jantar_xdg::icons::render(&p, px));
-            self.map.insert(key.clone(), icon);
+            self.keep(&key, icon);
         }
         self.map.get(&key).and_then(Option::as_ref)
     }
@@ -864,7 +932,7 @@ fn draw_dropdown(
     let key_w = items
         .iter()
         .flatten()
-        .map(|it| text.measure(it.key, &ks).0)
+        .map(|it| text.measure(&scene.keys.shown(it.cmd), &ks).0)
         .max()
         .unwrap_or(0);
     let sep_h = dp(s, 9.0);
@@ -932,9 +1000,10 @@ fn draw_dropdown(
             r,
         );
         let ks = style(look, lay.px * 0.86, kfg);
-        let kw = text.measure(it.key, &ks).0;
+        let key = scene.keys.shown(it.cmd);
+        let kw = text.measure(&key, &ks).0;
         let ky = (iy + item_h.saturating_sub(line_height(lay.px * 0.86)) / 2) as i32;
-        text.draw(pm, it.key, &ks, (x + w - pad - kw) as i32, ky, r);
+        text.draw(pm, &key, &ks, (x + w - pad - kw) as i32, ky, r);
         if state.enabled {
             geo.items.push((row, i));
         }
@@ -1446,6 +1515,8 @@ fn draw_panel(
         .plugins
         .shown()
         .iter()
+        // Icons have no columns: the heads there are only to sort by.
+        .filter(|_| b.grid.is_none())
         .map(|c| (c, width_of(&c.key, digit_w * c.width)))
         .collect();
     let taken = |cols: &[(&crate::plugins::Column, u32)]| cols.iter().map(|(_, w)| w + gap).sum::<u32>();
@@ -1573,9 +1644,16 @@ fn draw_panel(
         mix(look.bg, look.fg, 0.12),
     );
 
+    if let Some(g) = b.grid {
+        // The columns' lines have nothing to set there.
+        geo.edges.retain(|e| e.panel != b.index);
+        draw_grid(pm, text, icons, look, lay, b, g, scene);
+    }
+
     // Entries.
+    let listed = if b.grid.is_some() { 0 } else { b.rows };
     let zebra = mix(look.bg, look.fg, 0.03);
-    for (row, entry) in panel.entries.iter().enumerate().skip(panel.top).take(b.rows) {
+    for (row, entry) in panel.entries.iter().enumerate().skip(panel.top).take(listed) {
         let y = b.rows_y + (row - panel.top) as u32 * lay.row_h;
         let cursor = row == panel.cursor;
         let marked = panel.marked.contains(&entry.name);
@@ -1752,6 +1830,103 @@ fn draw_panel(
         }
     } else {
         text.draw(pm, &foot, &fs, (b.x + pad) as i32, fy, clip);
+    }
+}
+
+/// The entries as icons, or thumbnails, with names in two lines under them.
+#[allow(clippy::too_many_arguments)]
+fn draw_grid(
+    pm: &mut Pixmap,
+    text: &mut Text,
+    icons: &mut IconCache,
+    look: &Look,
+    lay: &Layout,
+    b: &PanelBox,
+    g: Grid,
+    scene: &Scene,
+) {
+    let s = lay.s;
+    let panel = scene.panels[b.index];
+    let active = scene.active == b.index;
+    let small = lay.px * GRID_TEXT;
+    let small_lh = line_height(small);
+    let shown = panel.entries.iter().enumerate().skip(panel.top);
+    for (i, entry) in shown.take(b.rows * g.cols) {
+        let at = (i - panel.top) as u32;
+        let cols = g.cols as u32;
+        let cell = Rect {
+            x: b.x + at % cols * g.cell_w + dp(s, 2.0),
+            y: b.rows_y + at / cols * g.cell_h + dp(s, 1.0),
+            w: g.cell_w.saturating_sub(dp(s, 4.0)),
+            h: g.cell_h.saturating_sub(dp(s, 2.0)),
+        };
+        let cursor = i == panel.cursor;
+        let marked = panel.marked.contains(&entry.name);
+        let mut fg = if marked { look.accent } else { look.fg };
+        if cursor && active {
+            let c = if scene.dialog.is_some() {
+                mix(look.bg, look.accent, 0.5)
+            } else {
+                look.accent
+            };
+            fill(pm, cell.x, cell.y, cell.w, cell.h, c);
+            fg = on(c);
+        } else if marked {
+            fill(
+                pm,
+                cell.x,
+                cell.y,
+                cell.w,
+                cell.h,
+                mix(look.bg, look.accent, 0.15),
+            );
+        }
+        let dropped = scene.drop == Some((b.index, Some(i)));
+        if dropped || (cursor && !active) {
+            let t = dp(s, if dropped { 2.0 } else { 1.0 }).max(1);
+            outline(pm, cell.x, cell.y, cell.w, cell.h, t, look.accent);
+        }
+        if marked {
+            let bar = if cursor && active { fg } else { look.accent };
+            let h = cell.h.saturating_sub(dp(s, 6.0));
+            fill(pm, cell.x, cell.y + dp(s, 3.0), dp(s, 3.0), h, bar);
+        }
+        let thumb = scene.thumbs[b.index].filter(|_| !entry.dir).and_then(|t| {
+            t.get(&thumbs::Key {
+                path: panel.dir.join(&entry.name),
+                mtime: entry.mtime,
+                px: g.icon,
+            })
+        });
+        let picture = match thumb {
+            Some(t) => Some(t),
+            None => icons.get(&panel.dir, entry, g.icon),
+        };
+        let top = cell.y + dp(s, 4.0);
+        if let Some(p) = picture {
+            pm.draw_pixmap(
+                (cell.x + cell.w.saturating_sub(p.width()) / 2) as i32,
+                (top + g.icon.saturating_sub(p.height()) / 2) as i32,
+                p.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        let name = if entry.link && !entry.is_parent() {
+            format!("{} →", entry.name)
+        } else {
+            entry.name.clone()
+        };
+        let st = style(look, small, fg);
+        let room = cell.w.saturating_sub(dp(s, 8.0));
+        let mut ty = top + g.icon + dp(s, 3.0);
+        for line in text.wrap(&name, &st, room, 2) {
+            let w = text.measure(&line, &st).0;
+            let tx = cell.x + cell.w.saturating_sub(w) / 2;
+            text.draw(pm, &line, &st, tx as i32, ty as i32, cell);
+            ty += small_lh;
+        }
     }
 }
 
@@ -1981,7 +2156,8 @@ fn draw_bar(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, scene: 
     }
     let each = bar.w / KEYS.len() as u32;
     let in_trash = scene.panels[scene.active].in_trash();
-    for (i, &(key, msg, cmd)) in KEYS.iter().enumerate() {
+    for (i, &(cmd, msg)) in KEYS.iter().enumerate() {
+        let key = scene.keys.shown(cmd);
         // In the Trash F8 deletes for good.
         let msg = if cmd == Cmd::Trash && in_trash {
             Msg::DeleteForever
@@ -2006,9 +2182,9 @@ fn draw_bar(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, scene: 
             );
         }
         let ks = style(look, lay.px, look.accent);
-        let kw = text.measure(key, &ks).0;
+        let kw = text.measure(&key, &ks).0;
         let kx = x + dp(s, 8.0);
-        text.draw(pm, key, &ks, kx as i32, ty, cell);
+        text.draw(pm, &key, &ks, kx as i32, ty, cell);
         let st = style(look, lay.px, look.fg);
         let label = text.ellipsize(tr(scene.lang, msg), &st, each.saturating_sub(kw + dp(s, 20.0)));
         text.draw(pm, &label, &st, (kx + kw + dp(s, 6.0)) as i32, ty, cell);
@@ -2067,10 +2243,12 @@ fn draw_dialog(
         .map(|(k, _)| text.measure(k, &st).0)
         .max()
         .map_or(0, |w| w + dp(s, 16.0));
-    let field_h = if d.input.is_some() {
-        lay.lh + dp(s, 12.0)
-    } else {
-        0
+    let line_h = lay.lh + dp(s, 12.0);
+    let form_row = line_h + dp(s, 6.0);
+    let field_h = match &d.form {
+        Some(f) => dp(s, 8.0) + form_row * f.rows.len() as u32,
+        None if d.input.is_some() => line_h,
+        None => 0,
     };
     let btn_h = lay.lh + dp(s, 12.0);
     let row_h = lay.lh + dp(s, 10.0);
@@ -2142,63 +2320,19 @@ fn draw_dialog(
     ty = lines_y + per_col as u32 * lay.lh;
     ty = ty.max(y + pad + body_h);
     if let Some(input) = &d.input {
-        let fy = ty;
-        fill(pm, x + pad, fy, inner, field_h, mix(look.bg, look.fg, 0.07));
-        outline(
-            pm,
-            x + pad,
-            fy,
-            inner,
-            field_h,
-            dp(s, 1.0).max(1),
-            mix(look.bg, look.fg, 0.25),
-        );
-        let fpad = dp(s, 8.0);
-        let room = (inner - 2 * fpad - dp(s, 2.0)) as i32;
-        // A password shows a dot for each character; the places for the caret are the
-        // line's own bytes either way.
-        let caret = d.caret();
-        let mut shown = String::new();
-        let mut stops = Vec::new();
-        let mut caret_x = 0;
-        for (b, c) in input.char_indices().chain(std::iter::once((input.len(), '\0'))) {
-            let w = text.measure(&shown, &st).0 as i32;
-            stops.push((w, b));
-            if b == caret {
-                caret_x = w;
-            }
-            if b < input.len() {
-                shown.push(if d.secret { '•' } else { c });
-            }
-        }
-        // Scrolled so that the caret stays in the field.
-        let shift = (caret_x - room).max(0);
-        let clip = Rect {
-            x: x + pad + dp(s, 2.0),
-            y: fy,
-            w: inner.saturating_sub(dp(s, 4.0)),
-            h: field_h,
+        let r = Rect {
+            x: x + pad,
+            y: ty,
+            w: inner,
+            h: line_h,
         };
-        let ix = (x + pad + fpad) as i32 - shift;
-        let iy = fy + (field_h - lay.lh) / 2;
-        text.draw(pm, &shown, &st, ix, iy as i32, clip);
-        fill(
-            pm,
-            (ix + caret_x + dp(s, 1.0) as i32).max(clip.x as i32) as u32,
-            iy,
-            dp(s, 1.5).max(1),
-            lay.lh,
-            look.accent,
-        );
-        geo.field = Some((
-            Rect {
-                x: x + pad,
-                y: fy,
-                w: inner,
-                h: field_h,
-            },
-            stops.into_iter().map(|(w, b)| (ix + w, b)).collect(),
-        ));
+        let stops = draw_field(pm, text, look, lay, r, input, Some(d.caret()), d.secret);
+        geo.field = Some((r, stops));
+        ty += field_h;
+    }
+    if let Some(form) = &d.form {
+        let top = ty + dp(s, 8.0);
+        draw_form(pm, text, look, lay, form, (x + pad, top, inner, line_h), geo);
         ty += field_h;
     }
     if let Some(choices) = &d.choices {
@@ -2266,46 +2400,176 @@ fn draw_dialog(
         bx += bw + gap;
     }
     if let Some((label, on_)) = &d.check {
-        let box_px = dp(s, 16.0);
-        let by = ty + (btn_h - box_px) / 2;
-        let bxx = x + pad;
-        fill(
-            pm,
-            bxx,
-            by,
-            box_px,
-            box_px,
-            if *on_ { look.accent } else { look.bg },
-        );
-        outline(pm, bxx, by, box_px, box_px, dp(s, 1.5).max(1), look.accent);
-        if *on_ {
-            let cs = style(look, lay.px * 0.9, on(look.accent));
-            let cw = text.measure("✓", &cs).0;
-            text.draw(
-                pm,
-                "✓",
-                &cs,
-                (bxx + box_px.saturating_sub(cw) / 2) as i32,
-                (by + box_px / 2) as i32 - (line_height(lay.px * 0.9) / 2) as i32,
-                full,
-            );
+        let mut r = Rect {
+            x: x + pad,
+            y: ty,
+            w: inner,
+            h: btn_h,
+        };
+        let used = draw_tick(pm, text, look, lay, r, *on_);
+        r.w = used + text.measure(label, &st).0;
+        let ly = (ty + (btn_h - lay.lh) / 2) as i32;
+        text.draw(pm, label, &st, (r.x + used) as i32, ly, full);
+        geo.check = Some(r);
+    }
+}
+
+/// A line to type in the box `r`: the caret (when it is typed in), and the places for it
+/// (x, byte).
+#[allow(clippy::too_many_arguments)]
+fn draw_field(
+    pm: &mut Pixmap,
+    text: &mut Text,
+    look: &Look,
+    lay: &Layout,
+    r: Rect,
+    input: &str,
+    caret: Option<usize>,
+    secret: bool,
+) -> Stops {
+    let s = lay.s;
+    let st = style(look, lay.px, look.fg);
+    fill(pm, r.x, r.y, r.w, r.h, mix(look.bg, look.fg, 0.07));
+    let edge = mix(look.bg, look.fg, 0.25);
+    outline(pm, r.x, r.y, r.w, r.h, dp(s, 1.0).max(1), edge);
+    let fpad = dp(s, 8.0);
+    let room = r.w.saturating_sub(2 * fpad + dp(s, 2.0)) as i32;
+    // A password shows a dot for each character; the places for the caret are the
+    // line's own bytes either way.
+    let mut shown = String::new();
+    let mut stops = Vec::new();
+    let mut caret_x = 0;
+    for (b, c) in input.char_indices().chain(std::iter::once((input.len(), '\0'))) {
+        let w = text.measure(&shown, &st).0 as i32;
+        stops.push((w, b));
+        if Some(b) == caret {
+            caret_x = w;
         }
-        let lw = text.measure(label, &st).0;
+        if b < input.len() {
+            shown.push(if secret { '•' } else { c });
+        }
+    }
+    // Scrolled so that the caret stays in the field.
+    let shift = (caret_x - room).max(0);
+    let clip = Rect {
+        x: r.x + dp(s, 2.0),
+        y: r.y,
+        w: r.w.saturating_sub(dp(s, 4.0)),
+        h: r.h,
+    };
+    let ix = (r.x + fpad) as i32 - shift;
+    let iy = r.y + r.h.saturating_sub(lay.lh) / 2;
+    text.draw(pm, &shown, &st, ix, iy as i32, clip);
+    if caret.is_some() {
+        let cx = (ix + caret_x + dp(s, 1.0) as i32).max(clip.x as i32) as u32;
+        fill(pm, cx, iy, dp(s, 1.5).max(1), lay.lh, look.accent);
+    }
+    stops.into_iter().map(|(w, b)| (ix + w, b)).collect()
+}
+
+/// The rows of a form from (`x`, `y`), `w` wide and `h` high each: labels on the left,
+/// what to fill in on the right, the row being filled in outlined.
+fn draw_form(
+    pm: &mut Pixmap,
+    text: &mut Text,
+    look: &Look,
+    lay: &Layout,
+    form: &crate::dialog::Form,
+    (x, y, w, h): (u32, u32, u32, u32),
+    geo: &mut Geometry,
+) {
+    let s = lay.s;
+    let st = style(look, lay.px, look.fg);
+    let labels = form.rows.iter().filter_map(|r| match r {
+        Row::Line { label, .. } | Row::Pick { label, .. } => Some(label),
+        Row::Tick { .. } => None,
+    });
+    let label_w = labels
+        .map(|l| text.measure(l, &st).0)
+        .max()
+        .unwrap_or(0)
+        .min(w * 2 / 5);
+    let left = label_w + dp(s, 12.0);
+    for (i, row) in form.rows.iter().enumerate() {
+        let r = Rect {
+            x: x + left,
+            y: y + i as u32 * (h + dp(s, 6.0)),
+            w: w.saturating_sub(left),
+            h,
+        };
+        let here = i == form.at;
+        let ty = (r.y + h.saturating_sub(lay.lh) / 2) as i32;
+        let whole = Rect { x, w, ..r };
+        if let Row::Line { label, .. } | Row::Pick { label, .. } = row {
+            let label = text.ellipsize(label, &st, label_w);
+            text.draw(pm, &label, &st, x as i32, ty, whole);
+        }
+        let mut stops = Vec::new();
+        match row {
+            Row::Line {
+                text: line, caret, ..
+            } => {
+                let caret = here.then(|| caret_in(line, *caret));
+                stops = draw_field(pm, text, look, lay, r, line, caret, false);
+            }
+            Row::Pick { options, at, .. } => {
+                fill(pm, r.x, r.y, r.w, r.h, mix(look.bg, look.fg, 0.07));
+                let arrows = style(look, lay.px, look.accent);
+                let aw = text.measure("›", &arrows).0;
+                let pad = dp(s, 8.0);
+                text.draw(pm, "‹", &arrows, (r.x + pad) as i32, ty, r);
+                text.draw(
+                    pm,
+                    "›",
+                    &arrows,
+                    (r.x + r.w).saturating_sub(pad + aw) as i32,
+                    ty,
+                    r,
+                );
+                let room = r.w.saturating_sub(2 * (2 * pad + aw));
+                let value = text.ellipsize(options.get(*at).map_or("", String::as_str), &st, room);
+                text.draw(pm, &value, &st, (r.x + 2 * pad + aw) as i32, ty, r);
+            }
+            Row::Tick { label, on } => {
+                let used = draw_tick(pm, text, look, lay, r, *on);
+                let room = r.w.saturating_sub(used);
+                let label = text.ellipsize(label, &st, room);
+                text.draw(pm, &label, &st, (r.x + used) as i32, ty, r);
+            }
+        }
+        if here {
+            let grow = if matches!(row, Row::Tick { .. }) {
+                dp(s, 4.0)
+            } else {
+                0
+            };
+            let bx = r.x - grow.min(r.x);
+            outline(pm, bx, r.y, r.w + grow, r.h, dp(s, 1.5).max(1), look.accent);
+        }
+        geo.rows.push((r, i, stops));
+    }
+}
+
+/// A check box at the left of `r`; the room it takes with the space after it.
+fn draw_tick(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, r: Rect, on_: bool) -> u32 {
+    let s = lay.s;
+    let px = dp(s, 16.0);
+    let y = r.y + r.h.saturating_sub(px) / 2;
+    fill(pm, r.x, y, px, px, if on_ { look.accent } else { look.bg });
+    outline(pm, r.x, y, px, px, dp(s, 1.5).max(1), look.accent);
+    if on_ {
+        let cs = style(look, lay.px * 0.9, on(look.accent));
+        let cw = text.measure("✓", &cs).0;
         text.draw(
             pm,
-            label,
-            &st,
-            (bxx + box_px + dp(s, 8.0)) as i32,
-            (ty + (btn_h - lay.lh) / 2) as i32,
-            full,
+            "✓",
+            &cs,
+            (r.x + px.saturating_sub(cw) / 2) as i32,
+            (y + px / 2) as i32 - (line_height(lay.px * 0.9) / 2) as i32,
+            r,
         );
-        geo.check = Some(Rect {
-            x: bxx,
-            y: ty,
-            w: box_px + dp(s, 8.0) + lw,
-            h: btn_h,
-        });
     }
+    px + dp(s, 8.0)
 }
 
 /// The dialog's list in the box `(x, y, w, h)`: an icon, the name and a dimmed note on
@@ -2467,7 +2731,7 @@ mod tests {
         assert_eq!(lay.hit(lay.panels[0].w as i32, 300), Hit::Divider);
         assert_eq!(lay.hit(1, lay.bar.y as i32 + 2), Hit::Key(Cmd::Keys));
         assert_eq!(lay.hit(5, 3), Hit::Menu);
-        assert_eq!(lay.hit(999, lay.bar.y as i32 + 2), Hit::Key(Cmd::Quit));
+        assert_eq!(lay.hit(999, lay.bar.y as i32 + 2), Hit::Key(Cmd::Menu));
         let wide = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.7, false);
         assert_eq!(
             (wide.panels[0].w, wide.panels[1].x, wide.panels[1].w),
@@ -2480,6 +2744,31 @@ mod tests {
         assert!(one.divider.is_none());
         assert_eq!(one.hit(900, one.panels[0].head_y as i32 + 2), Hit::Panel(1));
         assert!(one.tab_h > 0 && one.panels[0].top_y == one.menu.h + one.tab_h);
+    }
+
+    #[test]
+    fn hits_among_icons() {
+        let mut lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5, false);
+        let list = lay.panels[0].rows;
+        lay.set_grid(1, 96);
+        assert_eq!((lay.rows_of(0), lay.panels[0].grid), (list, None));
+        let p = lay.panels[1];
+        let g = p.grid.expect("a grid");
+        assert_eq!(g.cols, 4);
+        assert!(lay.rows_of(1) == p.rows && p.rows >= 2);
+        assert!(p.rows_y + p.rows as u32 * g.cell_h <= p.foot_y);
+        let at = |col: u32, row: u32| {
+            lay.hit(
+                (p.x + col * g.cell_w + 9) as i32,
+                (p.rows_y + row * g.cell_h + 3) as i32,
+            )
+        };
+        assert_eq!(at(2, 1), Hit::Row { panel: 1, row: 6 });
+        assert_eq!(at(0, 0), Hit::Row { panel: 1, row: 0 });
+        assert_eq!(lay.hit((p.x + 9) as i32, p.head_y as i32 + 1), Hit::Panel(1));
+        // The other panel is a list still.
+        let row = lay.hit(5, (p.rows_y + lay.row_h * 3 + 1) as i32);
+        assert_eq!(row, Hit::Row { panel: 0, row: 3 });
     }
 
     #[test]
