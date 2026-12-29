@@ -486,5 +486,6 @@
  "5da64310": "Paramètres, page « Kiosk » : la page web à afficher, le navigateur et l’interrupteur qui active le kiosque",
  "1882b665": "Un seul programme en plein écran",
  "2e837742": "Pour un accueil, une école ou un écran d’information : la session « Jantar Kiosk » de l’écran de connexion affiche une page web ou un programme et rien d’autre, et le relance s’il se ferme.",
- "678e0f09": "Il se règle sur la page « Kiosk » des paramètres. Le kiosque reste désactivé tant que vous ne l’activez pas ; avant cela, un avertissement explique comment le désactiver ensuite."
+ "678e0f09": "Il se règle sur la page « Kiosk » des paramètres. Le kiosque reste désactivé tant que vous ne l’activez pas ; avant cela, un avertissement explique comment le désactiver ensuite.",
+ "c5d67601": "Les visites de ce site sont comptées avec <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a> : pas de cookies, aucune adresse IP conservée, seulement des totaux."
 }

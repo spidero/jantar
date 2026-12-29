@@ -486,5 +486,6 @@
  "5da64310": "Innstillinger, siden «Kiosk»: nettsiden som vises, nettleseren og bryteren som slår på kiosken",
  "1882b665": "Ett program på hele skjermen",
  "2e837742": "For en resepsjon, en skole eller en informasjonsskjerm: økten «Jantar Kiosk» på innloggingsskjermen viser én nettside eller ett program og ingenting annet, og starter det på nytt hvis det lukkes.",
- "678e0f09": "Den settes opp på siden «Kiosk» i innstillingene. Kiosken er av til du slår den på, og før det forteller en advarsel hvordan du slår den av igjen."
+ "678e0f09": "Den settes opp på siden «Kiosk» i innstillingene. Kiosken er av til du slår den på, og før det forteller en advarsel hvordan du slår den av igjen.",
+ "c5d67601": "Besøk på dette nettstedet telles med <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: ingen informasjonskapsler, ingen lagrede IP-adresser, bare totaltall."
 }
