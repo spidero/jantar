@@ -11,6 +11,7 @@ mod dialog;
 mod dnd;
 mod draw;
 mod encoding;
+mod heap;
 mod keys;
 mod menu;
 mod ops;
@@ -75,6 +76,7 @@ fn percent_decode(s: &str) -> String {
 
 fn main() -> ExitCode {
     jantar_config::logger::init();
+    heap::fix_mmap_threshold();
     let mut single = false;
     let mut remember = true;
     let mut paths = Vec::new();
