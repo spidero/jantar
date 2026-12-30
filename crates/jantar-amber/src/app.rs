@@ -141,6 +141,10 @@ pub struct App {
     split: f32,
     resizing: bool,
     last_divider: Option<Instant>,
+    /// The sidebar's width in logical pixels, changed the same way by the line right of it.
+    side_w: f32,
+    side_resizing: bool,
+    last_side_edge: Option<Instant>,
     /// A column's width being dragged at its head (the line held), and the last click
     /// on such a line (a double click gives the column its usual width).
     widening: Option<draw::Edge>,
@@ -502,6 +506,7 @@ pub fn run(start: Start) -> Result<(), String> {
 
     let loaded = prefs.remember.then(crate::state::load).flatten();
     let split = loaded.as_ref().map_or(0.5, |s| s.split);
+    let side_w = loaded.as_ref().and_then(|s| s.sidebar).unwrap_or(draw::SIDEBAR_W);
     let saved = loaded.filter(|_| !start.given);
     let (panels, tabs, tab, active) = match saved {
         Some(saved) => restore(saved, &prefs),
@@ -548,7 +553,7 @@ pub fn run(start: Start) -> Result<(), String> {
         home: home(),
         text: Text::new(),
         icons: IconCache::new(),
-        layout: Layout::new(0, 0, 1.0, 14.0, &[0, 1], false, 0.5, false),
+        layout: Layout::new(0, 0, 1.0, 14.0, &[0, 1], false, 0.5, None),
         tabs,
         tab,
         panels,
@@ -557,6 +562,9 @@ pub fn run(start: Start) -> Result<(), String> {
         split,
         resizing: false,
         last_divider: None,
+        side_w,
+        side_resizing: false,
+        last_side_edge: None,
         widening: None,
         last_edge: None,
         enter_serial: 0,
@@ -693,6 +701,7 @@ impl App {
             shown: self.tab,
             active: self.active,
             split: self.split,
+            sidebar: Some(self.side_w).filter(|w| *w != draw::SIDEBAR_W),
         }
     }
 
@@ -917,7 +926,7 @@ impl App {
             &self.visible(),
             tabs_shown,
             self.split,
-            self.prefs.sidebar,
+            self.prefs.sidebar.then_some(self.side_w),
         );
         for i in self.visible() {
             if self.panels[i].icons {
@@ -1013,6 +1022,7 @@ impl App {
             widths: &self.prefs.widths,
             places: &self.places,
             place_hover: self.place_hover,
+            split: self.resizing.then_some(self.split),
             info: self.info.as_ref(),
             keys: &self.keys,
             thumbs: self.pictured.map(|on| on.then_some(&self.thumbs)),
@@ -5297,6 +5307,16 @@ impl App {
                     self.resizing = true;
                 }
             }
+            Hit::SideEdge => {
+                let now = Instant::now();
+                if self.last_side_edge.is_some_and(|t| now - t < DOUBLE_CLICK) {
+                    self.last_side_edge = None;
+                    self.side_w = draw::SIDEBAR_W;
+                } else {
+                    self.last_side_edge = Some(now);
+                    self.side_resizing = true;
+                }
+            }
             Hit::Menu | Hit::Side | Hit::Nothing => {}
         }
         self.redraw();
@@ -5457,7 +5477,16 @@ impl App {
         }
     }
 
-    /// The cursor: arrows over the line between the panels, a text cursor over a path line.
+    /// The pointer moved with the line right of the sidebar held.
+    fn resize_side(&mut self) {
+        let width = draw::sidebar_width(self.pointer_at.0 as f32, self.size.0 as f32).round();
+        if width != self.side_w {
+            self.side_w = width;
+            self.redraw();
+        }
+    }
+
+    /// The cursor: arrows over a line that can be dragged, a text cursor over a path line.
     fn update_shape(&mut self) {
         let (x, y) = self.device(self.pointer_at);
         let over = || {
@@ -5479,14 +5508,14 @@ impl App {
                 return Shape::ColResize;
             }
             match self.layout.hit(x, y) {
-                Hit::Divider => Shape::ColResize,
+                Hit::Divider | Hit::SideEdge => Shape::ColResize,
                 Hit::Path(_) if self.geo.crumb(x, y).is_some() => Shape::Pointer,
                 Hit::Path(_) => Shape::Text,
                 Hit::Side if self.geo.places.iter().any(|(r, _)| draw::inside(r, x, y)) => Shape::Pointer,
                 _ => Shape::Default,
             }
         };
-        let shape = if self.resizing || self.widening.is_some() {
+        let shape = if self.resizing || self.side_resizing || self.widening.is_some() {
             Shape::ColResize
         } else {
             over()
@@ -6671,13 +6700,17 @@ impl PointerHandler for App {
                 PointerEventKind::Press { button, serial, .. } if *button == BTN_LEFT => {
                     self.dnd.serial = *serial;
                     self.click();
-                    if !self.resizing && self.widening.is_none() {
+                    if !self.resizing && !self.side_resizing && self.widening.is_none() {
                         self.press_row(*serial);
                     }
                 }
                 PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                     self.pressed = None;
-                    self.resizing = false;
+                    if std::mem::take(&mut self.resizing) {
+                        // The percentage on the line goes away.
+                        self.redraw();
+                    }
+                    self.side_resizing = false;
                     if self.widening.take().is_some() {
                         self.save_widths();
                     }
@@ -6687,6 +6720,8 @@ impl PointerHandler for App {
                 PointerEventKind::Motion { .. } => {
                     if self.resizing {
                         self.resize();
+                    } else if self.side_resizing {
+                        self.resize_side();
                     } else if self.widening.is_some() {
                         self.widen();
                     } else {
@@ -6697,7 +6732,11 @@ impl PointerHandler for App {
                 }
                 PointerEventKind::Leave { .. } => {
                     self.pressed = None;
-                    self.resizing = false;
+                    if std::mem::take(&mut self.resizing) {
+                        // The percentage on the line goes away.
+                        self.redraw();
+                    }
+                    self.side_resizing = false;
                     if self.widening.take().is_some() {
                         self.save_widths();
                     }

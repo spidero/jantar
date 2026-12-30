@@ -2,7 +2,7 @@
 //! `$XDG_STATE_HOME/jantar/amber-tabs`: one line per tab, `L` or `R` for the panel, `*`
 //! after it for the tab shown, a space and the folder; `active R` when the right panel had
 //! the focus; `split 0.620` when the left panel took more or less than half the width;
-//! `icons L` or `list L` when a panel was not shown the way the settings say.
+//! `sidebar 260` when the sidebar's width (logical pixels) was changed; `icons L` or `list L` when a panel was not shown the way the settings say.
 
 use std::path::PathBuf;
 
@@ -15,6 +15,8 @@ pub struct Saved {
     pub active: usize,
     /// The left panel's part of the width.
     pub split: f32,
+    /// The sidebar's width in logical pixels, when not the usual one.
+    pub sidebar: Option<f32>,
     /// The panels shown as icons (or not), where not as `[amber] view` says.
     pub icons: [Option<bool>; 2],
 }
@@ -26,6 +28,7 @@ impl Default for Saved {
             shown: [0, 0],
             active: 0,
             split: 0.5,
+            sidebar: None,
             icons: [None, None],
         }
     }
@@ -108,6 +111,9 @@ fn format(s: &Saved) -> String {
     if (s.split - 0.5).abs() > 0.001 {
         out.push_str(&format!("split {:.3}\n", s.split));
     }
+    if let Some(w) = s.sidebar {
+        out.push_str(&format!("sidebar {w:.0}\n"));
+    }
     for (side, icons) in s.icons.iter().enumerate() {
         if let Some(icons) = icons {
             let view = if *icons { "icons" } else { "list" };
@@ -132,6 +138,10 @@ fn parse(text: &str) -> Option<Saved> {
             if v.is_finite() {
                 s.split = v.clamp(0.0, 1.0);
             }
+            continue;
+        }
+        if let Some(v) = line.strip_prefix("sidebar ").and_then(|v| v.parse::<f32>().ok()) {
+            s.sidebar = Some(v).filter(|v| v.is_finite() && *v > 0.0);
             continue;
         }
         let Some((head, dir)) = line.split_once(' ') else {
@@ -168,21 +178,23 @@ mod tests {
             shown: [1, 0],
             active: 1,
             split: 0.625,
+            sidebar: Some(260.0),
             icons: [None, Some(true)],
         };
         assert_eq!(
             format(&s),
-            "L /home/a\nL* /tmp/with space\nR* /\nactive R\nsplit 0.625\nicons R\n"
+            "L /home/a\nL* /tmp/with space\nR* /\nactive R\nsplit 0.625\nsidebar 260\nicons R\n"
         );
         assert_eq!(parse(&format(&s)), Some(s));
     }
 
     #[test]
     fn bad_lines_are_skipped() {
-        let s = parse("X /a\nL relative\nL* /a\n\nR /b\n").expect("parsed");
+        let s = parse("X /a\nsidebar inf\nL relative\nL* /a\n\nR /b\n").expect("parsed");
         assert_eq!(s.tabs, [vec![PathBuf::from("/a")], vec![PathBuf::from("/b")]]);
         assert_eq!(s.shown, [0, 0]);
         assert_eq!(s.active, 0);
+        assert_eq!(s.sidebar, None);
         assert_eq!(parse("L /a\n"), None);
     }
 }

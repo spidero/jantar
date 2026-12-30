@@ -3131,17 +3131,32 @@ pub fn size(lang: Lang, bytes: u64) -> String {
     } else {
         format!("{v:.0}")
     };
-    let text = if lang == Lang::En {
+    format!("{} {}", decimal(lang, text), UNITS[unit])
+}
+
+/// `part` of the whole with one decimal: "50.0%", "50,0%".
+pub fn percent(lang: Lang, part: f32) -> String {
+    format!("{}%", decimal(lang, format!("{:.1}", part * 100.0)))
+}
+
+/// A number written with a point, with the decimal comma where the language has one.
+fn decimal(lang: Lang, text: String) -> String {
+    if lang == Lang::En {
         text
     } else {
         text.replace('.', ",")
-    };
-    format!("{text} {}", UNITS[unit])
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percents() {
+        assert_eq!(percent(Lang::Pl, 0.5), "50,0%");
+        assert_eq!(percent(Lang::En, 0.6237), "62.4%");
+    }
 
     #[test]
     fn sizes() {
