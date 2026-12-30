@@ -227,7 +227,7 @@ Memory and CPU use of a whole session at idle, compared with other desktops.
 | Desktop | Memory used | Session PSS | Processes | Idle CPU |
 |---|---|---|---|---|
 | console only (baseline) | 404 MB | 9 MB | 3 | 0.06% |
-| **Jantar 0.16** (labwc, pixman renderer) | 461 MB | 78 MB | 15 | 0.01% |
+| **Jantar 0.17** (labwc, pixman renderer) | 453 MB | 78 MB | 15 | 0.01% |
 | Fluxbox 1.3.7 (Xorg) | 440 MB | 122 MB | 6 | 0.09% |
 | Xfce 4.20 | 587 MB | 261 MB | 30 | 0.03% |
 | MATE 1.26 (core) | 581 MB | 275 MB | 32 | 0.11% |
@@ -235,11 +235,11 @@ Memory and CPU use of a whole session at idle, compared with other desktops.
 | GNOME 50 (core, Wayland) | 1003 MB | 624 MB | 68 | 0.15% |
 | KDE Plasma 6 (Wayland) | 1079 MB | 832 MB | 38 | 0.03% |
 
-How it was measured (2026-12-06; GNOME on 2026-12-26, Jantar 0.16 on 2026-12-28):
+How it was measured (2026-12-06; GNOME on 2026-12-26, Jantar 0.17 on 2026-12-30):
 
 - **Machine:** the same virtual machine for all (Ubuntu 26.04, 2 cores, 4 GB RAM, 1280x800, no GPU), each
   desktop started from the console without a login manager, measured after 90 s of idle.
-- **Jantar's session** (the packages built before the 0.16 release): wallpaper, desktop icons, the panel and jantar-term
+- **Jantar's session** (the packages built before the 0.17 release): wallpaper, desktop icons, the panel and jantar-term
   (minimized). jantar-shell takes 13 MB, jantar-term 8 MB, the compositor (labwc) 24 MB and the polkit agent,
   which the other desktops run too, 14 MB. Without a GPU the session picks the pixman renderer by itself.
 - **Fluxbox:** the window manager with its toolbar only.
