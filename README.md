@@ -169,6 +169,11 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
 </tr>
 <tr><td align="center">Calendar</td><td align="center">Notifications</td></tr>
 <tr>
+<td><img src="docs/screenshots/menu-search.png" alt="The application menu with a word typed: a program, an open window and files with that word in the name"></td>
+<td><img src="docs/screenshots/amber-icons.png" alt="Amber, the file manager: pictures as icons with thumbnails in the left panel"></td>
+</tr>
+<tr><td align="center">Search in the menu: programs, open windows, files</td><td align="center">Amber: icons with thumbnails</td></tr>
+<tr>
 <td><img src="docs/screenshots/settings-gradient.png" alt="Settings: a gradient wallpaper, its colors, shape and direction"></td>
 <td><img src="docs/screenshots/appearance.png" alt="Settings: color schemes and the accent color on the Appearance page"></td>
 </tr>
