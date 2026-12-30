@@ -6,6 +6,8 @@
 # - SDDM logs the live user straight into the Jantar session (0085-sddm left the session out);
 # - the live user's jantar.toml never locks the screen (the live user has no password of
 #   their own: "live");
+# - the weather and the sensors as tiles in the desktop's top right corner; the weather's
+#   city is estimated from the internet address (by GeoJS), or it is Warsaw;
 # - an "Install Jantar" icon on the desktop, instead of the one of calamares-settings-debian.
 
 . /usr/lib/live/config.sh
@@ -54,6 +56,28 @@ version = 1
 lock_after = 0
 lock_before_sleep = false
 CONF
+        if [ -d /usr/share/jantar-live/jantar/plugins ]; then
+            mkdir -p "$home/.local/share/jantar"
+            cp -r /usr/share/jantar-live/jantar/plugins "$home/.local/share/jantar/"
+            chown -R "${LIVE_USERNAME}:" "$home/.local"
+            # x is past every monitor's edge: Jantar keeps a tile inside the screen, so
+            # they stand at its right whatever the resolution is.
+            cat >>"$home/.config/jantar/jantar.toml" <<CONF
+
+[plugins.weather]
+city = "auto"
+
+[[desktop.tiles]]
+plugin = "weather"
+x = 9999
+y = 16
+
+[[desktop.tiles]]
+plugin = "sensors"
+x = 9999
+y = 172
+CONF
+        fi
     fi
     cat >"$desktop/install-jantar.desktop" <<CONF
 [Desktop Entry]

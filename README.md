@@ -61,7 +61,9 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   "Properties" with the file's type, size and date and the program that opens its type (changed there for good).
   Files drag both ways between the desktop and other programs (file managers, browsers, editors):
   on the same disk they move, from another disk they are copied.
-- **Panel:** the application menu with search and categories, pinned programs, the window list, the system
+- **Panel:** the application menu with categories and a search that also finds open windows and
+  calculates (`12*7`, `100+23%`; Enter copies the result) and finds files in your home folder by name (no index, nothing
+  runs in the background; Enter opens the file, the right button its folder; can be turned off), pinned programs, the window list, the system
   tray, volume (a slider popup on click, with the screen brightness on laptops; mute with the middle button; the volume and brightness keys show the level on screen), network (a click lists the Wi-Fi networks: connect, enter a password, disconnect, Wi-Fi on and off; and the VPN connections: on and off, connect automatically, remove, and a WireGuard file added with "Add from file…"), Bluetooth (a click searches and lists the devices: pair and connect, disconnect, forget; it shows only when the computer has Bluetooth), battery with power profiles, and a clock with a calendar.
 - **Screenshots:** Print takes the whole screen. Shift+Print freezes every monitor and opens an editor on it,
   like Flameshot's: drag an area (it can start on one monitor and end on another; a click takes a monitor), drag its
@@ -78,12 +80,19 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   manager): a question before anything is overwritten, a progress bar, then the stick is read back and compared
   (can be skipped); images that would not start anything from a stick (Windows ISOs, for one) are refused.
 - **Amber, the file manager:** two panels side by side with Total Commander's keys (F3 view, F4 edit, F5 copy,
-  F6 move, F7 new folder, F8 to the Trash, F10 quit, asking first unless told not to), tabs, a **sidebar**
+  F6 move, Shift+F6 rename, F7 new folder, F8 to the Trash, F10 the menu; Ctrl+Q quits, asking first unless told not
+  to), each of which can be changed (Help, Change shortcuts…), tabs, a **sidebar**
   (Ctrl+B) with the home folder and its usual folders, the Trash, plugged-in drives and favourites, and below
   them the type, size, permissions and owner of the file under the cursor (plugins add more: a song's tags, a
   PDF's pages, a photo's camera, a film's codecs), places and drives also in a menu (Alt+F1), favourite folders (Ctrl+D), finding
-  files by name and text (Alt+F7), renaming many at once (Ctrl+M), permissions (Alt+A), the clipboard shared with
-  other programs and dragging both ways. **Archives built in**: zip and tar open like folders (7z and RAR through
+  files by name, text, size and date, also with regular expressions (Alt+F7), renaming many at once with find and
+  replace (Ctrl+M), permissions (Alt+A), the clipboard shared with
+  other programs and dragging both ways. Space marks a folder and counts its size, Ctrl+S filters the list
+  as you type, Alt+T opens a terminal there, Shift+F4 makes an empty file, and Checksums… compares a download
+  with its MD5, SHA-1, SHA-256 or SHA-512 sum. Copies keep tags and access lists.
+  **Icons with thumbnails** instead of the list (Alt+I), kept where other programs look for them too, made only for
+  what is on the screen and never for servers. **Two files compared** side by side, text line by line, anything else
+  in hex; the viewer (F3) reads Windows and DOS encodings and shows hex. **Archives built in**: zip and tar open like folders (7z and RAR through
   the system's programs), files are taken out, added and deleted, and folders packed and unpacked. **Synchronize
   folders** compares the two panels and copies what you choose, never deleting anything. The path line can be
   typed in, with folders and recent places offered, and its folders are links. Columns are made wider or
@@ -113,7 +122,7 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   (Breeze at 24 pixels by default) for the desktop and every program.
 - **Remote desktop**: your screen over VNC, in a package of its own (`jantar-remote`) that nothing installs for
   you: [off until you turn it on](docs/plugins.md#remote-desktop-a-package-of-its-own), through SSH by default.
-- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet and a time server of your own, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, plugins, the file manager, the kiosk and accessibility.
+- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet and a time server of your own, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, printers, default applications, autostart, sets of programs (Debian and Ubuntu), plugins, the file manager, the kiosk, accessibility and a copy of the whole desktop in one file.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.
 - **Screensaver:** instead of a black screen, the wallpaper blurred and dimmed with the time and the date,
@@ -159,6 +168,11 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
 <td><img src="docs/screenshots/tray-notifications.png" alt="Two notifications in the top right corner"></td>
 </tr>
 <tr><td align="center">Calendar</td><td align="center">Notifications</td></tr>
+<tr>
+<td><img src="docs/screenshots/menu-search.png" alt="The application menu with a word typed: a program, an open window and files with that word in the name"></td>
+<td><img src="docs/screenshots/amber-icons.png" alt="Amber, the file manager: pictures as icons with thumbnails in the left panel"></td>
+</tr>
+<tr><td align="center">Search in the menu: programs, open windows, files</td><td align="center">Amber: icons with thumbnails</td></tr>
 <tr>
 <td><img src="docs/screenshots/settings-gradient.png" alt="Settings: a gradient wallpaper, its colors, shape and direction"></td>
 <td><img src="docs/screenshots/appearance.png" alt="Settings: color schemes and the accent color on the Appearance page"></td>
@@ -213,7 +227,7 @@ Memory and CPU use of a whole session at idle, compared with other desktops.
 | Desktop | Memory used | Session PSS | Processes | Idle CPU |
 |---|---|---|---|---|
 | console only (baseline) | 404 MB | 9 MB | 3 | 0.06% |
-| **Jantar 0.16** (labwc, pixman renderer) | 461 MB | 78 MB | 15 | 0.01% |
+| **Jantar 0.17** (labwc, pixman renderer) | 453 MB | 78 MB | 15 | 0.01% |
 | Fluxbox 1.3.7 (Xorg) | 440 MB | 122 MB | 6 | 0.09% |
 | Xfce 4.20 | 587 MB | 261 MB | 30 | 0.03% |
 | MATE 1.26 (core) | 581 MB | 275 MB | 32 | 0.11% |
@@ -221,11 +235,11 @@ Memory and CPU use of a whole session at idle, compared with other desktops.
 | GNOME 50 (core, Wayland) | 1003 MB | 624 MB | 68 | 0.15% |
 | KDE Plasma 6 (Wayland) | 1079 MB | 832 MB | 38 | 0.03% |
 
-How it was measured (2026-12-06; GNOME on 2026-12-26, Jantar 0.16 on 2026-12-28):
+How it was measured (2026-12-06; GNOME on 2026-12-26, Jantar 0.17 on 2026-12-30):
 
 - **Machine:** the same virtual machine for all (Ubuntu 26.04, 2 cores, 4 GB RAM, 1280x800, no GPU), each
   desktop started from the console without a login manager, measured after 90 s of idle.
-- **Jantar's session** (the packages built before the 0.16 release): wallpaper, desktop icons, the panel and jantar-term
+- **Jantar's session** (the packages built before the 0.17 release): wallpaper, desktop icons, the panel and jantar-term
   (minimized). jantar-shell takes 13 MB, jantar-term 8 MB, the compositor (labwc) 24 MB and the polkit agent,
   which the other desktops run too, 14 MB. Without a GPU the session picks the pixman renderer by itself.
 - **Fluxbox:** the window manager with its toolbar only.
@@ -289,7 +303,8 @@ sudo mount /dev/sdX4 /mnt && echo '/ union' | sudo tee /mnt/persistence.conf && 
 
 The installer asks which sets of programs to add: office, games, multimedia, programming or
 security, any number of them. They are downloaded while the system installs; without a network it is
-installed anyway and offers them later. On an installed Debian or Ubuntu with Jantar's apt repository:
+installed anyway and offers them later. On an installed Debian or Ubuntu the same sets are on the settings'
+**Program sets** page, or in a terminal (from Jantar's apt repository):
 
 ```
 sudo apt install jantar-metapackage-installer
@@ -328,6 +343,12 @@ Its colors, the dimming and an optional picture are in `/usr/share/sddm/themes/j
 | Super+Space | labwc's menu |
 | Alt+F2 | run a program: type its name or a command |
 | Alt+Tab, Alt+F4, Super+A, Super+arrows | switch, close, maximize and snap windows |
+| Super+Ctrl+←/↓/→ | the window to the left, middle or right third of the screen |
+| Super+Shift+←/→ | the window to the left or right two thirds |
+
+**Window zones:** take a window by its title bar, hold Super (or Ctrl, Alt, Shift) and drop it on the zone that lights up:
+a third, two thirds or a quarter of the screen. Which zones there are is set on the settings' **Appearance** page
+(`[windows] zones` in `jantar.toml`).
 
 Every shortcut can be changed, turned off or added (a key that runs a command, one of Jantar's
 actions or an installed program, chosen from a list) on the settings' **Keyboard shortcuts** page, or in `[keys]` of `jantar.toml`.
@@ -433,6 +454,21 @@ jantar-shell msg screensaver-edit  # show it to drag its panels with the mouse
 jantar-shell msg version
 jantar-shell msg quit
 ```
+
+### A copy of the desktop
+
+The settings' **Desktop copy** page writes the whole desktop to one file, `jantar-<date>.tar.gz`: the settings, your plugins
+with their data, the wallpaper picture and a list of the installed programs. Bring it back there, on this computer or another
+one; the programs that are missing come with a command to install them. The same without a window:
+
+```sh
+jantar-settings --export ~/Documents
+jantar-settings --import ~/Documents/jantar-2026-12-28.tar.gz
+```
+
+Passwords and keys found in the settings are left out; commands you typed and the plugins' data are copied as they are. What
+was there before a restore is saved in `~/.local/state/jantar` first. Restore only files of your own: the plugins and commands in
+them run on your computer. The kiosk mode is never turned on by a copy.
 
 ## Contributing and support
 

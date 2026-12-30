@@ -4,10 +4,11 @@
 # session of its own so the tray and the notifications show only the demo's):
 # docs/screenshots/desktop.png (the pointer on the pinned programs: they grow),
 # plugins.png (the panel's right end with a command's output and the cpu plugin),
-# panel.png (a close-up of the panel), terminal.png, menu.png, calendar.png,
+# panel.png (a close-up of the panel), terminal.png, menu.png, menu-search.png (a word typed:
+# programs, an open window, files), calendar.png,
 # tray-notifications.png (notifications), panel-edit.png, desktop-select.png, desktop-rename.png,
 # screenshot-editor.png (Shift+Print's editor, marked up), terminal-quake.png, settings.png, appearance.png, settings-desktops.png, settings-terminal.png,
-# amber.png (the file manager, two panels), settings-autostart.png, settings-accessibility.png, settings-kiosk.png, settings-gradient.png, tiles.png, settings-plugins.png, screensaver.png, screensaver-aquarium.png
+# amber.png (the file manager, two panels), amber-icons.png (icons with thumbnails), settings-autostart.png, settings-accessibility.png, settings-kiosk.png, settings-gradient.png, tiles.png, settings-plugins.png, screensaver.png, screensaver-aquarium.png
 # (with the catalog's plugins from ../jantar-plugins), lock.png and network.png (the network
 # popup with Wi-Fi and VPN, from a stand-in NetworkManager: tools/scenarios/fake-nm.py, a
 # second run). Needs dbus-run-session, notify-send and python3-gi.
@@ -40,6 +41,10 @@ if [[ -z ${RESULT:-} ]]; then
     for i in 1 2 3 4 5 6; do head -c $((900000 + i * 77000)) /dev/zero >"$H/Pictures/Holidays/IMG_20$((40 + i)).jpg"; done
     head -c 3100000 /dev/zero >"$H/Pictures/Mountains.webp"
     (cd "$H/Documents" && zip -q "$H/Downloads/photos.zip" todo.txt)
+    # What the menu's search finds, and real pictures for Amber's thumbnails.
+    mkdir -p "$H/Documents/Photo album"
+    mkdir -p "$H/Pictures/Photos to print"
+    for f in "$(dirname "$WALL")"/*.webp; do cp "$f" "$H/Pictures/Photos to print/"; done
     touch -d '2026-12-14 18:20' "$H"/*/* "$H"/Pictures/Holidays/*
     touch -d '2026-12-18 09:41' "$H"/* "$H/Pictures/Holidays"
     # The wallpaper under a neutral path (the settings show it).
@@ -133,7 +138,8 @@ SH
         XDG_CONFIG_DIRS=$SCRATCH/xdg PATH=$SCRATCH/bin:$PATH JANTAR_LABWC_SHIPPED=$ROOT/tools/labwc JANTAR_LABWC_DIR=$SCRATCH/labwc
     # labwc's config as the session makes it (its desktops show on the panel's switcher).
     "$ROOT/target/release/jantar-shell" labwc-config >/dev/null || exit 1
-    dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --wait 3 --timeout 120 \
+    # The demo's home folder: the menu's search looks for files in it.
+    HOME=$H dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --wait 3 --timeout 150 \
         --labwc "$SCRATCH/labwc" --script "$ROOT/tools/screenshots.sh"
     # The network popup: a stand-in NetworkManager on a bus of its own, given to the shell
     # as the system bus (so no real network's name shows).
@@ -218,6 +224,19 @@ else
 fi
 $TI key Shift_L sleep 400 key Escape sleep 400 >>"$D/ti.log" 2>&1
 
+# Its search: a word that a program, an open window and files have in their names.
+PHOTOS="$HOME_DEMO/Pictures/Photos to print"
+HOME=$HOME_DEMO demo-sandbox "$REL/jantar-amber" "$PHOTOS" "$HOME_DEMO" >>"$D/amber.log" 2>&1 &
+AP=$!
+sleep 1.5
+$TI move "${lx:-60}" 700 sleep 200 click left sleep 700 key Shift_L sleep 400 type photo sleep 1500 >>"$D/ti.log" 2>&1
+shot "$OUT/menu-search.png"
+$TI key Shift_L sleep 400 key Escape sleep 300 key Escape sleep 300 >>"$D/ti.log" 2>&1
+kill "$AP" 2>/dev/null
+wait "$AP" 2>/dev/null
+pkill -f -- "$PHOTOS" 2>/dev/null
+sleep 0.4
+
 # The calendar under the clock.
 cx=$(widget_x clock)
 $TI move "${cx:-1200}" 700 sleep 200 click left sleep 800 >>"$D/ti.log" 2>&1
@@ -278,6 +297,16 @@ shot "$OUT/amber.png"
 kill "$AP" 2>/dev/null
 wait "$AP" 2>/dev/null
 pkill -f -- "$HOME_DEMO/Pictures/Holidays" 2>/dev/null
+sleep 0.5
+# Icons with thumbnails (Alt+I).
+HOME=$HOME_DEMO demo-sandbox "$REL/jantar-amber" "$PHOTOS" "$HOME_DEMO" >>"$D/amber.log" 2>&1 &
+AP=$!
+sleep 2
+$TI key Shift_L sleep 400 key alt+i sleep 2500 key Right sleep 400 >>"$D/ti.log" 2>&1
+shot "$OUT/amber-icons.png"
+kill "$AP" 2>/dev/null
+wait "$AP" 2>/dev/null
+pkill -f -- "$PHOTOS" 2>/dev/null
 sleep 0.5
 
 # Settings pages.

@@ -13,6 +13,7 @@ mod kiosk;
 mod locale;
 pub mod plugin_manifest;
 mod schema;
+pub mod secrets;
 mod term_schemes;
 pub mod time;
 mod values;

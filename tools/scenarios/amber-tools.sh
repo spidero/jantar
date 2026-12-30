@@ -27,7 +27,7 @@ length = "100%"
 widgets = ["launcher", "spacer", "clock"]
 [amber]
 sidebar = false         # the clicks below are measured without it
-confirm_quit = false    # F10 quits at once
+confirm_quit = false    # Ctrl+Q quits at once
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     H=$SCRATCH/home
@@ -112,15 +112,14 @@ keys key Escape sleep 200
 # From the home folder: *.txt containing "mleko" (case ignored), also in subfolders.
 keys key Tab sleep 200 key alt+F7 sleep 300 key ctrl+u type "*.txt" sleep 200
 shot "$D/amber-tools-3-search.png"
-keys key Return sleep 300 type "mleko" key Return sleep 1500
+keys key Tab type "mleko" key Return sleep 1500
 check "search finds 3 files" 'grep -q "search: 3 found" "$D/amber-tools.log"'
 shot "$D/amber-tools-4-results.png"
 # F5 on a result copies it from its own folder.
 keys key F5 sleep 300 key Return sleep 1200
 check "F5 copies a result" '[[ -f $H/Kopie/lista.txt && -f $H/Dokumenty/lista.txt ]]'
 # Backspace leaves the results; a search finding nothing says so.
-keys key BackSpace sleep 300 key alt+F7 sleep 300 key ctrl+u type "*.xyz" key Return sleep 300 \
-    key Return sleep 1000
+keys key BackSpace sleep 300 key alt+F7 sleep 300 key ctrl+u type "*.xyz" key Return sleep 1000
 check "nothing found" 'grep -q "search: 0 found" "$D/amber-tools.log"'
 shot "$D/amber-tools-5-nothing.png"
 keys key Return sleep 300
@@ -136,9 +135,9 @@ shot "$D/amber-tools-6-favourites.png"
 keys key Return sleep 500 key ctrl+d sleep 300 key Down sleep 100 key Return sleep 600
 check "Ctrl+D removes it again" 'grep -qE "^favourites = \[ *\]" "$TOML"'
 
-# --- Permissions (File, Change permissions: the last item before Quit) ---
+# --- Permissions (File, Change permissions: above Checksums, which only files have, and Quit) ---
 chmod 644 "$H/Dokumenty/inna.txt"
-perms() { keys key F9 sleep 300 key Up sleep 100 key Up sleep 100 key Return sleep 400 "$@"; }
+perms() { keys key F9 sleep 300 key Up sleep 100 key Up sleep 100 key Up sleep 100 key Return sleep 400 "$@"; }
 to inna
 perms key ctrl+u type "u+x,go-r" sleep 300
 shot "$D/amber-tools-7-perms.png"
@@ -150,7 +149,7 @@ check "a wrong mode changes nothing" '[[ $(stat -c %a "$H/Dokumenty/inna.txt") =
 # A folder with what it holds (Ctrl+Space ticks the box).
 keys key BackSpace sleep 400
 to Kopie
-perms key ctrl+u type "go-rwx" key ctrl+space sleep 200 key Return sleep 600
+keys key F9 sleep 300 key Up sleep 100 key Up sleep 100 key Return sleep 400 key ctrl+u type "go-rwx" key ctrl+space sleep 200 key Return sleep 600
 check "go-rwx inside a folder" \
     '[[ $(stat -c %a "$H/Kopie") == 700 && -z $(find "$H/Kopie" -perm /077) && -n $(ls "$H/Kopie") ]]'
 
@@ -166,7 +165,7 @@ keys key Return sleep 600
 check "Ctrl+M renames all" \
     '[[ $(ls "$H/Kopie" | grep -cE "^plik-[0-9]\.") == "$before" && -f $H/Kopie/plik-1.txt ]]'
 
-keys key F10 sleep 500
+keys key ctrl+q sleep 500
 sleep 0.5
 check "amber closed" '! kill -0 $A 2>/dev/null'
 check "no warnings" '! grep -q "WARN" "$D/amber-tools.log"'

@@ -320,6 +320,8 @@ pub struct Shell {
     running: bool,
     /// Decodes wallpaper images off the event loop.
     loader: Loader,
+    /// Where the application menu's file search answers.
+    files_tx: channel::Sender<crate::filesearch::Answer>,
     /// The running slideshows: the common one (key None) in `wallpaper.mode = "slideshow"`
     /// and one for each monitor with its own slideshow, each with the timer advancing it.
     slideshows: Vec<Show>,
@@ -465,6 +467,15 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the network thread: {e}")))?;
     network::watch(net_tx);
+    let (files_tx, files_rx) = channel::channel::<crate::filesearch::Answer>();
+    event_loop
+        .handle()
+        .insert_source(files_rx, |event, _, shell: &mut Shell| {
+            if let channel::Event::Msg(answer) = event {
+                shell.files_found(answer);
+            }
+        })
+        .map_err(|e| StartError(format!("cannot watch the file search: {e}")))?;
     let (bat_tx, bat_rx) = channel::channel::<battery::BatState>();
     event_loop
         .handle()
@@ -704,6 +715,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         reload_pending: false,
         running: true,
         loader: Loader::new(done_tx),
+        files_tx,
         slideshows: Vec::new(),
         desktop,
         tiles,
@@ -2811,7 +2823,39 @@ impl Shell {
             serial: self.last_press,
             scale120: entry.wallpaper.scale120(),
         };
-        self.app_menu = AppMenu::open(&self.globals, &self.qh, place, self.apps.clone(), self.lang);
+        let windows = self
+            .toplevels
+            .windows()
+            .filter(|w| !w.has_parent && !(w.title.is_empty() && w.app_id.is_empty()))
+            .map(|w| {
+                let app = jantar_xdg::apps::find_by_app_id(&self.apps, &w.app_id)
+                    .map_or(w.app_id.as_str(), |a| a.entry.name.as_str());
+                appmenu::OpenWindow {
+                    key: w.key,
+                    title: if w.title.is_empty() { app } else { &w.title }.to_owned(),
+                    app: app.to_owned(),
+                    icon: self.task_apps.get(&w.app_id).and_then(|t| t.1.clone()),
+                }
+            })
+            .collect();
+        let finder = self
+            .config
+            .panel
+            .widget
+            .launcher
+            .files
+            .then(|| std::env::var_os("HOME").map(PathBuf::from))
+            .flatten()
+            .and_then(|home| crate::filesearch::Finder::start(home, self.files_tx.clone()));
+        self.app_menu = AppMenu::open(
+            &self.globals,
+            &self.qh,
+            place,
+            self.apps.clone(),
+            windows,
+            finder,
+            self.lang,
+        );
         let open = self.app_menu.is_some();
         if let Some(panel) = self.outputs.get_mut(&output).and_then(|e| e.panel.as_mut()) {
             panel.set_keyboard(open);
@@ -2823,6 +2867,13 @@ impl Shell {
         if let Some(menu) = &self.app_menu {
             let words = format!("{}. {}", tr(self.lang, Msg::SpeakMenu), menu.spoken());
             self.say(crate::speech::Kind::Now, &words);
+        }
+    }
+
+    fn files_found(&mut self, answer: crate::filesearch::Answer) {
+        if let Some(menu) = &mut self.app_menu {
+            let icons = self.desktop.icons_mut();
+            menu.found(&self.globals, &mut self.text, &self.config.theme, icons, answer);
         }
     }
 
@@ -3090,6 +3141,21 @@ impl Shell {
             appmenu::Event::Launch(app) => {
                 self.close_app_menu();
                 self.launch(&app);
+            }
+            appmenu::Event::Window(key) => {
+                self.close_app_menu();
+                log::debug!("application menu: window {key}");
+                self.toplevels
+                    .act(key, crate::toplevels::Action::Activate, self.seat.as_ref());
+            }
+            appmenu::Event::Copy(text) => {
+                self.close_app_menu();
+                log::debug!("application menu: result copied");
+                self.clipboard.offer(&text, &self.qh);
+            }
+            appmenu::Event::File(path) => {
+                self.close_app_menu();
+                self.open_item(&desktop::Open::Path(path));
             }
             appmenu::Event::ItemMenu(app, at) => self.open_app_item_menu(&app.id, ItemMenuOn::AppMenu(at)),
             appmenu::Event::Session(action) => {

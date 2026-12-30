@@ -160,6 +160,30 @@ fn centered(pm: &mut Pixmap, text: &mut Text, s: &str, style: &Style, cx: f32, y
     h
 }
 
+/// `centered` straight over the backdrop, with a soft shadow: the picture may be light there.
+fn over(pm: &mut Pixmap, text: &mut Text, s: &str, style: &Style, cx: f32, y: f32, scale: f32) -> u32 {
+    let off = (1.5 * scale).round().max(1.0);
+    let shadow = Style {
+        color: Color {
+            a: 90,
+            ..Color::rgb(0, 0, 0)
+        },
+        ..*style
+    };
+    centered(pm, text, s, &shadow, cx + off, y + off);
+    centered(pm, text, s, style, cx, y)
+}
+
+/// The color of the text over the backdrop, which is always dark: the theme's text, or in a
+/// light theme (dark text) a warm white.
+fn on_backdrop(theme: &Theme) -> Color {
+    if theme.foreground.luminance() > 0.5 {
+        theme.foreground
+    } else {
+        Color::rgb(0xff, 0xf8, 0xee)
+    }
+}
+
 /// Draw the clock and the field over `pm` (which holds the backdrop).
 pub fn view(pm: &mut Pixmap, text: &mut Text, v: &View) {
     let s = v.scale;
@@ -173,20 +197,21 @@ pub fn view(pm: &mut Pixmap, text: &mut Text, v: &View) {
         px: px * s,
         color,
     };
+    let clear = on_backdrop(v.theme);
     let dim = Color {
-        a: (f32::from(fg.a) * 0.7) as u8,
-        ..fg
+        a: (f32::from(clear.a) * 0.85) as u8,
+        ..clear
     };
 
     // The time, large, a little above the middle; the date under it.
     let mut y = h * 0.5 - 190.0 * s;
-    y += centered(pm, text, v.time, &style(96.0, fg), cx, y) as f32;
-    centered(pm, text, v.date, &style(20.0, dim), cx, y + 4.0 * s);
+    y += over(pm, text, v.time, &style(96.0, clear), cx, y, s) as f32;
+    over(pm, text, v.date, &style(20.0, dim), cx, y + 4.0 * s, s);
 
     // The user and the field.
     let (bw, bh) = (360.0 * s, 52.0 * s);
     let (bx, by) = (cx - bw / 2.0, h * 0.5 + 30.0 * s);
-    centered(pm, text, v.user, &style(16.0, dim), cx, by - 32.0 * s);
+    over(pm, text, v.user, &style(16.0, dim), cx, by - 32.0 * s, s);
     if let Some(path) = rounded(bx, by, bw, bh, bh / 2.0) {
         let bg = v.theme.background;
         pm.fill_path(
@@ -237,13 +262,15 @@ pub fn view(pm: &mut Pixmap, text: &mut Text, v: &View) {
         }
     }
     if v.field == Field::Wrong {
-        centered(
+        // The field's edge takes the accent; the words must read on any wallpaper.
+        over(
             pm,
             text,
             tr(v.lang, Msg::Wrong),
-            &style(15.0, accent),
+            &style(15.0, clear),
             cx,
             by + bh + 14.0 * s,
+            s,
         );
     }
 }
@@ -251,6 +278,25 @@ pub fn view(pm: &mut Pixmap, text: &mut Text, v: &View) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_over_the_backdrop_reads_in_every_scheme() {
+        // The plain color wallpaper, darkened as `backdrop` does.
+        for scheme in ["light", "jantar", "dark", "contrast"] {
+            let toml = format!("version = 1\n[theme]\nscheme = \"{scheme}\"\n");
+            let theme = jantar_config::parse(&toml).expect(scheme).config.theme;
+            let half = |c: u8| (f32::from(c) * DARKEN) as u8;
+            for wall in [
+                Color::rgb(0x3b, 0x2c, 0x20),
+                Color::rgb(0, 0, 0),
+                Color::rgb(200, 200, 200),
+            ] {
+                let back = Color::rgb(half(wall.r), half(wall.g), half(wall.b));
+                let contrast = on_backdrop(&theme).contrast(back);
+                assert!(contrast >= 4.5, "{scheme} on {back}: {contrast}");
+            }
+        }
+    }
 
     #[test]
     fn the_backdrop_covers_the_screen_and_is_darker() {

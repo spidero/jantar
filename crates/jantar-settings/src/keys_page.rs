@@ -389,6 +389,11 @@ impl KeysPage {
                 "snap-right",
                 "snap-up",
                 "snap-down",
+                "third-left",
+                "third-center",
+                "third-right",
+                "two-thirds-left",
+                "two-thirds-right",
             ]
             .into_iter()
             .map(action),
@@ -622,6 +627,11 @@ fn action_label(id: &str, lang: Lang) -> &'static str {
         "snap-right" => Msg::KeySnapRight,
         "snap-up" => Msg::KeySnapUp,
         "snap-down" => Msg::KeySnapDown,
+        "third-left" => Msg::KeyThirdLeft,
+        "third-center" => Msg::KeyThirdCenter,
+        "third-right" => Msg::KeyThirdRight,
+        "two-thirds-left" => Msg::KeyTwoThirdsLeft,
+        "two-thirds-right" => Msg::KeyTwoThirdsRight,
         "magnifier" => Msg::KeyMagnifier,
         "zoom-in" => Msg::KeyZoomIn,
         "zoom-out" => Msg::KeyZoomOut,

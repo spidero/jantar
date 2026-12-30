@@ -12,7 +12,7 @@ use jantar_xdg::icons::Icons;
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 use super::basic::button_background;
-use super::plugin::IconTheme;
+use super::plugin::{IconColors, IconTheme};
 use crate::tray::{Icon, TrayItem};
 
 pub type Items = Rc<RefCell<Vec<TrayItem>>>;
@@ -20,8 +20,9 @@ pub type Items = Rc<RefCell<Vec<TrayItem>>>;
 pub struct Tray {
     items: Items,
     icons: IconTheme,
-    /// Rendered icons by item: what they were made from, their size and the pixmap.
-    cache: HashMap<String, (Icon, u32, Option<Pixmap>)>,
+    /// Rendered icons by item: what they were made from, their size, the colors (text,
+    /// panel) and the pixmap.
+    cache: HashMap<String, (Icon, u32, IconColors, Option<Pixmap>)>,
     hovered: Option<usize>,
     pressed: Option<usize>,
 }
@@ -55,11 +56,11 @@ impl Tray {
         (i >= 0.0 && (i as usize) < self.items.borrow().len()).then_some(i as usize)
     }
 
-    fn icon(&mut self, item: &TrayItem, px: u32) -> Option<&Pixmap> {
+    fn icon(&mut self, item: &TrayItem, px: u32, on: IconColors) -> Option<&Pixmap> {
         let stale = self
             .cache
             .get(&item.key)
-            .is_none_or(|(icon, size, _)| *icon != item.icon || *size != px);
+            .is_none_or(|(icon, size, c, _)| *icon != item.icon || *size != px || *c != on);
         if stale {
             let pm = match &item.icon {
                 Icon::None => None,
@@ -72,15 +73,16 @@ impl Tray {
                         .filter(|p| p.is_absolute() && p.is_file())
                         .or_else(|| icons.lookup(name, px, 1))
                         .or_else(|| file.clone());
-                    path.and_then(|p| jantar_xdg::icons::render(&p, px))
+                    path.and_then(|p| crate::render::icon_on(&p, px, on.0, on.1))
                 }
             };
             if pm.is_none() {
                 log::debug!("tray: no icon for {} ({:?})", item.key, short(&item.icon));
             }
-            self.cache.insert(item.key.clone(), (item.icon.clone(), px, pm));
+            self.cache
+                .insert(item.key.clone(), (item.icon.clone(), px, on, pm));
         }
-        self.cache.get(&item.key).and_then(|(_, _, p)| p.as_ref())
+        self.cache.get(&item.key).and_then(|(_, _, _, p)| p.as_ref())
     }
 }
 
@@ -122,7 +124,7 @@ impl Widget for Tray {
             if self.pressed == Some(i) || self.hovered == Some(i) {
                 button_background(ctx, pixmap, cell, if self.pressed == Some(i) { 110 } else { 56 });
             }
-            if let Some(pm) = self.icon(item, icon) {
+            if let Some(pm) = self.icon(item, icon, (ctx.theme.foreground, ctx.theme.background)) {
                 pixmap.draw_pixmap(
                     (cell.x + cell.w.saturating_sub(icon) / 2) as i32,
                     (cell.y + cell.h.saturating_sub(icon) / 2) as i32,

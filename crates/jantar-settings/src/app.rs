@@ -25,6 +25,7 @@ use crate::accent;
 use crate::accessibility_page::{self, AccessibilityPage};
 use crate::amber_page::{self, AmberPage};
 use crate::autostart_page::{self, AutostartPage};
+use crate::backup_page::{self, BackupPage};
 use crate::cursor_page::{self, CursorPage};
 use crate::datetime_page::{self, DateTime};
 use crate::defaults_page::{self, DefaultsPage};
@@ -40,6 +41,7 @@ use crate::notes_page::{self, NotesPage};
 use crate::panel_page::{self, PanelPage, Write};
 use crate::plugins_page::{self, PluginsPage};
 use crate::power_page::{self, PowerPage};
+use crate::sets_page::{self, SetsPage};
 use crate::term_page::{self, TermPage};
 use crate::thumbs::{self, Rgba};
 use crate::tr::{Msg, tr};
@@ -61,6 +63,9 @@ pub enum Page {
     Displays,
     NightLight,
     Kiosk,
+    Backup,
+    Printers,
+    Sets,
     Accessibility,
     Notifications,
     Panel,
@@ -111,6 +116,10 @@ pub struct App {
     power: PowerPage,
     night: NightPage,
     kiosk: KioskPage,
+    backup: BackupPage,
+    sets_page: SetsPage,
+    /// This system can have the sets of programs.
+    sets_here: bool,
     access: AccessibilityPage,
     notes: NotesPage,
     desktops: DesktopsPage,
@@ -225,6 +234,7 @@ enum Field {
 pub enum Message {
     Page(Page),
     About(crate::about_page::Message),
+    Printers(crate::printers_page::Message),
     Displays(displays_page::Message),
     Panel(panel_page::Message),
     Term(term_page::Message),
@@ -236,6 +246,8 @@ pub enum Message {
     Power(power_page::Message),
     Night(night_page::Message),
     Kiosk(kiosk_page::Message),
+    Backup(backup_page::Message),
+    Sets(sets_page::Message),
     Access(accessibility_page::Message),
     Notes(notes_page::Message),
     Desktops(desktops_page::Message),
@@ -393,6 +405,9 @@ impl App {
             power: PowerPage::default(),
             night: NightPage::default(),
             kiosk: KioskPage::default(),
+            backup: BackupPage::default(),
+            sets_page: SetsPage::default(),
+            sets_here: sets_page::supported(),
             access: AccessibilityPage::default(),
             notes: NotesPage::default(),
             desktops: DesktopsPage::default(),
@@ -550,6 +565,23 @@ impl App {
         )
     }
 
+    /// Another `jantar.toml` is in place: every page starts from it, only this one stays.
+    fn start_again(&mut self, config: Config) -> Task<Message> {
+        let doc = match ConfigDoc::load(self.doc.path()) {
+            Ok(d) => d,
+            Err(e) => {
+                self.status = Status::Error(e);
+                return Task::none();
+            }
+        };
+        let (mut app, task) = Self::boot(doc, config, self.lang, self.page, None);
+        app.backup = std::mem::take(&mut self.backup);
+        app.sets_page = std::mem::take(&mut self.sets_page);
+        app.saves = self.saves;
+        *self = app;
+        task
+    }
+
     fn write(&mut self, edit: impl FnOnce(&mut ConfigDoc)) {
         match self.doc.change(edit) {
             Ok(config) => {
@@ -612,6 +644,7 @@ impl App {
                 return Task::none();
             }
             Message::About(m) => crate::about_page::update(m),
+            Message::Printers(m) => crate::printers_page::update(m),
             Message::Page(page) => {
                 self.page = page;
                 // "Saved" belongs to the page it was made on.
@@ -649,6 +682,12 @@ impl App {
                         },
                         Message::Monitors,
                     );
+                }
+                if page == Page::Sets {
+                    return self
+                        .sets_page
+                        .load(lang, self.config.theme.accent)
+                        .map(Message::Sets);
                 }
                 if page == Page::Kiosk {
                     self.kiosk.load();
@@ -783,7 +822,7 @@ impl App {
                 }
             }
             Message::Windows(m) => {
-                if let Some(w) = self.windows.update(m) {
+                if let Some(w) = self.windows.update(m, &self.config) {
                     self.write(|d| w.apply(d));
                 }
             }
@@ -830,6 +869,20 @@ impl App {
                     // No "Saved" beside a question that is not answered yet.
                     None => self.status = Status::Idle,
                 }
+            }
+            Message::Sets(m) => {
+                return self
+                    .sets_page
+                    .update(m, lang, self.config.theme.accent)
+                    .map(Message::Sets);
+            }
+            Message::Backup(m) => {
+                let (task, restored) = self.backup.update(m, lang);
+                let task = task.map(Message::Backup);
+                if let Some(config) = restored {
+                    return Task::batch([task, self.start_again(config)]);
+                }
+                return task;
             }
             Message::Notes(m) => {
                 if let Some(w) = self.notes.update(m) {
@@ -1236,6 +1289,7 @@ impl App {
                 &[
                     (Page::DefaultApps, Msg::DefaultApps),
                     (Page::Autostart, Msg::Autostart),
+                    (Page::Sets, Msg::Sets),
                     (Page::Terminal, Msg::Terminal),
                     (Page::Amber, Msg::AmberPage),
                     (Page::Plugins, Msg::Plugins),
@@ -1247,6 +1301,8 @@ impl App {
                 &[
                     (Page::Accessibility, Msg::Access),
                     (Page::Clock, Msg::DateTime),
+                    (Page::Printers, Msg::Printers),
+                    (Page::Backup, Msg::Backup),
                     (Page::About, Msg::About),
                 ],
             ),
@@ -1259,6 +1315,9 @@ impl App {
                     .padding(iced::Padding::new(0.0).top(top).left(10.0)),
             );
             for &(page, label) in pages {
+                if page == Page::Sets && !self.sets_here {
+                    continue;
+                }
                 sidebar = sidebar.push(entry(page, label));
             }
         }
@@ -1288,6 +1347,8 @@ impl App {
             | Page::Power
             | Page::NightLight
             | Page::Kiosk
+            | Page::Backup
+            | Page::Sets
             | Page::Accessibility
             | Page::Notifications
             | Page::Desktops => {
@@ -1296,6 +1357,8 @@ impl App {
                     Page::NightLight => self.night.view(&self.config, self.lang).map(Message::Night),
                     Page::Accessibility => self.access.view(&self.config, self.lang).map(Message::Access),
                     Page::Kiosk => self.kiosk.view(&self.config, self.lang).map(Message::Kiosk),
+                    Page::Sets => self.sets_page.view(self.lang).map(Message::Sets),
+                    Page::Backup => self.backup.view(self.lang).map(Message::Backup),
                     Page::Notifications => self.notes.view(&self.config, self.lang).map(Message::Notes),
                     Page::Desktops => self.desktops.view(&self.config, self.lang).map(Message::Desktops),
                     Page::Keyboard => self.keyboard.view(&self.config, self.lang).map(Message::Keyboard),
@@ -1332,6 +1395,13 @@ impl App {
             .into(),
             Page::About => container(scrollable(
                 container(crate::about_page::view(self.lang).map(Message::About))
+                    .padding(24)
+                    .max_width(640),
+            ))
+            .height(Length::Fill)
+            .into(),
+            Page::Printers => container(scrollable(
+                container(crate::printers_page::view(self.lang).map(Message::Printers))
                     .padding(24)
                     .max_width(640),
             ))

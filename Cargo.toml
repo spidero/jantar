@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.16.0"
+version = "0.17.0"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -37,6 +37,13 @@ wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2", "bzip2", "xz"] }
 tar = { version = "0.4.47", default-features = false }
 flate2 = "1.1.11"
+# Search and renaming in amber.
+regex = { version = "1.13", default-features = false, features = ["std", "unicode-case", "unicode-perl", "perf-literal"] }
+# Thumbnails with their text chunks (image, which uses it too, does not give them).
+png = "0.18"
+md-5 = { version = "0.11.0", default-features = false }
+sha1 = { version = "0.11.0", default-features = false }
+sha2 = { version = "0.11.3", default-features = false }
 bzip2 = "0.6.1"
 lzma-rust2 = { version = "0.26.1", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
 ruzstd = "0.9.1"

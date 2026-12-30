@@ -633,17 +633,6 @@ fn clamp((x, y): (i32, i32), size: TileSize, area: Option<(i32, i32, i32, i32)>)
     )
 }
 
-/// Every pixel in color `c`, keeping its coverage.
-fn tint(img: &mut Pixmap, c: Color) {
-    for px in img.pixels_mut() {
-        let a = px.alpha();
-        let m = |v: u8| ((u16::from(v) * u16::from(a) + 127) / 255) as u8;
-        if let Some(p) = tiny_skia::PremultipliedColorU8::from_rgba(m(c.r), m(c.g), m(c.b), a) {
-            *px = p;
-        }
-    }
-}
-
 pub fn faded(c: Color, alpha: f32) -> Color {
     Color {
         a: (f32::from(c.a) * alpha) as u8,
@@ -705,16 +694,7 @@ pub fn paint_tile(
             let image = icon_theme
                 .get_or_insert_with(Icons::new)
                 .lookup_or_symbolic(name, px, 1)
-                .and_then(|p| {
-                    let mut img = jantar_xdg::icons::render(&p, px)?;
-                    // Symbolic icons are drawn dark, for light backgrounds: in the text's color.
-                    if p.file_stem()
-                        .is_some_and(|s| s.to_string_lossy().ends_with("-symbolic"))
-                    {
-                        tint(&mut img, ink);
-                    }
-                    Some(img)
-                });
+                .and_then(|p| render::icon_on(&p, px, ink, theme.background));
             *icon = Some((name.clone(), px, ink, image));
         }
         if let Some((_, _, _, Some(img))) = &*icon {

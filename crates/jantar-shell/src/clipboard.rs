@@ -108,10 +108,18 @@ impl Clipboard {
 
     /// Offer entry `i` as the clipboard (it moves to the top when it is read back).
     pub fn use_entry(&mut self, i: usize, qh: &QueueHandle<Shell>) {
-        let (Some(m), Some(d), Some(text)) = (&self.manager, &self.device, self.history.get(i)) else {
+        if let Some(text) = self.history.get(i).cloned() {
+            self.offer(&text, qh);
+            log::debug!("clipboard: entry {i} offered again");
+        }
+    }
+
+    /// Put `text` on the clipboard.
+    pub fn offer(&mut self, text: &str, qh: &QueueHandle<Shell>) {
+        let (Some(m), Some(d)) = (&self.manager, &self.device) else {
             return;
         };
-        let source = m.create_data_source(qh, SourceData(Arc::from(text.as_str())));
+        let source = m.create_data_source(qh, SourceData(Arc::from(text)));
         for t in TEXT_TYPES {
             source.offer(t.to_string());
         }
@@ -119,7 +127,6 @@ impl Clipboard {
         if let Some(old) = self.source.replace(source) {
             old.destroy();
         }
-        log::debug!("clipboard: entry {i} offered again");
     }
 
     /// The selection changed to `offer` (None: cleared).

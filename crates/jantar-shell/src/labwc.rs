@@ -21,7 +21,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use jantar_config::{Color, Config, DesktopKeys, Desktops, Keys, TitleAlign, WINDOWS_THEME_LABWC, Windows};
+use jantar_config::{
+    Color, Config, DesktopKeys, Desktops, TitleAlign, WINDOWS_THEME_LABWC, Windows, Zone, ZoneSet,
+};
 
 /// Set by jantar-session when labwc runs on the generated configuration.
 const SHIPPED_ENV: &str = "JANTAR_LABWC_SHIPPED";
@@ -146,11 +148,12 @@ fn replace(path: &Path, text: &str) -> io::Result<bool> {
 /// bindings come first in `<keyboard>`: a binding of the shipped file with the same key
 /// comes later and wins (the test configuration's quake key runs a build).
 fn render_rc(template: &str, config: &Config) -> String {
-    let mut bindings = keybinds(&config.keys, config.term.quake.key.as_str());
+    let mut bindings = keybinds(config);
     bindings.push_str(&desktop_keybinds(&config.desktops));
     let mut rc = fill_rc(template, config, &bindings);
     if let Some(at) = rc.find("</labwc_config>") {
         rc.insert_str(at, &desktops_section(&config.desktops));
+        rc.insert_str(at, &regions_section(&config.windows));
     }
     rc
 }
@@ -280,7 +283,7 @@ fn render_themerc(config: &Config) -> String {
     // High contrast: the window in use has a border that is seen.
     let contrast = t.scheme == jantar_config::Scheme::Contrast;
     let (border, edge) = if contrast { ("3", accent) } else { ("1", edge) };
-    let lines: [(&str, String); 47] = [
+    let lines: [(&str, String); 53] = [
         ("border.width", border.into()),
         ("padding.height", "4".into()),
         ("window.titlebar.padding.width", "6".into()),
@@ -334,6 +337,13 @@ fn render_themerc(config: &Config) -> String {
             "osd.window-switcher.style-classic.item.active.border.color",
             hex(accent),
         ),
+        // Where a dragged window will go. Filled or outlined: labwc's choice by the renderer.
+        ("snapping.overlay.region.bg.color", format!("{}50", hex(accent))),
+        ("snapping.overlay.edge.bg.color", format!("{}50", hex(accent))),
+        ("snapping.overlay.region.border.width", "3".into()),
+        ("snapping.overlay.edge.border.width", "3".into()),
+        ("snapping.overlay.region.border.color", hex(accent)),
+        ("snapping.overlay.edge.border.color", hex(accent)),
     ];
     for (key, value) in lines {
         s.push_str(&format!("{key}: {value}\n"));
@@ -385,10 +395,14 @@ fn action_xml(id: &str) -> Option<&'static str> {
 
 /// The bindings of `[keys]`, the quake key and `[[keys.custom]]` (key values are checked
 /// when jantar.toml is read: letters, digits, `_` and `-`, nothing to escape).
-fn keybinds(keys: &Keys, quake: &str) -> String {
+fn keybinds(config: &Config) -> String {
+    let (keys, quake) = (&config.keys, config.term.quake.key.as_str());
     let mut out = String::from("    <!-- Shortcuts ([keys] in jantar.toml). -->\n");
     for (id, key) in keys.actions() {
-        if let (Some(key), Some(action)) = (key, action_xml(id)) {
+        let action = action_xml(id)
+            .map(str::to_owned)
+            .or_else(|| zone_xml(id, &config.windows));
+        if let (Some(key), Some(action)) = (key, action) {
             out.push_str(&format!(
                 "    <keybind key=\"{}\">{action}</keybind>\n",
                 key.as_str()
@@ -407,6 +421,34 @@ fn keybinds(keys: &Keys, quake: &str) -> String {
         ));
     }
     out
+}
+
+/// The zones of `[windows] zones`.
+fn zones(w: &Windows) -> impl Iterator<Item = &'static Zone> {
+    // By the known sets: one named twice in the file counts once.
+    let on = ZoneSet::ALL.into_iter().filter(|s| w.zones.contains(s));
+    on.flat_map(|s| s.zones())
+}
+
+/// The action of `[keys]` that moves the window to a zone; none while its set is off.
+fn zone_xml(id: &str, w: &Windows) -> Option<String> {
+    let (name, _) = zones(w).find(|(name, _)| *name == id)?;
+    Some(format!(r#"<action name="SnapToRegion" region="{name}" />"#))
+}
+
+/// labwc's `<regions>`.
+fn regions_section(w: &Windows) -> String {
+    let list: String = zones(w)
+        .map(|(name, [x, y, width, height])| {
+            format!(
+                "    <region name=\"{name}\" x=\"{x}%\" y=\"{y}%\" width=\"{width}%\" height=\"{height}%\" />\n"
+            )
+        })
+        .collect();
+    if list.is_empty() {
+        return list;
+    }
+    format!("  <regions>\n{list}  </regions>\n")
 }
 
 /// labwc's `<desktops>`: every desktop named, by its own name or its number.
@@ -547,6 +589,24 @@ mod tests {
     }
 
     #[test]
+    fn zones_are_labwc_regions() {
+        let rc = render_rc(SHIPPED, &Config::default());
+        assert_eq!(rc.matches("<region ").count(), 9);
+        assert!(rc.contains(r#"<region name="third-center" x="33%" y="0%" width="34%" height="100%" />"#));
+        assert!(rc.contains(r#"<keybind key="W-C-Left"><action name="SnapToRegion" region="third-left" />"#));
+        // A set that is off has neither zones nor keys.
+        let rc = render_rc(
+            SHIPPED,
+            &config("version = 1\n[windows]\nzones = [\"quarters\", \"quarters\"]\n"),
+        );
+        assert_eq!(rc.matches("<region ").count(), 4);
+        assert!(!rc.contains("SnapToRegion"));
+        let rc = render_rc(SHIPPED, &config("version = 1\n[windows]\nzones = []\n"));
+        assert!(!rc.contains("<region"));
+        assert!(!render_kiosk_rc(SHIPPED, &Config::default()).contains("<region"));
+    }
+
+    #[test]
     fn defaults_keep_f12_and_turn_numlock_on() {
         let rc = render_rc(SHIPPED, &Config::default());
         assert!(rc.contains("<keybind key=\"F12\" overrideInhibition=\"yes\">"));
@@ -555,7 +615,8 @@ mod tests {
         assert_eq!(rc.matches("<keyboard>").count(), 1);
         // Every default shortcut is there, and labwc's own defaults are not loaded.
         for (id, key) in jantar_config::KEY_ACTIONS {
-            assert!(action_xml(id).is_some(), "{id}");
+            let action = action_xml(id).is_some() || zone_xml(id, &Windows::default()).is_some();
+            assert!(action, "{id}");
             assert!(rc.contains(&format!("<keybind key=\"{key}\">")), "{id}");
         }
         assert!(rc.contains("<keybind key=\"A-F4\"><action name=\"Close\" />"));

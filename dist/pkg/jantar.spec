@@ -21,6 +21,9 @@ Recommends:     xdg-utils
 Recommends:     grim
 Recommends:     wl-clipboard
 Recommends:     udisks2
+# Printing, and the program the settings open for it.
+Recommends:     cups
+Recommends:     system-config-printer
 Recommends:     polkit
 Recommends:     breeze-cursor-theme
 # Adwaita-dark: GTK 3 programs with a dark Jantar.

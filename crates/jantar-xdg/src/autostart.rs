@@ -36,6 +36,11 @@ pub const REPLACED_BY_JANTAR: [&str; 16] = [
 /// (KDE's xwaylandvideobridge shows one over the desktop icons). Skipped as another desktop's.
 pub const OTHER_DESKTOP_ONLY: [&str; 1] = ["xwaylandvideobridge"];
 
+/// System entries that stay off until the user turns them on (their own copy of the file
+/// then runs): system-config-printer, which our packages recommend for adding printers,
+/// also brings a tray program that takes 20 MB in every session and printing works without.
+pub const OFF_BY_DEFAULT: [&str; 1] = ["print-applet.desktop"];
+
 /// An autostart entry and what to do with it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Autostart {
@@ -102,7 +107,7 @@ pub fn dirs() -> Vec<PathBuf> {
 pub fn scan(dirs: &[PathBuf], desktops: &[&str], installed: &dyn Fn(&str) -> bool) -> Vec<Autostart> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for dir in dirs {
+    for (n, dir) in dirs.iter().enumerate() {
         let Ok(read) = std::fs::read_dir(dir) else {
             continue;
         };
@@ -121,7 +126,13 @@ pub fn scan(dirs: &[PathBuf], desktops: &[&str], installed: &dyn Fn(&str) -> boo
                 continue;
             }
             let text = std::fs::read_to_string(&file).unwrap_or_default();
-            out.push(classify(id, file, &text, desktops, installed));
+            let mut a = classify(id, file, &text, desktops, installed);
+            // The first directory is the user's: a copy there is their choice.
+            if n > 0 && a.skip.is_none() && OFF_BY_DEFAULT.contains(&a.id.as_str()) {
+                a.command.clear();
+                a.skip = Some(Skip::Disabled);
+            }
+            out.push(a);
         }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -217,7 +228,8 @@ fn runnable(
 /// Off: the user's copy in `user_dir` (the first of [`dirs`]) gets `Hidden=true`, made from
 /// the system file `system` when there is no copy yet. On: the copy loses `Hidden` (and
 /// a `X-GNOME-Autostart-enabled=false`); a copy that then says nothing more than the
-/// system file, which runs by itself, is removed.
+/// system file, which runs by itself, is removed (not one of [`OFF_BY_DEFAULT`]: there the
+/// copy is what makes it run).
 pub fn set_enabled(user_dir: &Path, system: Option<&Path>, id: &str, on: bool) -> std::io::Result<()> {
     let own = user_dir.join(id);
     let system_text = system.map(std::fs::read_to_string).transpose()?;
@@ -232,7 +244,10 @@ pub fn set_enabled(user_dir: &Path, system: Option<&Path>, id: &str, on: bool) -
         return write_atomic(&own, &set_key(&base, "Hidden", Some("true")));
     }
     let neutral = |t: &str| set_key(&set_key(t, "Hidden", None), GNOME_SWITCH, None);
-    if let Some(sys) = system_text.as_deref().filter(|t| is_on(t)) {
+    if let Some(sys) = system_text
+        .as_deref()
+        .filter(|t| is_on(t) && !OFF_BY_DEFAULT.contains(&id))
+    {
         // A copy that only said `Hidden=true` (as many tools write it), or a full copy of
         // the system file: the system file alone is what the user wants.
         if !has_exec(&base) || neutral(&base) == neutral(sys) {
@@ -400,6 +415,31 @@ mod tests {
             &["jantar", "wlroots"],
             &all,
         )
+    }
+
+    #[test]
+    fn off_until_turned_on() {
+        let base = std::env::temp_dir().join(format!("jantar-autostart-off-{}", std::process::id()));
+        let (user, sys) = (base.join("user"), base.join("sys"));
+        std::fs::create_dir_all(&user).expect("test files");
+        std::fs::create_dir_all(&sys).expect("test files");
+        let id = "print-applet.desktop";
+        let file = sys.join(id);
+        std::fs::write(&file, "[Desktop Entry]\nType=Application\nExec=applet\n").expect("test files");
+        let state = || {
+            let found = scan(&[user.clone(), sys.clone()], &["jantar"], &|_| true);
+            assert_eq!(found.len(), 1);
+            (found[0].skip, found[0].command.len())
+        };
+        assert_eq!(state(), (Some(Skip::Disabled), 0));
+        // On, off and on again; the user's copy decides.
+        for _ in 0..2 {
+            set_enabled(&user, Some(&file), id, true).expect("test files");
+            assert_eq!(state(), (None, 1));
+            set_enabled(&user, Some(&file), id, false).expect("test files");
+            assert_eq!(state(), (Some(Skip::Disabled), 0));
+        }
+        std::fs::remove_dir_all(&base).expect("test files");
     }
 
     #[test]

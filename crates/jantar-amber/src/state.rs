@@ -1,7 +1,8 @@
 //! The tabs and folders of the last session (`[amber] remember`), kept in
 //! `$XDG_STATE_HOME/jantar/amber-tabs`: one line per tab, `L` or `R` for the panel, `*`
 //! after it for the tab shown, a space and the folder; `active R` when the right panel had
-//! the focus; `split 0.620` when the left panel took more or less than half the width.
+//! the focus; `split 0.620` when the left panel took more or less than half the width;
+//! `icons L` or `list L` when a panel was not shown the way the settings say.
 
 use std::path::PathBuf;
 
@@ -14,6 +15,8 @@ pub struct Saved {
     pub active: usize,
     /// The left panel's part of the width.
     pub split: f32,
+    /// The panels shown as icons (or not), where not as `[amber] view` says.
+    pub icons: [Option<bool>; 2],
 }
 
 impl Default for Saved {
@@ -23,6 +26,7 @@ impl Default for Saved {
             shown: [0, 0],
             active: 0,
             split: 0.5,
+            icons: [None, None],
         }
     }
 }
@@ -104,6 +108,12 @@ fn format(s: &Saved) -> String {
     if (s.split - 0.5).abs() > 0.001 {
         out.push_str(&format!("split {:.3}\n", s.split));
     }
+    for (side, icons) in s.icons.iter().enumerate() {
+        if let Some(icons) = icons {
+            let view = if *icons { "icons" } else { "list" };
+            out.push_str(&format!("{view} {}\n", ["L", "R"][side]));
+        }
+    }
     out
 }
 
@@ -112,6 +122,10 @@ fn parse(text: &str) -> Option<Saved> {
     for line in text.lines() {
         if line == "active R" {
             s.active = 1;
+            continue;
+        }
+        if let ("icons" | "list", "L" | "R") = line.split_once(' ').unwrap_or_default() {
+            s.icons[usize::from(line.ends_with('R'))] = Some(line.starts_with("icons"));
             continue;
         }
         if let Some(v) = line.strip_prefix("split ").and_then(|v| v.parse::<f32>().ok()) {
@@ -154,10 +168,11 @@ mod tests {
             shown: [1, 0],
             active: 1,
             split: 0.625,
+            icons: [None, Some(true)],
         };
         assert_eq!(
             format(&s),
-            "L /home/a\nL* /tmp/with space\nR* /\nactive R\nsplit 0.625\n"
+            "L /home/a\nL* /tmp/with space\nR* /\nactive R\nsplit 0.625\nicons R\n"
         );
         assert_eq!(parse(&format(&s)), Some(s));
     }

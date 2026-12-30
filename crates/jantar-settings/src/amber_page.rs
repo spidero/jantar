@@ -5,7 +5,7 @@ use std::fmt;
 
 use iced::widget::{button, checkbox, column, pick_list, row, rule, text, text_input};
 use iced::{Element, Length};
-use jantar_config::{AmberSort, Config, Lang};
+use jantar_config::{AmberSort, AmberView, Config, Lang};
 
 use crate::panel_page::Write;
 use crate::tr::{Msg, tr};
@@ -23,6 +23,23 @@ impl fmt::Display for SortChoice {
             AmberSort::Ext => Msg::AmberSortExt,
             AmberSort::Size => Msg::AmberSortSize,
             AmberSort::Date => Msg::AmberSortDate,
+        };
+        f.write_str(tr(self.lang, m))
+    }
+}
+
+/// The panels as a list or as icons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewChoice {
+    pub view: AmberView,
+    lang: Lang,
+}
+
+impl fmt::Display for ViewChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let m = match self.view {
+            AmberView::List => Msg::AmberViewList,
+            AmberView::Icons => Msg::AmberViewIcons,
         };
         f.write_str(tr(self.lang, m))
     }
@@ -46,6 +63,7 @@ impl fmt::Display for FontChoice {
     }
 }
 
+const ICON_SIZES: [u32; 6] = [48, 64, 96, 128, 192, 256];
 const SIZES: [u32; 12] = [10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28];
 
 #[derive(Debug, Clone)]
@@ -59,6 +77,9 @@ pub enum Message {
     ConfirmQuit(bool),
     Remember(bool),
     Sidebar(bool),
+    View(ViewChoice),
+    IconSize(u32),
+    Thumbnails(bool),
     SevenZip(String),
     Unrar(String),
     Rar(String),
@@ -155,6 +176,15 @@ impl AmberPage {
             Message::ConfirmQuit(on) => Write::Bool(&["amber", "confirm_quit"], on),
             Message::Remember(on) => Write::Bool(&["amber", "remember"], on),
             Message::Sidebar(on) => Write::Bool(&["amber", "sidebar"], on),
+            Message::View(c) => Write::Str(
+                &["amber", "view"],
+                match c.view {
+                    AmberView::List => "list".into(),
+                    AmberView::Icons => "icons".into(),
+                },
+            ),
+            Message::IconSize(px) => Write::Int(&["amber", "icon_size"], i64::from(px)),
+            Message::Thumbnails(on) => Write::Bool(&["amber", "thumbnails"], on),
             Message::SevenZip(v) => Write::Str(&["amber", "archivers", "sevenzip"], v),
             Message::Unrar(v) => Write::Str(&["amber", "archivers", "unrar"], v),
             Message::Rar(v) => Write::Str(&["amber", "archivers", "rar"], v),
@@ -198,6 +228,12 @@ impl AmberPage {
         // A size from the file that is not in the list still shows as chosen.
         if !fonts.iter().any(|c| c.size == size) {
             fonts.push(font(size));
+        }
+        let views = [AmberView::List, AmberView::Icons].map(|view| ViewChoice { view, lang });
+        let mut icon_sizes = ICON_SIZES.to_vec();
+        let icon_size = a.icon_size.get();
+        if !icon_sizes.contains(&icon_size) {
+            icon_sizes.push(icon_size);
         }
         let arc = &a.archivers;
         let found = |path: Option<std::path::PathBuf>| -> Element<'a, Message> {
@@ -264,6 +300,18 @@ impl AmberPage {
             checkbox(a.sidebar)
                 .label(t(Msg::AmberSidebar))
                 .on_toggle(Message::Sidebar),
+            labeled(
+                t(Msg::AmberView),
+                pick_list(views, Some(ViewChoice { view: a.view, lang }), Message::View).into(),
+            ),
+            labeled(
+                t(Msg::AmberIconSize),
+                pick_list(icon_sizes, Some(icon_size), Message::IconSize).into(),
+            ),
+            checkbox(a.thumbnails)
+                .label(t(Msg::AmberThumbnails))
+                .on_toggle(Message::Thumbnails),
+            text(t(Msg::AmberKeysHelp)).size(12).style(text::secondary),
             rule::horizontal(1),
             text(t(Msg::AmberColumnsTitle)).size(18),
             checkbox(a.size_column)

@@ -8,9 +8,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 
-use iced::widget::{checkbox, column, pick_list, row, slider, text};
-use iced::{Element, Length};
-use jantar_config::{Config, Lang, TitleAlign, WINDOWS_THEME_JANTAR, WINDOWS_THEME_LABWC};
+use iced::widget::{checkbox, column, container, pick_list, row, slider, text};
+use iced::{Element, Length, Theme};
+use jantar_config::{Config, Lang, TitleAlign, WINDOWS_THEME_JANTAR, WINDOWS_THEME_LABWC, ZoneSet};
 
 use crate::panel_page::Write;
 use crate::tr::{Msg, tr};
@@ -52,6 +52,7 @@ pub enum Message {
     Release,
     Shadows(bool),
     Align(AlignChoice),
+    Zones(ZoneSet, bool),
 }
 
 #[derive(Default)]
@@ -92,7 +93,7 @@ fn installed_themes() -> Vec<String> {
 
 impl WindowsPage {
     /// The write a message makes, if any.
-    pub fn update(&mut self, message: Message) -> Option<Write> {
+    pub fn update(&mut self, message: Message, config: &Config) -> Option<Write> {
         match message {
             Message::Theme(c) => Some(Write::Str(&["windows", "theme"], c.id)),
             Message::Radius(v) => {
@@ -104,6 +105,15 @@ impl WindowsPage {
                 Some(Write::Int(&["windows", "corner_radius"], v.round() as i64))
             }
             Message::Shadows(on) => Some(Write::Bool(&["windows", "shadows"], on)),
+            Message::Zones(set, on) => {
+                let now = &config.windows.zones;
+                let list = ZoneSet::ALL
+                    .into_iter()
+                    .filter(|s| if *s == set { on } else { now.contains(s) })
+                    .map(|s| s.name().to_owned())
+                    .collect();
+                Some(Write::List(&["windows", "zones"], list))
+            }
             Message::Align(a) => Some(Write::Str(&["windows", "title_align"], a.align.name().into())),
         }
     }
@@ -194,10 +204,68 @@ impl WindowsPage {
                 .label(t(Msg::WindowsShadows))
                 .on_toggle(Message::Shadows),
             text(t(Msg::WindowsHelp)).size(12).style(text::secondary),
+            text(t(Msg::Zones)).size(18),
+            row(ZoneSet::ALL.into_iter().map(|set| {
+                let on = w.zones.contains(&set);
+                let name = match set {
+                    ZoneSet::Thirds => Msg::ZonesThirds,
+                    ZoneSet::TwoThirds => Msg::ZonesTwoThirds,
+                    ZoneSet::Quarters => Msg::ZonesQuarters,
+                };
+                column![
+                    picture(set, on),
+                    checkbox(on)
+                        .label(t(name))
+                        .on_toggle(move |on| Message::Zones(set, on)),
+                ]
+                .spacing(8)
+                .into()
+            }))
+            .spacing(24),
+            text(t(Msg::ZonesHelp)).size(12).style(text::secondary),
         ]
         .spacing(12)
         .into()
     }
+}
+
+/// A small screen divided into the set's zones.
+fn picture<'a>(set: ZoneSet, on: bool) -> Element<'a, Message> {
+    let part = move |share: u16| -> Element<'a, Message> {
+        container(text(""))
+            .width(Length::FillPortion(share))
+            .height(Length::Fill)
+            .style(move |theme: &Theme| {
+                let p = theme.extended_palette();
+                let color = if on {
+                    p.primary.base.color
+                } else {
+                    p.background.strong.color
+                };
+                container::Style {
+                    background: Some(color.scale_alpha(if on { 0.55 } else { 0.8 }).into()),
+                    border: iced::border::rounded(2),
+                    ..Default::default()
+                }
+            })
+            .into()
+    };
+    let line = |shares: &[u16]| {
+        row(shares.iter().map(|s| part(*s)))
+            .spacing(3)
+            .height(Length::Fill)
+    };
+    let zones = match set {
+        ZoneSet::Thirds => column![line(&[1, 1, 1])],
+        ZoneSet::TwoThirds => column![line(&[2, 1])],
+        ZoneSet::Quarters => column![line(&[1, 1]), line(&[1, 1])],
+    };
+    container(zones.spacing(3))
+        .padding(3)
+        .width(112)
+        .height(63)
+        .style(container::bordered_box)
+        .into()
 }
 
 #[cfg(test)]
@@ -207,18 +275,29 @@ mod tests {
     #[test]
     fn writes() {
         let mut page = WindowsPage::default();
-        assert_eq!(page.update(Message::Radius(4.6)), None);
+        let c = Config::default();
+        assert_eq!(page.update(Message::Radius(4.6), &c), None);
         assert_eq!(
-            page.update(Message::Release),
+            page.update(Message::Release, &c),
             Some(Write::Int(&["windows", "corner_radius"], 5))
         );
-        assert_eq!(page.update(Message::Release), None);
+        assert_eq!(page.update(Message::Release, &c), None);
         assert_eq!(
-            page.update(Message::Align(AlignChoice {
-                align: TitleAlign::Left,
-                lang: Lang::En
-            })),
+            page.update(
+                Message::Align(AlignChoice {
+                    align: TitleAlign::Left,
+                    lang: Lang::En
+                }),
+                &c
+            ),
             Some(Write::Str(&["windows", "title_align"], "left".into()))
+        );
+        assert_eq!(
+            page.update(Message::Zones(ZoneSet::Thirds, false), &c),
+            Some(Write::List(
+                &["windows", "zones"],
+                vec!["two-thirds".into(), "quarters".into()]
+            ))
         );
     }
 }

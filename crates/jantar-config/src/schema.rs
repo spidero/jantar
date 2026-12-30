@@ -1259,6 +1259,8 @@ pub struct Windows {
     pub shadows: bool,
     /// Where the title sits in the title bar.
     pub title_align: TitleAlign,
+    /// Zones of the screen a window can be dropped on, and which the shortcuts use.
+    pub zones: Vec<ZoneSet>,
 }
 
 /// The theme of `[windows]` made from Jantar's colors.
@@ -1273,6 +1275,7 @@ impl Default for Windows {
             corner_radius: Bounded::new(8),
             shadows: true,
             title_align: TitleAlign::Center,
+            zones: ZoneSet::ALL.to_vec(),
         }
     }
 }
@@ -1304,6 +1307,56 @@ impl Default for Cursor {
         Self {
             theme: CursorThemeName::try_from(CURSOR_THEME_DEFAULT.to_owned()).unwrap_or_default(),
             size: Bounded::new(24),
+        }
+    }
+}
+
+/// Parts of the screen for windows (labwc's regions): dragging a window with a modifier
+/// key held shows the one whose middle is nearest to the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ZoneSet {
+    /// Three columns.
+    Thirds,
+    /// Two thirds at the left or at the right.
+    TwoThirds,
+    /// The four corners.
+    Quarters,
+}
+
+/// A zone: its name (that of the action of [`KEY_ACTIONS`] which moves a window there, if
+/// there is one), then x, y, width and height in percent (labwc reads whole numbers).
+pub type Zone = (&'static str, [u8; 4]);
+
+impl ZoneSet {
+    pub const ALL: [ZoneSet; 3] = [ZoneSet::Thirds, ZoneSet::TwoThirds, ZoneSet::Quarters];
+
+    /// The name in `jantar.toml`.
+    pub fn name(self) -> &'static str {
+        match self {
+            ZoneSet::Thirds => "thirds",
+            ZoneSet::TwoThirds => "two-thirds",
+            ZoneSet::Quarters => "quarters",
+        }
+    }
+
+    pub fn zones(self) -> &'static [Zone] {
+        match self {
+            ZoneSet::Thirds => &[
+                ("third-left", [0, 0, 33, 100]),
+                ("third-center", [33, 0, 34, 100]),
+                ("third-right", [67, 0, 33, 100]),
+            ],
+            ZoneSet::TwoThirds => &[
+                ("two-thirds-left", [0, 0, 67, 100]),
+                ("two-thirds-right", [33, 0, 67, 100]),
+            ],
+            ZoneSet::Quarters => &[
+                ("quarter-top-left", [0, 0, 50, 50]),
+                ("quarter-top-right", [50, 0, 50, 50]),
+                ("quarter-bottom-left", [0, 50, 50, 50]),
+                ("quarter-bottom-right", [50, 50, 50, 50]),
+            ],
         }
     }
 }
@@ -1374,7 +1427,7 @@ pub struct Amber {
     pub font_size: Bounded<0, 72>,
     /// Ask before moving files to the Trash (F8, Delete).
     pub confirm_trash: bool,
-    /// Ask before quitting (F10, Ctrl+Q); the question's "Do not ask again" turns it off.
+    /// Ask before quitting (Ctrl+Q); the question's "Do not ask again" turns it off.
     pub confirm_quit: bool,
     /// Open the tabs and folders of the last session (kept in `~/.local/state/jantar/`).
     pub remember: bool,
@@ -1397,6 +1450,24 @@ pub struct Amber {
     /// Servers connected to lately, newest first (`sftp://user@host/path`, …); amber
     /// keeps them (never passwords), at most [`AMBER_SERVERS`].
     pub servers: Vec<String>,
+    /// How the panels show a folder when amber starts (Alt+I switches the active one).
+    pub view: AmberView,
+    /// The size of the icons and thumbnails in the icon view, in logical pixels.
+    pub icon_size: Bounded<48, 256>,
+    /// Small pictures of images instead of icons in the icon view.
+    pub thumbnails: bool,
+    /// Own shortcuts, by the command's name: `rename = "F2"`, several separated by
+    /// spaces, `""` for none. They replace all the usual ones of that command.
+    pub keys: std::collections::BTreeMap<String, String>,
+}
+
+/// `[amber] view`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AmberView {
+    #[default]
+    List,
+    Icons,
 }
 
 /// How many servers `[amber] servers` keeps.
@@ -1493,6 +1564,10 @@ impl Default for Amber {
             widths: std::collections::BTreeMap::new(),
             sidebar: true,
             servers: Vec::new(),
+            view: AmberView::List,
+            icon_size: Bounded::new(96),
+            thumbnails: true,
+            keys: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -1576,6 +1651,11 @@ pub const KEY_ACTIONS: &[(&str, &str)] = &[
     ("snap-right", "W-Right"),
     ("snap-up", "W-Up"),
     ("snap-down", "W-Down"),
+    ("third-left", "W-C-Left"),
+    ("third-center", "W-C-Down"),
+    ("third-right", "W-C-Right"),
+    ("two-thirds-left", "W-S-Left"),
+    ("two-thirds-right", "W-S-Right"),
     ("magnifier", "W-m"),
     ("zoom-in", "W-equal"),
     ("zoom-out", "W-minus"),
@@ -1970,6 +2050,8 @@ pub struct LauncherSettings {
     pub size: Bounded<16, 128>,
     /// "Jantar" next to the logo (horizontal panels).
     pub label: bool,
+    /// The menu's search also finds files in the home folder, by name.
+    pub files: bool,
 }
 
 impl Default for LauncherSettings {
@@ -1977,6 +2059,7 @@ impl Default for LauncherSettings {
         Self {
             size: Bounded::new(52),
             label: false,
+            files: true,
         }
     }
 }

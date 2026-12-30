@@ -1032,7 +1032,7 @@ fn refresh(loaded: &mut Loaded) {
 }
 
 /// Ask the running shell to look at the plugins again (nothing happens without one).
-fn tell_shell() {
+pub(crate) fn tell_shell() {
     let Some(path) = jantar_config::runtime_file("jantar", "sock") else {
         return;
     };

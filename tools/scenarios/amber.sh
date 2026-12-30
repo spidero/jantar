@@ -149,9 +149,9 @@ wait $K
 keys key Right key Return sleep 800
 check "conflict keeps both" '[[ $(ls "$H" | grep -c "^skrypt") == 2 ]]'
 
-# F2 renames the file under the cursor.
-keys key F2 sleep 300 key ctrl+u type "nowa.sh" key Return sleep 600
-check "F2 renames" '[[ -f $SCRATCH/kopie/nowa.sh && ! -e $SCRATCH/kopie/skrypt.sh ]]'
+# Shift+F6 renames the file under the cursor.
+keys key shift+F6 sleep 300 key ctrl+u type "nowa.sh" key Return sleep 600
+check "Shift+F6 renames" '[[ -f $SCRATCH/kopie/nowa.sh && ! -e $SCRATCH/kopie/skrypt.sh ]]'
 
 # A file made outside shows up in the panel by itself: find it and put it in the Trash.
 printf 'x\n' >"$H/zzz-z-zewnatrz.txt"
@@ -159,14 +159,14 @@ sleep 0.8
 keys key Tab type zzz key F8 sleep 500 key Return sleep 800
 check "live refresh" '[[ -f $XDG_DATA_HOME/Trash/files/zzz-z-zewnatrz.txt ]]'
 
-# Sorting by size (Ctrl+F6), the menu (F9, View) and About (Help, second item).
+# Sorting by size (Ctrl+F6), the menu (F9, View) and About (Help, third item).
 keys key ctrl+F6 sleep 300
 sleep 0.3
 shot "$D/amber-9-sorted.png"
 keys key F9 key Right key Right key Right sleep 300
 sleep 0.3
 shot "$D/amber-10-menu.png"
-keys key Right key Down key Return sleep 300
+keys key Right key Down key Down key Return sleep 300
 sleep 0.4
 shot "$D/amber-11-about.png"
 keys key Escape key F1 sleep 300
@@ -253,15 +253,15 @@ keys key Escape key Tab
 $TI move 300 240 click right sleep 400 >>"$D/ti.log" 2>&1
 sleep 0.3
 shot "$D/amber-21-context.png"
-# F10 asks first; Escape keeps amber; ticking "Do not ask again" (Ctrl+Space) and
+# Ctrl+Q asks first; Escape keeps amber; ticking "Do not ask again" (Ctrl+Space) and
 # Return quits and keeps [amber] confirm_quit = false.
-keys key Escape key F10 sleep 500
+keys key Escape key ctrl+q sleep 500
 shot "$D/amber-22-quit-ask.png"
 keys key Escape sleep 300
-check "F10 asks before quitting" 'kill -0 $A 2>/dev/null'
-keys key F10 sleep 400 key ctrl+space sleep 200 key Return sleep 300
+check "Ctrl+Q asks before quitting" 'kill -0 $A 2>/dev/null'
+keys key ctrl+q sleep 400 key ctrl+space sleep 200 key Return sleep 300
 sleep 0.5
-check "F10 quits" '! kill -0 $A 2>/dev/null'
+check "Ctrl+Q quits" '! kill -0 $A 2>/dev/null'
 check "and asks no more" 'grep -q "^confirm_quit = false" "$SCRATCH/config/jantar/jantar.toml"'
 
 # The Trash on the desktop (the second icon of the first column): a double click opens it

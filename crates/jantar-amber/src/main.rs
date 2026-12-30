@@ -6,19 +6,26 @@
 
 mod app;
 mod archive;
+mod compare;
 mod dialog;
 mod dnd;
 mod draw;
+mod encoding;
+mod heap;
+mod keys;
 mod menu;
 mod ops;
 mod panel;
 mod pathbar;
 mod perms;
 mod plugins;
+mod query;
 mod rename;
 mod servers;
 mod state;
+mod sums;
 mod sync;
+mod thumbs;
 mod tr;
 mod viewer;
 mod watch;
@@ -69,6 +76,7 @@ fn percent_decode(s: &str) -> String {
 
 fn main() -> ExitCode {
     jantar_config::logger::init();
+    heap::fix_mmap_threshold();
     let mut single = false;
     let mut remember = true;
     let mut paths = Vec::new();

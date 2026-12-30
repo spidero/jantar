@@ -303,6 +303,18 @@ impl ConfigDoc {
         result
     }
 
+    /// Put a whole other file text in place (a restored copy): written only if it is a valid
+    /// configuration.
+    pub fn replace(&mut self, text: &str) -> Result<Config, String> {
+        let config = crate::parse(text).map_err(|e| e.to_string())?.config;
+        let doc = text.parse::<DocumentMut>().map_err(|e| e.to_string())?;
+        // What is on disk now, so that `save` compares with the real file.
+        self.on_disk = std::fs::read_to_string(&self.path).ok();
+        self.save(doc.to_string())?;
+        self.doc = doc;
+        Ok(config)
+    }
+
     fn take_external_edit(&mut self) {
         let Ok(text) = std::fs::read_to_string(&self.path) else {
             return;

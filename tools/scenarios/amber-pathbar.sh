@@ -35,7 +35,7 @@ length = "100%"
 widgets = ["launcher", "spacer", "clock"]
 [amber]
 sidebar = false         # the clicks below are measured without it
-confirm_quit = false    # F10 quits at once
+confirm_quit = false    # Ctrl+Q quits at once
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     if [[ ${1:-} != --no-build ]]; then
@@ -96,12 +96,12 @@ keys key Down key Return sleep 500
 
 # Ctrl+L on the right panel: the whole line selected, a file's path replaces it: its
 # folder is shown with the file under the cursor.
-keys key Tab key ctrl+l type "~/Dokumenty/Umowy/praca.odt" key Return sleep 500
+keys key Tab key ctrl+g type "~/Dokumenty/Umowy/praca.odt" key Return sleep 500
 sleep 0.3
 shot "$D/amber-path-5-file.png"
 
 # A folder that is not there: said under the line, Escape leaves it as it was.
-keys key ctrl+l type "/nie/ma/takiego" key Return sleep 400 &
+keys key ctrl+g type "/nie/ma/takiego" key Return sleep 400 &
 K=$!
 sleep 1.3
 shot "$D/amber-path-6-bad.png"
@@ -132,7 +132,7 @@ check "a folder of the path line goes there" \
 
 # The folders gone to from the line (Umowy, then Faktury) offered at once by Ctrl+L,
 # and first among what matches the text typed; kept in their own file.
-keys key ctrl+l sleep 400 &
+keys key ctrl+g sleep 400 &
 K=$!
 sleep 1
 shot "$D/amber-path-10-recent.png"
@@ -146,8 +146,8 @@ keys key Escape sleep 200
 check "the folders gone to are kept, the latest first" \
     '[[ $(cat "$XDG_STATE_HOME/jantar/amber-paths" 2>/dev/null) == "$H/Dokumenty/Umowy"$'"'"'\n'"'"'"$H/Dokumenty/Faktury" ]]'
 
-# F10 quits; the session file keeps the folders and where the line was.
-keys key F10 sleep 800
+# Ctrl+Q quits; the session file keeps the folders and where the line was.
+keys key ctrl+q sleep 800
 sleep 0.5
 check "amber quit" '! kill -0 $A 2>/dev/null'
 cp "$STATE" "$D/amber-path-state.txt" 2>/dev/null

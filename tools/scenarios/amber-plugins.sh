@@ -31,7 +31,7 @@ length = "100%"
 widgets = ["launcher", "spacer", "clock"]
 [amber]
 sidebar = false         # the clicks below are measured without it
-confirm_quit = false    # F10 quits at once
+confirm_quit = false    # Ctrl+Q quits at once
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     P=$SCRATCH/data/jantar/plugins
@@ -129,7 +129,7 @@ check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 keys() { $TI key Shift_L sleep 400 "$@" >>"$D/ti.log" 2>&1; }
 # View (the fourth menu), its seventh line: Columns…
 columns() { keys key F9 sleep 200 key Right key Right key Right sleep 200 \
-    key Down key Down key Down key Down key Down key Down sleep 200 key Return sleep 600; }
+    key Down key Down key Down key Down key Down key Down key Down key Down key Down key Down sleep 200 key Return sleep 600; }
 
 : >"$AL"
 $TI move 5 5 sleep 300 >>"$D/ti.log" 2>&1 # warm up the virtual pointer
@@ -205,6 +205,6 @@ shot "$D/amber-plugins-7-tab.png"
 keys key Tab sleep 300 key Escape sleep 300
 check "amber still runs after the views" 'kill -0 $A 2>/dev/null'
 
-keys key F10 sleep 500
+keys key ctrl+q sleep 500
 grep -iE 'panic' "$AL" >>"$RESULT" && fail "panic" || pass "no panics"
 kill "$A" 2>/dev/null || true

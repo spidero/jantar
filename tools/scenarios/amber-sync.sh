@@ -51,7 +51,7 @@ length = "100%"
 widgets = ["launcher", "spacer", "clock"]
 [amber]
 sidebar = false         # the clicks below are measured without it
-confirm_quit = false    # F10 quits at once
+confirm_quit = false    # Ctrl+Q quits at once
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     if [[ ${1:-} != --no-build ]]; then
@@ -125,6 +125,6 @@ check "again: one difference" 'grep -q "sync: 1 difference" "$D/amber.log"'
 keys key Escape sleep 300
 check "Escape copies nothing" '[[ ! -e $L/góry.jpg ]]'
 
-keys key F10 sleep 800
+keys key ctrl+q sleep 800
 sleep 0.5
 check "amber quit" '! kill -0 $A 2>/dev/null'

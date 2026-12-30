@@ -53,6 +53,8 @@ const GNOME_FILES: &str = "x-special/gnome-copied-files";
 const KDE_CUT: &str = "application/x-kde-cutselection";
 /// Paths, one per line, for programs that take text only.
 const TEXT: &str = "text/plain;charset=utf-8";
+/// The names plain text goes by, the best first.
+const TEXTS: [&str; 3] = [TEXT, "UTF8_STRING", "text/plain"];
 /// A list longer than this is not a list of files someone dragged.
 const MAX_LIST: usize = 1 << 20;
 /// Logical pixels the pointer moves with the button down before a drag starts.
@@ -77,6 +79,8 @@ struct Clip {
     source: CopyPasteSource,
     files: Vec<PathBuf>,
     cut: bool,
+    /// A text in place of files.
+    text: Option<String>,
 }
 
 /// The label beside the pointer during a drag, gone with it.
@@ -497,13 +501,67 @@ impl App {
             if cut { "cut" } else { "copied" },
             files.len()
         );
-        self.dnd.clip = Some(Clip { source, files, cut });
+        self.dnd.clip = Some(Clip {
+            source,
+            files,
+            cut,
+            text: None,
+        });
+    }
+
+    /// Put `text` on the clipboard.
+    pub(crate) fn clip_put_text(&mut self, text: String) {
+        let (Some(manager), Some(device)) = (&self.dnd.manager, &self.dnd.device) else {
+            return;
+        };
+        let source = manager.create_copy_paste_source(&self.qh, TEXTS);
+        source.set_selection(device, self.dnd.serial);
+        self.dnd.clip = Some(Clip {
+            source,
+            files: Vec::new(),
+            cut: false,
+            text: Some(text),
+        });
+    }
+
+    /// Hand the first line of the text on the clipboard to `then` (not called when
+    /// there is none).
+    pub(crate) fn clip_text(&mut self, then: impl FnOnce(&mut App, &str) + 'static) {
+        fn first(text: &str) -> &str {
+            text.trim_start().lines().next().unwrap_or_default().trim_end()
+        }
+        if let Some(clip) = &self.dnd.clip {
+            let text = clip
+                .text
+                .clone()
+                .unwrap_or_else(|| offered(&clip.files, clip.cut, TEXT));
+            then(self, first(&text));
+            return;
+        }
+        let Some(offer) = self.dnd.device.as_ref().and_then(|d| d.data().selection_offer()) else {
+            return;
+        };
+        let mime = offer.with_mime_types(|m| TEXTS.into_iter().find(|t| m.iter().any(|x| x == t)));
+        let Some(mime) = mime else { return };
+        match offer.receive(mime.into()) {
+            Ok(pipe) => self.read_pipe(pipe, move |app, data| {
+                let text = String::from_utf8_lossy(&data);
+                if !first(&text).is_empty() {
+                    then(app, first(&text));
+                    app.redraw();
+                }
+            }),
+            Err(e) => log::warn!("clipboard: {e}"),
+        }
     }
 
     /// Paste the files on the clipboard into `dir`: a copy, or a move when they were cut.
     pub(crate) fn clip_paste(&mut self, dir: PathBuf) {
         // Our own: no need to go through a pipe.
         if let Some(clip) = &self.dnd.clip {
+            if clip.text.is_some() {
+                return;
+            }
             let (files, cut) = (clip.files.clone(), clip.cut);
             if cut {
                 // Moved away: the clipboard would point at nothing.
@@ -669,6 +727,16 @@ impl DataSourceHandler for App {
             .is_some_and(|o| o.source.inner() == source && o.arc.is_some())
         {
             self.dnd_arc_send(mime, pipe);
+            return;
+        }
+        if let Some(text) = self
+            .dnd
+            .clip
+            .as_ref()
+            .filter(|c| c.source.inner() == source)
+            .and_then(|c| c.text.clone())
+        {
+            send(pipe, text);
             return;
         }
         let (files, cut) =

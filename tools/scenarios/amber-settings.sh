@@ -120,10 +120,10 @@ shot "$D/amber-settings-5-single.png"
 amber_toml ''
 sleep 0.8
 
-# Tabs remembered: a second tab on Dokumenty on the left, then F10.
-keys key ctrl+t sleep 300 type Dok sleep 300 key Return sleep 500 key F10 sleep 500
+# Tabs remembered: a second tab on Dokumenty on the left, then Ctrl+Q.
+keys key ctrl+t sleep 300 type Dok sleep 300 key Return sleep 500 key ctrl+q sleep 500
 sleep 1
-check "amber closed with F10" '! kill -0 $A 2>/dev/null'
+check "amber closed with Ctrl+Q" '! kill -0 $A 2>/dev/null'
 STATE=$XDG_STATE_HOME/jantar/amber-tabs
 check "tabs saved" 'grep -qx "L $H" "$STATE" && grep -qx "L\* $H/Dokumenty" "$STATE" && grep -qx "R\* $H" "$STATE"'
 cp "$STATE" "$D/amber-tabs.txt" 2>/dev/null
@@ -132,7 +132,7 @@ cp "$STATE" "$D/amber-tabs.txt" 2>/dev/null
 A=$!
 sleep 2
 shot "$D/amber-settings-6-restored.png"
-keys key F10 sleep 300
+keys key ctrl+q sleep 300
 sleep 0.5
 
 # Not remembered: the file goes away when amber closes.
@@ -140,7 +140,7 @@ amber_toml 'remember = false'
 (cd "$H" && exec "$REL/jantar-amber") >>"$D/amber-settings.log" 2>&1 &
 A=$!
 sleep 1.5
-keys key F10 sleep 300
+keys key ctrl+q sleep 300
 sleep 0.8
 check "nothing kept with remember = false" '[[ ! -e $STATE ]]'
 check "no warnings" '! grep -q " WARN " "$D/amber-settings.log"'

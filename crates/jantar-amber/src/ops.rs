@@ -4,6 +4,7 @@
 //! the same name is merged, asking only about the files that clash. A copy into its
 //! own folder gets a free name, "name (2)", without asking.
 
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -88,6 +89,18 @@ pub enum Report {
         tally: Tally,
         done: bool,
     },
+    /// Counting the folder at `path` for its line in a panel (Space).
+    DirSize {
+        path: PathBuf,
+        bytes: u64,
+        done: bool,
+    },
+    /// The checksums of `path`: how much is read (0..=1), at the end all of them.
+    Sums {
+        path: PathBuf,
+        part: f32,
+        done: Option<Result<crate::sums::Sums, String>>,
+    },
     /// Searching (Alt+F7): entries found since the last report, files looked at so
     /// far, and whether it is over.
     Found {
@@ -125,6 +138,10 @@ pub enum Report {
         result: Result<(), String>,
         then_connect: Option<String>,
     },
+    /// Two files compared (F3's place shows how they differ).
+    Diffed(std::io::Result<crate::compare::Outcome>),
+    /// A small picture for the icon view, or that there is none.
+    Thumb(crate::thumbs::Done),
     /// The picture for the viewer, decoded in a thread.
     Picture {
         path: PathBuf,
@@ -179,15 +196,64 @@ pub fn count(dir: PathBuf, stop: Arc<AtomicBool>, send: impl Fn(Tally, bool) + S
 }
 
 /// What Alt+F7 looks for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Search {
     pub root: PathBuf,
-    /// Name masks (see [`crate::panel::matches_masks`]); empty or `*` takes every name.
-    pub masks: String,
-    /// Text the files contain, case ignored; empty for any.
-    pub text: String,
+    pub names: Names,
+    pub text: Holds,
+    /// Bytes, from and to (both included); with either, only files are found.
+    pub size: (Option<u64>, Option<u64>),
+    /// Modification time in Unix seconds, from and to (both included).
+    pub time: (Option<i64>, Option<i64>),
     /// Hidden files and folders too.
     pub hidden: bool,
+}
+
+/// Which names a search takes.
+#[derive(Debug, Clone)]
+pub enum Names {
+    All,
+    /// See [`crate::panel::matches_masks`].
+    Masks(String),
+    Regex(regex::Regex),
+}
+
+/// What the files found hold.
+#[derive(Debug, Clone)]
+pub enum Holds {
+    Anything,
+    /// This text, case ignored.
+    Text(String),
+    /// A line matching it.
+    Regex(regex::bytes::Regex),
+}
+
+impl Search {
+    fn takes_name(&self, name: &str) -> bool {
+        match &self.names {
+            Names::All => true,
+            Names::Masks(m) => crate::panel::matches_masks(m, name),
+            Names::Regex(re) => re.is_match(name),
+        }
+    }
+
+    fn takes_entry(&self, e: &crate::panel::Entry) -> bool {
+        fn within<T: PartialOrd>(v: T, (from, to): (Option<T>, Option<T>)) -> bool {
+            from.is_none_or(|f| v >= f) && to.is_none_or(|t| v <= t)
+        }
+        let sized = self.size.0.is_some() || self.size.1.is_some();
+        (!sized || (!e.dir && within(e.size, self.size))) && within(e.mtime, self.time)
+    }
+
+    /// Whether the regular file at `path` holds what is looked for.
+    fn takes_file(&self, path: &Path, stop: &AtomicBool) -> bool {
+        match &self.text {
+            Holds::Anything => true,
+            // Lower case once here for all files: see `search`.
+            Holds::Text(needle) => contains(path, needle, stop).unwrap_or(false),
+            Holds::Regex(re) => has_line(path, re, stop).unwrap_or(false),
+        }
+    }
 }
 
 /// At most this many results; the search stops there.
@@ -200,13 +266,14 @@ const PSEUDO: [&str; 4] = ["/proc", "/sys", "/dev", "/run"];
 /// was found about ten times a second and once more at the end (`true`). Setting
 /// `stop` ends it early, without the last call. Names are paths under the root.
 pub fn search(
-    what: Search,
+    mut what: Search,
     stop: Arc<AtomicBool>,
     send: impl Fn(Vec<crate::panel::Entry>, usize, bool) + Send + 'static,
 ) {
     std::thread::spawn(move || {
-        let all = what.masks.trim().is_empty() || what.masks.trim() == "*";
-        let needle = what.text.to_lowercase();
+        if let Holds::Text(t) = &mut what.text {
+            *t = t.to_lowercase();
+        }
         let mut found = Vec::new();
         let (mut total, mut scanned) = (0, 0);
         let mut todo = vec![what.root.clone()];
@@ -229,12 +296,12 @@ pub fn search(
                     todo.push(path.clone());
                 }
                 scanned += 1;
-                let hit = (all || crate::panel::matches_masks(&what.masks, &name))
-                    && (needle.is_empty()
-                        || (kind.is_file() && contains(&path, &needle, &stop).unwrap_or(false)));
-                if hit
+                if what.takes_name(&name)
                     && let Ok(rel) = path.strip_prefix(&what.root)
                     && let Some(entry) = crate::panel::Entry::of(&path, rel.to_string_lossy().into_owned())
+                    && what.takes_entry(&entry)
+                    && (matches!(what.text, Holds::Anything)
+                        || (kind.is_file() && what.takes_file(&path, &stop)))
                 {
                     found.push(entry);
                     total += 1;
@@ -279,6 +346,29 @@ fn contains(path: &Path, needle: &str, stop: &AtomicBool) -> io::Result<bool> {
         }
         let cut = buf.len().saturating_sub(keep);
         buf.drain(..cut);
+    }
+}
+
+/// Whether a line of the file at `path` matches `re`; a line longer than a piece (a
+/// binary file) is matched piece by piece.
+fn has_line(path: &Path, re: &regex::bytes::Regex, stop: &AtomicBool) -> io::Result<bool> {
+    use std::io::BufRead;
+    const PIECE: u64 = 1 << 20;
+    let mut file = io::BufReader::with_capacity(64 * 1024, File::open(path)?);
+    let mut line = Vec::new();
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        line.clear();
+        if (&mut file).take(PIECE).read_until(b'\n', &mut line)? == 0 {
+            return Ok(false);
+        }
+        // Without its end, so `$` is the end of the text also in a Windows file.
+        let text = line.strip_suffix(b"\n").unwrap_or(&line);
+        if re.is_match(text.strip_suffix(b"\r").unwrap_or(text)) {
+            return Ok(true);
+        }
     }
 }
 
@@ -715,7 +805,7 @@ impl Worker<'_> {
             }
             std::fs::create_dir(&to)?;
             self.copy_children(from, &to)?;
-            let _ = std::fs::set_permissions(&to, meta.permissions());
+            copy_dir_extras(from, &to, &meta);
             Ok(())
         } else if kind.is_symlink() {
             if replace {
@@ -754,9 +844,11 @@ impl Worker<'_> {
         meta: &std::fs::Metadata,
         replace: bool,
     ) -> io::Result<()> {
-        let mut src = std::fs::File::open(from)?;
+        let mut src = File::open(from)?;
+        let whole = src.try_clone()?;
         self.write_from(
             &mut src,
+            Some((&whole, meta.len())),
             to,
             replace,
             Some(meta.permissions()),
@@ -765,10 +857,13 @@ impl Worker<'_> {
     }
 
     /// Write what `src` gives to `to` in chunks (progress, cancel), as
-    /// [`Self::copy_file`] does; `perms` and `mtime` are set when given.
+    /// [`Self::copy_file`] does; `perms` and `mtime` are set when given. `whole` is the
+    /// file `src` reads (with its size): cloned at once where the file system can
+    /// (Btrfs, XFS), and its extended attributes are copied.
     pub(crate) fn write_from(
         &mut self,
         src: &mut dyn Read,
+        whole: Option<(&File, u64)>,
         to: &Path,
         replace: bool,
         perms: Option<std::fs::Permissions>,
@@ -782,23 +877,37 @@ impl Worker<'_> {
         };
         let mut dst = std::fs::File::create_new(&write_to)?;
         let copied = (|| {
-            let mut buf = vec![0u8; CHUNK];
-            loop {
-                if self.cancelled() {
-                    return Err(interrupted());
-                }
-                let n = match src.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => n,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(e) => return Err(e),
-                };
-                dst.write_all(&buf[..n])?;
-                self.progress.bytes_done += n as u64;
+            let cloned = whole.is_some_and(|(f, _)| clone_file(f, &dst));
+            if let Some((_, len)) = whole.filter(|_| cloned) {
+                self.progress.bytes_done += len;
                 self.tick(false);
+            }
+            let mut buf = vec![0u8; if cloned { 0 } else { CHUNK }];
+            if !cloned {
+                loop {
+                    if self.cancelled() {
+                        return Err(interrupted());
+                    }
+                    let n = match src.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => n,
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(e) => return Err(e),
+                    };
+                    dst.write_all(&buf[..n])?;
+                    self.progress.bytes_done += n as u64;
+                    self.tick(false);
+                }
+            }
+            // Before the permissions: a read-only file takes none.
+            if let Some((f, _)) = whole {
+                copy_xattrs(f, &dst, "user.");
             }
             if let Some(p) = perms {
                 dst.set_permissions(p)?;
+            }
+            if let Some((f, _)) = whole {
+                copy_xattrs(f, &dst, ACL);
             }
             if let Some(t) = mtime {
                 let _ = dst.set_modified(t);
@@ -863,7 +972,7 @@ impl Worker<'_> {
             }
             std::fs::create_dir(&to)?;
             self.move_children(from, &to)?;
-            let _ = std::fs::set_permissions(&to, meta.permissions());
+            copy_dir_extras(from, &to, &meta);
             std::fs::remove_dir(from)
         } else if kind.is_symlink() {
             if replace {
@@ -892,6 +1001,52 @@ impl Worker<'_> {
             }
         }
         Ok(())
+    }
+}
+
+/// Access lists (`setfacl`), beside the plain permissions.
+const ACL: &str = "system.posix_acl_";
+
+/// Make the empty `to` share the data of `from`; false where the file system cannot
+/// (or they are on two of them).
+fn clone_file(from: &File, to: &File) -> bool {
+    rustix::fs::ioctl_ficlone(to, from).is_ok()
+}
+
+/// Copy the extended attributes whose names start with `prefix` (tags, where a file was
+/// downloaded from). One that the target cannot hold is left out: the file matters more.
+fn copy_xattrs(from: &File, to: &File, prefix: &str) {
+    let Ok(size @ 1..) = rustix::fs::flistxattr_query(from) else {
+        return;
+    };
+    let mut names = vec![0u8; size];
+    let Ok(n) = rustix::fs::flistxattr(from, names.as_mut_slice()) else {
+        return;
+    };
+    for name in names[..n].split(|b| *b == 0) {
+        if !name.starts_with(prefix.as_bytes()) {
+            continue;
+        }
+        let copied = rustix::fs::fgetxattr_query(from, name).and_then(|size| {
+            let mut value = vec![0u8; size];
+            let n = rustix::fs::fgetxattr(from, name, value.as_mut_slice())?;
+            rustix::fs::fsetxattr(to, name, &value[..n], rustix::fs::XattrFlags::empty())
+        });
+        if let Err(e) = copied {
+            log::debug!("attribute {} not copied: {e}", String::from_utf8_lossy(name));
+        }
+    }
+}
+
+/// The permissions and attributes of the folder `from` for its copy `to`.
+fn copy_dir_extras(from: &Path, to: &Path, meta: &std::fs::Metadata) {
+    let dirs = File::open(from).and_then(|a| Ok((a, File::open(to)?)));
+    if let Ok((a, b)) = &dirs {
+        copy_xattrs(a, b, "user.");
+    }
+    let _ = std::fs::set_permissions(to, meta.permissions());
+    if let Ok((a, b)) = &dirs {
+        copy_xattrs(a, b, ACL);
     }
 }
 
@@ -983,14 +1138,38 @@ mod tests {
         std::fs::write(root.join("a/big.log"), big).expect("write");
         let what = |masks: &str, text: &str, hidden| Search {
             root: root.clone(),
-            masks: masks.into(),
-            text: text.into(),
+            names: match masks {
+                "" => Names::All,
+                m => Names::Masks(m.into()),
+            },
+            text: match text {
+                "" => Holds::Anything,
+                t => Holds::Text(t.into()),
+            },
+            size: (None, None),
+            time: (None, None),
             hidden,
         };
         assert_eq!(found(what("*.txt", "", false)), ["a/b/y.txt", "x.txt"]);
         assert_eq!(found(what("", "Mleko", false)), ["a/big.log", "a/z.md", "x.txt"]);
         assert_eq!(found(what("*.txt", "mleko", true)), [".hidden/w.txt", "x.txt"]);
         assert_eq!(found(what("b", "", false)), ["a/b"]);
+
+        // By size (files only), by time, by regular expressions.
+        let mut w = what("", "", false);
+        w.size = (Some(5), Some(100));
+        assert_eq!(found(w), ["a/z.md", "x.txt"]);
+        let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        File::open(root.join("a/z.md"))
+            .and_then(|f| f.set_modified(old))
+            .expect("time");
+        let mut w = what("", "", false);
+        w.time = (Some(900), Some(1000));
+        assert_eq!(found(w), ["a/z.md"]);
+        let mut w = what("", "", false);
+        w.names = Names::Regex(crate::query::regex(r"^[xyz]\.(txt|md)$").expect("regex"));
+        w.text = Holds::Regex(crate::query::bytes_regex(r"mleko( i|$)").expect("regex"));
+        assert_eq!(found(w), ["a/z.md", "x.txt"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1138,6 +1317,44 @@ mod tests {
             (Answer::Skip, false),
         );
         assert_eq!(errors.len(), 1, "{errors:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn attributes_are_copied() {
+        let d = tmp("xattr");
+        std::fs::create_dir_all(d.join("src/in")).expect("mkdir");
+        std::fs::create_dir(d.join("dst")).expect("mkdir");
+        std::fs::write(d.join("src/f"), "abc").expect("write");
+        let set = |p: PathBuf, v: &[u8]| {
+            rustix::fs::setxattr(p, "user.xdg.tags", v, rustix::fs::XattrFlags::empty())
+        };
+        if set(d.join("src/f"), b"work").is_err() {
+            eprintln!("no extended attributes in {}: not tested", d.display());
+            return;
+        }
+        set(d.join("src/in"), b"home").expect("xattr");
+        // Read-only, as downloads sometimes are: the attributes still get there.
+        std::fs::set_permissions(
+            d.join("src/f"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o444),
+        )
+        .expect("chmod");
+        let (errors, _) = run(
+            Kind::Copy,
+            vec![d.join("src")],
+            Some(d.join("dst")),
+            (Answer::Skip, true),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let get = |p: PathBuf| {
+            let mut buf = [0u8; 16];
+            let n = rustix::fs::getxattr(p, "user.xdg.tags", buf.as_mut_slice()).expect("xattr");
+            buf[..n].to_vec()
+        };
+        assert_eq!(get(d.join("dst/src/f")), b"work");
+        assert_eq!(get(d.join("dst/src/in")), b"home");
+        assert_eq!(read(&d.join("dst/src/f")), "abc");
         let _ = std::fs::remove_dir_all(&d);
     }
 

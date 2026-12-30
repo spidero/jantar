@@ -44,6 +44,11 @@ pub fn config_home() -> Option<PathBuf> {
     env_dir("XDG_CONFIG_HOME").or_else(|| Some(home()?.join(".config")))
 }
 
+/// `$XDG_CACHE_HOME`, else `~/.cache`.
+pub fn cache_home() -> Option<PathBuf> {
+    env_dir("XDG_CACHE_HOME").or_else(|| Some(home()?.join(".cache")))
+}
+
 /// `$XDG_STATE_HOME`, else `~/.local/state`.
 pub fn state_home() -> Option<PathBuf> {
     env_dir("XDG_STATE_HOME").or_else(|| Some(home()?.join(".local/state")))

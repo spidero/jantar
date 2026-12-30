@@ -20,6 +20,7 @@ theme = "jantar"           # "jantar": made from [theme] (follows it), "labwc": 
 corner_radius = 8          # pixels, 0-16
 shadows = true             # a soft shadow behind windows
 title_align = "center"     # left | center | right
+zones = ["thirds", "two-thirds", "quarters"] # where a window dragged with Super held can be dropped; [] = none
 
 # The mouse pointer: labwc, GTK programs (gsettings) and programs started from Jantar.
 [cursor]
@@ -34,7 +35,7 @@ sort = "name"              # name | ext | size | date
 sort_reverse = false
 font_size = 0              # points; 0 = [theme] font_size
 confirm_trash = true       # ask before moving files to the Trash
-confirm_quit = true        # ask before quitting (F10, Ctrl+Q)
+confirm_quit = true        # ask before quitting (Ctrl+Q)
 remember = true            # open the tabs and folders of the last session
 favourites = []            # favourite folders (Ctrl+D): "~/..." or absolute paths
 columns = []               # plugins' columns (View > Columns): "<plugin>.<column>"
@@ -42,6 +43,11 @@ size_column = true         # the Size column
 date_column = true         # the Modified column (left out when a panel is too narrow)
 sidebar = true             # places, drives and the file's details on the left (Ctrl+B switches)
 servers = []               # servers connected to lately (Connect to a server…), no passwords
+view = "list"              # list | icons (Alt+I switches the active panel)
+icon_size = 96             # icons and thumbnails in the icon view, logical pixels, 48-256
+thumbnails = true          # small pictures of images in the icon view
+# [amber.keys]              # own shortcuts (Help > Change shortcuts…); the rest are as in
+# rename = "F2"             # Total Commander. Several: "F8 Delete", none: ""
 # [amber.widths]            # columns' widths in characters, as dragged at their heads:
 # size = 9                  # "size", "date" or a plugin's "<plugin>.<column>"
 
@@ -98,6 +104,7 @@ widgets = ["launcher", "pinned", "tasklist", "spacer", "desktops", "tray", "clip
 [panel.widget.launcher]
 size = 52                  # logo, px (16-128); bigger than the panel, it sticks out above it
 label = false              # "Jantar" next to the logo
+files = true               # the menu's search also finds files in your home folder, by name
 
 [panel.widget.clock]
 format = "%H:%M"           # strftime
@@ -182,6 +189,11 @@ snap-left = "W-Left"       # the window to the left half (and so on)
 snap-right = "W-Right"
 snap-up = "W-Up"
 snap-down = "W-Down"
+third-left = "W-C-Left"    # the window to a third of the screen ([windows] zones)
+third-center = "W-C-Down"
+third-right = "W-C-Right"
+two-thirds-left = "W-S-Left"
+two-thirds-right = "W-S-Right"
 
 # Own shortcuts: a key that runs a command (without a shell: "sh -c '…'" for pipes). The
 # settings page offers Jantar's actions (e.g. "jantar-shell msg run") and the installed programs.

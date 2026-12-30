@@ -91,7 +91,8 @@ check "the menu makes the tile large" "grep -q 'size = \"large\"' '$CONF'"
 $TI move 300 400 sleep 200 click right sleep 400 >>"$D/ti.log" 2>&1
 shot "$D/tiles-menu.png"
 $TI move 340 "$(row 400 1)" sleep 200 click left sleep 1500 >>"$D/ti.log" 2>&1
-SETTINGS_PID=$(pgrep -f -- 'jantar-settings --page plugins' | head -1)
+# The one this shell started: the user may have the same page open in the live session.
+SETTINGS_PID=$(sed -n 's|.*started .*/jantar-settings (pid \([0-9]*\)).*|\1|p' "$LOG" | tail -1)
 check "\"Add a tile…\" opens the plugins page" "[[ -n '$SETTINGS_PID' ]]"
 [[ -n $SETTINGS_PID ]] && kill "$SETTINGS_PID"
 check "the wallpaper menu adds no tile by itself" "! grep -q 'plugin = \"other\"' '$CONF'"
