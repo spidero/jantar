@@ -512,5 +512,6 @@
  "7ac421c6": "Tapez, c’est trouvé",
  "e44c01a6": "La recherche du menu trouve par leur nom les programmes, les fenêtres ouvertes et les fichiers du dossier personnel, et elle calcule : tapez <code>12*7</code> et Entrée copie le résultat. Rien ne tourne en arrière-plan et aucun index n’est conservé.",
  "33339de8": "Les fenêtres trouvent leur place aussi facilement : maintenez Super en en faisant glisser une et déposez-la sur un tiers, deux tiers ou un quart de l’écran.",
- "04f292f4": "Alt+I affiche des icônes avec miniatures. Cherchez par nom, texte, taille ou date, renommez de nombreux fichiers à la fois, comparez deux fichiers et changez toute touche qui ne vous plaît pas."
+ "04f292f4": "Alt+I affiche des icônes avec miniatures. Cherchez par nom, texte, taille ou date, renommez de nombreux fichiers à la fois, comparez deux fichiers et changez toute touche qui ne vous plaît pas.",
+ "c5d67601": "Les visites de ce site sont comptées avec <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a> : pas de cookies, aucune adresse IP conservée, seulement des totaux."
 }

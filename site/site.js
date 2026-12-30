@@ -1,5 +1,5 @@
 // The memory bars grow once when they come into view; "Copy" buttons on the commands;
-// the language menu; the plugin catalog's current list.
+// the language menu; the plugin catalog's current list; the visit counter.
 
 const bars = document.querySelector(".bars");
 if (bars) {
@@ -125,4 +125,13 @@ if (catalog && here && "fetch" in window) {
     .catch(() => {
       // No index (a local copy of the site, or offline): the snapshot stays.
     });
+}
+
+// Visit statistics (GoatCounter, no cookies): only on the published site, never on a local copy.
+if (location.hostname === "spidero.github.io") {
+  const counter = document.createElement("script");
+  counter.async = true;
+  counter.dataset.goatcounter = "https://jantar.goatcounter.com/count";
+  counter.src = "https://gc.zgo.at/count.js";
+  document.head.append(counter);
 }

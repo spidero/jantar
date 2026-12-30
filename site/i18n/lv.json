@@ -512,5 +512,6 @@
  "7ac421c6": "Ieraksti, un tas ir klāt",
  "e44c01a6": "Meklēšana izvēlnē pēc nosaukuma atrod programmas, atvērtos logus un failus mājas mapē, kā arī rēķina: ierakstiet <code>12*7</code>, un Enter nokopēs rezultātu. Fonā nekas nedarbojas, un indekss netiek veidots.",
  "33339de8": "Logi tikpat viegli atrod savu vietu: velkot logu, turiet Super un nometiet to ekrāna trešdaļā, divās trešdaļās vai ceturtdaļā.",
- "04f292f4": "Alt+I rāda ikonas ar sīktēliem. Meklējiet pēc nosaukuma, teksta, izmēra vai datuma, pārdēvējiet daudzus failus reizē, salīdziniet divus failus un mainiet jebkuru taustiņu, kas nepatīk."
+ "04f292f4": "Alt+I rāda ikonas ar sīktēliem. Meklējiet pēc nosaukuma, teksta, izmēra vai datuma, pārdēvējiet daudzus failus reizē, salīdziniet divus failus un mainiet jebkuru taustiņu, kas nepatīk.",
+ "c5d67601": "Šīs vietnes apmeklējumus skaita <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: bez sīkdatnēm, IP adreses netiek glabātas, tikai kopējie skaitļi."
 }

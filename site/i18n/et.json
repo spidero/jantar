@@ -512,5 +512,6 @@
  "7ac421c6": "Kirjuta ja ongi olemas",
  "e44c01a6": "Menüü otsing leiab nime järgi programmid, avatud aknad ja kodukausta failid ning arvutab: kirjuta <code>12*7</code> ja Enter kopeerib tulemuse. Taustal ei tööta midagi ja indeksit ei peeta.",
  "33339de8": "Aknad leiavad oma koha sama lihtsalt: hoia akent lohistades all Super ja lase see lahti kolmandikul, kahel kolmandikul või veerandil ekraanist.",
- "04f292f4": "Alt+I näitab pisipiltidega ikoone. Otsi nime, teksti, suuruse või kuupäeva järgi, nimeta korraga ümber palju faile, võrdle kahte faili ja muuda iga klahvi, mis ei meeldi."
+ "04f292f4": "Alt+I näitab pisipiltidega ikoone. Otsi nime, teksti, suuruse või kuupäeva järgi, nimeta korraga ümber palju faile, võrdle kahte faili ja muuda iga klahvi, mis ei meeldi.",
+ "c5d67601": "Selle saidi külastusi loendab <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: küpsisteta, IP-aadresse ei salvestata, ainult koondarvud."
 }
