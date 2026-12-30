@@ -486,5 +486,6 @@
  "5da64310": "Seaded, leht „Kiosk“: näidatav veebileht, brauser ja kioski sisselülitamise lüliti",
  "1882b665": "Üks programm kogu ekraanil",
  "2e837742": "Vastuvõtu, kooli või infoekraani jaoks: seanss „Jantar Kiosk“ sisselogimiskuval näitab ühte veebilehte või programmi ja ei midagi muud ning käivitab selle uuesti, kui see sulgub.",
- "678e0f09": "Selle saab seadistada seadete lehel „Kiosk“. Kiosk on väljas, kuni selle sisse lülitad, ja enne seda ütleb hoiatus, kuidas see jälle välja lülitada."
+ "678e0f09": "Selle saab seadistada seadete lehel „Kiosk“. Kiosk on väljas, kuni selle sisse lülitad, ja enne seda ütleb hoiatus, kuidas see jälle välja lülitada.",
+ "c5d67601": "Selle saidi külastusi loendab <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: küpsisteta, IP-aadresse ei salvestata, ainult koondarvud."
 }
