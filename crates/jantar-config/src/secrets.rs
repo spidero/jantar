@@ -4,17 +4,17 @@
 
 use toml_edit::{DocumentMut, InlineTable, Item, TableLike, Value};
 
-/// Parts of a key's name that mean "do not show this to anyone".
+/// Parts of a key's name, without `-` and `_`, that mean "do not show this to anyone".
 const NAMES: [&str; 11] = [
     "password",
     "passwd",
     "passphrase",
     "secret",
     "token",
-    "api_key",
+    "credential",
     "apikey",
-    "api-key",
-    "private_key",
+    "privatekey",
+    "accesskey",
     "haslo",
     "hasło",
 ];
@@ -27,7 +27,27 @@ pub fn without_secrets(text: &str) -> Result<(String, Vec<KeyPath>), String> {
     let mut doc = text.parse::<DocumentMut>().map_err(|e| e.to_string())?;
     let mut found = Vec::new();
     clean_table(doc.as_table_mut(), &mut Vec::new(), &mut found);
-    Ok((doc.to_string(), found))
+    let text = doc.to_string();
+    let quiet = clean_comments(&text);
+    // Lines that only look like comments, inside a text of several lines, may be needed.
+    let quiet = quiet.parse::<DocumentMut>().map_or(text, |_| quiet);
+    Ok((quiet, found))
+}
+
+/// The text without comments that hold a secret (`# password = "old"`).
+fn clean_comments(text: &str) -> String {
+    text.split_inclusive('\n')
+        .filter_map(|line| {
+            let Some(comment) = line.trim_start().strip_prefix('#') else {
+                return Some(line.to_owned());
+            };
+            let secret = comment.split_once('=').is_some_and(|(key, value)| {
+                let empty = matches!(value.trim(), "" | "\"\"" | "''" | "true" | "false");
+                is_secret(key) && !empty
+            });
+            (!secret).then(|| without_password(line).unwrap_or_else(|| line.to_owned()))
+        })
+        .collect()
 }
 
 /// `text` with the secrets missing at `paths` taken from `current`, the file it replaces:
@@ -70,7 +90,7 @@ fn keep(from: &dyn TableLike, to: &mut dyn TableLike, path: &[String]) {
 }
 
 fn is_secret(key: &str) -> bool {
-    let key = key.to_lowercase();
+    let key: String = key.to_lowercase().replace(['-', '_'], "");
     NAMES.iter().any(|n| key.contains(n))
 }
 
@@ -214,6 +234,26 @@ command = "curl https://u:p@h.org/x ftp://me@h.org"
                 "keys.custom.#0.command"
             ]
         );
+    }
+
+    #[test]
+    fn other_spellings_and_comments() {
+        let text = "a = 1\n# password = \"old\"\n  #token='t2'\n# token = \"\"\n# see https://u:p2@h.org\n\
+                    [plugins.x]\nprivate-key = \"k1\"\naccessKey = \"k2\"\nkeyboard = \"us\"\n# the keys = mine\n";
+        let (clean, found) = without_secrets(text).expect("valid");
+        for gone in ["old", "t2", "p2", "k1", "k2"] {
+            assert!(!clean.contains(gone), "{gone} in {clean}");
+        }
+        for kept in [
+            "a = 1",
+            "# token = \"\"",
+            "https://u@h.org",
+            "keyboard",
+            "# the keys = mine",
+        ] {
+            assert!(clean.contains(kept), "{kept} not in {clean}");
+        }
+        assert_eq!(found.len(), 2);
     }
 
     #[test]

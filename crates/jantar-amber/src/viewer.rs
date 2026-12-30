@@ -687,17 +687,25 @@ pub fn decode(path: &Path) -> Result<Pixmap, String> {
 }
 
 /// The picture at `path`, turned as its camera says; decoding takes at most `memory` bytes
-/// when given.
+/// (by default the image crate's limit, 512 MiB).
 pub fn open_picture(path: &Path, memory: Option<u64>) -> Result<image::DynamicImage, String> {
     use image::ImageDecoder;
     let read = || -> image::ImageResult<image::DynamicImage> {
         let mut reader = image::ImageReader::open(path)?;
-        if let Some(memory) = memory {
-            let mut limits = image::Limits::default();
-            limits.max_alloc = Some(memory);
-            reader.limits(limits);
+        let mut limits = image::Limits::default();
+        if memory.is_some() {
+            limits.max_alloc = memory;
         }
+        let most = limits.max_alloc;
+        reader.limits(limits);
         let mut decoder = reader.into_decoder()?;
+        // The decoder's own limits leave out the picture itself: a small file can be huge.
+        if most.is_some_and(|most| decoder.total_bytes() > most) {
+            let kind = image::error::LimitErrorKind::InsufficientMemory;
+            return Err(image::ImageError::Limits(image::error::LimitError::from_kind(
+                kind,
+            )));
+        }
         let turned = decoder.orientation();
         let mut img = image::DynamicImage::from_decoder(decoder)?;
         if let Ok(turned) = turned {
@@ -726,6 +734,15 @@ pub fn to_pixmap(img: image::DynamicImage) -> Result<Pixmap, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_too_large_for_memory_is_refused() {
+        let file = std::env::temp_dir().join(format!("amber-large-{}.png", std::process::id()));
+        image::RgbImage::new(200, 100).save(&file).expect("save");
+        assert!(open_picture(&file, Some(200 * 100 * 3 - 1)).is_err());
+        assert!(open_picture(&file, None).is_ok());
+        let _ = std::fs::remove_file(&file);
+    }
 
     #[test]
     fn hex_lines() {

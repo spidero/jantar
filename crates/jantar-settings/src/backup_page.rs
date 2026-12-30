@@ -37,8 +37,8 @@ enum State {
     Busy,
     Saved(Saved),
     Asking(Contents),
-    /// Where the previous state is, and the programs still missing.
-    Done(PathBuf, Contents),
+    /// Where the previous state is, to show, and the programs still missing.
+    Done(String, Contents),
     Failed(String),
 }
 
@@ -124,7 +124,7 @@ impl BackupPage {
                 )
             }
             Message::Finished(done, contents) => {
-                self.state = State::Done(done.before, contents);
+                self.state = State::Done(done.previous(), contents);
                 return (Task::none(), Some(done.config));
             }
             Message::Failed(e) => {
@@ -176,10 +176,9 @@ impl BackupPage {
             }
             State::Asking(c) => page.push(rule::horizontal(1)).push(asking_view(c, lang)),
             State::Done(before, c) => {
-                let before = jantar_config::portable_path(before);
                 let mut words = column![
                     text(t(Msg::BackupDone)).style(text::success),
-                    text(t(Msg::BackupBefore).replace("{}", &before)).size(13),
+                    text(t(Msg::BackupBefore).replace("{}", before)).size(13),
                 ]
                 .spacing(8);
                 if c.kiosk {

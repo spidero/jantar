@@ -36,6 +36,10 @@ const MAX_PICTURE: u64 = 64 << 20;
 const MAX_FOLDER: u64 = 64 << 20;
 const MAX_TOTAL: u64 = 512 << 20;
 const MAX_FILES: usize = 20_000;
+/// What a file takes in the archive besides its content, at most (headers, a long name).
+const PER_FILE: u64 = 4096;
+/// In a plugin's folder: it came from the catalog, in this version (`jantar_xdg::catalog`).
+const CATALOG_MARK: &str = ".catalog";
 /// Copies of the state before a restore that are kept.
 const KEPT: usize = 5;
 
@@ -113,6 +117,37 @@ pub struct Restored {
     pub config: Config,
     /// The copy of what was here before.
     pub before: PathBuf,
+    /// Replaced folders that copy does not hold whole (large ones, hidden files).
+    pub kept: Option<PathBuf>,
+}
+
+impl Restored {
+    /// Where the previous state is, to show.
+    pub fn previous(&self) -> String {
+        let paths = std::iter::once(&self.before).chain(&self.kept);
+        paths
+            .map(|p| jantar_config::portable_path(p))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// What `write_to` tells about a copy.
+#[derive(Default)]
+struct Written {
+    secrets: Vec<String>,
+    skipped: Vec<String>,
+    /// Plugins and data (`plugins/<name>`) that are not in it whole.
+    partial: BTreeSet<PathBuf>,
+}
+
+/// How a copy is made.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// The user's: without passwords; the settings must be valid.
+    Export,
+    /// Of what a restore replaces: the settings as they are, even broken.
+    Before,
 }
 
 // ---- writing ----
@@ -120,7 +155,12 @@ pub struct Restored {
 /// Write a copy to a new file in `dir`.
 pub fn export(places: &Places, dir: &Path, programs: &[Program]) -> Result<Saved, String> {
     let day = now("%Y-%m-%d");
-    write_new(places, dir, &format!("jantar-{day}"), programs, true)
+    let (file, written) = write_new(places, dir, &format!("jantar-{day}"), programs, Kind::Export)?;
+    Ok(Saved {
+        file,
+        secrets: written.secrets,
+        skipped: written.skipped,
+    })
 }
 
 fn write_new(
@@ -128,16 +168,11 @@ fn write_new(
     dir: &Path,
     name: &str,
     programs: &[Program],
-    without_secrets: bool,
-) -> Result<Saved, String> {
+    kind: Kind,
+) -> Result<(PathBuf, Written), String> {
     let (file, out) = new_file(dir, name)?;
-    let result = write_to(places, out, programs, without_secrets);
-    match result {
-        Ok((secrets, skipped)) => Ok(Saved {
-            file,
-            secrets,
-            skipped,
-        }),
+    match write_to(places, out, programs, kind) {
+        Ok(written) => Ok((file, written)),
         Err(e) => {
             let _ = fs::remove_file(&file);
             Err(e)
@@ -177,53 +212,68 @@ fn at(path: &Path, e: impl std::fmt::Display) -> String {
 
 type Tar = tar::Builder<flate2::write::GzEncoder<io::BufWriter<File>>>;
 
-fn write_to(
-    places: &Places,
-    out: File,
-    programs: &[Program],
-    without_secrets: bool,
-) -> Result<(Vec<String>, Vec<String>), String> {
-    let text = match fs::read_to_string(&places.config) {
+fn write_to(places: &Places, out: File, programs: &[Program], kind: Kind) -> Result<Written, String> {
+    let raw = match fs::read(&places.config) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            format!("version = {}\n", jantar_config::SCHEMA_VERSION)
+            format!("version = {}\n", jantar_config::SCHEMA_VERSION).into_bytes()
         }
         Err(e) => return Err(at(&places.config, e)),
     };
-    let config = jantar_config::parse(&text)
-        .map_err(|e| at(&places.config, e))?
-        .config;
-    let (text, left_out) = if without_secrets {
-        secrets::without_secrets(&text)?
-    } else {
-        (text, Vec::new())
+    let parsed = std::str::from_utf8(&raw)
+        .map_err(|e| e.to_string())
+        .and_then(|t| jantar_config::parse(t).map_err(|e| e.to_string()));
+    let (config, raw, left_out) = match (parsed, kind) {
+        (Ok(l), Kind::Before) => (l.config, raw, Vec::new()),
+        (Err(_), Kind::Before) => (Config::default(), raw, Vec::new()),
+        (Ok(l), Kind::Export) => {
+            let (text, left_out) = secrets::without_secrets(&String::from_utf8_lossy(&raw))?;
+            (l.config, text.into_bytes(), left_out)
+        }
+        (Err(e), Kind::Export) => return Err(at(&places.config, e)),
     };
 
     let gz = flate2::write::GzEncoder::new(io::BufWriter::new(out), flate2::Compression::default());
     let mut tar = tar::Builder::new(gz);
-    let mut skipped = Vec::new();
+    let mut written = Written {
+        secrets: left_out.iter().map(shown).collect(),
+        ..Written::default()
+    };
     let io = |e: io::Error| e.to_string();
-    add_text(&mut tar, MANIFEST, &manifest(&left_out)).map_err(io)?;
-    add_text(&mut tar, CONFIG, &text).map_err(io)?;
-    if !programs.is_empty() {
-        add_text(&mut tar, PROGRAMS, &programs_text(programs)).map_err(io)?;
+    let manifest = manifest(&left_out);
+    let programs = (!programs.is_empty()).then(|| programs_text(programs));
+    add_text(&mut tar, MANIFEST, manifest.as_bytes()).map_err(io)?;
+    add_text(&mut tar, CONFIG, &raw).map_err(io)?;
+    if let Some(programs) = &programs {
+        add_text(&mut tar, PROGRAMS, programs.as_bytes()).map_err(io)?;
     }
+    // Never more than `read` takes back.
+    let texts = manifest.len() + raw.len() + programs.map_or(0, |p| p.len());
+    let mut room = Room {
+        files: MAX_FILES - 3,
+        bytes: MAX_TOTAL.saturating_sub(texts as u64 + 4 * PER_FILE),
+    };
     for part in ["plugins", "plugin-data"] {
         for (name, path) in named_entries(&places.data.join(part), part == "plugins") {
-            let mut files = Vec::new();
-            let size = files_below(&path, Path::new(&name), &mut files);
-            if size > MAX_FOLDER {
-                skipped.push(format!("{part}/{name}"));
+            let below = files_below(&path, Path::new(&name));
+            let whole = below.size <= MAX_FOLDER && room.take(below.files.len(), below.size);
+            if !whole || below.left_out {
+                written.partial.insert(Path::new(part).join(&name));
+            }
+            if !whole {
+                written.skipped.push(format!("{part}/{name}"));
                 continue;
             }
-            for (inner, path) in files {
+            for (inner, path) in below.files {
                 add_file(&mut tar, &Path::new(part).join(inner), &path).map_err(|e| at(&path, e))?;
             }
         }
     }
     for (inner, path) in pictures(places, &config) {
         match fs::metadata(&path) {
-            Ok(m) if m.len() > MAX_PICTURE => skipped.push(jantar_config::portable_path(&path)),
+            Ok(m) if m.len() > MAX_PICTURE || !room.take(1, m.len()) => {
+                written.skipped.push(jantar_config::portable_path(&path));
+            }
             Ok(_) => {
                 add_file(&mut tar, &Path::new("wallpapers").join(inner), &path).map_err(|e| at(&path, e))?
             }
@@ -234,7 +284,25 @@ fn write_to(
     let mut out = tar.into_inner().and_then(|gz| gz.finish()).map_err(io)?;
     out.flush().map_err(io)?;
     out.get_ref().sync_all().map_err(io)?;
-    Ok((left_out.iter().map(shown).collect(), skipped))
+    Ok(written)
+}
+
+/// What still fits in an archive.
+struct Room {
+    files: usize,
+    bytes: u64,
+}
+
+impl Room {
+    fn take(&mut self, files: usize, size: u64) -> bool {
+        let bytes = size + files as u64 * PER_FILE;
+        let fits = files <= self.files && bytes <= self.bytes;
+        if fits {
+            self.files -= files;
+            self.bytes -= bytes;
+        }
+        fits
+    }
 }
 
 /// `plugins.mail.password`, `keys.custom[2].command`.
@@ -288,8 +356,8 @@ fn programs_text(programs: &[Program]) -> String {
     t.to_string()
 }
 
-fn add_text(tar: &mut Tar, name: &str, text: &str) -> io::Result<()> {
-    add(tar, Path::new(name), text.len() as u64, 0o600, text.as_bytes())
+fn add_text(tar: &mut Tar, name: &str, text: &[u8]) -> io::Result<()> {
+    add(tar, Path::new(name), text.len() as u64, 0o600, text)
 }
 
 fn add_file(tar: &mut Tar, name: &Path, path: &Path) -> io::Result<()> {
@@ -339,28 +407,56 @@ fn allowed_name(name: &str, scripts: bool) -> bool {
     jantar_config::is_plugin_name(plugin)
 }
 
+/// The plain files of a plugin or its data.
+#[derive(Default)]
+struct Below {
+    /// The name in the archive and the path.
+    files: Vec<(PathBuf, PathBuf)>,
+    size: u64,
+    /// Something there does not go in a copy: hidden files, links, what cannot be read.
+    left_out: bool,
+}
+
 /// The plain files at and below `path` (links inside are not followed; the plugin itself
-/// may be a link to where its author works on it). Returns their size together.
-fn files_below(path: &Path, name: &Path, files: &mut Vec<(PathBuf, PathBuf)>) -> u64 {
-    let Ok(meta) = fs::metadata(path) else { return 0 };
+/// may be a link to where its author works on it). Ends early above the limits.
+fn files_below(path: &Path, name: &Path) -> Below {
+    let mut below = Below::default();
+    collect(path, name, &mut below);
+    below
+}
+
+fn collect(path: &Path, name: &Path, below: &mut Below) {
+    let Ok(meta) = fs::metadata(path) else {
+        below.left_out = true;
+        return;
+    };
     if meta.is_file() {
-        files.push((name.to_owned(), path.to_owned()));
-        return meta.len();
+        below.files.push((name.to_owned(), path.to_owned()));
+        below.size += meta.len();
+        return;
     }
-    let mut size = 0;
-    for e in fs::read_dir(path).into_iter().flatten().flatten() {
-        // `.git` and the like do not belong to a plugin.
-        let hidden = e.file_name().as_encoded_bytes().starts_with(b".");
-        let Ok(kind) = e.file_type() else { continue };
-        if hidden || !(kind.is_file() || kind.is_dir()) || files.len() >= MAX_FILES {
+    let Ok(dir) = fs::read_dir(path) else {
+        below.left_out = true;
+        return;
+    };
+    for e in dir {
+        let Ok(e) = e else {
+            below.left_out = true;
+            continue;
+        };
+        let file = e.file_name();
+        // `.git` and the like do not belong to a plugin; the catalog's mark does.
+        let mark = file == CATALOG_MARK && name.components().count() == 1;
+        let hidden = file.as_encoded_bytes().starts_with(b".") && !mark;
+        if hidden || !e.file_type().is_ok_and(|k| k.is_file() || k.is_dir()) {
+            below.left_out = true;
             continue;
         }
-        size += files_below(&e.path(), &name.join(e.file_name()), files);
-        if size > MAX_FOLDER {
-            break;
+        collect(&e.path(), &name.join(file), below);
+        if below.size > MAX_FOLDER || below.files.len() > MAX_FILES {
+            return;
         }
     }
-    size
 }
 
 /// The single pictures the wallpaper settings name, below the home directory: the path
@@ -542,27 +638,66 @@ pub fn restore(places: &Places, contents: &Contents, programs: &[Program]) -> Re
 
     private_dir(&places.state)?;
     let stamp = now("%Y-%m-%d-%H%M%S");
-    let before = write_new(
+    let (before, written) = write_new(
         places,
         &places.state,
         &format!("before-restore-{stamp}"),
         programs,
-        false,
-    )?
-    .file;
+        Kind::Before,
+    )?;
     forget_old(&places.state);
 
     // Unpacked beside the plugins, so that they change by renaming only.
     let staging = places.data.join(format!(".restore-{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging);
     private_dir(&staging)?;
+    let mut undo = Undo::default();
     let result = unpack(places, contents, &staging, &wanted)
-        .and_then(|()| swap(places, &staging))
-        .and_then(|()| put_pictures(&staging, &wanted))
+        .and_then(|()| put_pictures(&staging, &wanted, &mut undo))
+        .and_then(|()| swap(places, &staging, &mut undo))
         .and_then(|()| doc.replace(&doc.text()));
-    let _ = fs::remove_dir_all(&staging);
-    let config = result?;
-    Ok(Restored { config, before })
+    let config = match result {
+        Ok(config) => config,
+        Err(e) if undo.run() => {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(e);
+        }
+        // Something did not go back: it stays where it is now.
+        Err(e) => return Err(format!("{e}; {}", staging.join("old").display())),
+    };
+    let kept = keep_partial(places, &staging, &written.partial, &stamp);
+    if kept.is_ok() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    Ok(Restored {
+        config,
+        before,
+        kept: kept.unwrap_or_else(|()| Some(staging.join("old"))),
+    })
+}
+
+/// The replaced folders which the copy made before does not hold whole go to a folder of
+/// their own, `replaced-<time>`; None when there are none.
+fn keep_partial(
+    places: &Places,
+    staging: &Path,
+    partial: &BTreeSet<PathBuf>,
+    stamp: &str,
+) -> Result<Option<PathBuf>, ()> {
+    let old = staging.join("old");
+    let kept = places.data.join(format!("replaced-{stamp}"));
+    let mut any = false;
+    for name in partial {
+        let from = old.join(name);
+        if fs::symlink_metadata(&from).is_err() {
+            continue;
+        }
+        let to = kept.join(name);
+        private_dir(to.parent().unwrap_or(&kept)).map_err(|_| ())?;
+        fs::rename(&from, &to).map_err(|_| ())?;
+        any = true;
+    }
+    Ok(any.then_some(kept))
 }
 
 fn private_dir(dir: &Path) -> Result<(), String> {
@@ -616,58 +751,75 @@ fn unpack(
     })
 }
 
-/// Put the unpacked plugins and their data in place; on an error the old ones come back.
-fn swap(places: &Places, staging: &Path) -> Result<(), String> {
-    let old = staging.join("old");
-    let mut done: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
-    let mut put = || -> Result<(), String> {
-        for part in ["plugins", "plugin-data"] {
-            private_dir(&places.data.join(part))?;
-            private_dir(&old.join(part))?;
-            for (name, new) in named_entries(&staging.join(part), part == "plugins") {
-                let target = places.data.join(part).join(&name);
-                let mut kept = None;
-                if fs::symlink_metadata(&target).is_ok() {
-                    let aside = old.join(part).join(&name);
-                    fs::rename(&target, &aside).map_err(|e| at(&target, e))?;
-                    kept = Some(aside);
-                }
-                done.push((target.clone(), kept));
-                fs::rename(&new, &target).map_err(|e| at(&target, e))?;
-            }
-        }
-        Ok(())
-    };
-    let result = put();
-    if result.is_err() {
-        for (target, kept) in done.into_iter().rev() {
-            let _ = fs::remove_dir_all(&target).or_else(|_| fs::remove_file(&target));
-            if let Some(kept) = kept {
-                let _ = fs::rename(kept, &target);
-            }
-        }
-    }
-    result
+/// What a restore changed so far, to take back when it cannot finish.
+#[derive(Default)]
+struct Undo {
+    /// New files where none were.
+    added: Vec<PathBuf>,
+    /// A replaced or new folder, and where the old one waits.
+    swapped: Vec<(PathBuf, Option<PathBuf>)>,
 }
 
-fn put_pictures(staging: &Path, wanted: &BTreeMap<PathBuf, PathBuf>) -> Result<(), String> {
-    for (inner, target) in wanted {
+impl Undo {
+    /// True: everything is as it was.
+    fn run(self) -> bool {
+        for file in self.added {
+            let _ = fs::remove_file(file);
+        }
+        let mut whole = true;
+        for (target, old) in self.swapped.into_iter().rev() {
+            let _ = fs::remove_dir_all(&target).or_else(|_| fs::remove_file(&target));
+            if let Some(old) = old {
+                whole &= fs::rename(old, &target).is_ok();
+            }
+        }
+        whole
+    }
+}
+
+/// Put the unpacked plugins and their data in place.
+fn swap(places: &Places, staging: &Path, undo: &mut Undo) -> Result<(), String> {
+    let old = staging.join("old");
+    for part in ["plugins", "plugin-data"] {
+        private_dir(&places.data.join(part))?;
+        private_dir(&old.join(part))?;
+        for (name, new) in named_entries(&staging.join(part), part == "plugins") {
+            let target = places.data.join(part).join(&name);
+            let mut kept = None;
+            if fs::symlink_metadata(&target).is_ok() {
+                let aside = old.join(part).join(&name);
+                fs::rename(&target, &aside).map_err(|e| at(&target, e))?;
+                kept = Some(aside);
+            }
+            undo.swapped.push((target.clone(), kept));
+            fs::rename(&new, &target).map_err(|e| at(&target, e))?;
+        }
+    }
+    Ok(())
+}
+
+fn put_pictures(staging: &Path, wanted: &BTreeMap<PathBuf, PathBuf>, undo: &mut Undo) -> Result<(), String> {
+    for (n, (inner, target)) in wanted.iter().enumerate() {
         let new = staging.join("wallpapers").join(inner);
-        if !new.is_file() {
+        let Some(dir) = target.parent().filter(|_| new.is_file()) else {
             continue;
-        }
-        if let Some(dir) = target.parent() {
-            fs::create_dir_all(dir).map_err(|e| at(dir, e))?;
-        }
-        // Possibly another disk: a copy, never over a file that is there.
-        let mut out = match OpenOptions::new().write(true).create_new(true).open(target) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(at(target, e)),
         };
-        File::open(&new)
-            .and_then(|mut f| io::copy(&mut f, &mut out))
-            .map_err(|e| at(target, e))?;
+        fs::create_dir_all(dir).map_err(|e| at(dir, e))?;
+        // Possibly another disk: a copy, under its name only when it is whole, and never
+        // over a file that is there.
+        let part = dir.join(format!(".jantar-restore-{}-{n}", std::process::id()));
+        let placed = fs::copy(&new, &part)
+            .and_then(|_| File::open(&part)?.sync_all())
+            .and_then(|()| jantar_xdg::files::rename_new(&part, target));
+        match placed {
+            Ok(()) => undo.added.push(target.clone()),
+            Err(e) => {
+                let _ = fs::remove_file(&part);
+                if e.kind() != io::ErrorKind::AlreadyExists {
+                    return Err(at(target, e));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -895,6 +1047,7 @@ mod tests {
         put(p.home.join("Pictures/a.jpg"), "picture");
         put(p.data.join("plugins/mail/plugin.lua"), "new code");
         put(p.data.join("plugins/mail/.git/config"), "no");
+        put(p.data.join("plugins/mail/.catalog"), "1.0.0");
         put(p.data.join("plugins/one.lua"), "one");
         put(p.data.join("plugin-data/mail/main"), "data");
         std::os::unix::fs::symlink("/etc/passwd", p.data.join("plugins/mail/link")).expect("link");
@@ -943,6 +1096,8 @@ mod tests {
         assert_eq!(get(p.data.join("plugin-data/mail/main")), "data");
         assert!(!p.data.join("plugins/mail/old.txt").exists());
         assert!(!p.data.join("plugins/mail/.git").exists());
+        assert_eq!(get(p.data.join("plugins/mail/.catalog")), "1.0.0");
+        assert_eq!(r.kept, None);
         assert!(!p.data.join("plugins/mail/link").exists());
         assert_eq!(get(p.data.join("plugins/mine/plugin.lua")), "mine", "others stay");
         let left: Vec<_> = fs::read_dir(&p.data)
@@ -971,6 +1126,102 @@ mod tests {
         assert!(r.config.kiosk.enabled);
         assert!(get(p.config.clone()).contains("password = \"abc\""));
         assert_eq!(get(p.home.join("Pictures/a.jpg")), "changed", "never overwritten");
+    }
+
+    #[test]
+    fn what_the_copy_before_lacks_is_kept() {
+        let (_a, saved) = full("kept-a");
+        let b = desk("kept-b");
+        let p = &b.places;
+        // Broken settings do not stop a restore: that is when it is needed.
+        put(p.config.clone(), "version = 1\n[panel\n");
+        put(p.data.join("plugins/mail/plugin.lua"), "old code");
+        put(p.data.join("plugins/mail/.git/config"), "history");
+        let big = p.data.join("plugin-data/mail/big");
+        put(big.clone(), "");
+        File::options()
+            .write(true)
+            .open(&big)
+            .and_then(|f| f.set_len(MAX_FOLDER + 1))
+            .expect("sparse");
+        let c = look(&saved.file, &HashSet::new()).expect("look");
+        let r = restore(p, &c, &[]).expect("restore");
+        let kept = r.kept.expect("kept");
+        assert_eq!(get(kept.join("plugins/mail/.git/config")), "history");
+        assert!(kept.join("plugin-data/mail/big").exists());
+        assert_eq!(get(p.data.join("plugins/mail/plugin.lua")), "new code");
+        // The broken text is in the copy, as it was.
+        let mut text = String::new();
+        read(&r.before, |name, data, size, _| {
+            if name == Path::new(CONFIG) {
+                text = read_text(name, data, size)?;
+            }
+            Ok(())
+        })
+        .expect("read");
+        assert_eq!(text, "version = 1\n[panel\n");
+    }
+
+    #[test]
+    fn a_restore_that_fails_late_changes_nothing() {
+        let (_a, saved) = full("late-a");
+        let b = desk("late-b");
+        let p = &b.places;
+        put(p.data.join("plugins/mail/plugin.lua"), "old code");
+        let c = look(&saved.file, &HashSet::new()).expect("look");
+        // The settings cannot be written: their folder's name is taken by a file.
+        let dir = p.config.parent().expect("dir");
+        fs::remove_dir_all(dir).expect("rmdir");
+        put(dir.to_owned(), "a file");
+        // (The file reads as "not a directory", not as missing: no copy, no restore.)
+        restore(p, &c, &[]).expect_err("fails");
+        assert_eq!(get(p.data.join("plugins/mail/plugin.lua")), "old code");
+
+        // The steps themselves, taken back.
+        let staging = p.data.join(".restore-test");
+        put(staging.join("plugins/mail/plugin.lua"), "new code");
+        put(staging.join("plugins/more.lua"), "more");
+        put(staging.join("wallpapers/Pictures/a.jpg"), "picture");
+        let target = p.home.join("Pictures/a.jpg");
+        let wanted = BTreeMap::from([(PathBuf::from("Pictures/a.jpg"), target.clone())]);
+        let mut undo = Undo::default();
+        put_pictures(&staging, &wanted, &mut undo).expect("pictures");
+        swap(p, &staging, &mut undo).expect("swap");
+        assert_eq!(get(target.clone()), "picture");
+        assert_eq!(get(p.data.join("plugins/mail/plugin.lua")), "new code");
+        assert!(undo.run());
+        assert_eq!(get(p.data.join("plugins/mail/plugin.lua")), "old code");
+        assert!(!p.data.join("plugins/more.lua").exists() && !target.exists());
+    }
+
+    #[test]
+    fn a_copy_is_never_larger_than_can_be_read() {
+        let mut room = Room {
+            files: 3,
+            bytes: 3 * PER_FILE + 10,
+        };
+        assert!(!room.take(4, 0) && !room.take(1, 3 * PER_FILE));
+        assert!(room.take(2, 10) && room.take(1, 0) && !room.take(1, 0));
+    }
+
+    /// Packs half a gigabyte: `cargo test -p jantar-settings -- --ignored`.
+    #[test]
+    #[ignore = "slow"]
+    fn a_large_desktop_is_cut_to_what_can_be_read() {
+        let d = desk("total");
+        let data = d.places.data.join("plugin-data");
+        for n in 0..9 {
+            let file = data.join(format!("p{n}/big"));
+            put(file.clone(), "");
+            File::options()
+                .write(true)
+                .open(&file)
+                .and_then(|f| f.set_len(MAX_FOLDER - 1))
+                .expect("sparse");
+        }
+        let saved = export(&d.places, &d.root.join("out"), &[]).expect("export");
+        assert_eq!(saved.skipped, ["plugin-data/p7", "plugin-data/p8"]);
+        look(&saved.file, &HashSet::new()).expect("reads back");
     }
 
     fn archive(d: &Desk, files: &[(&str, &str)]) -> PathBuf {

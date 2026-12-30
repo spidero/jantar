@@ -207,7 +207,7 @@ fn export(dir: &std::path::Path) -> Result<(), String> {
 fn import(file: &std::path::Path) -> Result<(), String> {
     let contents = backup_page::look(file)?;
     let done = backup_page::restore(&contents)?;
-    println!("restored; what was here before: {}", done.before.display());
+    println!("restored; what was here before: {}", done.previous());
     if contents.kiosk && !done.config.kiosk.enabled {
         println!("the kiosk mode stays off");
     }

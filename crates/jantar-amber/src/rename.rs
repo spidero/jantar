@@ -290,7 +290,7 @@ pub fn plan(items: &[PathBuf], rule: &Rule) -> (Vec<(PathBuf, String)>, Option<P
                 problem = Some(Problem::Invalid(new.clone()));
             } else if !seen.insert(to.clone()) {
                 problem = Some(Problem::Twice(new.clone()));
-            } else if new != name && !olds.contains(to.as_path()) && std::fs::symlink_metadata(&to).is_ok() {
+            } else if new != name && !olds.contains(to.as_path()) && taken(&to, items) {
                 problem = Some(Problem::Taken(new.clone()));
             }
         }
@@ -299,6 +299,23 @@ pub fn plan(items: &[PathBuf], rule: &Rule) -> (Vec<(PathBuf, String)>, Option<P
         }
     }
     (moves, problem)
+}
+
+/// Another file has the name `to`. On a file system that ignores case (FAT, exFAT) the one
+/// found may be the renamed file itself, under its old name.
+fn taken(to: &Path, items: &[PathBuf]) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(there) = to.symlink_metadata() else {
+        return false;
+    };
+    let lower = |p: &Path| p.to_string_lossy().to_lowercase();
+    let name = lower(to);
+    !items.iter().any(|old| {
+        lower(old) == name
+            && old
+                .symlink_metadata()
+                .is_ok_and(|m| (m.dev(), m.ino()) == (there.dev(), there.ino()))
+    })
 }
 
 /// Renames: each first to a passing name, then to its new one, so that `a` and `b` can
