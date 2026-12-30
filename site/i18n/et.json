@@ -439,7 +439,7 @@
  "6d0026ff": "Klõps võrguikoonil näitab Wi-Fi võrke ja VPN-ühendusi. Lüliti lülitab VPN-i sisse või välja; klõps sellel laseb selle automaatselt ühenduma panna või eemaldada.",
  "ff94c5b1": "<em>Lisa failist…</em> lisab sinu VPN-i pakkuja WireGuardi faili (.conf). Selle privaatvõti läheb otse NetworkManagerile ning töölaud ei salvesta ega logi seda kunagi.",
  "b131c683": "<strong>Umbes 80&nbsp;MB</strong> kogu seansi jaoks",
- "19d073d7": "Seansi protsesside proportsionaalne hulga suurus (PSS), mõõdetud Ubuntu 26.04-l: Jantar 0.16 (koos polkit-agendiga) 28.12.2026, GNOME 26.12.2026, teised 06.12.2026. Fluxboxi mõõdeti ainult tööriistaribaga, GNOME, MATE ja LXQt põhipakettidega. Üksikasjad on <a href=\"https://github.com/spidero/jantar#performance\">README-s</a>.",
+ "fcfbdb0d": "Seansi protsesside proportsionaalne hulga suurus (PSS), mõõdetud Ubuntu 26.04-l: Jantar 0.17 (koos polkit-agendiga) 30.12.2026, GNOME 26.12.2026, teised 06.12.2026. Fluxboxi mõõdeti ainult tööriistaribaga, GNOME, MATE ja LXQt põhipakettidega. Üksikasjad on <a href=\"https://github.com/spidero/jantar#performance\">README-s</a>.",
  "18d8b5c9": "Paneeli, menüü ja tausta joonistab üks väike programm, mis ei kasuta protsessorit, kui sa seda ei kasuta. Kogu seanss koos komposiitoriga vajab umbes 80&nbsp;MB mälu.",
  "bd8dfa3b": "Kopeeri ja teisalda faile kahe kõrvuti kausta vahel hiirega või klahvidega, mida tead ehk Total Commanderist. Arhiivid avanevad nagu kaustad ja sinu serverid samuti.",
  "17b8d617": "Külgriba näitab kursori all oleva faili üksikasju. <a href=\"features.html#amber\">Rohkem Amberist</a>.",

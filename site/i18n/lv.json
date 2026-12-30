@@ -439,7 +439,7 @@
  "6d0026ff": "Noklikšķinot uz tīkla ikonas, redzami Wi-Fi tīkli un VPN savienojumi. Slēdzis ieslēdz vai izslēdz VPN; noklikšķinot uz tā, to var iestatīt savienot automātiski vai noņemt.",
  "ff94c5b1": "<em>Pievienot no faila…</em> pievieno jūsu VPN pakalpojuma sniedzēja WireGuard failu (.conf). Tā privātā atslēga nonāk tieši NetworkManager, un darbvirsma to nekur nesaglabā un nereģistrē.",
  "b131c683": "<strong>Ap 80&nbsp;MB</strong> visai sesijai",
- "19d073d7": "Sesijas procesu proporcionālais kopas izmērs (PSS), mērīts Ubuntu 26.04: Jantar 0.16 (ar polkit aģentu) 2026-12-28, GNOME 2026-12-26, pārējās 2026-12-06. Fluxbox mērīts tikai ar rīkjoslu, GNOME, MATE un LXQt – ar pamata pakotnēm. Sīkāk – <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
+ "fcfbdb0d": "Sesijas procesu proporcionālais kopas izmērs (PSS), mērīts Ubuntu 26.04: Jantar 0.17 (ar polkit aģentu) 2026-12-30, GNOME 2026-12-26, pārējās 2026-12-06. Fluxbox mērīts tikai ar rīkjoslu, GNOME, MATE un LXQt – ar pamata pakotnēm. Sīkāk – <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
  "18d8b5c9": "Paneli, izvēlni un fonu zīmē viena maza programma, kas nenoslogo procesoru, kamēr to neizmantojat. Visai sesijai kopā ar kompozitoru vajag ap 80&nbsp;MB atmiņas.",
  "bd8dfa3b": "Kopējiet un pārvietojiet failus starp divām mapēm blakus ar peli vai taustiņiem, ko varbūt pazīstat no Total Commander. Arhīvi atveras kā mapes, un jūsu serveri tāpat.",
  "17b8d617": "Sānjosla rāda zem kursora esošā faila informāciju. <a href=\"features.html#amber\">Vairāk par Amber</a>.",

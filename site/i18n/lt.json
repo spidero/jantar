@@ -439,7 +439,7 @@
  "6d0026ff": "Spustelėjus tinklo piktogramą, rodomi Wi-Fi tinklai ir VPN ryšiai. Jungiklis įjungia arba išjungia VPN; spustelėjus jį, galima nustatyti, kad jis jungtųsi automatiškai, arba jį pašalinti.",
  "ff94c5b1": "<em>Pridėti iš failo…</em> prideda jūsų VPN tiekėjo WireGuard failą (.conf). Jo privatusis raktas keliauja tiesiai į NetworkManager, darbalaukis jo niekur neįrašo ir neregistruoja.",
  "b131c683": "<strong>Apie 80&nbsp;MB</strong> visam seansui",
- "19d073d7": "Seanso procesų proporcinis rinkinio dydis (PSS), išmatuotas Ubuntu 26.04: Jantar 0.16 (su polkit agentu) – 2026-12-28, GNOME – 2026-12-26, kiti – 2026-12-06. Fluxbox matuotas tik su įrankių juosta, GNOME, MATE ir LXQt – su baziniais paketais. Išsamiau – <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
+ "fcfbdb0d": "Seanso procesų proporcinis rinkinio dydis (PSS), išmatuotas Ubuntu 26.04: Jantar 0.17 (su polkit agentu) – 2026-12-30, GNOME – 2026-12-26, kiti – 2026-12-06. Fluxbox matuotas tik su įrankių juosta, GNOME, MATE ir LXQt – su baziniais paketais. Išsamiau – <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
  "18d8b5c9": "Juostą, meniu ir foną piešia viena maža programa, kuri nenaudoja procesoriaus, kol jos nenaudojate. Visai sesijai, įskaitant kompozitorių, reikia apie 80&nbsp;MB atminties.",
  "bd8dfa3b": "Kopijuokite ir perkelkite failus tarp dviejų greta esančių aplankų pele arba klavišais, kuriuos galbūt žinote iš Total Commander. Archyvai atsidaro kaip aplankai, jūsų serveriai – taip pat.",
  "17b8d617": "Šoninė juosta rodo failo po žymekliu informaciją. <a href=\"features.html#amber\">Daugiau apie Amber</a>.",

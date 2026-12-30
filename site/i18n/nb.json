@@ -439,7 +439,7 @@
  "6d0026ff": "Et klikk på nettverksikonet viser Wi-Fi-nettverkene og VPN-tilkoblingene. En bryter slår en VPN av eller på; et klikk på den lar den koble til automatisk eller fjerner den.",
  "ff94c5b1": "<em>Legg til fra fil…</em> legger til WireGuard-filen (.conf) fra VPN-leverandøren din. Den private nøkkelen går rett til NetworkManager og blir aldri lagret eller logget av skrivebordet.",
  "b131c683": "<strong>Rundt 80&nbsp;MB</strong> for hele økten",
- "19d073d7": "Proporsjonal settstørrelse (PSS) for øktens prosesser, målt på Ubuntu 26.04: Jantar 0.16 (med polkit-agenten) 28.12.2026, GNOME 26.12.2026, de andre 06.12.2026. Fluxbox ble målt bare med verktøylinjen, GNOME, MATE og LXQt med grunnpakkene sine. Detaljene står i <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
+ "fcfbdb0d": "Proporsjonal settstørrelse (PSS) for øktens prosesser, målt på Ubuntu 26.04: Jantar 0.17 (med polkit-agenten) 30.12.2026, GNOME 26.12.2026, de andre 06.12.2026. Fluxbox ble målt bare med verktøylinjen, GNOME, MATE og LXQt med grunnpakkene sine. Detaljene står i <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
  "18d8b5c9": "Panelet, menyen og bakgrunnen tegnes av ett lite program som hviler uten prosessorbruk når du ikke bruker det. Hele økten, med kompositor, trenger omtrent 80&nbsp;MB minne.",
  "bd8dfa3b": "Kopier og flytt filer mellom to mapper side om side, med musen eller tastene du kanskje kjenner fra Total Commander. Arkiver åpnes som mapper, og det gjør serverne dine også.",
  "17b8d617": "Sidepanelet viser detaljene om filen under markøren. <a href=\"features.html#amber\">Mer om Amber</a>.",

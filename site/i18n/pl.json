@@ -439,7 +439,7 @@
  "6d0026ff": "Kliknięcie ikony sieci pokazuje sieci Wi-Fi i połączenia VPN. Przełącznik włącza lub wyłącza VPN; kliknięcie w niego pozwala ustawić, by łączył się automatycznie, albo go usunąć.",
  "ff94c5b1": "<em>Dodaj z pliku…</em> dodaje plik WireGuard (.conf) od dostawcy VPN. Jego klucz prywatny trafia prosto do NetworkManagera; pulpit nigdzie go nie zapisuje ani nie loguje.",
  "b131c683": "<strong>Około 80&nbsp;MB</strong> na całą sesję",
- "19d073d7": "Proporcjonalny rozmiar zestawu (PSS) procesów sesji, mierzony na Ubuntu 26.04: Jantar 0.16 (z agentem polkit) 28.12.2026, GNOME 26.12.2026, pozostałe 6.12.2026. Fluxbox mierzony tylko z paskiem narzędzi, GNOME, MATE i LXQt z pakietami podstawowymi. Szczegóły w <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
+ "fcfbdb0d": "Proporcjonalny rozmiar zestawu (PSS) procesów sesji, mierzony na Ubuntu 26.04: Jantar 0.17 (z agentem polkit) 30.12.2026, GNOME 26.12.2026, pozostałe 6.12.2026. Fluxbox mierzony tylko z paskiem narzędzi, GNOME, MATE i LXQt z pakietami podstawowymi. Szczegóły w <a href=\"https://github.com/spidero/jantar#performance\">README</a>.",
  "18d8b5c9": "Pasek, menu i tapetę rysuje jeden mały program, który nie zużywa procesora, gdy z niego nie korzystasz. Cała sesja, razem z kompozytorem, potrzebuje około 80&nbsp;MB pamięci.",
  "bd8dfa3b": "Kopiuj i przenoś pliki między dwoma folderami obok siebie, myszą albo klawiszami znanymi z Total Commandera. Archiwa otwierają się jak foldery, a twoje serwery tak samo.",
  "17b8d617": "Panel boczny pokazuje szczegóły pliku, na którym stoi kursor. <a href=\"features.html#amber\">Więcej o Amberze</a>.",
