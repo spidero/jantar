@@ -64,6 +64,7 @@ pub enum Page {
     NightLight,
     Kiosk,
     Backup,
+    Printers,
     Sets,
     Accessibility,
     Notifications,
@@ -233,6 +234,7 @@ enum Field {
 pub enum Message {
     Page(Page),
     About(crate::about_page::Message),
+    Printers(crate::printers_page::Message),
     Displays(displays_page::Message),
     Panel(panel_page::Message),
     Term(term_page::Message),
@@ -642,6 +644,7 @@ impl App {
                 return Task::none();
             }
             Message::About(m) => crate::about_page::update(m),
+            Message::Printers(m) => crate::printers_page::update(m),
             Message::Page(page) => {
                 self.page = page;
                 // "Saved" belongs to the page it was made on.
@@ -1298,6 +1301,7 @@ impl App {
                 &[
                     (Page::Accessibility, Msg::Access),
                     (Page::Clock, Msg::DateTime),
+                    (Page::Printers, Msg::Printers),
                     (Page::Backup, Msg::Backup),
                     (Page::About, Msg::About),
                 ],
@@ -1391,6 +1395,13 @@ impl App {
             .into(),
             Page::About => container(scrollable(
                 container(crate::about_page::view(self.lang).map(Message::About))
+                    .padding(24)
+                    .max_width(640),
+            ))
+            .height(Length::Fill)
+            .into(),
+            Page::Printers => container(scrollable(
+                container(crate::printers_page::view(self.lang).map(Message::Printers))
                     .padding(24)
                     .max_width(640),
             ))

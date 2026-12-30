@@ -39,6 +39,14 @@ network-manager
 wpasupplicant
 bluez
 
+# Printing: network printers are found with avahi, USB ones without drivers with ipp-usb.
+cups
+system-config-printer
+cups-pk-helper
+avahi-daemon
+libnss-mdns
+ipp-usb
+
 # Fonts and icons.
 fonts-noto-core
 fonts-noto-mono

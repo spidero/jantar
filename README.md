@@ -122,7 +122,7 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   (Breeze at 24 pixels by default) for the desktop and every program.
 - **Remote desktop**: your screen over VNC, in a package of its own (`jantar-remote`) that nothing installs for
   you: [off until you turn it on](docs/plugins.md#remote-desktop-a-package-of-its-own), through SSH by default.
-- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet and a time server of your own, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, default applications, autostart, sets of programs (Debian and Ubuntu), plugins, the file manager, the kiosk, accessibility and a copy of the whole desktop in one file.
+- **Settings:** wallpaper, displays, night light, panel, desktops, date and time (zone, time from the internet and a time server of your own, the panel clock), notifications, appearance, terminal, keyboard, mouse and touchpad, shortcuts, power, printers, default applications, autostart, sets of programs (Debian and Ubuntu), plugins, the file manager, the kiosk, accessibility and a copy of the whole desktop in one file.
 - **Keyboard:** the layout and its variant, Num Lock on after login (the default), key repeat; every
   shortcut can be changed or turned off, and own shortcuts run commands.
 - **Screensaver:** instead of a black screen, the wallpaper blurred and dimmed with the time and the date,

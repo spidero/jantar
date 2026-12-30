@@ -19,6 +19,8 @@ optdepends=(
     'grim: screenshots (Print)'
     'wl-clipboard: screenshots to the clipboard'
     'udisks2: disks in the panel'
+    'cups: printing'
+    'system-config-printer: adding printers (Settings > Printers)'
     'breeze: the default mouse pointer (breeze_cursors)'
     'gnome-themes-extra: dark GTK 3 programs with a dark Jantar'
     'xdg-desktop-portal-wlr: screen sharing, screenshots for other programs'

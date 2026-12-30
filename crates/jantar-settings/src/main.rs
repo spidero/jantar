@@ -34,6 +34,7 @@ mod notes_page;
 mod panel_page;
 mod plugins_page;
 mod power_page;
+mod printers_page;
 mod remote_login;
 mod sets_page;
 mod term_page;
@@ -78,6 +79,7 @@ fn main() -> ExitCode {
                 Some("accessibility") => page = Page::Accessibility,
                 Some("kiosk") => page = Page::Kiosk,
                 Some("sets") => page = Page::Sets,
+                Some("printers") => page = Page::Printers,
                 Some("backup") => page = Page::Backup,
                 Some("about") => page = Page::About,
                 other => eprintln!("jantar-settings: unknown page {other:?}, showing \"wallpaper\""),
