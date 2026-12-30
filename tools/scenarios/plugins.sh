@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Lua plugins on the panel in headless labwc: a plugin reacts to clicks, a timer updates
 # another, a command widget shows a program's output, a plugin stuck in an endless loop
-# is turned off while the shell keeps running, a plugin's file change reloads it.
+# is turned off while the shell keeps running, a plugin's file change reloads it, an icon
+# the theme does not have leaves no empty place.
 #
 #   tools/scenarios/plugins.sh [--no-build]
 #
@@ -22,7 +23,7 @@ color = "#14243a"
 [panel]
 # Clicks below assume a full-width panel.
 length = "100%"
-widgets = ["counter", "stuck", "cmd", "ticker", "missing", "slow", "spacer", "clock"]
+widgets = ["counter", "stuck", "cmd", "ticker", "missing", "slow", "plain", "noicon", "onlyicon", "spacer", "clock"]
 [plugins.counter]
 start = 5
 [plugins.cmd]
@@ -56,6 +57,10 @@ function p.init() tick() end
 function p.view() return "t" .. ticks end
 return p
 LUA
+    # The same text without an icon and with one no theme has; and nothing but such an icon.
+    echo 'return { view = function() return "same" end }' >"$P/plain.lua"
+    echo 'return { view = function() return { text = "same", icon = "no-such-icon" } end }' >"$P/noicon.lua"
+    echo 'return { view = function() return { text = "", icon = "no-such-icon" } end }' >"$P/onlyicon.lua"
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput || exit 1
@@ -125,4 +130,9 @@ sleep 1.5
 check "a changed plugin is reloaded" "[[ \$(grep -c 'plugin counter loaded' '$LOG') -ge 2 ]]"
 
 shot "$D/plugins.png"
+# The last three plugins' widths (panel layout: plugin:x,y,w,h …).
+read -r plain noicon only < <(grep 'panel layout:' "$LOG" | tail -1 | grep -oE 'plugin:[0-9,]+' | tail -3 |
+    cut -d, -f3 | tr '\n' ' '; echo)
+check "a missing icon leaves no empty place ($plain, $noicon)" '[[ $plain -gt 16 && $noicon -eq $plain ]]'
+check "a plugin with only a missing icon can still be clicked ($only)" '[[ $only -gt 16 ]]'
 check "no panics" "! grep -q panicked '$LOG'"
