@@ -1,7 +1,9 @@
 //! Putting a tiny-skia pixmap on a surface through wl_shm.
 
+use std::path::Path;
 use std::sync::LazyLock;
 
+use jantar_config::Color;
 use jantar_ui::Rect;
 use smithay_client_toolkit::{
     reexports::{
@@ -105,6 +107,13 @@ pub fn present(
             false
         }
     }
+}
+
+/// The icon file at `path`; a one-color icon in color `ink`, that of the text beside it, for
+/// the background `paper` (see `jantar_xdg::icons::render_on`).
+pub fn icon_on(path: &Path, px: u32, ink: Color, paper: Color) -> Option<Pixmap> {
+    let rgb = |c: Color| [c.r, c.g, c.b];
+    jantar_xdg::icons::render_on(path, px, rgb(ink), rgb(paper))
 }
 
 /// An RGBA picture (not premultiplied; a notification's or a tray item's), scaled into

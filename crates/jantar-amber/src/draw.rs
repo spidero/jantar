@@ -579,9 +579,6 @@ pub struct IconCache {
     icons: Icons,
     mime: MimeDb,
     map: HashMap<String, Option<Pixmap>>,
-    /// The text's color: symbolic icons (drawn in black) are drawn in it, so they show
-    /// on a dark theme too.
-    fg: Color,
 }
 
 impl IconCache {
@@ -590,15 +587,6 @@ impl IconCache {
             icons: Icons::new(),
             mime: MimeDb::load(),
             map: HashMap::new(),
-            fg: Color::rgb(0, 0, 0),
-        }
-    }
-
-    /// Symbolic icons in color `fg` from now on.
-    pub fn set_fg(&mut self, fg: Color) {
-        if fg != self.fg {
-            self.fg = fg;
-            self.map.retain(|k, _| !k.starts_with('#'));
         }
     }
 
@@ -614,9 +602,11 @@ impl IconCache {
         self.mime.for_name(name)
     }
 
-    /// An icon of the theme by its name.
-    pub fn named(&mut self, name: &str, px: u32) -> Option<&Pixmap> {
-        let key = format!("#{name}@{px}");
+    /// An icon of the theme by its name. Symbolic icons (drawn in black) and one-color ones
+    /// are drawn in `on.0`, the color of the text beside them, for the background `on.1`:
+    /// so they show on a dark theme too.
+    pub fn named(&mut self, name: &str, px: u32, on: Ink) -> Option<&Pixmap> {
+        let key = icon_key(&format!("#{name}"), px, on);
         if !self.map.contains_key(&key) {
             // amber's own icon is built in: a theme looking for it falls back to
             // "jantar" (the name cut at its dash), Jantar's logo.
@@ -627,19 +617,14 @@ impl IconCache {
             }
             // Some themes (Adwaita) have only the symbolic one.
             let found = self.icons.lookup_any(&[name, &format!("{name}-symbolic")], px, 1);
-            let symbolic = found
-                .as_ref()
-                .is_some_and(|p| p.to_string_lossy().contains("-symbolic"));
-            let mut icon = found.and_then(|p| jantar_xdg::icons::render(&p, px));
-            if symbolic && let Some(icon) = &mut icon {
-                tint(icon, self.fg);
-            }
+            let icon = found.and_then(|p| render_on(&p, px, on));
             self.keep(&key, icon);
         }
         self.map.get(&key).and_then(Option::as_ref)
     }
 
-    fn get(&mut self, dir: &Path, e: &Entry, px: u32) -> Option<&Pixmap> {
+    /// The icon of an entry; one-color icons as in [`IconCache::named`].
+    fn get(&mut self, dir: &Path, e: &Entry, px: u32, on: Ink) -> Option<&Pixmap> {
         let names: Vec<String> = if e.is_parent() {
             vec!["go-up".into(), "folder".into()]
         } else if e.dir {
@@ -647,28 +632,30 @@ impl IconCache {
         } else {
             self.mime.icon_names(&dir.join(&e.name))
         };
-        let key = format!("{}@{px}", names.join(","));
+        let key = icon_key(&names.join(","), px, on);
         if !self.map.contains_key(&key) {
             let refs: Vec<&str> = names.iter().map(String::as_str).collect();
             let icon = self
                 .icons
                 .lookup_any(&refs, px, 1)
-                .and_then(|p| jantar_xdg::icons::render(&p, px));
+                .and_then(|p| render_on(&p, px, on));
             self.keep(&key, icon);
         }
         self.map.get(&key).and_then(Option::as_ref)
     }
 }
 
-/// Every pixel in color `c`, keeping its coverage.
-fn tint(img: &mut Pixmap, c: Color) {
-    for px in img.pixels_mut() {
-        let a = px.alpha();
-        let m = |v: u8| ((u16::from(v) * u16::from(a) + 127) / 255) as u8;
-        if let Some(p) = tiny_skia::PremultipliedColorU8::from_rgba(m(c.r), m(c.g), m(c.b), a) {
-            *px = p;
-        }
-    }
+/// The color of the text beside an icon and the one under both.
+type Ink = (Color, Color);
+
+fn icon_key(name: &str, px: u32, (ink, paper): Ink) -> String {
+    let hex = |c: Color| format!("{:02x}{:02x}{:02x}", c.r, c.g, c.b);
+    format!("{name}@{px}/{}/{}", hex(ink), hex(paper))
+}
+
+fn render_on(path: &Path, px: u32, (ink, paper): Ink) -> Option<Pixmap> {
+    let rgb = |c: Color| [c.r, c.g, c.b];
+    jantar_xdg::icons::render_on(path, px, rgb(ink), rgb(paper))
 }
 
 pub fn mix(a: Color, b: Color, t: f32) -> Color {
@@ -836,7 +823,6 @@ pub fn draw(
     scene: &Scene,
 ) -> Geometry {
     let mut geo = Geometry::default();
-    icons.set_fg(look.fg);
     pm.fill(tiny_skia::Color::from_rgba8(look.bg.r, look.bg.g, look.bg.b, 255));
     let divider = mix(look.bg, look.fg, 0.15);
     fill(pm, 0, 0, lay.w, lay.bar.y, divider);
@@ -1114,8 +1100,12 @@ fn draw_sidebar(
             };
             let ix = side.x + pad;
             let iy = top + pad;
-            if let Some(icon) = icons.get(info.path.parent().unwrap_or(Path::new("/")), &info.entry, icon_px)
-            {
+            if let Some(icon) = icons.get(
+                info.path.parent().unwrap_or(Path::new("/")),
+                &info.entry,
+                icon_px,
+                (look.fg, bg),
+            ) {
                 pm.draw_pixmap(
                     ix as i32,
                     iy as i32,
@@ -1192,7 +1182,10 @@ fn draw_sidebar(
             look.fg
         };
         let mut x = r.x + pad;
-        if let Some(icon) = item.icon.and_then(|n| icons.named(n, icon_px)) {
+        if let Some(icon) = item
+            .icon
+            .and_then(|n| icons.named(n, icon_px, (fg, if current { look.accent } else { bg })))
+        {
             pm.draw_pixmap(
                 x as i32,
                 (y + row_h.saturating_sub(icon_px) / 2) as i32,
@@ -1314,7 +1307,7 @@ fn draw_popup(
             fg = on(look.accent);
             kfg = mix(fg, look.accent, 0.25);
         }
-        if let Some(icon) = it.icon.and_then(|n| icons.named(n, icon_px)) {
+        if let Some(icon) = it.icon.and_then(|n| icons.named(n, icon_px, (fg, look.bg))) {
             pm.draw_pixmap(
                 (x + pad) as i32,
                 (iy + item_h.saturating_sub(icon.height()) / 2) as i32,
@@ -1369,7 +1362,7 @@ pub fn drag_label(
     let w = pad + icon_px + gap + name_w + pad + count_w;
     let mut pm = Pixmap::new(left + w, top + h)?;
     fill(&mut pm, left, top, w, h, look.bg);
-    if let Some(icon) = icons.get(dir, entry, icon_px) {
+    if let Some(icon) = icons.get(dir, entry, icon_px, (look.fg, look.bg)) {
         pm.draw_pixmap(
             (left + pad) as i32,
             (top + h.saturating_sub(icon.height()) / 2) as i32,
@@ -1661,6 +1654,7 @@ fn draw_panel(
             fill(pm, b.x, y, b.w, lay.row_h, zebra);
         }
         let mut fg = if marked { look.accent } else { look.fg };
+        let mut paper = look.bg;
         let mut sub = muted;
         if cursor && active {
             let c = if scene.dialog.is_some() {
@@ -1670,6 +1664,7 @@ fn draw_panel(
             };
             fill(pm, b.x + dp(s, 4.0), y, b.w - dp(s, 8.0), lay.row_h, c);
             fg = on(c);
+            paper = c;
             sub = mix(fg, c, 0.25);
         } else if cursor {
             outline(
@@ -1704,7 +1699,7 @@ fn draw_panel(
                 bar,
             );
         }
-        if let Some(icon) = icons.get(&panel.dir, entry, icon_px) {
+        if let Some(icon) = icons.get(&panel.dir, entry, icon_px, (fg, paper)) {
             let iy = y + (lay.row_h.saturating_sub(icon.height())) / 2;
             pm.draw_pixmap(
                 (b.x + pad) as i32,
@@ -1863,6 +1858,7 @@ fn draw_grid(
         let cursor = i == panel.cursor;
         let marked = panel.marked.contains(&entry.name);
         let mut fg = if marked { look.accent } else { look.fg };
+        let mut paper = look.bg;
         if cursor && active {
             let c = if scene.dialog.is_some() {
                 mix(look.bg, look.accent, 0.5)
@@ -1871,6 +1867,7 @@ fn draw_grid(
             };
             fill(pm, cell.x, cell.y, cell.w, cell.h, c);
             fg = on(c);
+            paper = c;
         } else if marked {
             fill(
                 pm,
@@ -1900,7 +1897,7 @@ fn draw_grid(
         });
         let picture = match thumb {
             Some(t) => Some(t),
-            None => icons.get(&panel.dir, entry, g.icon),
+            None => icons.get(&panel.dir, entry, g.icon, (fg, paper)),
         };
         let top = cell.y + dp(s, 4.0);
         if let Some(p) = picture {
@@ -2058,9 +2055,14 @@ fn draw_suggestions(
         } else {
             look.fg
         };
+        let ink = (fg, if picked { look.accent } else { look.bg });
         // A folder gone to before has a clock instead of the folder.
-        let recent = i < e.from_recent && icons.named("document-open-recent", icon_px).is_some();
-        let icon = icons.named(if recent { "document-open-recent" } else { "folder" }, icon_px);
+        let recent = i < e.from_recent && icons.named("document-open-recent", icon_px, ink).is_some();
+        let icon = icons.named(
+            if recent { "document-open-recent" } else { "folder" },
+            icon_px,
+            ink,
+        );
         if let Some(icon) = icon {
             pm.draw_pixmap(
                 (x + pad) as i32,
@@ -2279,7 +2281,7 @@ fn draw_dialog(
     outline(pm, x, y, w, h, dp(s, 1.0).max(1), look.accent);
     fill(pm, x, y, w, dp(s, 3.0), look.accent);
     geo.dialog = Some(Rect { x, y, w, h });
-    if let Some(icon) = d.icon.and_then(|n| icons.named(n, icon_px)) {
+    if let Some(icon) = d.icon.and_then(|n| icons.named(n, icon_px, (look.fg, look.bg))) {
         pm.draw_pixmap(
             (x + pad) as i32,
             (y + pad) as i32,
@@ -2619,7 +2621,8 @@ fn draw_choices(
             let lx = tx + icon_px.saturating_sub(lw) / 2;
             text.draw(pm, &c.lead, &ls, lx as i32, ly, clip);
         } else if !c.icon.is_empty()
-            && let Some(icon) = icons.named(&c.icon, icon_px)
+            && let Some(icon) =
+                icons.named(&c.icon, icon_px, (fg, if picked { look.accent } else { look.bg }))
         {
             pm.draw_pixmap(
                 tx as i32,

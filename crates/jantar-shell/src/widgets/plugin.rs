@@ -5,13 +5,14 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use jantar_config::Color;
 use jantar_ui::{Button, Ctx, PointerEvent, Rect, Response, Size, Widget};
 use jantar_xdg::icons::Icons;
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 use super::basic::{button_background, style};
 use super::chart;
-use crate::plugins;
+use crate::{plugins, render};
 
 /// The icon theme, looked up only when a plugin shows an icon.
 pub type IconTheme = Rc<RefCell<Option<Icons>>>;
@@ -21,9 +22,12 @@ pub struct PluginWidget {
     icons: IconTheme,
     hovered: bool,
     pressed: bool,
-    /// The icon rendered: its name, size (physical px) and pixmap.
-    icon: Option<(String, u32, Option<Pixmap>)>,
+    /// The icon rendered: its name, size (physical px), colors (text, panel) and pixmap.
+    icon: Option<(String, u32, IconColors, Option<Pixmap>)>,
 }
+
+/// What a one-color icon is drawn in: the color of the panel's text and of the panel.
+pub type IconColors = (Color, Color);
 
 /// Gaps (logical px): before the icon, between icon and text, after the text.
 const PAD: u32 = 8;
@@ -55,19 +59,23 @@ impl PluginWidget {
         (graph, meter)
     }
 
-    fn icon(&mut self, name: &str, px: u32) -> Option<&Pixmap> {
-        if self.icon.as_ref().is_none_or(|(n, s, _)| n != name || *s != px) {
+    fn icon(&mut self, name: &str, px: u32, on: IconColors) -> Option<&Pixmap> {
+        if self
+            .icon
+            .as_ref()
+            .is_none_or(|(n, s, c, _)| n != name || *s != px || *c != on)
+        {
             let mut theme = self.icons.borrow_mut();
             let icons = theme.get_or_insert_with(Icons::new);
             let pm = icons
                 .lookup_or_symbolic(name, px, 1)
-                .and_then(|p| jantar_xdg::icons::render(&p, px));
+                .and_then(|p| render::icon_on(&p, px, on.0, on.1));
             if pm.is_none() {
                 log::debug!("plugin icon {name:?} not found");
             }
-            self.icon = Some((name.to_owned(), px, pm));
+            self.icon = Some((name.to_owned(), px, on, pm));
         }
-        self.icon.as_ref().and_then(|(_, _, p)| p.as_ref())
+        self.icon.as_ref().and_then(|(_, _, _, p)| p.as_ref())
     }
 }
 
@@ -126,7 +134,7 @@ impl Widget for PluginWidget {
                 )
             };
             let opacity = if view.dim { 0.45 } else { 1.0 };
-            if let Some(pm) = self.icon(name, px) {
+            if let Some(pm) = self.icon(name, px, (ctx.theme.foreground, ctx.theme.background)) {
                 let paint = PixmapPaint {
                     opacity,
                     ..PixmapPaint::default()

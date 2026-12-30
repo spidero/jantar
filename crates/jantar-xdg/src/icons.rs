@@ -334,6 +334,66 @@ pub fn render(path: &Path, px: u32) -> Option<Pixmap> {
     }
 }
 
+/// Like [`render`], with a one-color icon in color `ink`, for a background of color `paper`:
+/// a symbolic icon, or one that follows the color scheme (KDE's Breeze draws its small icons
+/// so). Both are drawn dark and would not show on a dark theme. Other icons keep their colors.
+pub fn render_on(path: &Path, px: u32, ink: [u8; 3], paper: [u8; 3]) -> Option<Pixmap> {
+    if path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().contains("-symbolic"))
+    {
+        let mut icon = render(path, px)?;
+        tint(&mut icon, ink);
+        return Some(icon);
+    }
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+        && let Ok(svg) = std::fs::read_to_string(path)
+        && let Some(svg) = recolor(&svg, ink, paper)
+        && let Some(icon) = render_svg_data(svg.as_bytes(), px)
+    {
+        return Some(icon);
+    }
+    render(path, px)
+}
+
+/// Every pixel in color `ink`, keeping its coverage.
+fn tint(img: &mut Pixmap, [r, g, b]: [u8; 3]) {
+    for px in img.pixels_mut() {
+        let a = px.alpha();
+        let m = |v: u8| ((u16::from(v) * u16::from(a) + 127) / 255) as u8;
+        if let Some(p) = tiny_skia::PremultipliedColorU8::from_rgba(m(r), m(g), m(b), a) {
+            *px = p;
+        }
+    }
+}
+
+/// The SVG with the text and background colors of its `current-color-scheme` style sheet
+/// replaced; None when it has none of them.
+fn recolor(svg: &str, ink: [u8; 3], paper: [u8; 3]) -> Option<String> {
+    let mut out = svg.to_string();
+    let mut changed = false;
+    for (class, [r, g, b]) in [("Text", ink), ("ButtonText", ink), ("Background", paper)] {
+        let rule = format!(".ColorScheme-{class}");
+        let Some(at) = out.find(&rule).map(|i| i + rule.len()) else {
+            continue;
+        };
+        // Only this class's own block: `.ColorScheme-Text { color:#232629; }`.
+        let rest = &out[at..];
+        if !rest.trim_start().starts_with('{') {
+            continue;
+        }
+        let (Some(open), Some(close)) = (rest.find('{'), rest.find('}')) else {
+            continue;
+        };
+        out.replace_range(
+            at + open..=at + close,
+            &format!("{{color:#{r:02x}{g:02x}{b:02x}}}"),
+        );
+        changed = true;
+    }
+    changed.then_some(out)
+}
+
 fn render_svg(path: &Path, px: u32) -> Option<Pixmap> {
     let data = std::fs::read(path).ok()?;
     render_svg_data(&data, px).or_else(|| {
@@ -403,6 +463,27 @@ fn render_raster(path: &Path, px: u32) -> Option<Pixmap> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheme_icons_take_the_text_color() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><defs>
+            <style type="text/css" id="current-color-scheme">
+            .ColorScheme-Text { color:#232629; } .ColorScheme-Accent { color:#3daee9; }
+            </style></defs>
+            <path style="fill:currentColor" class="ColorScheme-Text" d="M0 0H8V16H0z"/>
+            <path style="fill:currentColor" class="ColorScheme-Accent" d="M8 0H16V16H8z"/></svg>"##;
+        let new = recolor(svg, [250, 251, 252], [0, 0, 0]).unwrap_or_default();
+        let icon = render_svg_data(new.as_bytes(), 16);
+        let at = |x| {
+            icon.as_ref()
+                .and_then(|i| i.pixel(x, 8))
+                .map(|p| [p.red(), p.green(), p.blue()])
+        };
+        assert_eq!(at(3), Some([250, 251, 252]));
+        // The accent is the icon's own color.
+        assert_eq!(at(12), Some([0x3d, 0xae, 0xe9]));
+        assert!(recolor("<svg><path fill=\"#232629\"/></svg>", [1, 2, 3], [0, 0, 0]).is_none());
+    }
 
     fn dir(kind: Kind, size: u32, min: u32, max: u32) -> Dir {
         Dir {
