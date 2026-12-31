@@ -375,7 +375,6 @@
  "87ed5ede": "Firefox (fra Mozillas pakkebrønn), Thunar med flyttbare disker, Mousepad og Ristretto.",
  "b523305d": "PipeWire-lyd, NetworkManager med Wi-Fi, og Bluetooth.",
  "3e347987": "Fastvare for vanlige Wi-Fi-, grafikk- og lydbrikker og prosessormikrokode, så de fleste bærbare virker fra første oppstart.",
- "a02f7e95": "SDDM-innloggingsskjermen i Jantars utseende.",
  "e3843261": "Installasjon",
  "15770a7f": "Live-systemet starter med skrivebordet klart; ikonet <em>Installer Jantar</em> starter installasjonsprogrammet <a href=\"https://calamares.io/\">Calamares</a>, som installerer det samme systemet på disken: hele disken eller ved siden av et annet system, med valgfri diskkryptering (LUKS), på BIOS- og UEFI-maskiner, med Secure Boot (Debians signerte shim og GRUB). Språket, tastaturet og tidssonen du velger der, blir det installerte systemets.",
  "c76d1807": "Oppdateringer",
@@ -527,5 +526,7 @@
  "7da7d716": "Et programtilleggs ikon som ikontemaet mangler, etterlater ikke lenger en tom plass på panelet.",
  "e0660370": "Ctrl+Shift+Q gjør det andre panelet om til en hurtigvisning av filen under markøren. Ctrl+Shift+B viser filene fra alle undermapper i én liste. Amber finner også duplikater, deler opp store filer og setter dem sammen igjen.",
  "f64c5ee3": "Et skjermtastatur (pakken <code>wvkbd</code>) åpnes med en knapp på panelet, for å skrive med musen eller på en berøringsskjerm.",
- "6c2d38fd": "<strong>Utskrift er valgfritt</strong>: det installeres ikke lenger sammen med Jantar, heller ikke i live-bildet. Siden «Skrivere» i innstillingene sier hva du må installere. Der det allerede er installert, blir det værende."
+ "6c2d38fd": "<strong>Utskrift er valgfritt</strong>: det installeres ikke lenger sammen med Jantar, heller ikke i live-bildet. Siden «Skrivere» i innstillingene sier hva du må installere. Der det allerede er installert, blir det værende.",
+ "e2594485": "<strong>Jantars egen innloggingsskjerm</strong>, med samme utseende som låseskjermen, startet av <code>greetd</code>. Live-bildet og systemet det installerer, bruker den i stedet for SDDM; på andre systemer blir innloggingsskjermen som den er til du endrer den (README forklarer hvordan).",
+ "bb7f77dd": "Jantars egen innloggingsskjerm, startet av greetd."
 }

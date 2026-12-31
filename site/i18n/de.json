@@ -375,7 +375,6 @@
  "87ed5ede": "Firefox (aus Mozillas Repository), Thunar mit Wechseldatenträgern, Mousepad und Ristretto.",
  "b523305d": "Ton über PipeWire, NetworkManager mit WLAN und Bluetooth.",
  "3e347987": "Firmware für gängige WLAN-, Grafik- und Soundchips sowie Prozessor-Microcode, damit die meisten Laptops vom ersten Start an funktionieren.",
- "a02f7e95": "Der Anmeldebildschirm SDDM im Jantar-Look.",
  "e3843261": "Installation",
  "15770a7f": "Das Live-System startet mit fertigem Desktop; sein Symbol <em>Jantar installieren</em> startet den Installer <a href=\"https://calamares.io/\">Calamares</a>, der dasselbe System auf die Festplatte installiert: auf die ganze Festplatte oder neben ein anderes System, auf Wunsch mit Festplattenverschlüsselung (LUKS), auf BIOS- und UEFI-Rechnern, mit Secure Boot (Debians signiertes shim und GRUB). Sprache, Tastatur und Zeitzone, die dort gewählt werden, gelten im installierten System.",
  "c76d1807": "Updates",
@@ -527,5 +526,7 @@
  "7da7d716": "Ein Plugin-Symbol, das im Symbolthema fehlt, lässt keine leere Stelle mehr in der Leiste.",
  "e0660370": "Strg+Umschalt+Q macht aus der anderen Seite eine Schnellansicht der Datei unter dem Cursor. Strg+Umschalt+B zeigt die Dateien aller Unterordner in einer Liste. Amber findet auch Duplikate, teilt große Dateien und fügt sie wieder zusammen.",
  "f64c5ee3": "Eine Bildschirmtastatur (das Paket <code>wvkbd</code>) öffnet sich über eine Schaltfläche in der Leiste, zum Tippen mit der Maus oder auf einem Touchscreen.",
- "6c2d38fd": "<strong>Drucken ist optional</strong>: Es wird nicht mehr mit Jantar installiert, auch nicht im Live-Image. Die Seite „Drucker“ in den Einstellungen sagt, was zu installieren ist. Wo es schon installiert ist, bleibt es."
+ "6c2d38fd": "<strong>Drucken ist optional</strong>: Es wird nicht mehr mit Jantar installiert, auch nicht im Live-Image. Die Seite „Drucker“ in den Einstellungen sagt, was zu installieren ist. Wo es schon installiert ist, bleibt es.",
+ "e2594485": "<strong>Jantars eigener Anmeldebildschirm</strong> im Aussehen des Sperrbildschirms, gestartet von <code>greetd</code>. Das Live-Image und das daraus installierte System nutzen ihn statt SDDM; auf anderen Systemen bleibt der Anmeldebildschirm, wie er ist, bis Sie ihn ändern (wie, steht in der README).",
+ "bb7f77dd": "Jantars eigener Anmeldebildschirm, gestartet von greetd."
 }

@@ -375,7 +375,6 @@
  "87ed5ede": "Firefox (z repozytorium Mozilli), Thunar z obsługą dysków wymiennych, Mousepad i Ristretto.",
  "b523305d": "Dźwięk przez PipeWire, NetworkManager z Wi-Fi i Bluetooth.",
  "3e347987": "Firmware popularnych układów Wi-Fi, grafiki i dźwięku oraz mikrokod procesorów, dzięki czemu większość laptopów działa od pierwszego uruchomienia.",
- "a02f7e95": "Ekran logowania SDDM w wyglądzie Jantara.",
  "e3843261": "Instalacja",
  "15770a7f": "System live startuje z gotowym pulpitem; ikona <em>Zainstaluj Jantar</em> uruchamia instalator <a href=\"https://calamares.io/\">Calamares</a>, który instaluje ten sam system na dysku: na całym dysku albo obok innego systemu, z opcjonalnym szyfrowaniem dysku (LUKS), na komputerach z BIOS i UEFI, z Secure Boot (podpisane shim i GRUB z Debiana). Wybrane w nim język, klawiatura i strefa czasowa stają się ustawieniami zainstalowanego systemu.",
  "c76d1807": "Aktualizacje",
@@ -527,5 +526,7 @@
  "7da7d716": "Ikona pluginu, której nie ma w motywie ikon, nie zostawia już pustego miejsca na pasku.",
  "e0660370": "Ctrl+Shift+Q zmienia drugi panel w szybki podgląd pliku spod kursora. Ctrl+Shift+B pokazuje pliki ze wszystkich podkatalogów na jednej liście. Amber znajduje też duplikaty oraz dzieli duże pliki i łączy je z powrotem.",
  "f64c5ee3": "Klawiatura ekranowa (pakiet <code>wvkbd</code>) otwiera się przyciskiem na pasku. Można na niej pisać myszą albo palcem na ekranie dotykowym.",
- "6c2d38fd": "<strong>Drukowanie jest opcjonalne</strong>: nie instaluje się już razem z Jantarem ani w obrazie live. Strona „Drukarki” w ustawieniach mówi, co zainstalować. Tam, gdzie jest już zainstalowane, zostaje."
+ "6c2d38fd": "<strong>Drukowanie jest opcjonalne</strong>: nie instaluje się już razem z Jantarem ani w obrazie live. Strona „Drukarki” w ustawieniach mówi, co zainstalować. Tam, gdzie jest już zainstalowane, zostaje.",
+ "e2594485": "<strong>Własny ekran logowania Jantara</strong>, w stylu ekranu blokady, uruchamiany przez <code>greetd</code>. Obraz live i system z niego zainstalowany używają go zamiast SDDM. W innych systemach ekran logowania zostaje, jaki był, dopóki go nie zmienisz (jak to zrobić, mówi README).",
+ "bb7f77dd": "Własny ekran logowania Jantara, uruchamiany przez greetd."
 }

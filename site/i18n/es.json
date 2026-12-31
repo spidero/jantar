@@ -375,7 +375,6 @@
  "87ed5ede": "Firefox (del repositorio de Mozilla), Thunar con unidades extraíbles, Mousepad y Ristretto.",
  "b523305d": "Sonido con PipeWire, NetworkManager con Wi-Fi y Bluetooth.",
  "3e347987": "Firmware para los chips de Wi-Fi, gráficos y sonido más comunes y microcódigo de procesador, para que la mayoría de los portátiles funcionen desde el primer arranque.",
- "a02f7e95": "La pantalla de inicio de sesión SDDM con el aspecto de Jantar.",
  "e3843261": "Instalación",
  "15770a7f": "El sistema live arranca con el escritorio listo; su icono <em>Instalar Jantar</em> abre el instalador <a href=\"https://calamares.io/\">Calamares</a>, que instala ese mismo sistema en el disco: en todo el disco o junto a otro sistema, con cifrado de disco opcional (LUKS), en equipos BIOS y UEFI, con Secure Boot (shim y GRUB firmados de Debian). El idioma, el teclado y la zona horaria elegidos allí son los del sistema instalado.",
  "c76d1807": "Actualizaciones",
@@ -527,5 +526,7 @@
  "7da7d716": "Un icono de complemento que falta en el tema de iconos ya no deja un hueco en el panel.",
  "e0660370": "Ctrl+Mayús+Q convierte el otro panel en una vista rápida del archivo bajo el cursor. Ctrl+Mayús+B reúne en una lista los archivos de todas las subcarpetas. Amber también encuentra duplicados, y divide archivos grandes y los vuelve a unir.",
  "f64c5ee3": "Un teclado en pantalla (el paquete <code>wvkbd</code>) se abre con un botón del panel, para escribir con el ratón o en una pantalla táctil.",
- "6c2d38fd": "<strong>La impresión es opcional</strong>: ya no se instala con Jantar ni en la imagen live. La página «Impresoras» de los ajustes dice qué instalar. Donde ya está instalada, se queda."
+ "6c2d38fd": "<strong>La impresión es opcional</strong>: ya no se instala con Jantar ni en la imagen live. La página «Impresoras» de los ajustes dice qué instalar. Donde ya está instalada, se queda.",
+ "e2594485": "<strong>Pantalla de inicio de sesión propia de Jantar</strong>, con el aspecto de la pantalla de bloqueo, iniciada por <code>greetd</code>. La imagen live y el sistema que instala la usan en lugar de SDDM; en otros sistemas la pantalla de inicio de sesión sigue como está hasta que la cambies (el README explica cómo).",
+ "bb7f77dd": "La pantalla de inicio de sesión propia de Jantar, iniciada por greetd."
 }

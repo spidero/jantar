@@ -375,7 +375,6 @@
  "87ed5ede": "Firefox (du dépôt de Mozilla), Thunar avec les disques amovibles, Mousepad et Ristretto.",
  "b523305d": "Le son avec PipeWire, NetworkManager avec le Wi-Fi, et le Bluetooth.",
  "3e347987": "Les micrologiciels des puces Wi-Fi, graphiques et audio courantes et le microcode des processeurs, pour que la plupart des portables fonctionnent dès le premier démarrage.",
- "a02f7e95": "L’écran de connexion SDDM aux couleurs de Jantar.",
  "e3843261": "Installation",
  "15770a7f": "Le système live démarre avec le bureau prêt ; son icône <em>Installer Jantar</em> lance l’installateur <a href=\"https://calamares.io/\">Calamares</a>, qui installe ce même système sur le disque : sur tout le disque ou à côté d’un autre système, avec chiffrement du disque en option (LUKS), sur les ordinateurs BIOS et UEFI, avec Secure Boot (shim et GRUB signés de Debian). La langue, le clavier et le fuseau horaire choisis là sont ceux du système installé.",
  "c76d1807": "Mises à jour",
@@ -527,5 +526,7 @@
  "7da7d716": "L’icône d’un plugin absente du thème d’icônes ne laisse plus de place vide sur le panneau.",
  "e0660370": "Ctrl+Maj+Q transforme l’autre panneau en aperçu rapide du fichier sous le curseur. Ctrl+Maj+B réunit dans une liste les fichiers de tous les sous-dossiers. Amber trouve aussi les doublons, découpe les gros fichiers et les réunit de nouveau.",
  "f64c5ee3": "Un clavier à l’écran (le paquet <code>wvkbd</code>) s’ouvre par un bouton du panneau, pour écrire à la souris ou sur un écran tactile.",
- "6c2d38fd": "<strong>L’impression est facultative</strong> : elle n’est plus installée avec Jantar, ni dans l’image live. La page « Imprimantes » des réglages indique quoi installer. Là où elle est déjà installée, elle reste."
+ "6c2d38fd": "<strong>L’impression est facultative</strong> : elle n’est plus installée avec Jantar, ni dans l’image live. La page « Imprimantes » des réglages indique quoi installer. Là où elle est déjà installée, elle reste.",
+ "e2594485": "<strong>L’écran de connexion de Jantar</strong>, dans le style de l’écran de verrouillage, lancé par <code>greetd</code>. L’image live et le système qu’elle installe l’utilisent à la place de SDDM ; sur les autres systèmes, l’écran de connexion reste tel quel jusqu’à ce que vous le changiez (le README explique comment).",
+ "bb7f77dd": "L’écran de connexion de Jantar, lancé par greetd."
 }

@@ -375,7 +375,6 @@
  "87ed5ede": "Firefox (Mozilla hoidlast), Thunar eemaldatavate ketastega, Mousepad ja Ristretto.",
  "b523305d": "PipeWire heli, NetworkManager koos Wi-Fi ja Bluetoothiga.",
  "3e347987": "Püsivara levinud Wi-Fi-, graafika- ja helikiipidele ning protsessori mikrokood, et enamik sülearvuteid töötaks esimesest käivitusest.",
- "a02f7e95": "SDDM sisselogimisekraan Jantari välimusega.",
  "e3843261": "Paigaldamine",
  "15770a7f": "Live-süsteem käivitub valmis töölauaga; selle ikoon <em>Paigalda Jantar</em> avab paigaldaja <a href=\"https://calamares.io/\">Calamares</a>, mis paigaldab sama süsteemi kettale: kogu kettale või teise süsteemi kõrvale, soovi korral ketta krüpteerimisega (LUKS), BIOS- ja UEFI-arvutitele, Secure Booti toega (Debiani allkirjastatud shim ja GRUB). Seal valitud keel, klaviatuur ja ajavöönd on paigaldatud süsteemi omad.",
  "c76d1807": "Uuendused",
@@ -527,5 +526,7 @@
  "7da7d716": "Plugina ikoon, mida ikooniteemas pole, ei jäta enam paneelile tühja kohta.",
  "e0660370": "Ctrl+Shift+Q teeb teisest paneelist kursori all oleva faili kiirvaate. Ctrl+Shift+B näitab kõigi alamkaustade faile ühes loendis. Amber leiab ka duplikaadid, tükeldab suuri faile ja ühendab need uuesti.",
  "f64c5ee3": "Ekraaniklaviatuur (pakett <code>wvkbd</code>) avaneb paneeli nupust, et kirjutada hiirega või puuteekraanil.",
- "6c2d38fd": "<strong>Printimine on valikuline</strong>: seda ei paigaldata enam koos Jantariga ega live-tõmmises. Seadete leht „Printerid“ ütleb, mida paigaldada. Kus see on juba paigaldatud, sinna see jääb."
+ "6c2d38fd": "<strong>Printimine on valikuline</strong>: seda ei paigaldata enam koos Jantariga ega live-tõmmises. Seadete leht „Printerid“ ütleb, mida paigaldada. Kus see on juba paigaldatud, sinna see jääb.",
+ "e2594485": "<strong>Jantari oma sisselogimiskuva</strong> lukustuskuva välimusega, mille käivitab <code>greetd</code>. Live-tõmmis ja sellest paigaldatud süsteem kasutavad seda SDDM-i asemel; teistes süsteemides jääb sisselogimiskuva selliseks, nagu see on, kuni selle ise vahetate (kuidas, ütleb README).",
+ "bb7f77dd": "Jantari oma sisselogimiskuva, mille käivitab greetd."
 }
