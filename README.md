@@ -338,11 +338,13 @@ sudo cp /usr/share/jantar/greetd/config.toml /etc/greetd/config.toml
 sudo systemctl enable --force greetd    # in place of the login manager there was
 ```
 
-and restart the computer. On Arch and Fedora write `user = "greeter"` instead of `_greetd` in
+and restart the computer. On Arch write `user = "greeter"` instead of `_greetd`, on Fedora `user = "greetd"`, in
 `/etc/greetd/config.toml`. The arrow keys choose the user, Tab goes to the session, Restart and Power off.
 Only Wayland sessions are offered. Its colors and wallpaper come from `/etc/jantar/greeter.toml`: the `[theme]`
 and `[wallpaper]` sections, written as in `jantar.toml`, with a picture every user may read.
 Messages are in `journalctl -t jantar-greeter`.
+The last user and session are remembered in the account's home folder; on Arch that account has none, so there
+the screen starts with the first user each time.
 
 If you stay with SDDM, there is a theme in Jantar's style (the gradient of its wallpapers, a clock and a light
 card). To use it:

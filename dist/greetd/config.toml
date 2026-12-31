@@ -5,7 +5,7 @@ vt = 7
 
 [default_session]
 command = "jantar-greeter"
-# The account greetd's package makes: "_greetd" on Debian and Ubuntu, "greeter" on Arch and Fedora.
+# The account greetd's package makes: "_greetd" on Debian and Ubuntu, "greeter" on Arch, "greetd" on Fedora.
 user = "_greetd"
 
 # To log someone in when the computer starts:
