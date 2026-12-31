@@ -21,7 +21,8 @@
 # (default ~/vm/jantar-clean, ~/vm/jantar-arch, ~/vm/jantar-fedora): the cloud image,
 # base.qcow2 (read only after `base`), run.qcow2 (the overlay of the current test), an SSH key
 # used only for this machine. Results: target/vm-test/ (target/vm-test-arch/,
-# target/vm-test-fedora/): report.txt and screenshots.
+# target/vm-test-fedora/): report.txt, screenshots and new-packages.txt (what the install
+# brought, the largest first, on Debian with what asked for it).
 #
 # The machine: 2 cores, 4 GB, virtio-vga without 3D (a weak computer), 1280x800, SSH on
 # localhost:2299, user `test` with password `test` (needed by the lock screen; the machine
@@ -149,6 +150,19 @@ PY
     log "screenshot: $file"
 }
 
+# The downloaded image against the distribution's checksums.
+checksum() {
+    local sums
+    if [[ $DISTRO == arch ]]; then
+        (cd "$DIR" && curl -fsSL "$IMAGE_URL/$IMAGE.SHA256" | sha256sum -c - >/dev/null 2>&1)
+    elif [[ $DISTRO == fedora ]]; then
+        sums=$(curl -fsSL "$IMAGE_URL/" | grep -oE 'Fedora-Cloud-[^"<>]*CHECKSUM' | head -n 1)
+        (cd "$DIR" && curl -fsSL "$IMAGE_URL/$sums" | grep "^SHA256 ($IMAGE)" | sha256sum -c - >/dev/null 2>&1)
+    else
+        (cd "$DIR" && curl -fsSL "$IMAGE_URL/SHA512SUMS" | grep " $IMAGE\$" | sha512sum -c - >/dev/null 2>&1)
+    fi
+}
+
 build_base() {
     mkdir -p "$DIR"
     stop
@@ -161,19 +175,13 @@ build_base() {
         [[ -n $name ]] || die "no cloud image in $IMAGE_URL"
         IMAGE=$name
     fi
+    # An image downloaded before may be older than the one the checksums are for now: again.
+    [[ ! -f $DIR/$IMAGE ]] || checksum || { log "the downloaded $IMAGE is not the newest"; rm -f "$DIR/$IMAGE"; }
     if [[ ! -f $DIR/$IMAGE ]]; then
         log "downloading $IMAGE"
         curl -fsSLo "$DIR/$IMAGE" "$IMAGE_URL/$IMAGE"
+        checksum || die "checksum of $IMAGE does not match"
     fi
-    if [[ $DISTRO == arch ]]; then
-        (cd "$DIR" && curl -fsSL "$IMAGE_URL/$IMAGE.SHA256" | sha256sum -c - >/dev/null)
-    elif [[ $DISTRO == fedora ]]; then
-        local sums
-        sums=$(curl -fsSL "$IMAGE_URL/" | grep -oE 'Fedora-Cloud-[^"<>]*CHECKSUM' | head -n 1)
-        (cd "$DIR" && curl -fsSL "$IMAGE_URL/$sums" | grep "^SHA256 ($IMAGE)" | sha256sum -c - >/dev/null)
-    else
-        (cd "$DIR" && curl -fsSL "$IMAGE_URL/SHA512SUMS" | grep " $IMAGE\$" | sha512sum -c - >/dev/null)
-    fi || die "checksum of $IMAGE does not match"
     [[ -f $KEY ]] || ssh-keygen -q -t ed25519 -N '' -C jantar-vm-test -f "$KEY"
     rm -f "$DIR/base.qcow2" "$DIR/run.qcow2"
     qemu-img convert -O qcow2 "$DIR/$IMAGE" "$DIR/base.qcow2"
@@ -186,7 +194,9 @@ build_base() {
     printf 'instance-id: jantar-clean\nlocal-hostname: jantar-clean\n' >"$seed/meta-data"
     # Arch: the admin group is wheel, services are not enabled on install, makepkg needs
     # base-devel and cargo (Rust from the distribution, as an AUR helper would use).
-    local group=sudo packages="sddm, curl, ca-certificates" enable=""
+    # Debian: with a small theme named, sddm does not bring its recommended one, which needs
+    # the whole of Plasma (and KDE Connect, which then starts in every session).
+    local group=sudo packages="sddm, sddm-theme-maldives, curl, ca-certificates" enable=""
     if [[ $DISTRO == arch ]]; then
         group=wheel packages="sddm, sudo, base-devel, git, rust"
         enable="  - [systemctl, enable, sddm]"
@@ -275,6 +285,11 @@ for p in $(pgrep -u "$(id -u)"); do
     pss=$((pss + ${v:-0}))
 done
 echo "INFO memory of the user's processes: $((pss / 1024)) MB PSS"
+echo "INFO other programs in the session, 3 MB or more:"
+for p in $(pgrep -u "$(id -u)"); do
+    v=$(awk '/^Pss:/{print $2}' "/proc/$p/smaps_rollup" 2>/dev/null)
+    [ "${v:-0}" -ge 3072 ] && echo "INFO   $((v / 1024)) MB $(tr '\0' ' ' <"/proc/$p/cmdline" | cut -c1-80)"
+done | grep -vE ' (labwc|jantar-shell|/usr/bin/jantar-term) ' | sort -k2 -rn
 for p in labwc jantar-shell jantar-term; do
     pid=$(pgrep -u "$(id -u)" -x "$p" | head -n 1)
     v=$(awk '/^Pss:/{print $2}' "/proc/$pid/smaps_rollup" 2>/dev/null)
@@ -282,6 +297,48 @@ for p in labwc jantar-shell jantar-term; do
 done
 EOF
 )
+
+# The installed packages, run in the machine: name, size in kB, sorted by name.
+PACKAGES=$(cat <<'EOF'
+export LC_ALL=C
+if command -v dpkg-query >/dev/null; then
+    dpkg-query -W -f '${db:Status-Abbrev}\t${Package}\t${Installed-Size}\n' | awk -F'\t' '$1 ~ /^ii/ {print $2 "\t" $3}'
+elif command -v pacman >/dev/null; then
+    pacman -Qi | awk -F' : ' '/^Name/ {n = $2} /^Installed Size/ {split($2, s, " ")
+        k = s[1] * (s[2] == "GiB" ? 1048576 : s[2] == "MiB" ? 1024 : s[2] == "KiB" ? 1 : 0); printf "%s\t%d\n", n, k}'
+else
+    rpm -qa --qf '%{NAME}\t%{SIZE}\n' | awk -F'\t' '{printf "%s\t%d\n", $1, $2 / 1024}'
+fi | sort -u -t "$(printf '\t')" -k1,1
+EOF
+)
+# For each package named on the input, the installed ones that ask for it (Debian only).
+PULLED_BY=$(cat <<'EOF'
+dpkg-query -W -f '${Package}\t${Pre-Depends}, ${Depends}\t${Recommends}\n' | awk -F'\t' '
+    { for (f = 2; f <= 3; f++) { n = split($f, d, /[,|]/)
+        for (i = 1; i <= n; i++) { gsub(/^ +| *\(.*| +$|:.*/, "", d[i])
+            if (d[i] != "") print d[i] "\t" $1 (f == 3 ? " (recommends)" : "") } } }' | sort -u
+EOF
+)
+# Parts of other desktops: neither the clean system nor Jantar may bring them.
+FOREIGN='^(plasma-|kdeconnect|kde-cli|kwin|powerdevil|gnome-shell|gnome-session|gnome-software|mutter|xfce4-|xfdesktop|cinnamon|mate-panel|mate-session|lxqt-panel|lxqt-session|budgie-)'
+
+# What came with Jantar: new-packages.txt (kB, name, pulled in by), a summary in the report.
+packages_report() {
+    local before=$OUT/packages-before.txt after=$OUT/packages-after.txt new=$OUT/new-packages.txt found
+    found=$(cut -f1 "$before" | grep -E "$FOREIGN" | paste -sd' ' || true)
+    if [[ -n $found ]]; then echo "FAIL the clean system has parts of another desktop: $found"
+    else echo "PASS the clean system has no other desktop ($(wc -l <"$before") packages)"; fi
+    : >"$OUT/pulled-by.txt"
+    [[ $DISTRO != debian ]] || vssh "$PULLED_BY" >"$OUT/pulled-by.txt"
+    join -t $'\t' -v 2 <(cut -f1 "$before" | sort) <(sort -t $'\t' -k1,1 "$after") |
+        awk -F'\t' 'NR == FNR { by[$1] = by[$1] (by[$1] ? ", " : "") $2; next } { print $2 "\t" $1 "\t" by[$1] }' \
+            "$OUT/pulled-by.txt" - | sort -rn >"$new"
+    found=$(cut -f2 "$new" | grep -E "$FOREIGN" | paste -sd' ' || true)
+    if [[ -n $found ]]; then echo "FAIL Jantar brought parts of another desktop: $found"
+    else echo "PASS Jantar brought no other desktop"; fi
+    awk -F'\t' '{ s += $1 } END { printf "INFO new packages: %d, %d MB; the largest:\n", NR, s / 1024 }' "$new"
+    head -n 12 "$new" | awk -F'\t' '{ printf "INFO   %4d MB %s%s\n", $1 / 1024, $2, $3 ? " <- " substr($3, 1, 90) : "" }'
+}
 
 run_test() {
     local what=stable keep=0
@@ -305,6 +362,7 @@ run_test() {
         vssh 'echo "INFO system: $(. /etc/os-release; echo $PRETTY_NAME), labwc $(dpkg-query -W -f "\${Version}" labwc 2>/dev/null || pacman -Q labwc 2>/dev/null || { rpm -q --quiet labwc && rpm -q labwc; } 2>/dev/null || echo "not installed")"'
     } >"$report"
     shot "$OUT/1-login-screen.png"
+    vssh "$PACKAGES" >"$OUT/packages-before.txt"
 
     log "installing Jantar ($what)"
     local install version="dpkg-query -W -f '\${Version}' jantar"
@@ -372,6 +430,8 @@ run_test() {
         else
             grep -i 'notice\|warning\|W:' "$OUT/install.log" | sed 's/^/    apt: /' >>"$report" || true
         fi
+        vssh "$PACKAGES" >"$OUT/packages-after.txt"
+        packages_report >>"$report"
     else
         echo "FAIL install (see install.log)" >>"$report"
     fi
