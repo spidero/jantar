@@ -46,7 +46,7 @@ sha1 = { version = "0.11.0", default-features = false }
 crc32fast = "1.5"
 sha2 = { version = "0.11.3", default-features = false }
 bzip2 = "0.6.1"
-lzma-rust2 = { version = "0.26.1", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
+lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
 ruzstd = "0.9.1"
 brotli-decompressor = "6.4.2"
 # jantar-shell: icons of XWayland windows (_NET_WM_ICON); pure Rust, no libxcb.
