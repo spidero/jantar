@@ -513,5 +513,18 @@
  "e44c01a6": "Wyszukiwanie w menu znajduje programy, otwarte okna i pliki z katalogu domowego po nazwie, a także liczy: wpisz <code>12*7</code>, a Enter skopiuje wynik. Nic nie działa w tle i nie ma żadnego indeksu.",
  "33339de8": "Okna równie łatwo trafiają na swoje miejsce: przytrzymaj Super podczas przeciągania i upuść okno na jednej trzeciej, dwóch trzecich albo ćwiartce ekranu.",
  "04f292f4": "Alt+I pokazuje ikony z miniaturami. Szukaj po nazwie, treści, rozmiarze albo dacie, zmieniaj wiele nazw naraz, porównuj dwa pliki i zmień każdy klawisz, który Ci nie pasuje.",
- "c5d67601": "Odwiedziny tej strony liczy <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: bez ciasteczek, bez zapisywania adresów IP, tylko zbiorcze liczby."
+ "c5d67601": "Odwiedziny tej strony liczy <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: bez ciasteczek, bez zapisywania adresów IP, tylko zbiorcze liczby.",
+ "2f320fda": "0.18.0 <time datetime=\"2026-12-31\">31 grudnia 2026</time>",
+ "b29d32a1": "<strong>Szybki podgląd</strong> (Ctrl+Shift+Q): drugi panel pokazuje plik spod kursora i podąża za nim.",
+ "5a3156e8": "<strong>Wszystkie pliki z podkatalogów</strong> na jednej liście: Ctrl+Shift+B, a ponownie wraca do katalogu.",
+ "acdc142c": "<strong>Szukanie duplikatów</strong>: pliki o tej samej treści, w grupach. Nic nie jest kasowane ani zaznaczane za Ciebie.",
+ "449e7072": "<strong>Dzielenie i łączenie</strong> dużych plików, w formacie Total Commandera, z sumą kontrolną.",
+ "51bf251f": "W podglądzie (F3) można zaznaczyć tekst myszą i go skopiować.",
+ "d4de8ba6": "Pasek boczny i kolumny można poszerzać przeciąganiem, a linia między panelami pokazuje swoje położenie w procentach.",
+ "74a5510a": "<strong>Obrazy w historii schowka</strong>, najwyżej 5 i 20 MB. Oba limity można zmienić, a obrazy wyłączyć.",
+ "14ad378a": "<strong>Klawiatura ekranowa</strong>: przycisk na pasku, włączany na stronie „Ułatwienia dostępu”. Wymaga pakietu <code>wvkbd</code>.",
+ "78d119b2": "<strong>Programy Qt</strong>, np. VLC i programy KDE, przejmują kolory Jantara. Nowy schemat biorą po ponownym uruchomieniu.",
+ "7da7d716": "Ikona pluginu, której nie ma w motywie ikon, nie zostawia już pustego miejsca na pasku.",
+ "e0660370": "Ctrl+Shift+Q zmienia drugi panel w szybki podgląd pliku spod kursora. Ctrl+Shift+B pokazuje pliki ze wszystkich podkatalogów na jednej liście. Amber znajduje też duplikaty oraz dzieli duże pliki i łączy je z powrotem.",
+ "f64c5ee3": "Klawiatura ekranowa (pakiet <code>wvkbd</code>) otwiera się przyciskiem na pasku. Można na niej pisać myszą albo palcem na ekranie dotykowym."
 }

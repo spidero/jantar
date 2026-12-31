@@ -92,7 +92,10 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   with its MD5, SHA-1, SHA-256 or SHA-512 sum. Copies keep tags and access lists.
   **Icons with thumbnails** instead of the list (Alt+I), kept where other programs look for them too, made only for
   what is on the screen and never for servers. **Two files compared** side by side, text line by line, anything else
-  in hex; the viewer (F3) reads Windows and DOS encodings and shows hex, and text in it can be selected with the mouse and copied. **Archives built in**: zip and tar open like folders (7z and RAR through
+  in hex; the viewer (F3) reads Windows and DOS encodings and shows hex, and text in it can be selected with the mouse and copied.
+  **Quick view** (Ctrl+Shift+Q) shows the file under the cursor in place of the other panel, Ctrl+Shift+B lists **all files
+  from the subfolders** together, Find duplicates puts files with the same content in groups (nothing is deleted for you), and
+  large files are split and joined with a checksum, as Total Commander does. **Archives built in**: zip and tar open like folders (7z and RAR through
   the system's programs), files are taken out, added and deleted, and folders packed and unpacked. **Synchronize
   folders** compares the two panels and copies what you choose, never deleting anything. The path line can be
   typed in, with folders and recent places offered, and its folders are links. Columns are made wider or
@@ -104,8 +107,9 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   copies within the server and deleting are done on the server itself (`cp`, `rm` over the same connection,
   no second login), so large files do not travel through your computer. Its
   settings are on the Amber page.
-- **Clipboard history:** a panel widget keeps the last 10 copied texts (in memory only, never written to disk;
-  password managers' copies are skipped); a click on one puts it on the clipboard again.
+- **Clipboard history:** a panel widget keeps the last 10 copied texts and pictures (in memory only, never written to disk;
+  password managers' copies are skipped); a click on one puts it on the clipboard again. Pictures: 5 and 20 MB at most by
+  default, or none.
 - **Editing the panel:** drag widgets around, change the thickness and the screen edge, round its corners,
   let it hide until the pointer reaches the screen edge, size the application menu's logo (it rises above the
   panel), magnify icons under the pointer. Widgets can also be [Lua plugins](docs/plugins.md).
@@ -119,7 +123,8 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   (urgent ones still show; the list is kept in memory only).
 - **Look:** color schemes (light by default, Jantar amber, dark, high contrast); an accent color of your own or taken from the
   wallpaper. Window title bars, borders, labwc's menus and the window switcher take the same colors
-  (or an installed labwc/Openbox theme), with rounded corners and shadows. One mouse pointer theme and size
+  (or an installed labwc/Openbox theme), with rounded corners and shadows. Qt programs follow the scheme too (`[theme] qt`),
+  those started after it changed. One mouse pointer theme and size
   (Breeze at 24 pixels by default) for the desktop and every program.
 - **Remote desktop**: your screen over VNC, in a package of its own (`jantar-remote`) that nothing installs for
   you: [off until you turn it on](docs/plugins.md#remote-desktop-a-package-of-its-own), through SSH by default.
@@ -137,7 +142,8 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   as large, a larger pointer, a magnifier (Super+M, Super+= and Super+-; a square around the pointer or the whole screen).
   For people who do not see the screen, the desktop can say the window and desktop in use, the program chosen in the
   menu, the volume and notifications (Super+Alt+S; Super+Alt+W says the time, the window and the battery), and
-  start the Orca screen reader. Speech needs `speech-dispatcher`; Orca does not read Jantar's own windows
+  start the Orca screen reader. An on-screen keyboard comes up from a button on the panel (it needs `wvkbd`; it is not there on
+  the lock screen). Speech needs `speech-dispatcher`; Orca does not read Jantar's own windows
   (settings, Amber, terminal) yet.
 - **Night light:** warmer colours from sunset to sunrise (worked out for your time zone's main city, with no
   internet), between two times of your choice, or always, fading in and out; `jantar-shell msg night-light-toggle`

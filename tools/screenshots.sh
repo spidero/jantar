@@ -68,7 +68,7 @@ image = "$WALL"
 # A little more see-through than the default (0.7): the wallpaper shows under the panel.
 opacity = 0.55
 [panel.widget.pinned]
-apps = ["brave-browser.desktop", "org.gnome.Nautilus.desktop", "libreoffice-writer.desktop", "vlc.desktop", "org.kde.kate.desktop"]
+apps = ["jantar-amber.desktop", "gimp.desktop", "libreoffice-writer.desktop", "org.kde.kate.desktop", "jantar-term.desktop"]
 [term]
 autostart = false
 # The Kiosk page filled in, the kiosk itself off.

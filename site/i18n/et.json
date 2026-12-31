@@ -513,5 +513,18 @@
  "e44c01a6": "Menüü otsing leiab nime järgi programmid, avatud aknad ja kodukausta failid ning arvutab: kirjuta <code>12*7</code> ja Enter kopeerib tulemuse. Taustal ei tööta midagi ja indeksit ei peeta.",
  "33339de8": "Aknad leiavad oma koha sama lihtsalt: hoia akent lohistades all Super ja lase see lahti kolmandikul, kahel kolmandikul või veerandil ekraanist.",
  "04f292f4": "Alt+I näitab pisipiltidega ikoone. Otsi nime, teksti, suuruse või kuupäeva järgi, nimeta korraga ümber palju faile, võrdle kahte faili ja muuda iga klahvi, mis ei meeldi.",
- "c5d67601": "Selle saidi külastusi loendab <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: küpsisteta, IP-aadresse ei salvestata, ainult koondarvud."
+ "c5d67601": "Selle saidi külastusi loendab <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: küpsisteta, IP-aadresse ei salvestata, ainult koondarvud.",
+ "2f320fda": "0.18.0 <time datetime=\"2026-12-31\">31. detsember 2026</time>",
+ "b29d32a1": "<strong>Kiirvaade</strong> (Ctrl+Shift+Q): teine paneel näitab kursori all olevat faili ja liigub kursoriga kaasa.",
+ "5a3156e8": "<strong>Kõik alamkaustade failid</strong> ühes loendis: Ctrl+Shift+B, uuesti vajutades tagasi.",
+ "acdc142c": "<strong>Duplikaatide otsimine</strong>: sama sisuga failid rühmadena. Midagi ei kustutata ega märgita sinu eest.",
+ "449e7072": "<strong>Suurte failide tükeldamine ja ühendamine</strong> Total Commanderi vormingus, kontrollsummaga.",
+ "51bf251f": "Vaaturis (F3) saab teksti hiirega valida ja kopeerida.",
+ "d4de8ba6": "Külgriba ja veergude laiust saab lohistades muuta ning paneelide vaheline joon näitab oma asukohta protsentides.",
+ "74a5510a": "<strong>Pildid lõikelaua ajaloos</strong>, kuni 5 pilti ja 20 MB. Mõlemat piiri saab muuta ja pildid välja lülitada.",
+ "14ad378a": "<strong>Ekraaniklaviatuur</strong>: nupp paneelil, mille saab sisse lülitada hõlbustuse lehel. Vaja on paketti <code>wvkbd</code>.",
+ "78d119b2": "<strong>Qt programmid</strong>, näiteks VLC ja KDE programmid, võtavad üle Jantari värvid. Uue värviskeemi saavad nad pärast taaskäivitamist.",
+ "7da7d716": "Plugina ikoon, mida ikooniteemas pole, ei jäta enam paneelile tühja kohta.",
+ "e0660370": "Ctrl+Shift+Q teeb teisest paneelist kursori all oleva faili kiirvaate. Ctrl+Shift+B näitab kõigi alamkaustade faile ühes loendis. Amber leiab ka duplikaadid, tükeldab suuri faile ja ühendab need uuesti.",
+ "f64c5ee3": "Ekraaniklaviatuur (pakett <code>wvkbd</code>) avaneb paneeli nupust, et kirjutada hiirega või puuteekraanil."
 }

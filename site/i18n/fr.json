@@ -513,5 +513,18 @@
  "e44c01a6": "La recherche du menu trouve par leur nom les programmes, les fenêtres ouvertes et les fichiers du dossier personnel, et elle calcule : tapez <code>12*7</code> et Entrée copie le résultat. Rien ne tourne en arrière-plan et aucun index n’est conservé.",
  "33339de8": "Les fenêtres trouvent leur place aussi facilement : maintenez Super en en faisant glisser une et déposez-la sur un tiers, deux tiers ou un quart de l’écran.",
  "04f292f4": "Alt+I affiche des icônes avec miniatures. Cherchez par nom, texte, taille ou date, renommez de nombreux fichiers à la fois, comparez deux fichiers et changez toute touche qui ne vous plaît pas.",
- "c5d67601": "Les visites de ce site sont comptées avec <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a> : pas de cookies, aucune adresse IP conservée, seulement des totaux."
+ "c5d67601": "Les visites de ce site sont comptées avec <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a> : pas de cookies, aucune adresse IP conservée, seulement des totaux.",
+ "2f320fda": "0.18.0 <time datetime=\"2026-12-31\">31 décembre 2026</time>",
+ "b29d32a1": "<strong>Aperçu rapide</strong> (Ctrl+Maj+Q) : l’autre panneau montre le fichier sous le curseur et le suit.",
+ "5a3156e8": "<strong>Tous les fichiers des sous-dossiers</strong> dans une seule liste : Ctrl+Maj+B, et encore une fois pour revenir.",
+ "acdc142c": "<strong>Recherche de doublons</strong> : les fichiers de même contenu, par groupes. Rien n’est supprimé ni marqué à votre place.",
+ "449e7072": "<strong>Découper et réunir</strong> de gros fichiers, au format de Total Commander, avec une somme de contrôle.",
+ "51bf251f": "Dans la visionneuse (F3), le texte se sélectionne à la souris et se copie.",
+ "d4de8ba6": "La barre latérale et les colonnes s’élargissent en les tirant, et la ligne entre les panneaux indique sa position en pourcentage.",
+ "74a5510a": "<strong>Des images dans l’historique du presse-papiers</strong>, 5 et 20 Mo au plus. Les deux limites se modifient, et les images peuvent être désactivées.",
+ "14ad378a": "<strong>Clavier à l’écran</strong> : un bouton sur le panneau, à activer sur la page Accessibilité. Il a besoin du paquet <code>wvkbd</code>.",
+ "78d119b2": "<strong>Les programmes Qt</strong>, comme VLC et ceux de KDE, prennent les couleurs de Jantar. Ils adoptent un nouveau jeu de couleurs quand on les relance.",
+ "7da7d716": "L’icône d’un plugin absente du thème d’icônes ne laisse plus de place vide sur le panneau.",
+ "e0660370": "Ctrl+Maj+Q transforme l’autre panneau en aperçu rapide du fichier sous le curseur. Ctrl+Maj+B réunit dans une liste les fichiers de tous les sous-dossiers. Amber trouve aussi les doublons, découpe les gros fichiers et les réunit de nouveau.",
+ "f64c5ee3": "Un clavier à l’écran (le paquet <code>wvkbd</code>) s’ouvre par un bouton du panneau, pour écrire à la souris ou sur un écran tactile."
 }

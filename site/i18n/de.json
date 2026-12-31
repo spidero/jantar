@@ -513,5 +513,18 @@
  "e44c01a6": "Die Suche im Menü findet Programme, offene Fenster und Dateien im persönlichen Ordner nach Namen und rechnet: <code>12*7</code> eintippen, und Enter kopiert das Ergebnis. Nichts läuft im Hintergrund, es gibt keinen Index.",
  "33339de8": "Fenster finden genauso leicht ihren Platz: beim Ziehen Super halten und das Fenster auf einem Drittel, zwei Dritteln oder einem Viertel des Bildschirms ablegen.",
  "04f292f4": "Alt+I zeigt Symbole mit Vorschaubildern. Nach Name, Text, Größe oder Datum suchen, viele Dateien auf einmal umbenennen, zwei Dateien vergleichen und jede Taste ändern, die nicht passt.",
- "c5d67601": "Besuche dieser Website zählt <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: keine Cookies, keine gespeicherten IP-Adressen, nur Gesamtzahlen."
+ "c5d67601": "Besuche dieser Website zählt <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: keine Cookies, keine gespeicherten IP-Adressen, nur Gesamtzahlen.",
+ "2f320fda": "0.18.0 <time datetime=\"2026-12-31\">31. Dezember 2026</time>",
+ "b29d32a1": "<strong>Schnellansicht</strong> (Strg+Umschalt+Q): Das andere Fenster zeigt die Datei unter dem Cursor und folgt ihm.",
+ "5a3156e8": "<strong>Alle Dateien aus den Unterordnern</strong> in einer Liste: Strg+Umschalt+B, noch einmal führt zurück.",
+ "acdc142c": "<strong>Duplikate finden</strong>: Dateien mit demselben Inhalt, in Gruppen. Nichts wird für dich gelöscht oder markiert.",
+ "449e7072": "<strong>Große Dateien teilen und zusammenfügen</strong>, im Format von Total Commander, mit Prüfsumme.",
+ "51bf251f": "In der Ansicht (F3) lässt sich Text mit der Maus auswählen und kopieren.",
+ "d4de8ba6": "Seitenleiste und Spalten lassen sich breiter oder schmaler ziehen, und die Linie zwischen den beiden Seiten zeigt ihre Lage in Prozent.",
+ "74a5510a": "<strong>Bilder im Verlauf der Zwischenablage</strong>, höchstens 5 und 20 MB. Beide Grenzen lassen sich ändern und Bilder abschalten.",
+ "14ad378a": "<strong>Bildschirmtastatur</strong>: eine Schaltfläche in der Leiste, eingeschaltet auf der Seite Barrierefreiheit. Sie braucht das Paket <code>wvkbd</code>.",
+ "78d119b2": "<strong>Qt-Programme</strong> wie VLC und die von KDE übernehmen Jantars Farben. Ein neues Farbschema gilt für sie nach einem Neustart des Programms.",
+ "7da7d716": "Ein Plugin-Symbol, das im Symbolthema fehlt, lässt keine leere Stelle mehr in der Leiste.",
+ "e0660370": "Strg+Umschalt+Q macht aus der anderen Seite eine Schnellansicht der Datei unter dem Cursor. Strg+Umschalt+B zeigt die Dateien aller Unterordner in einer Liste. Amber findet auch Duplikate, teilt große Dateien und fügt sie wieder zusammen.",
+ "f64c5ee3": "Eine Bildschirmtastatur (das Paket <code>wvkbd</code>) öffnet sich über eine Schaltfläche in der Leiste, zum Tippen mit der Maus oder auf einem Touchscreen."
 }

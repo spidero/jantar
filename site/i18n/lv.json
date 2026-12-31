@@ -513,5 +513,18 @@
  "e44c01a6": "Meklēšana izvēlnē pēc nosaukuma atrod programmas, atvērtos logus un failus mājas mapē, kā arī rēķina: ierakstiet <code>12*7</code>, un Enter nokopēs rezultātu. Fonā nekas nedarbojas, un indekss netiek veidots.",
  "33339de8": "Logi tikpat viegli atrod savu vietu: velkot logu, turiet Super un nometiet to ekrāna trešdaļā, divās trešdaļās vai ceturtdaļā.",
  "04f292f4": "Alt+I rāda ikonas ar sīktēliem. Meklējiet pēc nosaukuma, teksta, izmēra vai datuma, pārdēvējiet daudzus failus reizē, salīdziniet divus failus un mainiet jebkuru taustiņu, kas nepatīk.",
- "c5d67601": "Šīs vietnes apmeklējumus skaita <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: bez sīkdatnēm, IP adreses netiek glabātas, tikai kopējie skaitļi."
+ "c5d67601": "Šīs vietnes apmeklējumus skaita <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: bez sīkdatnēm, IP adreses netiek glabātas, tikai kopējie skaitļi.",
+ "2f320fda": "0.18.0 <time datetime=\"2026-12-31\">2026. gada 31. decembris</time>",
+ "b29d32a1": "<strong>Ātrais skats</strong> (Ctrl+Shift+Q): otrs panelis rāda failu zem kursora un seko tam.",
+ "5a3156e8": "<strong>Visi faili no apakšmapēm</strong> vienā sarakstā: Ctrl+Shift+B, un vēlreiz, lai atgrieztos.",
+ "acdc142c": "<strong>Dublikātu meklēšana</strong>: faili ar vienādu saturu, pa grupām. Nekas netiek dzēsts vai atzīmēts jūsu vietā.",
+ "449e7072": "<strong>Lielu failu sadalīšana un apvienošana</strong> Total Commander formātā, ar kontrolsummu.",
+ "51bf251f": "Skatītājā (F3) tekstu var atlasīt ar peli un nokopēt.",
+ "d4de8ba6": "Sānjoslas un kolonnu platumu var mainīt velkot, un līnija starp paneļiem rāda savu vietu procentos.",
+ "74a5510a": "<strong>Attēli starpliktuves vēsturē</strong>, ne vairāk kā 5 un 20 MB. Abus ierobežojumus var mainīt, un attēlus var izslēgt.",
+ "14ad378a": "<strong>Ekrāna tastatūra</strong>: poga panelī, ko ieslēdz pieejamības lapā. Tai vajadzīga pakotne <code>wvkbd</code>.",
+ "78d119b2": "<strong>Qt programmas</strong>, piemēram, VLC un KDE programmas, pārņem Jantar krāsas. Jaunu shēmu tās saņem pēc atkārtotas palaišanas.",
+ "7da7d716": "Spraudņa ikona, kuras nav ikonu motīvā, panelī vairs neatstāj tukšu vietu.",
+ "e0660370": "Ctrl+Shift+Q pārvērš otru paneli par ātro skatu failam zem kursora. Ctrl+Shift+B parāda visu apakšmapju failus vienā sarakstā. Amber arī atrod dublikātus, sadala lielus failus un atkal tos apvieno.",
+ "f64c5ee3": "Ekrāna tastatūra (pakotne <code>wvkbd</code>) atveras ar pogu panelī, lai rakstītu ar peli vai skārienekrānā."
 }

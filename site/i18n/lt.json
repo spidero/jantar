@@ -513,5 +513,18 @@
  "e44c01a6": "Paieška meniu pagal pavadinimą randa programas, atvertus langus ir failus namų aplanke, taip pat skaičiuoja: įrašykite <code>12*7</code>, ir Enter nukopijuos rezultatą. Fone niekas neveikia, rodyklė nekuriama.",
  "33339de8": "Langai taip pat lengvai randa savo vietą: vilkdami langą laikykite Super ir paleiskite jį ekrano trečdalyje, dviejuose trečdaliuose ar ketvirtyje.",
  "04f292f4": "Alt+I rodo piktogramas su miniatiūromis. Ieškokite pagal pavadinimą, tekstą, dydį ar datą, pervadinkite daug failų iš karto, palyginkite du failus ir pakeiskite bet kurį nepatinkantį klavišą.",
- "c5d67601": "Šios svetainės apsilankymus skaičiuoja <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: be slapukų, IP adresai nesaugomi, tik bendri skaičiai."
+ "c5d67601": "Šios svetainės apsilankymus skaičiuoja <a href=\"https://www.goatcounter.com/help/privacy\">GoatCounter</a>: be slapukų, IP adresai nesaugomi, tik bendri skaičiai.",
+ "2f320fda": "0.18.0 <time datetime=\"2026-12-31\">2026 m. gruodžio 31 d.</time>",
+ "b29d32a1": "<strong>Greita peržiūra</strong> (Ctrl+Shift+Q): kitas skydelis rodo failą po žymekliu ir seka paskui jį.",
+ "5a3156e8": "<strong>Visi failai iš poaplankių</strong> viename sąraše: Ctrl+Shift+B, o dar kartą – atgal.",
+ "acdc142c": "<strong>Dublikatų paieška</strong>: to paties turinio failai, sugrupuoti. Niekas netrinama ir nežymima už jus.",
+ "449e7072": "<strong>Didelių failų skaidymas ir sujungimas</strong> „Total Commander“ formatu, su kontroline suma.",
+ "51bf251f": "Peržiūroje (F3) tekstą galima pažymėti pele ir nukopijuoti.",
+ "d4de8ba6": "Šoninės juostos ir stulpelių plotį galima keisti tempiant, o linija tarp skydelių rodo savo vietą procentais.",
+ "74a5510a": "<strong>Paveikslėliai iškarpinės istorijoje</strong>, ne daugiau kaip 5 ir 20 MB. Abi ribas galima pakeisti, o paveikslėlius išjungti.",
+ "14ad378a": "<strong>Ekrano klaviatūra</strong>: mygtukas skydelyje, įjungiamas prieinamumo puslapyje. Reikia paketo <code>wvkbd</code>.",
+ "78d119b2": "<strong>Qt programos</strong>, pvz., VLC ir KDE programos, perima „Jantar“ spalvas. Naują schemą jos gauna paleistos iš naujo.",
+ "7da7d716": "Įskiepio piktograma, kurios nėra piktogramų temoje, skydelyje nebepalieka tuščios vietos.",
+ "e0660370": "Ctrl+Shift+Q kitą skydelį paverčia greita failo po žymekliu peržiūra. Ctrl+Shift+B visų poaplankių failus parodo viename sąraše. „Amber“ taip pat randa dublikatus, skaido didelius failus ir vėl juos sujungia.",
+ "f64c5ee3": "Ekrano klaviatūra (paketas <code>wvkbd</code>) atidaroma mygtuku skydelyje: galima rašyti pele arba jutikliniame ekrane."
 }
