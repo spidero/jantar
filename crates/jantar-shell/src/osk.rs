@@ -44,6 +44,11 @@ impl Keyboard {
         }
     }
 
+    /// Whether it ended by itself though it should be shown.
+    pub fn gave_up(&mut self) -> bool {
+        self.shown && !self.runs()
+    }
+
     fn runs(&mut self) -> bool {
         if let Some(child) = &mut self.child
             && !matches!(child.try_wait(), Ok(None))
@@ -70,7 +75,8 @@ impl Keyboard {
             .args(options(theme, text_scale, hidden))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            // Why it ended, if it does, is in the shell's log.
+            .stderr(Stdio::inherit())
             .spawn()
             .map_err(|e| e.to_string())?;
         log::info!("started {} (pid {})", Path::new(PROGRAM).display(), child.id());

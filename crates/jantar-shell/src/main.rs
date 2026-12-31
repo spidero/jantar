@@ -75,6 +75,7 @@ fn main() -> ExitCode {
         Some("--check-config") => check_config(args.get(1).map(PathBuf::from)),
         Some("msg") => msg(&args[1..]),
         Some("autostart") => autostart::main(&args[1..]),
+        Some("qt-colors") => qt::main(),
         Some("labwc-config") => labwc::main(&args[1..]),
         Some("kiosk") => kiosk::main(&args[1..]),
         Some("plugin") => plugin_cli::main(&args[1..]),
@@ -85,7 +86,7 @@ fn main() -> ExitCode {
         None => run(),
         Some(other) => {
             eprintln!(
-                "unknown argument: {other}\nusage: jantar-shell [--check-config [PATH] | msg COMMAND | autostart [--list] | labwc-config | kiosk [--check | --off] | plugin ... | --version]"
+                "unknown argument: {other}\nusage: jantar-shell [--check-config [PATH] | msg COMMAND | autostart [--list] | labwc-config | qt-colors | kiosk [--check | --off] | plugin ... | --version]"
             );
             ExitCode::from(2)
         }

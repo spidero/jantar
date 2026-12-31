@@ -53,8 +53,6 @@ pub fn main(args: &[String]) -> ExitCode {
     let config = jantar_config::default_path()
         .and_then(|p| crate::read_config(&p).ok())
         .unwrap_or_default();
-    // Before labwc starts: jantar-session looks whether it is there.
-    crate::qt::sync(&config.theme);
     match write(&config, &shipped, &dir, is_kiosk()) {
         Ok(_) => {
             println!("{}", dir.display());

@@ -12,7 +12,7 @@
 
 use std::fmt::Write as _;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use jantar_config::{Color, Theme};
 
@@ -21,21 +21,46 @@ fn path() -> Option<PathBuf> {
     Some(jantar_xdg::dirs::state_home()?.join("jantar/qt/kdeglobals"))
 }
 
-/// Write the file for `theme`, or take it away when Qt is not to follow.
-pub fn sync(theme: &Theme) {
+/// `jantar-shell qt-colors`: jantar-session runs it before anything else starts, and tells Qt
+/// about the file when it is there afterwards. Only here it goes away: programs of a session
+/// that was told would be left without any colours.
+pub fn main() -> std::process::ExitCode {
+    let config = jantar_config::default_path()
+        .and_then(|p| crate::read_config(&p).ok())
+        .unwrap_or_default();
+    let done = path().map_or(Ok(()), |path| {
+        if config.theme.qt {
+            write(&config.theme, &path)
+        } else {
+            remove(&path)
+        }
+    });
+    if let Err(e) = done {
+        eprintln!("jantar-shell qt-colors: {e}");
+        return std::process::ExitCode::FAILURE;
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+/// The theme changed: the file too, also when Qt is not to follow any more from the next
+/// login, as long as this session's programs read it.
+pub fn follow(theme: &Theme) {
     let Some(path) = path() else { return };
-    if let Err(e) = write(theme, &path) {
+    if (theme.qt || path.exists())
+        && let Err(e) = write(theme, &path)
+    {
         log::warn!("{}: {e}", path.display());
     }
 }
 
-fn write(theme: &Theme, path: &std::path::Path) -> io::Result<()> {
-    if !theme.qt {
-        return match std::fs::remove_file(path) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        };
+fn remove(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
+}
+
+fn write(theme: &Theme, path: &Path) -> io::Result<()> {
     let text = kdeglobals(theme, icons(theme));
     if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
         return Ok(());
@@ -178,15 +203,14 @@ mod tests {
     fn the_file_comes_and_goes() {
         let dir = std::env::temp_dir().join(format!("jantar-qt-{}", std::process::id()));
         let path = dir.join("qt/kdeglobals");
-        let mut theme = theme(Scheme::Dark);
+        let theme = theme(Scheme::Dark);
         write(&theme, &path).expect("written");
         let text = std::fs::read_to_string(&path).expect("there");
         assert_eq!(text.matches("[Colors:Window]\n").count(), 1);
         assert_eq!(text.matches("[Colors:Window][$i]\n").count(), 1);
-        theme.qt = false;
-        write(&theme, &path).expect("removed");
+        remove(&path).expect("removed");
         assert!(!path.exists());
-        write(&theme, &path).expect("nothing to remove");
+        remove(&path).expect("nothing to remove");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

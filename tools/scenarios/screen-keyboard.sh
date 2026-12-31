@@ -99,4 +99,9 @@ echo "memory of wvkbd: $(awk '/^Pss:/{print $2}' "/proc/$(kb)/smaps_rollup") KiB
 kill "$WP"; wait "$WP" 2>/dev/null
 kill -9 "$(kb)"; sleep 0.4
 check "killed: the next click starts it" '"$BIN" msg screen-keyboard-toggle | grep -q shown && sleep 0.5 && [[ -n $(kb) ]]'
+kill -9 "$(kb)"; sleep 0.3
+printf '#!/bin/sh\necho unknown option >&2\nexit 1\n' >"$SCRATCH/bin/wvkbd-mobintl"; chmod +x "$SCRATCH/bin/wvkbd-mobintl"
+"$BIN" msg screen-keyboard-toggle >/dev/null; sleep 1.4
+shot "$D/osk-6-failed.png"
+check "one that ends at once: a notification" 'grep -q "wvkbd ended right after its start" "$LOG" && grep -q "unknown option" "$LOG"'
 check "no panic" '! grep -q "panicked" "$LOG" "$D/settings.log"'

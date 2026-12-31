@@ -85,5 +85,7 @@ done
 check "Plasma's file is untouched" 'cmp -s "$SCRATCH/plasma" "$XDG_CONFIG_HOME/kdeglobals"'
 sed -i 's/^accent/qt = false\naccent/' "$TOML"
 sleep 1.2
-check "turned off: the file goes" '[[ ! -e $QT/kdeglobals ]]'
+check "turned off: this session's programs keep it" '[[ -e $QT/kdeglobals ]]'
+"$BIN" qt-colors
+check "it goes at the next login" '[[ ! -e $QT/kdeglobals ]]'
 check "no panic" '! grep -q panicked "$LOG"'

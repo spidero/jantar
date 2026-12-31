@@ -195,7 +195,7 @@ pub struct App {
     /// The quick view (Ctrl+Shift+Q) in the place of the panel without the keys.
     pub(crate) quick: Option<crate::quick::Quick>,
     /// Looking for the same files, for this panel: set to stop it.
-    duplicates: Option<(Arc<AtomicBool>, usize)>,
+    duplicates: Option<(Arc<AtomicBool>, usize, PathBuf)>,
     /// Comparing the two folders to synchronize them: set to stop it.
     comparing: Option<Arc<AtomicBool>>,
     /// A server being mounted.
@@ -745,6 +745,7 @@ impl App {
             self.single = new.single;
             if self.single {
                 self.active = 0;
+                self.quick = None;
             }
         }
         if new.keys != old.keys {
@@ -771,6 +772,7 @@ impl App {
                 }
             }
             self.reload();
+            self.follow_hidden();
         }
         self.redraw();
     }
@@ -1379,11 +1381,11 @@ impl App {
             return;
         }
         if d.action == Action::Searching {
-            self.finish_search();
+            self.finish_search(true);
             return;
         }
         if d.action == Action::Duplicates {
-            if let Some((stop, _)) = self.duplicates.take() {
+            if let Some((stop, ..)) = self.duplicates.take() {
                 stop.store(true, Ordering::Relaxed);
             }
             return;
@@ -1811,7 +1813,7 @@ impl App {
                 self.panels.iter_mut().for_each(Panel::forget_sizes);
                 self.reload();
                 if self.panels[a].flat {
-                    self.all_files();
+                    self.all_files(a);
                 }
             }
             Cmd::Swap => {
@@ -1865,7 +1867,7 @@ impl App {
             Cmd::Sync => self.start_sync(),
             // Again: back to the folder.
             Cmd::AllFiles if self.panels[a].flat => self.up(),
-            Cmd::AllFiles => self.all_files(),
+            Cmd::AllFiles => self.all_files(a),
             Cmd::Duplicates => self.find_duplicates(),
             // The active panel's: the session takes Alt+F2 (run a command), so with the left
             // one's here, as in Total Commander, the right panel would be left without.
@@ -1906,6 +1908,7 @@ impl App {
                     p.show_hidden = show;
                 }
                 self.reload();
+                self.follow_hidden();
             }
             Cmd::Panels => {
                 self.single = !self.single;
@@ -2735,7 +2738,11 @@ impl App {
 
     /// Look for `search`, called `what`, from the active panel's folder.
     fn start_search(&mut self, search: ops::Search, what: String) {
-        let side = self.active;
+        self.start_search_in(self.active, search, what);
+    }
+
+    fn start_search_in(&mut self, side: usize, search: ops::Search, what: String) {
+        let (dir, hidden) = (search.root.clone(), search.hidden);
         let (flat, limit) = (search.flat, search.limit());
         log::info!("search: {what} in {}", search.root.display());
         let stop = Arc::new(AtomicBool::new(false));
@@ -2750,6 +2757,8 @@ impl App {
         self.searching = Some(Searching {
             stop,
             side,
+            dir,
+            hidden,
             what,
             flat,
             limit,
@@ -2793,7 +2802,7 @@ impl App {
             {
                 self.dialog = None;
             }
-            self.finish_search();
+            self.finish_search(false);
         } else {
             self.searching_lines();
         }
@@ -3274,13 +3283,23 @@ impl App {
         self.run_archive(Kind::Copy, n, move |w, _| w.sync(&pairs));
     }
 
-    /// Stop the search (if still going) and show what it found.
-    fn finish_search(&mut self) {
+    /// Stop the search (`stopped`: before its end) and show what it found.
+    fn finish_search(&mut self, stopped: bool) {
         let Some(s) = self.searching.take() else {
             return;
         };
         s.stop.store(true, Ordering::Relaxed);
         log::info!("search: {} found", s.entries.len());
+        let p = &mut self.panels[s.side];
+        // The panel went elsewhere meanwhile: the names are not in its folder.
+        if p.dir != s.dir || p.arc.is_some() {
+            log::info!("search: its panel shows another folder now");
+            return;
+        }
+        // All the files read again, but not to the end: the whole list stays.
+        if stopped && s.flat && p.flat {
+            return;
+        }
         if s.entries.is_empty() {
             let mut d = Dialog::message(tr(self.lang, Msg::NothingFound).into(), vec![s.what]);
             d.icon = Some("system-search");
@@ -3295,11 +3314,22 @@ impl App {
             );
         }
         let p = &mut self.panels[s.side];
-        // Read again: the marks and the cursor stay.
-        let before = (s.flat && p.flat).then(|| (std::mem::take(&mut p.marked), p.current().cloned()));
+        // Read again: the filter, the marks and the cursor stay.
+        let again = s.flat && p.flat;
+        let before = again.then(|| {
+            (
+                std::mem::take(&mut p.marked),
+                p.current().cloned(),
+                p.filter.clone(),
+            )
+        });
         p.show_found(what, s.entries);
         p.flat = s.flat;
-        if let Some((mut marked, current)) = before {
+        p.flat_hidden = s.hidden;
+        if let Some((mut marked, current, filter)) = before {
+            if !filter.is_empty() {
+                p.set_filter(&filter);
+            }
             let there: std::collections::HashSet<&str> = p.entries.iter().map(|e| e.name.as_str()).collect();
             marked.retain(|m| there.contains(m.as_str()));
             p.marked = marked;
@@ -3307,14 +3337,32 @@ impl App {
                 p.set_cursor(i);
             }
         }
-        self.active = s.side;
+        if again {
+            self.follow_hidden();
+        } else {
+            self.active = s.side;
+        }
     }
 
-    /// Ctrl+Shift+B: every file under the active panel's folder in one list.
-    fn all_files(&mut self) {
-        let p = &self.panels[self.active];
+    /// Ctrl+Shift+B: every file under the panel's folder in one list.
+    fn all_files(&mut self, side: usize) {
+        let p = &self.panels[side];
         let search = ops::Search::all_files(p.dir.clone(), p.show_hidden);
-        self.start_search(search, tr(self.lang, Msg::AllFiles).to_lowercase());
+        self.start_search_in(side, search, tr(self.lang, Msg::AllFiles).to_lowercase());
+    }
+
+    /// Hidden files shown or not since all the files were looked for: look anew.
+    fn follow_hidden(&mut self) {
+        if self.dialog.is_some() || self.searching.is_some() {
+            return;
+        }
+        let stale = |i: &usize| {
+            let p = &self.panels[*i];
+            p.flat && p.flat_hidden != p.show_hidden
+        };
+        if let Some(side) = [self.active, 1 - self.active].into_iter().find(stale) {
+            self.all_files(side);
+        }
     }
 
     /// Commands > Find duplicates: in the marked folders and files, else in the whole
@@ -3345,7 +3393,7 @@ impl App {
                 });
             },
         );
-        self.duplicates = Some((stop, side));
+        self.duplicates = Some((stop, side, self.panels[side].dir.clone()));
         let mut d = Dialog::message(tr(self.lang, Msg::DuplicatesNow).into(), Vec::new());
         d.action = Action::Duplicates;
         d.icon = Some("system-search");
@@ -3357,7 +3405,7 @@ impl App {
     /// How far the duplicates are; at the end they go into their panel.
     fn duplicates_at(&mut self, at: crate::dup::Progress, groups: Option<Vec<Vec<Entry>>>) {
         let lang = self.lang;
-        let Some((_, side)) = self.duplicates else {
+        let Some((_, side, dir)) = self.duplicates.clone() else {
             return;
         };
         let Some(groups) = groups else {
@@ -3383,6 +3431,11 @@ impl App {
             let mut d = Dialog::message(tr(lang, Msg::NoDuplicates).into(), Vec::new());
             d.icon = Some("system-search");
             self.dialog = Some(d);
+            return;
+        }
+        // The names are in the folder that was searched.
+        if self.panels[side].dir != dir || self.panels[side].arc.is_some() {
+            log::info!("duplicates: their panel shows another folder now");
             return;
         }
         self.panels[side].show_groups(groups);
@@ -3443,6 +3496,7 @@ impl App {
         let hidden = self.panels[1 - side].show_hidden;
         self.panels[side].show_hidden = hidden;
         self.reload();
+        self.follow_hidden();
     }
 
     /// A new tab next to the shown one, on the same folder.
@@ -6676,6 +6730,9 @@ fn rename_preview(lang: Lang, items: &[PathBuf], rule: &rename::Rule) -> Vec<Str
 struct Searching {
     stop: Arc<AtomicBool>,
     side: usize,
+    /// The panel's folder, that the names found are in.
+    dir: PathBuf,
+    hidden: bool,
     what: String,
     /// All the files from the subfolders, not a search.
     flat: bool,

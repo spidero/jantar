@@ -63,7 +63,8 @@ impl App {
         let Some(q) = &mut self.quick else { return };
         let wanted = p.current().filter(|e| !e.is_parent()).map(|e| Shown {
             path: p.dir.join(&e.name),
-            size: e.size,
+            // A folder's changes only when it is counted.
+            size: if e.dir { 0 } else { e.size },
             mtime: e.mtime,
             arc: p.arc.is_some(),
             hidden: p.show_hidden,
@@ -125,7 +126,16 @@ impl App {
             self.keys.shown(Cmd::QuickView)
         ));
         log::debug!("quick view: {}", what.path.display());
+        // The same file, changed: read on from the same place.
+        let top = q
+            .viewer
+            .as_ref()
+            .filter(|old| old.path == v.path)
+            .map(|old| old.top);
         q.viewer = Some(v);
+        if let Some(top) = top.filter(|t| *t > 0) {
+            self.scroll_quick(top as isize, false);
+        }
     }
 
     /// Scroll it by `by` lines, or pages.

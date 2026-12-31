@@ -281,6 +281,8 @@ pub struct Panel {
     pub found: Option<String>,
     /// The results are all the files from the subfolders: reading again looks anew.
     pub flat: bool,
+    /// They were looked for with the hidden ones.
+    pub flat_hidden: bool,
     /// The results are groups of the same files (Commands > Find duplicates): each
     /// name's group. They stay together, in this order, whatever the sorting.
     groups: HashMap<String, usize>,
@@ -328,6 +330,7 @@ impl Panel {
             forward: Vec::new(),
             found: None,
             flat: false,
+            flat_hidden: false,
             groups: HashMap::new(),
             arc: None,
             filter: String::new(),
@@ -471,7 +474,8 @@ impl Panel {
         self.entries = entries;
         self.filter = text.to_string();
         self.sift();
-        self.marked.retain(|m| self.entries.iter().any(|e| &e.name == m));
+        let there: HashSet<&str> = self.entries.iter().map(|e| e.name.as_str()).collect();
+        self.marked.retain(|m| there.contains(m.as_str()));
         self.top = 0;
         self.cursor = current
             .filter(|n| n != "..")

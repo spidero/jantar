@@ -94,6 +94,15 @@ check "F5 copies out of the list" '[[ -f $H/Muzyka/fala.raw ]]'
 # F2 looks anew: the copy is there too.
 keys key F2 sleep 900
 check "F2 finds the new file" 'grep -q "search: $((all + 1)) found" "$L"'
+# The filter stays over it, and hidden files are looked for when they are to show.
+keys key ctrl+s sleep 300 type raw sleep 300 key Return sleep 200 key F2 sleep 900
+shot "$D/amber-lists-1b-filter.png"
+keys key ctrl+s sleep 300 key Escape sleep 300
+keys key ctrl+h sleep 900
+hidden=$(find "$H" -type f -print | wc -l)
+check "hidden files shown: looked for anew" 'tail -5 "$L" | grep -q "search: $hidden found"'
+keys key ctrl+h sleep 900
+check "and hidden again" 'tail -5 "$L" | grep -q "search: $((all + 1)) found"'
 rm "$H/Muzyka/fala.raw"
 # Again: back to the folder.
 keys key ctrl+shift+b sleep 500

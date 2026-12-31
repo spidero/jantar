@@ -804,7 +804,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     // After a restart with a changed jantar.toml, or an update of the shipped rc.xml.
     shell.sync_labwc();
     shell.tell_toolkits();
-    crate::qt::sync(&shell.config.theme);
+    crate::qt::follow(&shell.config.theme);
     shell.tell_cursor();
     shell.tell_accessibility(&jantar_config::Accessibility::default());
     shell.autostart_terminal();
@@ -1628,7 +1628,7 @@ impl Shell {
             || old.accessibility.text_scale != self.config.accessibility.text_scale
         {
             let scale = self.config.accessibility.text_scale.get();
-            crate::qt::sync(&self.config.theme);
+            crate::qt::follow(&self.config.theme);
             self.osk.restyle(&self.config.theme, scale);
         }
         if old.night_light != self.config.night_light {
@@ -2619,24 +2619,42 @@ impl Shell {
     fn toggle_osk(&mut self) -> Result<bool, String> {
         let scale = self.config.accessibility.text_scale.get();
         let done = self.osk.toggle(&self.config.theme, scale);
-        if let Err(e) = &done {
-            log::warn!("wvkbd: {e}");
-            let note = notifications::Note {
-                id: OSK_NOTE,
-                app: "Jantar".into(),
-                summary: tr(self.lang, Msg::KeyboardMissing).into(),
-                body: tr(self.lang, Msg::KeyboardMissingBody).into(),
-                icon: Some("input-keyboard".into()),
-                image: None,
-                actions: Vec::new(),
-                timeout: None,
-                critical: false,
-                transient: false,
-                progress: None,
-            };
-            self.notification(notifications::Event::Show(note));
+        match &done {
+            // An unknown option or a missing protocol: it ends at once.
+            Ok(true) => {
+                let timer = Timer::from_duration(Duration::from_millis(700));
+                let _ = self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
+                    if shell.osk.gave_up() {
+                        log::warn!("wvkbd ended right after its start");
+                        shell.osk_note(Msg::KeyboardFailed, Msg::KeyboardFailedBody);
+                    }
+                    TimeoutAction::Drop
+                });
+            }
+            Ok(false) => {}
+            Err(e) => {
+                log::warn!("wvkbd: {e}");
+                self.osk_note(Msg::KeyboardMissing, Msg::KeyboardMissingBody);
+            }
         }
         done
+    }
+
+    fn osk_note(&mut self, summary: Msg, body: Msg) {
+        let note = notifications::Note {
+            id: OSK_NOTE,
+            app: "Jantar".into(),
+            summary: tr(self.lang, summary).into(),
+            body: tr(self.lang, body).into(),
+            icon: Some("input-keyboard".into()),
+            image: None,
+            actions: Vec::new(),
+            timeout: None,
+            critical: false,
+            transient: false,
+            progress: None,
+        };
+        self.notification(notifications::Event::Show(note));
     }
 
     /// Say `text` now, whether speech is on or not.

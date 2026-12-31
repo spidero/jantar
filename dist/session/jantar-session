@@ -101,8 +101,9 @@ if [ -z "$labwc_config" ]; then
     fi
 fi
 
-# Qt programs in Jantar's colours: jantar-shell wrote them ([theme] qt), in the form Qt reads
+# Qt programs in Jantar's colours: jantar-shell writes them ([theme] qt), in the form Qt reads
 # from KDE. Only for this session's programs, and not over a choice of the user's own.
+"$here/jantar-shell" qt-colors || :
 qt_colors=${XDG_STATE_HOME:-$HOME/.local/state}/jantar/qt
 if [ -r "$qt_colors/kdeglobals" ] && [ -z "${QT_QPA_PLATFORMTHEME:-}" ]; then
     export QT_QPA_PLATFORMTHEME=kde
