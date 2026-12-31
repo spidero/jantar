@@ -21,7 +21,7 @@ use jantar_config::{Config, Lang, ScreensaverAnimation, Tile, TileSize};
 use jantar_xdg::catalog::{self, Catalog, Entry, Index, Origin};
 use jantar_xdg::icons::Icons;
 
-use crate::autostart_page::render_icon;
+use crate::autostart_page::{handle, render_icon};
 use crate::remote_login::{self, RemoteLogin};
 use crate::tr::{Msg, tr};
 
@@ -72,7 +72,7 @@ pub enum Message {
 }
 
 /// Rendered icons by name.
-pub type Icons_ = HashMap<String, Option<image::Handle>>;
+pub type Icons_ = HashMap<String, Option<PluginIcon>>;
 
 /// A choice of a `choice` setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,7 +91,7 @@ impl fmt::Display for Option_ {
 #[derive(Debug, Clone, Default)]
 pub struct Loaded {
     rows: Vec<Row>,
-    icons: HashMap<String, Option<image::Handle>>,
+    icons: HashMap<String, Option<PluginIcon>>,
 }
 
 #[derive(Debug, Clone)]
@@ -296,8 +296,8 @@ impl PluginsPage {
                     .iter()
                     .filter_map(|e| e.icon.clone())
                     .map(|name| {
-                        let handle = render_icon(theme.get_or_insert_with(Icons::new), &name);
-                        (name, handle)
+                        let icon = plugin_icon(theme.get_or_insert_with(Icons::new), &name);
+                        (name, icon)
                     })
                     .collect();
                 Ok((index, icons))
@@ -578,7 +578,7 @@ impl PluginsPage {
         }
 
         page = page.push(heading(t(Msg::PluginsAvailable)));
-        page = page.push(self.catalog_view(loaded, lang));
+        page = page.push(self.catalog_view(loaded, config, lang));
 
         page = page.push(heading(t(Msg::PluginsOwn)));
         let dir = catalog::user_dir()
@@ -604,7 +604,7 @@ impl PluginsPage {
     fn installed_view<'a>(
         &'a self,
         r: &'a Row,
-        icon: Option<image::Handle>,
+        icon: Option<PluginIcon>,
         config: &'a Config,
         lang: Lang,
     ) -> Element<'a, Message> {
@@ -663,9 +663,13 @@ impl PluginsPage {
                     .on_press_maybe((!busy).then(|| Message::Remove(r.name.clone()))),
             );
         }
-        let head = row![icon_view(icon), container(words).width(Length::Fill), buttons]
-            .spacing(12)
-            .align_y(iced::alignment::Vertical::Top);
+        let head = row![
+            icon_view(icon, is_dark(config)),
+            container(words).width(Length::Fill),
+            buttons
+        ]
+        .spacing(12)
+        .align_y(iced::alignment::Vertical::Top);
 
         let mut places = row![].spacing(24);
         if m.shows_on(Place::Panel) {
@@ -816,7 +820,7 @@ impl PluginsPage {
         container(form).width(Length::Fill).into()
     }
 
-    fn catalog_view<'a>(&'a self, loaded: &'a Loaded, lang: Lang) -> Element<'a, Message> {
+    fn catalog_view<'a>(&'a self, loaded: &'a Loaded, config: &Config, lang: Lang) -> Element<'a, Message> {
         let t = |m| tr(lang, m);
         let index = match &self.catalog {
             CatalogState::Idle | CatalogState::Loading => {
@@ -846,7 +850,11 @@ impl PluginsPage {
                         "" => e.name.clone(),
                         s => s.to_owned(),
                     };
-                    (Category::from_name(&e.category), title, self.entry_view(e, lang))
+                    (
+                        Category::from_name(&e.category),
+                        title,
+                        self.entry_view(e, config, lang),
+                    )
                 })
                 .collect();
             if let Some(group) = grouped(items, lang) {
@@ -868,7 +876,7 @@ impl PluginsPage {
         list.into()
     }
 
-    fn entry_view<'a>(&'a self, e: &'a Entry, lang: Lang) -> Element<'a, Message> {
+    fn entry_view<'a>(&'a self, e: &'a Entry, config: &Config, lang: Lang) -> Element<'a, Message> {
         let t = |m| tr(lang, m);
         let code = lang.code();
         let title = match catalog::text(&e.title, code) {
@@ -922,7 +930,8 @@ impl PluginsPage {
                     .as_ref()
                     .and_then(|i| self.catalog_icons.get(i))
                     .cloned()
-                    .flatten()
+                    .flatten(),
+                is_dark(config),
             ),
             container(words).width(Length::Fill),
             button(text(label).size(12)).on_press_maybe((!busy).then(|| Message::Install(e.name.clone()))),
@@ -937,11 +946,46 @@ impl PluginsPage {
 const ICON: f32 = 28.0;
 const ICON_GAP: f32 = ICON + 12.0;
 
-fn icon_view<'a>(icon: Option<image::Handle>) -> Element<'a, Message> {
+fn icon_view<'a>(icon: Option<PluginIcon>, dark: bool) -> Element<'a, Message> {
     match icon {
-        Some(h) => image(h).width(ICON).height(ICON).into(),
+        Some(i) => {
+            let h = if dark { i.on_dark } else { i.on_light };
+            image(h).width(ICON).height(ICON).into()
+        }
         None => space().width(ICON).height(ICON).into(),
     }
+}
+
+/// A plugin's icon for both kinds of themes: they change while the page is open, and a
+/// one-color icon has to show on each.
+#[derive(Debug, Clone)]
+pub struct PluginIcon {
+    on_light: image::Handle,
+    on_dark: image::Handle,
+}
+
+fn plugin_icon(icons: &mut Icons, name: &str) -> Option<PluginIcon> {
+    const DARK: [u8; 3] = [0x2e, 0x34, 0x36];
+    const LIGHT: [u8; 3] = [0xe6, 0xe6, 0xe6];
+    let mut on = |ink, paper| {
+        icons
+            .plugin_icon(name, ICON as u32 * 2, 2, ink, paper)
+            .map(|p| handle(&p))
+    };
+    match (on(DARK, LIGHT), on(LIGHT, DARK)) {
+        (Some(on_light), Some(on_dark)) => Some(PluginIcon { on_light, on_dark }),
+        // The icon of any program.
+        _ => render_icon(icons, name).map(|h| PluginIcon {
+            on_light: h.clone(),
+            on_dark: h,
+        }),
+    }
+}
+
+/// Whether the desktop's colors are light text on dark.
+fn is_dark(config: &Config) -> bool {
+    let sum = |c: jantar_config::Color| u32::from(c.r) + u32::from(c.g) + u32::from(c.b);
+    sum(config.theme.background) < sum(config.theme.foreground)
 }
 
 fn heading(s: &str) -> Element<'_, Message> {
@@ -1026,8 +1070,8 @@ fn refresh(loaded: &mut Loaded) {
             continue;
         }
         let icons = theme.get_or_insert_with(Icons::new);
-        let handle = render_icon(icons, name);
-        loaded.icons.insert(name.clone(), handle);
+        let icon = plugin_icon(icons, name);
+        loaded.icons.insert(name.clone(), icon);
     }
 }
 

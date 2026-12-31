@@ -263,7 +263,10 @@ pub(crate) fn render_icon(icons: &mut Icons, name: &str) -> Option<image::Handle
     let path: PathBuf = icons
         .lookup(name, ICON, 2)
         .or_else(|| icons.lookup("application-x-executable", ICON, 2))?;
-    let pixmap = jantar_xdg::icons::render(Path::new(&path), px)?;
+    Some(handle(&jantar_xdg::icons::render(Path::new(&path), px)?))
+}
+
+pub(crate) fn handle(pixmap: &jantar_xdg::icons::Pixmap) -> image::Handle {
     // tiny-skia keeps premultiplied pixels; iced takes straight alpha.
     let pixels: Vec<u8> = pixmap
         .pixels()
@@ -273,5 +276,5 @@ pub(crate) fn render_icon(icons: &mut Icons, name: &str) -> Option<image::Handle
             [c.red(), c.green(), c.blue(), c.alpha()]
         })
         .collect();
-    Some(image::Handle::from_rgba(pixmap.width(), pixmap.height(), pixels))
+    image::Handle::from_rgba(pixmap.width(), pixmap.height(), pixels)
 }

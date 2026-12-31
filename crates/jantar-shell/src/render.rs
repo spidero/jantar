@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use jantar_config::Color;
 use jantar_ui::Rect;
+use jantar_xdg::icons::Icons;
 use smithay_client_toolkit::{
     reexports::{
         client::protocol::{wl_shm::Format, wl_surface::WlSurface},
@@ -114,6 +115,12 @@ pub fn present(
 pub fn icon_on(path: &Path, px: u32, ink: Color, paper: Color) -> Option<Pixmap> {
     let rgb = |c: Color| [c.r, c.g, c.b];
     jantar_xdg::icons::render_on(path, px, rgb(ink), rgb(paper))
+}
+
+/// Icon `name` of a plugin, a one-color one in color `ink` for the background `paper`.
+pub fn plugin_icon(icons: &mut Icons, name: &str, px: u32, ink: Color, paper: Color) -> Option<Pixmap> {
+    let rgb = |c: Color| [c.r, c.g, c.b];
+    icons.plugin_icon(name, px, 1, rgb(ink), rgb(paper))
 }
 
 /// RGBA pixels (not premultiplied) as a pixmap of the same size.

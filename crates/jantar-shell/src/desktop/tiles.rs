@@ -691,10 +691,8 @@ pub fn paint_tile(
             .is_none_or(|(n, s, c, _)| n != name || *s != px || *c != ink)
         {
             let mut icon_theme = icons.borrow_mut();
-            let image = icon_theme
-                .get_or_insert_with(Icons::new)
-                .lookup_or_symbolic(name, px, 1)
-                .and_then(|p| render::icon_on(&p, px, ink, theme.background));
+            let icons = icon_theme.get_or_insert_with(Icons::new);
+            let image = render::plugin_icon(icons, name, px, ink, theme.background);
             *icon = Some((name.clone(), px, ink, image));
         }
         if let Some((_, _, _, Some(img))) = &*icon {

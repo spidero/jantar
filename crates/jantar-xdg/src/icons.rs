@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use tiny_skia::Pixmap;
+pub use tiny_skia::Pixmap;
 
 use crate::dirs;
 use crate::ini::KeyFile;
@@ -264,6 +264,26 @@ impl Icons {
         })
     }
 
+    /// Icon `name` of a plugin at `px`×`px`, a one-color one in `ink` (see [`render_on`]):
+    /// from the theme, else the symbolic form, else one built in here.
+    pub fn plugin_icon(
+        &mut self,
+        name: &str,
+        px: u32,
+        scale: u32,
+        ink: [u8; 3],
+        paper: [u8; 3],
+    ) -> Option<Pixmap> {
+        let size = px / scale.max(1);
+        self.lookup_or_symbolic(name, size, scale)
+            .and_then(|p| render_on(&p, px, ink, paper))
+            .or_else(|| {
+                let mut icon = render_svg_data(built_in(name)?.as_bytes(), px)?;
+                tint(&mut icon, ink);
+                Some(icon)
+            })
+    }
+
     /// The first of `names` found; each name also tried without its last `-part`s
     /// (`image-jpeg` → `image`), as the spec suggests.
     pub fn lookup_any(&mut self, names: &[&str], size: u32, scale: u32) -> Option<PathBuf> {
@@ -354,6 +374,23 @@ pub fn render_on(path: &Path, px: u32, ink: [u8; 3], paper: [u8; 3]) -> Option<P
         return Some(icon);
     }
     render(path, px)
+}
+
+/// One-color icons for names that plugins use and Adwaita or Breeze lacks.
+fn built_in(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "application-pdf" => include_str!("../icons/application-pdf.svg"),
+        "applications-development" => include_str!("../icons/applications-development.svg"),
+        "cpu" => include_str!("../icons/cpu.svg"),
+        "font-x-generic" => include_str!("../icons/font-x-generic.svg"),
+        "memory" => include_str!("../icons/memory.svg"),
+        "network-transmit-receive" => include_str!("../icons/network-transmit-receive.svg"),
+        "preferences-desktop-remote-desktop" => {
+            include_str!("../icons/preferences-desktop-remote-desktop.svg")
+        }
+        "temperature-normal" => include_str!("../icons/temperature-normal.svg"),
+        _ => return None,
+    })
 }
 
 /// Every pixel in color `ink`, keeping its coverage.
@@ -483,6 +520,34 @@ mod tests {
         // The accent is the icon's own color.
         assert_eq!(at(12), Some([0x3d, 0xae, 0xe9]));
         assert!(recolor("<svg><path fill=\"#232629\"/></svg>", [1, 2, 3], [0, 0, 0]).is_none());
+    }
+
+    #[test]
+    fn plugin_icons_the_theme_lacks_are_built_in() {
+        let mut none = Icons {
+            chain: Vec::new(),
+            pixmaps: Vec::new(),
+            cache: HashMap::new(),
+        };
+        for name in [
+            "application-pdf",
+            "applications-development",
+            "cpu",
+            "font-x-generic",
+            "memory",
+            "network-transmit-receive",
+            "preferences-desktop-remote-desktop",
+            "temperature-normal",
+        ] {
+            let icon = none.plugin_icon(name, 56, 2, [250, 251, 252], [0, 0, 0]);
+            let inked = icon.is_some_and(|i| {
+                i.pixels()
+                    .iter()
+                    .any(|p| [p.red(), p.green(), p.blue(), p.alpha()] == [250, 251, 252, 255])
+            });
+            assert!(inked, "{name}");
+        }
+        assert!(none.plugin_icon("no-such-icon", 56, 2, [0; 3], [0; 3]).is_none());
     }
 
     fn dir(kind: Kind, size: u32, min: u32, max: u32) -> Dir {
