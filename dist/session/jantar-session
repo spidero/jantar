@@ -13,6 +13,9 @@
 # jantar-kiosk starts it with JANTAR_KIOSK=1: labwc then gets the kiosk's configuration
 # (labwc-kiosk), and ~/.config/jantar/labwc is not used.
 #
+# jantar-greeter starts it with JANTAR_GREETER=1 for greetd's login screen: labwc then gets
+# labwc-greeter, and nothing of a user's is read or written.
+#
 # Without a GPU that draws in hardware the compositor uses the pixman (CPU) renderer: GLES on
 # the CPU (llvmpipe) costs more memory and time. WLR_RENDERER=gles2 in session.env forces GLES.
 
@@ -45,7 +48,7 @@ if [ -z "${XKB_DEFAULT_LAYOUT:-}" ] && [ -r "$xkb_conf" ]; then
     unset v
 fi
 
-if [ -r "$config_home/jantar/session.env" ]; then
+if [ -z "${JANTAR_GREETER:-}" ] && [ -r "$config_home/jantar/session.env" ]; then
     set -a
     # shellcheck disable=SC1091
     . "$config_home/jantar/session.env"
@@ -84,6 +87,9 @@ fi
 # The shipped labwc configuration sits next to the binary: <prefix>/share/jantar/labwc.
 here=$(dirname "$(readlink -f "$0")")
 labwc_config=${JANTAR_LABWC_CONFIG:-}
+if [ -n "${JANTAR_GREETER:-}" ]; then
+    exec labwc -C "$(readlink -f "$here/../share/jantar/labwc-greeter")" "$@"
+fi
 if [ -z "$labwc_config" ]; then
     if [ -z "${JANTAR_KIOSK:-}" ] && [ -d "$config_home/jantar/labwc" ]; then
         labwc_config="$config_home/jantar/labwc"

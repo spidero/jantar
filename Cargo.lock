@@ -1392,6 +1392,7 @@ dependencies = [
  "image",
  "jantar-config",
  "jantar-ui",
+ "jantar-xdg",
  "log",
  "nonstick",
  "smithay-client-toolkit 0.21.1",

@@ -118,6 +118,23 @@ pub struct View<'a> {
     pub field: Field,
     /// Physical pixels per logical pixel.
     pub scale: f32,
+    /// In the empty field instead of asking for the password.
+    pub hint: Option<&'a str>,
+    /// Typed text that may be seen (a user name, a code), instead of the dots.
+    pub shown: Option<&'a str>,
+    /// Under the field after [`Field::Wrong`], instead of "wrong password".
+    pub problem: Option<&'a str>,
+}
+
+/// What the login screen has besides the lock's field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    Field,
+    PreviousUser,
+    NextUser,
+    Session,
+    Restart,
+    PowerOff,
 }
 
 fn paint(c: Color, alpha: f32) -> Paint<'static> {
@@ -234,6 +251,12 @@ pub fn view(pm: &mut Pixmap, text: &mut Text, v: &View) {
     }
     let mid = by + bh / 2.0;
     match v.field {
+        Field::Typed(_) if v.shown.is_some() => {
+            let st = style(16.0, fg);
+            let s = v.shown.unwrap_or_default();
+            let (_, th) = text.measure(s, &st);
+            centered(pm, text, s, &st, cx, mid - th as f32 / 2.0);
+        }
         Field::Typed(n) => {
             // One dot a character (at most as many as fit).
             let gap = 16.0 * s;
@@ -253,12 +276,12 @@ pub fn view(pm: &mut Pixmap, text: &mut Text, v: &View) {
         }
         field => {
             let msg = match field {
-                Field::Checking => Msg::Checking,
-                _ => Msg::Password,
+                Field::Checking => tr(v.lang, Msg::Checking),
+                _ => v.hint.unwrap_or(tr(v.lang, Msg::Password)),
             };
             let st = style(16.0, Color { a: 150, ..fg });
-            let (_, th) = text.measure(tr(v.lang, msg), &st);
-            centered(pm, text, tr(v.lang, msg), &st, cx, mid - th as f32 / 2.0);
+            let (_, th) = text.measure(msg, &st);
+            centered(pm, text, msg, &st, cx, mid - th as f32 / 2.0);
         }
     }
     if v.field == Field::Wrong {
@@ -266,13 +289,98 @@ pub fn view(pm: &mut Pixmap, text: &mut Text, v: &View) {
         over(
             pm,
             text,
-            tr(v.lang, Msg::Wrong),
+            v.problem.unwrap_or(tr(v.lang, Msg::Wrong)),
             &style(15.0, clear),
             cx,
             by + bh + 14.0 * s,
             s,
         );
     }
+}
+
+/// The login screen's controls over [`view`]: the arrows beside the user, the session under the
+/// field, restart and power off at the bottom. Returns where they are, in logical pixels
+/// (x, y, width, height).
+pub fn controls(
+    pm: &mut Pixmap,
+    text: &mut Text,
+    v: &View,
+    session: Option<&str>,
+    focus: Control,
+) -> Vec<(Control, [f32; 4])> {
+    let s = v.scale;
+    let (w, h) = (pm.width() as f32, pm.height() as f32);
+    let clear = on_backdrop(v.theme);
+    let style = |px: f32| Style {
+        font: v.theme.font.as_str(),
+        px: px * s,
+        color: clear,
+    };
+    let mut hits = Vec::new();
+    let mut hit = |c: Control, x: f32, y: f32, w: f32, h: f32| hits.push((c, [x / s, y / s, w / s, h / s]));
+
+    let (bw, bh) = (360.0 * s, 52.0 * s);
+    let (bx, by) = ((w - bw) / 2.0, h * 0.5 + 30.0 * s);
+    hit(Control::Field, bx, by, bw, bh);
+    let side = 36.0 * s;
+    for (control, arrow, x) in [
+        (Control::PreviousUser, "‹", bx),
+        (Control::NextUser, "›", bx + bw - side),
+    ] {
+        let y = by - 40.0 * s;
+        let st = style(24.0);
+        let (_, th) = text.measure(arrow, &st);
+        over(
+            pm,
+            text,
+            arrow,
+            &st,
+            x + side / 2.0,
+            y + (side - th as f32) / 2.0,
+            s,
+        );
+        hit(control, x, y, side, side);
+    }
+
+    let (restart, power_off) = (tr(v.lang, Msg::Restart), tr(v.lang, Msg::PowerOff));
+    let mut width = |label: &str| text.measure(label, &style(15.0)).0 as f32;
+    let off = (width(restart) - width(power_off)) / 2.0;
+
+    // A button of text: a pill, plainer until it has the focus.
+    let mut button = |control: Control, label: &str, x: f32, y: f32, align: f32| {
+        let st = style(15.0);
+        let (tw, th) = text.measure(label, &st);
+        let (pw, ph) = (tw as f32 + 32.0 * s, 34.0 * s);
+        let x = x - pw * align;
+        if let Some(path) = rounded(x, y, pw, ph, ph / 2.0) {
+            let none = Transform::identity();
+            pm.fill_path(
+                &path,
+                &paint(Color::rgb(0, 0, 0), 0.25),
+                FillRule::Winding,
+                none,
+                None,
+            );
+            if focus == control {
+                let stroke = Stroke {
+                    width: 2.0 * s,
+                    ..Stroke::default()
+                };
+                pm.stroke_path(&path, &paint(clear, 0.9), &stroke, none, None);
+            }
+        }
+        over(pm, text, label, &st, x + pw / 2.0, y + (ph - th as f32) / 2.0, s);
+        hit(control, x, y, pw, ph);
+    };
+    if let Some(name) = session {
+        let label = format!("{}: {name}", tr(v.lang, Msg::Session));
+        button(Control::Session, &label, w / 2.0, by + bh + 52.0 * s, 0.5);
+    }
+    // The two together in the middle, whatever their words' lengths are.
+    let y = h - 34.0 * s - 28.0 * s;
+    button(Control::Restart, restart, w / 2.0 + off - 8.0 * s, y, 1.0);
+    button(Control::PowerOff, power_off, w / 2.0 + off + 8.0 * s, y, 0.0);
+    hits
 }
 
 #[cfg(test)]

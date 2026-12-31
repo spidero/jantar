@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<!--
+  labwc configuration of the login screen (jantar-greeter): only the lock surfaces of
+  `jantar-lock greeter`, no menus and no shortcuts.
+-->
+<labwc_config>
+  <core>
+    <decoration>server</decoration>
+  </core>
+  <keyboard>
+    <!-- Without any binding labwc loads its own (Alt+F4, a terminal...), so there is one,
+         on a key keyboards do not have, that does nothing. -->
+    <keybind key="W-F35"><action name="Focus" /></keybind>
+  </keyboard>
+  <mouse>
+    <!-- Likewise: no menus. -->
+    <context name="Client">
+      <mousebind button="Left" action="Press">
+        <action name="Focus" />
+        <action name="Raise" />
+      </mousebind>
+    </context>
+  </mouse>
+</labwc_config>

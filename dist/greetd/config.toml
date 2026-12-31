@@ -1,0 +1,14 @@
+# greetd with Jantar's login screen: a copy for /etc/greetd/config.toml.
+
+[terminal]
+vt = 7
+
+[default_session]
+command = "jantar-greeter"
+# The account greetd's package makes: "_greetd" on Debian and Ubuntu, "greeter" on Arch and Fedora.
+user = "_greetd"
+
+# To log someone in when the computer starts:
+#[initial_session]
+#command = "jantar-session"
+#user = "ala"

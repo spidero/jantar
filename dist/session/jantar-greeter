@@ -1,0 +1,29 @@
+#!/bin/sh
+# Jantar's login screen for greetd: labwc with nothing in it but `jantar-lock greeter`.
+# In /etc/greetd/config.toml:
+#
+#   [default_session]
+#   command = "jantar-greeter"
+#   user = "_greetd"            # Debian and Ubuntu; "greeter" on Arch and Fedora
+#
+# Its look comes from /etc/jantar/greeter.toml: [theme] and [wallpaper] as in jantar.toml.
+
+here=$(dirname "$(readlink -f "$0")")
+
+# The system's language: greetd does not set it for its greeter.
+if [ -z "${LANG:-}" ]; then
+    for f in /etc/default/locale /etc/locale.conf; do
+        # shellcheck disable=SC1090
+        [ -r "$f" ] && . "$f" && break
+    done
+    [ -n "${LANG:-}" ] && export LANG
+    [ -n "${LC_ALL:-}" ] && export LC_ALL
+    [ -n "${LC_MESSAGES:-}" ] && export LC_MESSAGES
+fi
+
+export JANTAR_GREETER=1
+# The journal, not the terminal the login screen is on.
+if command -v systemd-cat >/dev/null 2>&1; then
+    exec systemd-cat -t jantar-greeter "$here/jantar-session" "$@"
+fi
+exec "$here/jantar-session" "$@"

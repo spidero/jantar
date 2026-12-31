@@ -180,14 +180,14 @@ export LANG=C
 echo ==BEG""IN==
 uname -r
 systemctl is-system-running
-systemctl is-active sddm NetworkManager
+systemctl is-active greetd NetworkManager
 for p in labwc jantar-shell jantar-term xdg-desktop-portal-wlr lxqt-policykit-agent; do printf '%s ' $p; pgrep -f "^([^ ]*/)?$p( |$)" >/dev/null && echo running || echo MISSING; done
 free -m
 u=$(id -u jantar); pss=0; for p in $(pgrep -u $u); do v=$(sudo awk '/^Pss:/{print $2}' /proc/$p/smaps_rollup 2>/dev/null); pss=$((pss + ${v:-0})); done; echo "session PSS: $((pss / 1024)) MB"
 for p in labwc jantar-shell jantar-term; do pid=$(pgrep -u $u -x $p | head -1); v=$(sudo awk '/^Pss:/{print $2}' /proc/$pid/smaps_rollup 2>/dev/null); echo "  $p: $((${v:-0} / 1024)) MB"; done
 echo "shell log warnings: $(grep -ci 'warn\|error' ~/.local/state/jantar/jantar-shell.log 2>/dev/null)"
 echo "desktop: $(xdg-user-dir DESKTOP): $(ls "$(xdg-user-dir DESKTOP)" | tr "\n" " ")"
-cat /etc/sddm.conf
+cat /etc/greetd/config.toml
 ls /etc/apt/sources.list.d /etc/apt/keyrings /etc/apt/trusted.gpg.d 2>/dev/null; cat /etc/apt/sources.list.d/*.list 2>/dev/null
 ls /etc/calamares/branding/jantar; grep ^branding /etc/calamares/settings.conf
 firefox --version 2>/dev/null
@@ -195,7 +195,7 @@ dpkg-query -W jantar calamares libgl1-mesa-dri firmware-misc-nonfree 2>/dev/null
 . /etc/os-release; echo "os-release: $PRETTY_NAME, ID=$ID, ID_LIKE=$ID_LIKE"
 ls /var/lib/live/config | tr "\n" " "; echo
 head -50 /var/log/live/config.log 2>/dev/null | grep -i jantar
-sudo journalctl -b -u sddm --no-pager | grep -i "autolog\|session\|error" | tail -8
+sudo journalctl -b -u greetd -t jantar-greeter --no-pager | grep -i "session\|error" | tail -8
 echo "tiles: $(grep -A1 'desktop.tiles' ~/.config/jantar/jantar.toml | grep -o '"[a-z]*"' | tr "\n" " ")plugins: $(jantar-shell plugin list | grep catalog | tr -s " " | cut -d" " -f1-3 | tr "\n" ";")"
 echo "live: $(ls /run/live | tr "\n" " ")persistence: $(ls /run/live/persistence 2>/dev/null | tr "\n" " ")"
 echo "shell's live note: $(grep -c "live system without persistence" ~/.local/state/jantar/jantar-shell.log 2>/dev/null)"

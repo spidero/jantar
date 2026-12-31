@@ -9,6 +9,7 @@
 755 target/release/jantar-lock        bin/jantar-lock
 755 dist/session/jantar-session       bin/jantar-session
 755 dist/session/jantar-kiosk         bin/jantar-kiosk
+755 dist/session/jantar-greeter       bin/jantar-greeter
 644 dist/jantar-settings.desktop      share/applications/jantar-settings.desktop
 644 dist/jantar-term.desktop          share/applications/jantar-term.desktop
 644 dist/icons/jantar.svg             share/icons/hicolor/scalable/apps/jantar.svg
@@ -19,6 +20,10 @@
 644 dist/labwc-kiosk/rc.xml           share/jantar/labwc-kiosk/rc.xml
 644 dist/labwc-kiosk/menu.xml         share/jantar/labwc-kiosk/menu.xml
 644 dist/labwc-kiosk/autostart        share/jantar/labwc-kiosk/autostart
+644 dist/labwc-greeter/rc.xml         share/jantar/labwc-greeter/rc.xml
+644 dist/labwc-greeter/menu.xml       share/jantar/labwc-greeter/menu.xml
+644 dist/labwc-greeter/autostart      share/jantar/labwc-greeter/autostart
+644 dist/greetd/config.toml           share/jantar/greetd/config.toml
 644 dist/session/kiosk-jantar.desktop /usr/share/wayland-sessions/kiosk-jantar.desktop
 644 dist/session/jantar.desktop       /usr/share/wayland-sessions/jantar.desktop
 644 dist/pam/jantar-lock              /etc/pam.d/jantar-lock

@@ -45,7 +45,8 @@ Jantar runs on the [labwc](https://labwc.github.io/) compositor and is made of:
 - **jantar-shell:** the wallpaper, desktop icons, the panel and its menus.
 - **jantar-settings:** the settings application.
 - **jantar-term:** a terminal with tabs, a drop-down mode and color schemes ([more](docs/terminal.md)).
-- **jantar-lock:** the screen locker; a matching login screen for SDDM.
+- **jantar-lock:** the screen locker, and the login screen in the same look (with greetd). There is a theme for
+  SDDM too.
 - **amber:** a two-panel file manager in the spirit of Total Commander (package `jantar-amber`). It also runs on
   its own in another Wayland desktop (KDE Plasma, GNOME, Sway): install only `jantar-amber`.
 
@@ -325,9 +326,26 @@ The image is built with live-build: `tools/live.sh build` (configuration in `dis
 
 Log out and choose **Jantar** in the session menu of GDM, SDDM or another display manager.
 
-For SDDM there is a login screen in Jantar's style (the gradient of its wallpapers, a clock and a light
-card). It is installed but not switched on, because the login screen belongs to the whole computer;
-to use it:
+### The login screen
+
+Jantar has a login screen of its own, which looks like its screen lock. It is installed but not switched on,
+because the login screen belongs to the whole computer. It runs under [greetd](https://git.sr.ht/~kennylevinsen/greetd),
+a small login manager without Qt or an X server. To use it, on Debian and Ubuntu:
+
+```sh
+sudo apt install greetd
+sudo cp /usr/share/jantar/greetd/config.toml /etc/greetd/config.toml
+sudo systemctl enable --force greetd    # in place of the login manager there was
+```
+
+and restart the computer. On Arch and Fedora write `user = "greeter"` instead of `_greetd` in
+`/etc/greetd/config.toml`. The arrow keys choose the user, Tab goes to the session, Restart and Power off.
+Only Wayland sessions are offered. Its colors and wallpaper come from `/etc/jantar/greeter.toml`: the `[theme]`
+and `[wallpaper]` sections, written as in `jantar.toml`, with a picture every user may read.
+Messages are in `journalctl -t jantar-greeter`.
+
+If you stay with SDDM, there is a theme in Jantar's style (the gradient of its wallpapers, a clock and a light
+card). To use it:
 
 ```sh
 sudo mkdir -p /etc/sddm.conf.d && printf '[Theme]\nCurrent=jantar\n' | sudo tee /etc/sddm.conf.d/jantar-theme.conf
@@ -386,8 +404,16 @@ restart_after = 5            # minutes without use, then from the start again; 0
 # command = "foot"           # a program instead of a page (without url)
 ```
 
-To start it with the computer, give the kiosk a user of its own without administrator rights and let
-SDDM log it in, in `/etc/sddm.conf.d/kiosk.conf`:
+To start it with the computer, give the kiosk a user of its own without administrator rights and let the login
+manager log it in. With greetd, at the end of `/etc/greetd/config.toml`:
+
+```ini
+[initial_session]
+command = "jantar-kiosk"
+user = "kiosk"
+```
+
+With SDDM, in `/etc/sddm.conf.d/kiosk.conf`:
 
 ```ini
 [Autologin]
@@ -398,7 +424,8 @@ Relogin=true
 
 There is no way out of the session at the computer itself, so set up SSH first. To turn the kiosk off, log in
 to the kiosk's account through SSH and run `jantar-shell kiosk --off`: it ends the session, which does not start
-again. With automatic login, delete `/etc/sddm.conf.d/kiosk.conf` first and restart the computer afterwards.
+again. With automatic login, delete those lines (or `/etc/sddm.conf.d/kiosk.conf`) first and restart the computer
+afterwards.
 Without automatic login, restarting the computer brings the login screen, where another session can be chosen.
 
 The rest is outside

@@ -1,0 +1,14 @@
+# Run by labwc when the login screen starts (sh syntax). The login screen that ended by itself
+# has started a session with greetd, which waits for labwc to end; one that broke leaves the
+# screen locked and empty, so it is started again.
+
+(
+    tries=0
+    until jantar-lock greeter; do
+        tries=$((tries + 1))
+        # greetd then starts the whole login screen again.
+        [ "$tries" -ge 10 ] && break
+        sleep 1
+    done
+    kill -s TERM "$LABWC_PID"
+) &

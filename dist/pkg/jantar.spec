@@ -33,6 +33,8 @@ Recommends:     jantar-wallpapers-amber
 # Printing, and the program the settings open for it (Settings > Printers says how).
 Suggests:       cups
 Suggests:       system-config-printer
+# The login screen (jantar-greeter).
+Suggests:       greetd
 Suggests:       jantar-wallpapers-all
 Suggests:       jantar-wallpapers-resin
 Suggests:       jantar-wallpapers-mountains
@@ -92,6 +94,7 @@ cp -a %{staging}/. %{buildroot}/
 %config(noreplace) /etc/pam.d/jantar-lock
 /usr/bin/jantar-session
 /usr/bin/jantar-kiosk
+/usr/bin/jantar-greeter
 /usr/share/applications/jantar-settings.desktop
 /usr/share/applications/jantar-term.desktop
 /usr/share/icons/hicolor/scalable/apps/jantar.svg

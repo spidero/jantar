@@ -26,7 +26,8 @@ optdepends=(
     'xdg-desktop-portal-wlr: screen sharing, screenshots for other programs'
     'xdg-desktop-portal-gtk: file dialogs'
     'polkit-gnome: asks for the administrator password (or mate-polkit, lxqt-policykit, polkit-kde-agent)'
-    'sddm: the Jantar login screen theme'
+    'greetd: the Jantar login screen (jantar-greeter)'
+    'sddm: the Jantar theme for its login screen'
 )
 backup=(etc/pam.d/jantar-lock)
 options=(!lto !debug)

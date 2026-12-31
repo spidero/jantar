@@ -18,11 +18,8 @@ dbus-user-session
 polkitd
 pkexec
 
-# The login screen of the installed system, with Jantar's theme.
-sddm
-qml6-module-qtquick-controls
-qml6-module-qtquick-layouts
-qml6-module-qtquick-window
+# The login screen: jantar-greeter, run by greetd.
+greetd
 
 # Graphics.
 mesa-utils-bin
@@ -54,8 +51,12 @@ tumbler
 mousepad
 ristretto
 
-# The installer.
+# The installer, and what its pages are written with.
 calamares
+qml6-module-qtquick
+qml6-module-qtquick-controls
+qml6-module-qtquick-layouts
+qml6-module-qtquick-window
 calamares-settings-debian
 x11-xserver-utils
 btrfs-progs
