@@ -6,7 +6,7 @@
 #
 #   tools/scenarios/plugins-settings.sh [--no-build]
 #
-# The memory plugin is taken from ../jantar-plugins when it is there. Needs gpg, gpgv and
+# The memory plugin is taken from ../jantar-plugins, or the checkout in JANTAR_PLUGINS. Needs gpg, gpgv and
 # python3. Results (PASS/FAIL lines) in target/run-nested/result.txt; exit status 1 on a
 # failure.
 set -uo pipefail
@@ -21,7 +21,9 @@ if [[ -z ${RESULT:-} ]]; then
     cp -r "$ROOT/dist/plugins/battery" "$SCRATCH/sys/jantar/plugins/"
     ln -s /usr/share/icons "$SCRATCH/sys/icons"
     cp -r "$ROOT/dist/plugins/cpu" "$SCRATCH/src/plugins/"
-    [[ -d $ROOT/../jantar-plugins/plugins/memory ]] && cp -r "$ROOT/../jantar-plugins/plugins/memory" "$SCRATCH/src/plugins/"
+    MEMORY=${JANTAR_PLUGINS:-$ROOT/../jantar-plugins}/plugins/memory
+    [[ -d $MEMORY ]] || { echo "needs the memory plugin: JANTAR_PLUGINS=<checkout of jantar-plugins>"; exit 2; }
+    cp -r "$MEMORY" "$SCRATCH/src/plugins/"
     # A plugin for amber (columns), put in the user's plugins halfway through.
     mkdir -p "$SCRATCH/amber-plugin"
     cat >"$SCRATCH/amber-plugin/plugin.toml" <<'PT'
