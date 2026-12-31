@@ -646,7 +646,7 @@ impl App {
                 return Task::none();
             }
             Message::About(m) => crate::about_page::update(m),
-            Message::Printers(m) => crate::printers_page::update(m),
+            Message::Printers(m) => return crate::printers_page::update(m).map(Message::Printers),
             Message::Page(page) => {
                 self.page = page;
                 // "Saved" belongs to the page it was made on.

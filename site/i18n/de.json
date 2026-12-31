@@ -526,5 +526,6 @@
  "78d119b2": "<strong>Qt-Programme</strong> wie VLC und die von KDE übernehmen Jantars Farben. Ein neues Farbschema gilt für sie nach einem Neustart des Programms.",
  "7da7d716": "Ein Plugin-Symbol, das im Symbolthema fehlt, lässt keine leere Stelle mehr in der Leiste.",
  "e0660370": "Strg+Umschalt+Q macht aus der anderen Seite eine Schnellansicht der Datei unter dem Cursor. Strg+Umschalt+B zeigt die Dateien aller Unterordner in einer Liste. Amber findet auch Duplikate, teilt große Dateien und fügt sie wieder zusammen.",
- "f64c5ee3": "Eine Bildschirmtastatur (das Paket <code>wvkbd</code>) öffnet sich über eine Schaltfläche in der Leiste, zum Tippen mit der Maus oder auf einem Touchscreen."
+ "f64c5ee3": "Eine Bildschirmtastatur (das Paket <code>wvkbd</code>) öffnet sich über eine Schaltfläche in der Leiste, zum Tippen mit der Maus oder auf einem Touchscreen.",
+ "6c2d38fd": "<strong>Drucken ist optional</strong>: Es wird nicht mehr mit Jantar installiert, auch nicht im Live-Image. Die Seite „Drucker“ in den Einstellungen sagt, was zu installieren ist. Wo es schon installiert ist, bleibt es."
 }

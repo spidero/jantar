@@ -526,5 +526,6 @@
  "78d119b2": "<strong>Qt programmid</strong>, näiteks VLC ja KDE programmid, võtavad üle Jantari värvid. Uue värviskeemi saavad nad pärast taaskäivitamist.",
  "7da7d716": "Plugina ikoon, mida ikooniteemas pole, ei jäta enam paneelile tühja kohta.",
  "e0660370": "Ctrl+Shift+Q teeb teisest paneelist kursori all oleva faili kiirvaate. Ctrl+Shift+B näitab kõigi alamkaustade faile ühes loendis. Amber leiab ka duplikaadid, tükeldab suuri faile ja ühendab need uuesti.",
- "f64c5ee3": "Ekraaniklaviatuur (pakett <code>wvkbd</code>) avaneb paneeli nupust, et kirjutada hiirega või puuteekraanil."
+ "f64c5ee3": "Ekraaniklaviatuur (pakett <code>wvkbd</code>) avaneb paneeli nupust, et kirjutada hiirega või puuteekraanil.",
+ "6c2d38fd": "<strong>Printimine on valikuline</strong>: seda ei paigaldata enam koos Jantariga ega live-tõmmises. Seadete leht „Printerid“ ütleb, mida paigaldada. Kus see on juba paigaldatud, sinna see jääb."
 }

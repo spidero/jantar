@@ -37,7 +37,7 @@ pub const REPLACED_BY_JANTAR: [&str; 16] = [
 pub const OTHER_DESKTOP_ONLY: [&str; 1] = ["xwaylandvideobridge"];
 
 /// System entries that stay off until the user turns them on (their own copy of the file
-/// then runs): system-config-printer, which our packages recommend for adding printers,
+/// then runs): system-config-printer, which Settings > Printers asks for,
 /// also brings a tray program that takes 20 MB in every session and printing works without.
 pub const OFF_BY_DEFAULT: [&str; 1] = ["print-applet.desktop"];
 

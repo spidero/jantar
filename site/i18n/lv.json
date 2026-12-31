@@ -526,5 +526,6 @@
  "78d119b2": "<strong>Qt programmas</strong>, piemēram, VLC un KDE programmas, pārņem Jantar krāsas. Jaunu shēmu tās saņem pēc atkārtotas palaišanas.",
  "7da7d716": "Spraudņa ikona, kuras nav ikonu motīvā, panelī vairs neatstāj tukšu vietu.",
  "e0660370": "Ctrl+Shift+Q pārvērš otru paneli par ātro skatu failam zem kursora. Ctrl+Shift+B parāda visu apakšmapju failus vienā sarakstā. Amber arī atrod dublikātus, sadala lielus failus un atkal tos apvieno.",
- "f64c5ee3": "Ekrāna tastatūra (pakotne <code>wvkbd</code>) atveras ar pogu panelī, lai rakstītu ar peli vai skārienekrānā."
+ "f64c5ee3": "Ekrāna tastatūra (pakotne <code>wvkbd</code>) atveras ar pogu panelī, lai rakstītu ar peli vai skārienekrānā.",
+ "6c2d38fd": "<strong>Drukāšana ir izvēles iespēja</strong>: tā vairs netiek instalēta kopā ar Jantar, arī ne live attēlā. Iestatījumu lapa “Printeri” pasaka, kas jāinstalē. Kur tā jau ir instalēta, tur tā paliek."
 }

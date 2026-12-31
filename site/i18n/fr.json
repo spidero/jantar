@@ -526,5 +526,6 @@
  "78d119b2": "<strong>Les programmes Qt</strong>, comme VLC et ceux de KDE, prennent les couleurs de Jantar. Ils adoptent un nouveau jeu de couleurs quand on les relance.",
  "7da7d716": "L’icône d’un plugin absente du thème d’icônes ne laisse plus de place vide sur le panneau.",
  "e0660370": "Ctrl+Maj+Q transforme l’autre panneau en aperçu rapide du fichier sous le curseur. Ctrl+Maj+B réunit dans une liste les fichiers de tous les sous-dossiers. Amber trouve aussi les doublons, découpe les gros fichiers et les réunit de nouveau.",
- "f64c5ee3": "Un clavier à l’écran (le paquet <code>wvkbd</code>) s’ouvre par un bouton du panneau, pour écrire à la souris ou sur un écran tactile."
+ "f64c5ee3": "Un clavier à l’écran (le paquet <code>wvkbd</code>) s’ouvre par un bouton du panneau, pour écrire à la souris ou sur un écran tactile.",
+ "6c2d38fd": "<strong>L’impression est facultative</strong> : elle n’est plus installée avec Jantar, ni dans l’image live. La page « Imprimantes » des réglages indique quoi installer. Là où elle est déjà installée, elle reste."
 }

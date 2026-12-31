@@ -526,5 +526,6 @@
  "78d119b2": "<strong>Qt programos</strong>, pvz., VLC ir KDE programos, perima „Jantar“ spalvas. Naują schemą jos gauna paleistos iš naujo.",
  "7da7d716": "Įskiepio piktograma, kurios nėra piktogramų temoje, skydelyje nebepalieka tuščios vietos.",
  "e0660370": "Ctrl+Shift+Q kitą skydelį paverčia greita failo po žymekliu peržiūra. Ctrl+Shift+B visų poaplankių failus parodo viename sąraše. „Amber“ taip pat randa dublikatus, skaido didelius failus ir vėl juos sujungia.",
- "f64c5ee3": "Ekrano klaviatūra (paketas <code>wvkbd</code>) atidaroma mygtuku skydelyje: galima rašyti pele arba jutikliniame ekrane."
+ "f64c5ee3": "Ekrano klaviatūra (paketas <code>wvkbd</code>) atidaroma mygtuku skydelyje: galima rašyti pele arba jutikliniame ekrane.",
+ "6c2d38fd": "<strong>Spausdinimas neprivalomas</strong>: jis nebediegiamas kartu su Jantar, nei „live“ atvaizde. Nustatymų puslapis „Spausdintuvai“ nurodo, ką įdiegti. Kur jau įdiegtas, ten lieka."
 }

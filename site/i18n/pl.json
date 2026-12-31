@@ -526,5 +526,6 @@
  "78d119b2": "<strong>Programy Qt</strong>, np. VLC i programy KDE, przejmują kolory Jantara. Nowy schemat biorą po ponownym uruchomieniu.",
  "7da7d716": "Ikona pluginu, której nie ma w motywie ikon, nie zostawia już pustego miejsca na pasku.",
  "e0660370": "Ctrl+Shift+Q zmienia drugi panel w szybki podgląd pliku spod kursora. Ctrl+Shift+B pokazuje pliki ze wszystkich podkatalogów na jednej liście. Amber znajduje też duplikaty oraz dzieli duże pliki i łączy je z powrotem.",
- "f64c5ee3": "Klawiatura ekranowa (pakiet <code>wvkbd</code>) otwiera się przyciskiem na pasku. Można na niej pisać myszą albo palcem na ekranie dotykowym."
+ "f64c5ee3": "Klawiatura ekranowa (pakiet <code>wvkbd</code>) otwiera się przyciskiem na pasku. Można na niej pisać myszą albo palcem na ekranie dotykowym.",
+ "6c2d38fd": "<strong>Drukowanie jest opcjonalne</strong>: nie instaluje się już razem z Jantarem ani w obrazie live. Strona „Drukarki” w ustawieniach mówi, co zainstalować. Tam, gdzie jest już zainstalowane, zostaje."
 }

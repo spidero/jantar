@@ -526,5 +526,6 @@
  "78d119b2": "<strong>Qt-programmer</strong>, som VLC og programmene fra KDE, får Jantars farger. Et nytt fargeoppsett får de når de startes på nytt.",
  "7da7d716": "Et programtilleggs ikon som ikontemaet mangler, etterlater ikke lenger en tom plass på panelet.",
  "e0660370": "Ctrl+Shift+Q gjør det andre panelet om til en hurtigvisning av filen under markøren. Ctrl+Shift+B viser filene fra alle undermapper i én liste. Amber finner også duplikater, deler opp store filer og setter dem sammen igjen.",
- "f64c5ee3": "Et skjermtastatur (pakken <code>wvkbd</code>) åpnes med en knapp på panelet, for å skrive med musen eller på en berøringsskjerm."
+ "f64c5ee3": "Et skjermtastatur (pakken <code>wvkbd</code>) åpnes med en knapp på panelet, for å skrive med musen eller på en berøringsskjerm.",
+ "6c2d38fd": "<strong>Utskrift er valgfritt</strong>: det installeres ikke lenger sammen med Jantar, heller ikke i live-bildet. Siden «Skrivere» i innstillingene sier hva du må installere. Der det allerede er installert, blir det værende."
 }

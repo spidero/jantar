@@ -21,9 +21,6 @@ Recommends:     xdg-utils
 Recommends:     grim
 Recommends:     wl-clipboard
 Recommends:     udisks2
-# Printing, and the program the settings open for it.
-Recommends:     cups
-Recommends:     system-config-printer
 Recommends:     polkit
 Recommends:     breeze-cursor-theme
 # Adwaita-dark: GTK 3 programs with a dark Jantar.
@@ -33,6 +30,9 @@ Recommends:     xdg-desktop-portal-gtk
 # A polkit agent asks for the administrator password; any of these (jantar-shell autostart).
 Recommends:     (mate-polkit or lxqt-policykit or polkit-kde)
 Recommends:     jantar-wallpapers-amber
+# Printing, and the program the settings open for it (Settings > Printers says how).
+Suggests:       cups
+Suggests:       system-config-printer
 Suggests:       jantar-wallpapers-all
 Suggests:       jantar-wallpapers-resin
 Suggests:       jantar-wallpapers-mountains

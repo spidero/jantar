@@ -526,5 +526,6 @@
  "78d119b2": "<strong>Los programas Qt</strong>, como VLC y los de KDE, toman los colores de Jantar. Un esquema nuevo lo toman al volver a iniciarse.",
  "7da7d716": "Un icono de complemento que falta en el tema de iconos ya no deja un hueco en el panel.",
  "e0660370": "Ctrl+Mayús+Q convierte el otro panel en una vista rápida del archivo bajo el cursor. Ctrl+Mayús+B reúne en una lista los archivos de todas las subcarpetas. Amber también encuentra duplicados, y divide archivos grandes y los vuelve a unir.",
- "f64c5ee3": "Un teclado en pantalla (el paquete <code>wvkbd</code>) se abre con un botón del panel, para escribir con el ratón o en una pantalla táctil."
+ "f64c5ee3": "Un teclado en pantalla (el paquete <code>wvkbd</code>) se abre con un botón del panel, para escribir con el ratón o en una pantalla táctil.",
+ "6c2d38fd": "<strong>La impresión es opcional</strong>: ya no se instala con Jantar ni en la imagen live. La página «Impresoras» de los ajustes dice qué instalar. Donde ya está instalada, se queda."
 }
