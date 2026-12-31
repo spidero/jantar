@@ -42,7 +42,8 @@ if [[ $DISTRO == arch ]]; then
     IMAGE_URL=https://geo.mirror.pkgbuild.com/images/latest
     IMAGE=Arch-Linux-x86_64-cloudimg.qcow2
     PORT=2297
-    CPUS=6 MEM=6144 DISK=32G
+    # Building from source (test source) links several programs at once: 6 GB were too few.
+    CPUS=6 MEM=10240 DISK=32G
     OUT=$ROOT/target/vm-test-arch
 elif [[ $DISTRO == fedora ]]; then
     DIR=${JANTAR_VM_DIR:-$HOME/vm/jantar-fedora}
