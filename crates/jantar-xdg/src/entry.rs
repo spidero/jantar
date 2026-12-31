@@ -29,6 +29,8 @@ pub struct DesktopEntry {
     /// Desktops (`XDG_CURRENT_DESKTOP` names) the entry is limited to / hidden in.
     pub only_show_in: Vec<String>,
     pub not_show_in: Vec<String>,
+    /// In a login session's entry: what the session puts in `XDG_CURRENT_DESKTOP`.
+    pub desktop_names: Vec<String>,
     /// A program that must exist for the entry to be shown.
     pub try_exec: String,
     /// Working directory to start the program in.
@@ -71,6 +73,7 @@ impl DesktopEntry {
             categories: list(g.get("Categories")),
             only_show_in: list(g.get("OnlyShowIn")),
             not_show_in: list(g.get("NotShowIn")),
+            desktop_names: list(g.get("DesktopNames")),
             try_exec: s("TryExec"),
             path: s("Path"),
             startup_wm_class: s("StartupWMClass"),

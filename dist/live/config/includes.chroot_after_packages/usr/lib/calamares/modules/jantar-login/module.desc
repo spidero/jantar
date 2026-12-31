@@ -1,0 +1,6 @@
+---
+type:       "job"
+name:       "jantar-login"
+interface:  "python"
+script:     "main.py"
+noconfig:   true

@@ -88,14 +88,28 @@ pub struct Layout {
     pub divider: Option<Rect>,
     /// The sidebar on the left (`[amber] sidebar`), from the menu bar down to the key bar.
     pub side: Option<Rect>,
+    /// Where the line right of the sidebar can be dragged (a little wider than it).
+    pub side_edge: Option<Rect>,
     /// Where the panels are: from `area_x`, `area_w` wide.
     pub area_x: u32,
+    /// The panel whose place the quick view takes.
+    pub cover: Option<usize>,
     pub area_w: u32,
 }
 
-/// The sidebar's width, and the narrowest window that has one (logical pixels).
+/// The sidebar's usual width, how narrow it can be dragged, and the narrowest window that
+/// has one (logical pixels).
 pub const SIDEBAR_W: f32 = 210.0;
+pub const SIDEBAR_MIN: f32 = 120.0;
 pub const SIDEBAR_LEAST: f32 = 640.0;
+
+/// The widest the sidebar can be: a share of the window, so the panels keep their room.
+const SIDEBAR_MOST: f32 = 0.4;
+
+/// The sidebar's width (logical pixels) in a window `window` wide, when `width` is wanted.
+pub fn sidebar_width(width: f32, window: f32) -> f32 {
+    width.min(window * SIDEBAR_MOST).max(SIDEBAR_MIN)
+}
 
 /// How far each panel can be narrowed: a share of the width.
 pub const SPLIT_MIN: f32 = 0.15;
@@ -115,10 +129,14 @@ pub enum Hit {
     Path(usize),
     /// The line between the panels.
     Divider,
+    /// The line between the sidebar and the panels.
+    SideEdge,
     /// The sidebar (what is on it: [`Geometry`]).
     Side,
     /// Elsewhere on a panel.
     Panel(usize),
+    /// The quick view, in a panel's place.
+    Cover,
     Key(Cmd),
     /// The menu bar (which title: [`Geometry`]).
     Menu,
@@ -132,7 +150,7 @@ fn dp(s: f32, v: f32) -> u32 {
 impl Layout {
     /// The layout of a `w`×`h` buffer at scale `s`, showing panels `visible`, with a
     /// tab row when `tabs`; two panels share the width at `split` (the left one's part).
-    /// With `sidebar` (and room for it) the sidebar is on the left.
+    /// With `sidebar` (its width in logical pixels, and room for it) the sidebar is on the left.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         w: u32,
@@ -142,7 +160,7 @@ impl Layout {
         visible: &[usize],
         tabs: bool,
         split: f32,
-        sidebar: bool,
+        sidebar: Option<f32>,
     ) -> Self {
         let px = font_px * s;
         let lh = line_height(px);
@@ -170,10 +188,10 @@ impl Layout {
             h: bar_h,
         };
         let gap = dp(s, 1.0).max(1);
-        let side = (sidebar && w >= dp(s, SIDEBAR_LEAST)).then(|| Rect {
+        let side = sidebar.filter(|_| w >= dp(s, SIDEBAR_LEAST)).map(|width| Rect {
             x: 0,
             y: menu_h,
-            w: dp(s, SIDEBAR_W),
+            w: dp(s, sidebar_width(width, w as f32 / s)),
             h: bar.y.saturating_sub(menu_h),
         });
         let area_x = side.map_or(0, |r| r.w + gap);
@@ -217,6 +235,12 @@ impl Layout {
             w: gap + 2 * grab,
             h: bar.y.saturating_sub(menu_h),
         });
+        let side_edge = side.as_ref().map(|r| Rect {
+            x: r.w.saturating_sub(grab),
+            y: r.y,
+            w: gap + 2 * grab,
+            h: r.h,
+        });
         Self {
             w,
             h,
@@ -231,9 +255,22 @@ impl Layout {
             panels,
             divider,
             side,
+            side_edge,
             area_x,
+            cover: None,
             area_w,
         }
+    }
+
+    /// Where the quick view is: the whole of the panel it covers.
+    pub fn cover_rect(&self) -> Option<Rect> {
+        let p = self.panels.iter().find(|p| Some(p.index) == self.cover)?;
+        Some(Rect {
+            x: p.x,
+            y: self.menu.h,
+            w: p.w,
+            h: self.bar.y.saturating_sub(self.menu.h),
+        })
     }
 
     /// Panel `index` as icons `icon` logical pixels large, the cells filling its width
@@ -281,11 +318,21 @@ impl Layout {
         {
             return Hit::Divider;
         }
+        if self
+            .side_edge
+            .as_ref()
+            .is_some_and(|r| inside(r, x as i32, y as i32))
+        {
+            return Hit::SideEdge;
+        }
         if self.side.as_ref().is_some_and(|r| inside(r, x as i32, y as i32)) {
             return Hit::Side;
         }
         for p in &self.panels {
             if x >= p.x && x < p.x + p.w {
+                if self.cover == Some(p.index) {
+                    return Hit::Cover;
+                }
                 if y >= p.top_y && y < p.top_y + self.path_h {
                     return Hit::Path(p.index);
                 }
@@ -316,6 +363,8 @@ impl Layout {
 /// What to draw.
 pub struct Scene<'a> {
     pub panels: [&'a Panel; 2],
+    /// The quick view, as large as [`Layout::cover_rect`].
+    pub quick: Option<&'a Pixmap>,
     pub active: usize,
     /// Free bytes on each panel's file system.
     pub free: [Option<u64>; 2],
@@ -351,6 +400,8 @@ pub struct Scene<'a> {
     /// The sidebar's lines (`None`: a separator) and the one under the pointer.
     pub places: &'a [Option<PopItem>],
     pub place_hover: Option<usize>,
+    /// The left panel's part of the width while the line between the panels is dragged.
+    pub split: Option<f32>,
     /// What the sidebar tells of the entry under the active panel's cursor.
     pub info: Option<&'a Info>,
     pub keys: &'a Keymap,
@@ -698,6 +749,12 @@ pub fn outline(pm: &mut Pixmap, x: u32, y: u32, w: u32, h: u32, t: u32, c: Color
 /// A path for the title line: `~` for the home folder, the Trash by its name.
 pub fn shown_path(panel: &Panel, lang: Lang, home: Option<&Path>) -> String {
     let path = folder_path(panel, lang, home);
+    if let Some((n, extra)) = panel.duplicates() {
+        let what = tr(lang, Msg::DuplicatesFound)
+            .replace("{n}", &n.to_string())
+            .replace("{size}", &tr::size(lang, extra));
+        return format!("{path} — {}: {what}", tr(lang, Msg::Results));
+    }
     match &panel.found {
         Some(what) => format!("{path} — {}: {what}", tr(lang, Msg::Results)),
         None => path,
@@ -826,8 +883,18 @@ pub fn draw(
     pm.fill(tiny_skia::Color::from_rgba8(look.bg.r, look.bg.g, look.bg.b, 255));
     let divider = mix(look.bg, look.fg, 0.15);
     fill(pm, 0, 0, lay.w, lay.bar.y, divider);
-    for b in &lay.panels {
+    for b in lay.panels.iter().filter(|b| lay.cover != Some(b.index)) {
         draw_panel(pm, text, icons, look, lay, b, scene, &mut geo);
+    }
+    if let (Some(r), Some(quick)) = (lay.cover_rect(), scene.quick) {
+        pm.draw_pixmap(
+            r.x as i32,
+            r.y as i32,
+            quick.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
     }
     if let Some(side) = lay.side {
         draw_sidebar(pm, text, icons, look, lay, side, scene, &mut geo);
@@ -836,6 +903,9 @@ pub fn draw(
         && let Some(b) = lay.panels.iter().find(|b| b.index == e.side)
     {
         draw_suggestions(pm, text, icons, look, lay, b, e, scene.lang, &mut geo);
+    }
+    if let Some(split) = scene.split {
+        draw_split(pm, text, look, lay, scene.lang, split);
     }
     draw_bar(pm, text, look, lay, scene);
     draw_menu_bar(pm, text, look, lay, scene, &mut geo);
@@ -849,6 +919,24 @@ pub fn draw(
         draw_dialog(pm, text, icons, look, lay, d, scene.lang, &mut geo);
     }
     geo
+}
+
+/// The left panel's part of the width, on the line between the panels.
+fn draw_split(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, lang: Lang, split: f32) {
+    let Some(d) = lay.divider else { return };
+    let label = crate::tr::percent(lang, split);
+    let st = style(look, lay.px, on(look.accent));
+    let label_w = text.measure(&label, &st).0;
+    let (w, h) = (label_w + 2 * dp(lay.s, 8.0), lay.lh + 2 * dp(lay.s, 4.0));
+    let r = Rect {
+        x: (d.x + d.w / 2).saturating_sub(w / 2),
+        y: d.y + d.h.saturating_sub(h) / 2,
+        w,
+        h,
+    };
+    fill(pm, r.x, r.y, r.w, r.h, look.accent);
+    let (tx, ty) = (r.x + (w - label_w) / 2, r.y + (h - lay.lh) / 2);
+    text.draw(pm, &label, &st, tx as i32, ty as i32, r);
 }
 
 fn draw_menu_bar(
@@ -1628,6 +1716,20 @@ fn draw_panel(
             .push((head_rect(date_x - dp(s, 6.0), b.x + b.w), b.index, SortKey::Date));
         geo.edges.push(edge("date", date_x, right, dp(s, 8.0)));
     }
+    // The lines themselves, where they are dragged; icons have no columns to set.
+    if b.grid.is_none() {
+        let inset = dp(s, 4.0);
+        for e in geo.edges.iter().filter(|e| e.panel == b.index) {
+            fill(
+                pm,
+                e.rect.x + e.rect.w / 2,
+                e.rect.y + inset,
+                dp(s, 1.0).max(1),
+                e.rect.h.saturating_sub(2 * inset),
+                mix(look.bg, look.fg, 0.25),
+            );
+        }
+    }
     fill(
         pm,
         b.x + pad,
@@ -1652,6 +1754,10 @@ fn draw_panel(
         let marked = panel.marked.contains(&entry.name);
         if (row - panel.top) % 2 == 1 {
             fill(pm, b.x, y, b.w, lay.row_h, zebra);
+        }
+        if panel.starts_group(row) {
+            let line = mix(look.bg, look.fg, 0.25);
+            fill(pm, b.x + pad, y, b.w - 2 * pad, dp(s, 1.0).max(1), line);
         }
         let mut fg = if marked { look.accent } else { look.fg };
         let mut paper = look.bg;
@@ -2118,6 +2224,8 @@ fn draw_bar(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, scene: 
             Kind::Extract => Msg::Extracting,
             Kind::Pack => Msg::Packing,
             Kind::Update => Msg::Updating,
+            Kind::Split => Msg::Splitting,
+            Kind::Join => Msg::Joining,
         };
         let p = &job.progress;
         let part = p.part();
@@ -2718,7 +2826,7 @@ mod tests {
 
     #[test]
     fn hits() {
-        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5, false);
+        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5, None);
         assert_eq!(lay.panels.len(), 2);
         let p1 = lay.panels[1];
         assert_eq!(
@@ -2735,14 +2843,14 @@ mod tests {
         assert_eq!(lay.hit(1, lay.bar.y as i32 + 2), Hit::Key(Cmd::Keys));
         assert_eq!(lay.hit(5, 3), Hit::Menu);
         assert_eq!(lay.hit(999, lay.bar.y as i32 + 2), Hit::Key(Cmd::Menu));
-        let wide = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.7, false);
+        let wide = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.7, None);
         assert_eq!(
             (wide.panels[0].w, wide.panels[1].x, wide.panels[1].w),
             (699, 700, 300)
         );
-        let narrow = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.01, false);
+        let narrow = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.01, None);
         assert_eq!(narrow.panels[0].w, (999.0 * SPLIT_MIN).round() as u32);
-        let one = Layout::new(1000, 600, 1.0, 14.0, &[1], true, 0.7, false);
+        let one = Layout::new(1000, 600, 1.0, 14.0, &[1], true, 0.7, None);
         assert_eq!(one.panels[0].w, 1000);
         assert!(one.divider.is_none());
         assert_eq!(one.hit(900, one.panels[0].head_y as i32 + 2), Hit::Panel(1));
@@ -2751,7 +2859,7 @@ mod tests {
 
     #[test]
     fn hits_among_icons() {
-        let mut lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5, false);
+        let mut lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5, None);
         let list = lay.panels[0].rows;
         lay.set_grid(1, 96);
         assert_eq!((lay.rows_of(0), lay.panels[0].grid), (list, None));
@@ -2776,7 +2884,7 @@ mod tests {
 
     #[test]
     fn the_sidebar_moves_the_panels_right() {
-        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5, true);
+        let lay = Layout::new(1000, 600, 1.0, 14.0, &[0, 1], false, 0.5, Some(SIDEBAR_W));
         let side = lay.side.expect("a sidebar");
         assert_eq!((side.x, side.w), (0, SIDEBAR_W as u32));
         assert_eq!(lay.panels[0].x, side.w + 1);
@@ -2786,8 +2894,21 @@ mod tests {
         let d = lay.divider.expect("a divider");
         let middle = lay.area_x + lay.area_w / 2;
         assert!(d.x < middle && middle < d.x + d.w);
+        // The line right of it is dragged; the places next to it are still the sidebar's.
+        assert_eq!(lay.hit(side.w as i32, 300), Hit::SideEdge);
+        assert_eq!(lay.hit(side.w as i32 - 5, 300), Hit::Side);
+        assert_ne!(lay.hit(side.w as i32 + 5, 300), Hit::SideEdge);
+        // Its width follows the scale and keeps within its bounds.
+        let side_w = |w: u32, s: f32, width: f32| {
+            let lay = Layout::new(w, 900, s, 14.0, &[0, 1], false, 0.5, Some(width));
+            lay.side.expect("a sidebar").w
+        };
+        assert_eq!(side_w(1000, 1.0, 300.0), 300);
+        assert_eq!(side_w(2000, 2.0, 300.0), 600);
+        assert_eq!(side_w(1000, 1.0, 5.0), SIDEBAR_MIN as u32);
+        assert_eq!(side_w(1000, 1.0, 900.0), 400);
         // A narrow window has no room for it.
-        let narrow = Layout::new(600, 600, 1.0, 14.0, &[0, 1], false, 0.5, true);
+        let narrow = Layout::new(600, 600, 1.0, 14.0, &[0, 1], false, 0.5, Some(SIDEBAR_W));
         assert!(narrow.side.is_none());
         assert_eq!(narrow.panels[0].x, 0);
     }

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use jantar_config::Lang;
 
 use crate::encoding::{Encoding, is_utf16};
+use crate::select::{Originals, widen};
 
 /// Text files up to this size are compared by lines.
 const MAX_TEXT: u64 = 4 << 20;
@@ -21,7 +22,7 @@ const MAX_CELLS: usize = 4_000_000;
 #[derive(Debug)]
 pub enum Outcome {
     Same,
-    Differ(Diff),
+    Differ(Box<Diff>),
 }
 
 /// What to say beside the two texts.
@@ -42,6 +43,8 @@ pub enum Note {
 pub struct Diff {
     pub names: [String; 2],
     pub lines: [Vec<String>; 2],
+    /// The lines with tabs as the files have them (`lines` are shown).
+    pub originals: [Originals; 2],
     pub rows: Vec<Row>,
     /// The first row of each difference.
     pub marks: Vec<usize>,
@@ -83,10 +86,14 @@ pub fn compare(left: &Path, right: &Path, lang: Lang, stop: &AtomicBool) -> io::
         Ok((!binary).then_some(data))
     };
     let (Some(a), Some(b)) = (read(left)?, read(right)?) else {
-        return hex_around(left, right, first, names).map(Outcome::Differ);
+        return hex_around(left, right, first, names).map(|d| Outcome::Differ(Box::new(d)));
     };
     let [a, b] = [a, b].map(|d| Encoding::guess(&d, lang).decode(&d));
-    let split = |t: &str| -> Vec<String> { t.lines().map(|l| l.replace('\t', "    ")).collect() };
+    let split = |t: &str| -> Vec<String> { t.lines().map(widen).collect() };
+    let originals = [&a, &b].map(|t| {
+        let tabs = t.lines().enumerate().filter(|(_, l)| l.contains('\t'));
+        tabs.map(|(i, l)| (i, l.to_owned())).collect()
+    });
     let (note, same) = if a == b {
         (Note::Encodings, true)
     } else if a.lines().eq(b.lines()) {
@@ -108,14 +115,15 @@ pub fn compare(left: &Path, right: &Path, lang: Lang, stop: &AtomicBool) -> io::
         let (a, b): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
         side_by_side(&a, &b, stop)?
     };
-    Ok(Outcome::Differ(Diff {
+    Ok(Outcome::Differ(Box::new(Diff {
         names,
         lines,
+        originals,
         marks: marks(&rows),
         rows,
         note,
         hex: false,
-    }))
+    })))
 }
 
 /// The offset of the first byte that differs; `None` when the files are the same.
@@ -168,6 +176,7 @@ fn hex_around(left: &Path, right: &Path, first: u64, names: [String; 2]) -> io::
     Ok(Diff {
         names,
         lines,
+        originals: Default::default(),
         marks: marks(&rows),
         rows,
         note: Note::FirstByte(first + 1),
@@ -344,7 +353,7 @@ mod tests {
         out
     }
 
-    fn differ(a: &[u8], b: &[u8]) -> Diff {
+    fn differ(a: &[u8], b: &[u8]) -> Box<Diff> {
         match go(a, b) {
             Outcome::Differ(d) => d,
             Outcome::Same => panic!("the same"),

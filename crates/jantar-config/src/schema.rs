@@ -412,6 +412,8 @@ pub struct Theme {
     pub font: String,
     /// Font size in logical pixels.
     pub font_size: Bounded<6, 72>,
+    /// Qt programs take these colours.
+    pub qt: bool,
 }
 
 /// `[theme]` as written.
@@ -424,6 +426,7 @@ struct RawTheme {
     foreground: Option<Color>,
     font: Option<String>,
     font_size: Option<Bounded<6, 72>>,
+    qt: Option<bool>,
 }
 
 impl From<RawTheme> for Theme {
@@ -437,6 +440,7 @@ impl From<RawTheme> for Theme {
             foreground: raw.foreground.unwrap_or(foreground),
             font: raw.font.unwrap_or(default.font),
             font_size: raw.font_size.unwrap_or(default.font_size),
+            qt: raw.qt.unwrap_or(default.qt),
         }
     }
 }
@@ -463,6 +467,7 @@ impl Default for Theme {
             foreground,
             font: "sans-serif".into(),
             font_size: Bounded::new(14),
+            qt: true,
         }
     }
 }
@@ -2039,6 +2044,35 @@ pub struct WidgetSettings {
     pub pinned: PinnedSettings,
     pub tasklist: TasklistSettings,
     pub battery: BatterySettings,
+    pub clipboard: ClipboardSettings,
+}
+
+/// `[panel.widget.clipboard]`: pictures in the clipboard history (kept in memory only).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ClipboardSettings {
+    /// Copied pictures are kept, not only texts.
+    pub images: bool,
+    /// At most this many; the oldest go first.
+    pub max_images: Bounded<1, 10>,
+    /// All of them together, in megabytes of memory; a larger one is not kept.
+    pub max_mb: Bounded<1, 200>,
+}
+
+impl ClipboardSettings {
+    pub fn max_bytes(&self) -> usize {
+        self.max_mb.get() as usize * 1_000_000
+    }
+}
+
+impl Default for ClipboardSettings {
+    fn default() -> Self {
+        Self {
+            images: true,
+            max_images: Bounded::new(5),
+            max_mb: Bounded::new(20),
+        }
+    }
 }
 
 /// `[panel.widget.launcher]`: the application menu button.

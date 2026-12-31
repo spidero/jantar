@@ -1,0 +1,9 @@
+# greetd with Jantar's login screen. The installer adds [initial_session] when automatic login is chosen.
+
+[terminal]
+vt = 7
+
+[default_session]
+command = "jantar-greeter"
+# The account greetd's package makes: "_greetd" on Debian and Ubuntu, "greeter" on Arch, "greetd" on Fedora.
+user = "_greetd"

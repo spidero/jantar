@@ -3,12 +3,17 @@
 //!   jantar-lock          lock now; returns when unlocked (exit 0); 2 when the session
 //!                        was never locked; 1 (or a signal) when it broke while locked
 //!
+//!   jantar-lock greeter  the login screen: the same look, users and sessions to choose from,
+//!                        the password asked for by greetd. Started by jantar-greeter.
+//!
 //! jantar-shell starts it (Super+L, the menu, `jantar-shell msg lock`, idle time, before
 //! sleep) and starts it again if it ends while the session is still locked.
 
 mod app;
 mod auth;
 mod draw;
+mod greetd;
+mod greeter;
 mod tr;
 
 use std::process::ExitCode;
@@ -20,21 +25,26 @@ use jantar_config::{Config, WallpaperMode};
 const NOT_LOCKED: u8 = 2;
 
 fn main() -> ExitCode {
-    if std::env::args()
-        .nth(1)
-        .is_some_and(|a| a == "-h" || a == "--help")
-    {
-        println!("usage: jantar-lock   (locks the session until the user's password is given)");
-        return ExitCode::SUCCESS;
-    }
+    let greeter = match std::env::args().nth(1).as_deref() {
+        Some("-h" | "--help") => {
+            println!("usage: jantar-lock            lock the session until the user's password is given");
+            println!("       jantar-lock greeter    the login screen, for greetd (see jantar-greeter)");
+            return ExitCode::SUCCESS;
+        }
+        Some("greeter") => true,
+        _ => false,
+    };
     jantar_config::logger::init();
+    if greeter {
+        return login_screen();
+    }
     let (config, dir) = load_config();
     let Some(user) = user_name() else {
         log::error!("cannot tell the user name (USER, LOGNAME)");
         return ExitCode::from(NOT_LOCKED);
     };
     let picture = wallpaper(&config, dir.as_deref());
-    match app::run(config, picture, user) {
+    match app::run(config, picture, app::For::Session(user)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(app::Failure::NotLocked(e)) => {
             log::error!("{e}");
@@ -42,6 +52,34 @@ fn main() -> ExitCode {
         }
         Err(app::Failure::Broken(e)) => {
             log::error!("{e} (the session stays locked)");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The look of the login screen: [theme] and [wallpaper] as in jantar.toml. The users' own
+/// settings are in their homes, which the login screen's account cannot read.
+const GREETER_CONFIG: &str = "/etc/jantar/greeter.toml";
+
+fn login_screen() -> ExitCode {
+    let path = std::path::Path::new(GREETER_CONFIG);
+    let loaded = path.exists().then(|| jantar_config::load(path));
+    let config = match loaded {
+        Some(Ok(loaded)) => loaded.config,
+        other => {
+            if let Some(Err(e)) = other {
+                log::warn!("{GREETER_CONFIG}: {e}; the default look");
+            }
+            let mut config = Config::default();
+            config.wallpaper.mode = WallpaperMode::Gradient;
+            config
+        }
+    };
+    let picture = wallpaper(&config, path.parent());
+    match app::run(config, picture, app::For::Greeter(Box::new(app::Greeter::new()))) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(app::Failure::NotLocked(e) | app::Failure::Broken(e)) => {
+            log::error!("{e}");
             ExitCode::FAILURE
         }
     }

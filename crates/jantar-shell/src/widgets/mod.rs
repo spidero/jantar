@@ -12,6 +12,7 @@ pub(crate) mod network;
 mod notifications;
 mod pinned;
 mod plugin;
+mod screen_keyboard;
 mod tasklist;
 mod tray;
 pub(crate) mod volume;
@@ -112,6 +113,7 @@ pub fn build(
             "bluetooth" => out.push(Box::new(bluetooth::Bluetooth::new(shared.bluetooth.clone()))),
             "disks" => out.push(Box::new(disks::Disks::new(shared.disks.clone()))),
             "clipboard" => out.push(Box::<clipboard::Clipboard>::default()),
+            "screen-keyboard" => out.push(Box::<screen_keyboard::ScreenKeyboard>::default()),
             "notifications" => out.push(Box::new(notifications::Bell::new(shared.notes.clone()))),
             "desktops" => out.push(Box::new(desktops::Desktops::new(shared.desks.clone()))),
             // Kept as an empty place, so the widgets stay at their indices in the list

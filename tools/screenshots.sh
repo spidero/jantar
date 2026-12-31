@@ -15,6 +15,9 @@
 #
 #   tools/screenshots.sh [--no-build] [WALLPAPER]
 #
+# DEMO_SCRIPT is run in the demo instead of the shots (tools/videos.sh films there), in the
+# language of DEMO_LANG.
+#
 # WALLPAPER defaults to ../jantar-wallpapers/mountains/mountains-4.webp; JANTAR_PLUGINS
 # (default ../jantar-plugins) is the plugin catalog's checkout.
 set -uo pipefail
@@ -65,7 +68,7 @@ image = "$WALL"
 # A little more see-through than the default (0.7): the wallpaper shows under the panel.
 opacity = 0.55
 [panel.widget.pinned]
-apps = ["brave-browser.desktop", "org.gnome.Nautilus.desktop", "libreoffice-writer.desktop", "vlc.desktop", "org.kde.kate.desktop"]
+apps = ["jantar-amber.desktop", "gimp.desktop", "libreoffice-writer.desktop", "org.kde.kate.desktop", "jantar-term.desktop"]
 [term]
 autostart = false
 # The Kiosk page filled in, the kiosk itself off.
@@ -133,14 +136,15 @@ SH
             -p jantar-testinput -p jantar-settings -p jantar-lock -p jantar-amber || exit 1
     fi
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=$SCRATCH/share:/usr/share \
-        XDG_STATE_HOME=$SCRATCH/state JANTAR_LOG=debug LANG=en_US.UTF-8 OUT=$ROOT/docs/screenshots \
+        XDG_STATE_HOME=$SCRATCH/state JANTAR_LOG=debug LANG=${DEMO_LANG:-en_US.UTF-8} OUT=$ROOT/docs/screenshots \
         SHELL=$SCRATCH/demo-shell HOME_DEMO=$H XDG_CURRENT_DESKTOP=jantar:wlroots \
         XDG_CONFIG_DIRS=$SCRATCH/xdg PATH=$SCRATCH/bin:$PATH JANTAR_LABWC_SHIPPED=$ROOT/tools/labwc JANTAR_LABWC_DIR=$SCRATCH/labwc
     # labwc's config as the session makes it (its desktops show on the panel's switcher).
     "$ROOT/target/release/jantar-shell" labwc-config >/dev/null || exit 1
     # The demo's home folder: the menu's search looks for files in it.
     HOME=$H dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --wait 3 --timeout 150 \
-        --labwc "$SCRATCH/labwc" --script "$ROOT/tools/screenshots.sh"
+        --labwc "$SCRATCH/labwc" --script "${DEMO_SCRIPT:-$ROOT/tools/screenshots.sh}"
+    [[ -n ${DEMO_SCRIPT:-} ]] && exit
     # The network popup: a stand-in NetworkManager on a bus of its own, given to the shell
     # as the system bus (so no real network's name shows).
     export SHOTS_PART=network FAKE="$ROOT/tools/scenarios/fake-nm.py" FAKE_LOG=$SCRATCH/nm.log

@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<!-- Empty on purpose: labwc makes its own for each of these that is missing. The window menu
+     (a right click on a title bar the program draws itself) could minimize the program, and
+     nothing would bring it back. -->
+<openbox_menu>
+  <menu id="root-menu"></menu>
+  <menu id="client-menu"></menu>
+</openbox_menu>

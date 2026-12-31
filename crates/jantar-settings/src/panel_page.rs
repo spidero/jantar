@@ -22,6 +22,8 @@ pub enum Slider {
     Radius,
     Blur,
     LogoSize,
+    ClipCount,
+    ClipMb,
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +46,7 @@ pub enum Message {
     Autohide(bool),
     LauncherLabel(bool),
     LauncherFiles(bool),
+    ClipImages(bool),
 }
 
 /// A value for `jantar.toml`.
@@ -64,6 +67,8 @@ pub enum Write {
     SaverPanels(crate::power_page::PanelEdit),
     /// `[accessibility] high_contrast`; off also drops a "contrast" scheme chosen by itself.
     HighContrast(bool),
+    /// The on-screen keyboard's button on the panel or off it.
+    ScreenKeyboard(bool),
     /// The user's own terminal scheme `[term.schemes.<id>]` (None removes it), and the
     /// scheme to use afterwards.
     TermScheme {
@@ -121,6 +126,21 @@ impl Write {
                     d.remove(&["theme", "scheme"]);
                 }
             }
+            Write::ScreenKeyboard(on) => {
+                let Ok(config) = d.config() else { return };
+                let mut w = config.panel.widgets;
+                let had = w.iter().any(|x| x == SCREEN_KEYBOARD);
+                if on && !had {
+                    let right = crate::plugins_page::RIGHT_END;
+                    let at = w.iter().position(|x| right.contains(&x.as_str()));
+                    w.insert(at.unwrap_or(w.len()), SCREEN_KEYBOARD.into());
+                } else if !on && had {
+                    w.retain(|x| x != SCREEN_KEYBOARD);
+                } else {
+                    return;
+                }
+                d.set_strings(WIDGETS, &w);
+            }
             Write::TermScheme { id, scheme, select } => {
                 d.set_term_scheme(&id, scheme.as_ref());
                 if let Some(select) = select {
@@ -150,6 +170,8 @@ pub struct PanelPage {
 }
 
 const WIDGETS: &[&str] = &["panel", "widgets"];
+/// The widget that shows the on-screen keyboard.
+pub const SCREEN_KEYBOARD: &str = "screen-keyboard";
 
 impl PanelPage {
     /// The write a message makes, if any.
@@ -182,6 +204,12 @@ impl PanelPage {
                     Slider::Blur => Write::Int(&["panel", "blur"], v.round() as i64),
                     Slider::LogoSize => {
                         Write::Int(&["panel", "widget", "launcher", "size"], v.round() as i64)
+                    }
+                    Slider::ClipCount => {
+                        Write::Int(&["panel", "widget", "clipboard", "max_images"], v.round() as i64)
+                    }
+                    Slider::ClipMb => {
+                        Write::Int(&["panel", "widget", "clipboard", "max_mb"], v.round() as i64)
                     }
                     Slider::MagnifyScale => Write::Float(
                         &["panel", "magnify", "scale"],
@@ -222,6 +250,7 @@ impl PanelPage {
             Message::Autohide(on) => Some(Write::Bool(&["panel", "autohide"], on)),
             Message::LauncherLabel(on) => Some(Write::Bool(&["panel", "widget", "launcher", "label"], on)),
             Message::LauncherFiles(on) => Some(Write::Bool(&["panel", "widget", "launcher", "files"], on)),
+            Message::ClipImages(on) => Some(Write::Bool(&["panel", "widget", "clipboard", "images"], on)),
             Message::Up(_) | Message::Down(_) | Message::Remove(_) => None,
         }
     }
@@ -434,6 +463,47 @@ impl PanelPage {
         ]
         .spacing(8);
 
+        let c = &p.widget.clipboard;
+        let mut clipboard = column![
+            checkbox(c.images)
+                .label(t(Msg::ClipImages))
+                .on_toggle(Message::ClipImages),
+        ]
+        .spacing(8);
+        if c.images {
+            let count = self.value(Slider::ClipCount, c.max_images.get() as f32);
+            let mb = self.value(Slider::ClipMb, c.max_mb.get() as f32);
+            clipboard = clipboard
+                .push(
+                    row![
+                        text(t(Msg::ClipCount)).width(140),
+                        with_value(
+                            Slider::ClipCount,
+                            1.0..=10.0,
+                            1.0,
+                            c.max_images.get() as f32,
+                            format!("{count:.0}")
+                        ),
+                    ]
+                    .spacing(12)
+                    .align_y(iced::Center),
+                )
+                .push(
+                    row![
+                        text(t(Msg::ClipMb)).width(140),
+                        with_value(
+                            Slider::ClipMb,
+                            5.0..=200.0,
+                            5.0,
+                            c.max_mb.get() as f32,
+                            format!("{mb:.0} MB")
+                        ),
+                    ]
+                    .spacing(12)
+                    .align_y(iced::Center),
+                );
+        }
+
         let m = &p.magnify;
         let scale = self.value(Slider::MagnifyScale, m.scale.get());
         let magnify = column![
@@ -464,6 +534,7 @@ impl PanelPage {
             labeled(t(Msg::Widgets), widgets.into()),
             labeled(t(Msg::LauncherButton), launcher.into()),
             labeled(t(Msg::WindowList), tasklist.into()),
+            labeled(t(Msg::WClipboard), clipboard.into()),
             labeled(t(Msg::Magnify), magnify.into()),
         ]
         .spacing(16)
@@ -502,6 +573,7 @@ pub fn widget_label(lang: Lang, name: &str) -> String {
         "bluetooth" => Msg::WBluetooth,
         "clipboard" => Msg::WClipboard,
         "disks" => Msg::WDisks,
+        "screen-keyboard" => Msg::WKeyboard,
         "notifications" => Msg::Notifications,
         "tray" => Msg::WTray,
         "clock" => Msg::Clock,

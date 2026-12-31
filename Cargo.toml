@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.17.0"
+version = "0.18.0"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -43,6 +43,7 @@ regex = { version = "1.13", default-features = false, features = ["std", "unicod
 png = "0.18"
 md-5 = { version = "0.11.0", default-features = false }
 sha1 = { version = "0.11.0", default-features = false }
+crc32fast = "1.5"
 sha2 = { version = "0.11.3", default-features = false }
 bzip2 = "0.6.1"
 lzma-rust2 = { version = "0.26.1", default-features = false, features = ["std", "encoder", "optimization", "xz"] }

@@ -1333,10 +1333,11 @@ dependencies = [
 
 [[package]]
 name = "jantar-amber"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "brotli-decompressor",
  "bzip2",
+ "crc32fast",
  "flate2",
  "image",
  "inotify",
@@ -1363,7 +1364,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-config"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "inotify",
  "jiff",
@@ -1375,7 +1376,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-displays"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "jantar-config",
  "log",
@@ -1385,12 +1386,13 @@ dependencies = [
 
 [[package]]
 name = "jantar-lock"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "fast_image_resize",
  "image",
  "jantar-config",
  "jantar-ui",
+ "jantar-xdg",
  "log",
  "nonstick",
  "smithay-client-toolkit 0.21.1",
@@ -1399,7 +1401,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-lua"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "jantar-config",
  "jantar-xdg",
@@ -1411,7 +1413,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-remote"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "base64",
  "rustix 1.1.7",
@@ -1419,7 +1421,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-settings"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "flate2",
  "iced",
@@ -1436,7 +1438,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-shell"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "fast_image_resize",
  "futures-channel",
@@ -1460,7 +1462,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-term"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "alacritty_terminal",
  "cosmic-text 0.19.0",
@@ -1474,7 +1476,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-testinput"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "smithay-client-toolkit 0.21.1",
  "xkbcommon",
@@ -1482,7 +1484,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-ui"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "cosmic-text 0.19.0",
  "jantar-config",
@@ -1491,7 +1493,7 @@ dependencies = [
 
 [[package]]
 name = "jantar-xdg"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "futures-util",
  "image",

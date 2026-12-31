@@ -3,7 +3,9 @@
 # takes the active panel there; a folder is added by the right button and taken off the
 # same way; at the bottom what the file under the cursor is (type, size, permissions,
 # owner), and what a plugin with details adds; Ctrl+B hides it and keeps that in
-# [amber] sidebar; a menu's item over it runs. Works only in a scratch folder.
+# [amber] sidebar; a menu's item over it runs; the line right of it is dragged and its
+# width remembered; the line between the panels shows a percentage while it is dragged.
+# Works only in a scratch folder.
 #
 #   tools/scenarios/amber-sidebar.sh [--no-build]
 #
@@ -153,5 +155,33 @@ ti move 220 304 sleep 200 click left sleep 600
 keys type z-menu key Return
 sleep 0.8
 check "a menu's item over the sidebar runs" '[ -d "$H/Dokumenty/projekt/z-menu" ]'
+
+# The line right of the sidebar (x 360, the window starts at 150) dragged 100 px wider.
+ti move 360 450 sleep 200 press left sleep 200 move 400 450 sleep 100 move 460 450 sleep 300 \
+    release left sleep 500
+shot "$D/amber-sidebar-9-wide.png"
+# The line between the panels (x 795 now) held: the left panel's percentage is on it.
+ti move 795 450 sleep 200 press left sleep 200 move 850 450 sleep 100 move 900 450 sleep 2000 \
+    release left sleep 300 &
+T=$!
+sleep 1.8
+shot "$D/amber-sidebar-10-percent.png"
+wait $T
+shot "$D/amber-sidebar-11-released.png"
 check "amber still runs" 'kill -0 $A 2>/dev/null'
+STATE=$XDG_STATE_HOME/jantar/amber-tabs
+keys key ctrl+q sleep 400 key Return sleep 800
+check "amber closed" '! kill -0 $A 2>/dev/null'
+check "the sidebar's width is remembered" 'grep -qx "sidebar 310" "$STATE"'
+check "and the panels' split" 'grep -qE "^split 0\.6[0-9]+$" "$STATE"'
+
+# Started again it has that width; a double click on the line gives the usual one back.
+"$REL/jantar-amber" "$H" "$H" >>"$AL" 2>&1 &
+A=$!
+sleep 1.5
+shot "$D/amber-sidebar-12-again.png"
+ti move 460 450 sleep 200 click left sleep 80 click left sleep 500
+shot "$D/amber-sidebar-13-usual.png"
+keys key ctrl+q sleep 400 key Return sleep 800
+check "a double click forgets the width" '[ -e "$STATE" ] && ! grep -q "^sidebar " "$STATE"'
 kill $A 2>/dev/null

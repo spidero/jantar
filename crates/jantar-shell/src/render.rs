@@ -116,13 +116,19 @@ pub fn icon_on(path: &Path, px: u32, ink: Color, paper: Color) -> Option<Pixmap>
     jantar_xdg::icons::render_on(path, px, rgb(ink), rgb(paper))
 }
 
+/// RGBA pixels (not premultiplied) as a pixmap of the same size.
+pub fn rgba_pixmap(w: u32, h: u32, rgba: &[u8]) -> Option<Pixmap> {
+    let mut out = Pixmap::new(w, h)?;
+    for (d, s) in out.pixels_mut().iter_mut().zip(rgba.as_chunks::<4>().0) {
+        *d = tiny_skia::ColorU8::from_rgba(s[0], s[1], s[2], s[3]).premultiply();
+    }
+    Some(out)
+}
+
 /// An RGBA picture (not premultiplied; a notification's or a tray item's), scaled into
 /// a `px` square, aspect kept.
 pub fn picture(w: u32, h: u32, rgba: &[u8], px: u32) -> Option<Pixmap> {
-    let mut src = Pixmap::new(w, h)?;
-    for (d, s) in src.pixels_mut().iter_mut().zip(rgba.as_chunks::<4>().0) {
-        *d = tiny_skia::ColorU8::from_rgba(s[0], s[1], s[2], s[3]).premultiply();
-    }
+    let src = rgba_pixmap(w, h, rgba)?;
     let mut out = Pixmap::new(px, px)?;
     let k = px as f32 / w.max(h) as f32;
     let (dx, dy) = ((px as f32 - w as f32 * k) / 2.0, (px as f32 - h as f32 * k) / 2.0);

@@ -40,7 +40,7 @@ pub fn main(args: &[String]) -> ExitCode {
         match autostart::find_polkit_agent(&program_exists) {
             Some(program) => {
                 println!("autostart: polkit agent {program}");
-                run(&[program], None);
+                run(&[program], None, false);
             }
             None => println!("autostart: no polkit agent installed"),
         }
@@ -66,12 +66,14 @@ fn start(a: &Autostart) {
         return;
     };
     println!("autostart: {}: {}", a.id, cmd.join(" "));
-    run(&cmd, a.dir.as_deref());
+    run(&cmd, a.dir.as_deref(), a.background);
 }
 
 /// Start `cmd` in its own process group, not waited for: this process ends right away
-/// and the programs live on with the session.
-fn run(cmd: &[String], dir: Option<&std::path::Path>) {
+/// and the programs live on with the session. One in the `background` shows no colours, so it
+/// goes without Qt's: with Plasma installed they load all of Plasma's look (KDE Connect's
+/// service took 75 MB with them, 23 MB without).
+fn run(cmd: &[String], dir: Option<&std::path::Path>, background: bool) {
     use std::os::unix::process::CommandExt;
     let Some((program, args)) = cmd.split_first() else {
         return;
@@ -80,6 +82,11 @@ fn run(cmd: &[String], dir: Option<&std::path::Path>) {
     c.args(args).stdin(Stdio::null()).process_group(0);
     if let Some(dir) = dir.filter(|d| d.is_dir()) {
         c.current_dir(dir);
+    }
+    if background && crate::qt::in_session() {
+        for name in crate::qt::SESSION_VARS {
+            c.env_remove(name);
+        }
     }
     if let Err(e) = c.spawn() {
         println!("autostart: {program}: {e}");

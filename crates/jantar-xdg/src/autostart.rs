@@ -37,7 +37,7 @@ pub const REPLACED_BY_JANTAR: [&str; 16] = [
 pub const OTHER_DESKTOP_ONLY: [&str; 1] = ["xwaylandvideobridge"];
 
 /// System entries that stay off until the user turns them on (their own copy of the file
-/// then runs): system-config-printer, which our packages recommend for adding printers,
+/// then runs): system-config-printer, which Settings > Printers asks for,
 /// also brings a tray program that takes 20 MB in every session and printing works without.
 pub const OFF_BY_DEFAULT: [&str; 1] = ["print-applet.desktop"];
 
@@ -53,6 +53,9 @@ pub struct Autostart {
     pub dir: Option<PathBuf>,
     /// `Terminal=true`: run in a terminal.
     pub terminal: bool,
+    /// `NoDisplay=true`: a service of the session, such as KDE Connect's, not a program with a
+    /// window. A polkit agent is not one: it asks for the password in a window.
+    pub background: bool,
     /// Why it is not started, if it is not.
     pub skip: Option<Skip>,
     /// Why it would not start even when turned on (any reason but `Disabled`).
@@ -153,6 +156,7 @@ pub fn classify(
         command: Vec::new(),
         dir: None,
         terminal: false,
+        background: false,
         skip: None,
         blocked: None,
     };
@@ -168,6 +172,8 @@ pub fn classify(
     });
     match runnable(&a.file, text, desktops, installed) {
         Ok((command, dir, terminal)) if !disabled => {
+            a.background = keys.group("Desktop Entry").is_some_and(|g| g.bool("NoDisplay"))
+                && !is_polkit_agent(&command);
             a.command = command;
             a.dir = dir;
             a.terminal = terminal;
@@ -415,6 +421,17 @@ mod tests {
             &["jantar", "wlroots"],
             &all,
         )
+    }
+
+    #[test]
+    fn a_service_without_a_window_is_in_the_background() {
+        let of = |rest: &str| run(&format!("[Desktop Entry]\nType=Application\n{rest}\n")).background;
+        assert!(of("Exec=/usr/bin/kdeconnectd\nNoDisplay=true"));
+        assert!(!of("Exec=nextcloud"));
+        // It asks for the password in a window.
+        assert!(!of(
+            "Exec=/usr/lib/polkit-kde-authentication-agent-1\nNoDisplay=true"
+        ));
     }
 
     #[test]

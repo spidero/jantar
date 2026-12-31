@@ -10,6 +10,10 @@ use std::time::Duration;
 
 use jantar_config::Config;
 use jantar_ui::Text;
+use smithay_client_toolkit::reexports::client::protocol::wl_pointer::WlPointer;
+use smithay_client_toolkit::seat::pointer::{
+    CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer,
+};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
     delegate_registry,
@@ -50,8 +54,10 @@ use smithay_client_toolkit::{
 };
 
 use crate::auth;
-use crate::draw::{self, Field, Picture, View};
-use crate::tr::Lang;
+use crate::draw::{self, Control, Field, Picture, View};
+use crate::greetd::{Login, Step};
+use crate::greeter::{self, Last, Session, User};
+use crate::tr::{Lang, Msg, tr};
 
 /// Longest password taken, in characters.
 const MAX_PASSWORD: usize = 256;
@@ -67,6 +73,143 @@ pub enum Failure {
     Broken(String),
 }
 
+/// What the screen is for.
+pub enum For {
+    /// Locking this user's session.
+    Session(String),
+    /// Logging in, before any session.
+    Greeter(Box<Greeter>),
+}
+
+/// The login screen's state.
+pub struct Greeter {
+    users: Vec<User>,
+    /// The chosen one; `users.len()`: another one, whose name is typed.
+    user: usize,
+    /// The typed name, once it is given.
+    other: Option<String>,
+    sessions: Vec<Session>,
+    session: usize,
+    last: Last,
+    focus: Control,
+    /// A login that waits for an answer: greetd's question and whether to hide what is typed.
+    asked: Option<(Login, String, bool)>,
+    /// Why the last login failed, when it was not the password.
+    broken: bool,
+}
+
+impl Greeter {
+    pub fn new() -> Self {
+        let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+        // JANTAR_GREETER_PASSWD: other accounts, for tests.
+        let passwd = std::env::var("JANTAR_GREETER_PASSWD").unwrap_or_else(|_| "/etc/passwd".into());
+        let lang = std::env::var("LC_ALL")
+            .ok()
+            .filter(|l| !l.is_empty())
+            .or_else(|| std::env::var("LANG").ok())
+            .unwrap_or_default();
+        let last = Last::load(Last::path().as_deref());
+        let users = greeter::users(&read(&passwd), greeter::uid_range(&read("/etc/login.defs")));
+        let user = last
+            .user
+            .as_ref()
+            .and_then(|l| users.iter().position(|u| u.name == *l))
+            .unwrap_or(0);
+        let mut g = Self {
+            user,
+            users,
+            other: None,
+            sessions: greeter::sessions(&greeter::session_dirs(), &lang, &greeter::installed),
+            session: 0,
+            last,
+            focus: Control::Field,
+            asked: None,
+            broken: false,
+        };
+        log::info!(
+            "login screen: {} users, {} sessions",
+            g.users.len(),
+            g.sessions.len()
+        );
+        g.last_session();
+        g
+    }
+
+    /// The account to log in; None while its name is still to be typed.
+    fn name(&self) -> Option<&str> {
+        match self.users.get(self.user) {
+            Some(u) => Some(&u.name),
+            None => self.other.as_deref(),
+        }
+    }
+
+    fn label(&self, lang: Lang) -> &str {
+        match self.users.get(self.user) {
+            Some(u) => &u.label,
+            None => self.other.as_deref().unwrap_or(tr(lang, Msg::OtherUser)),
+        }
+    }
+
+    /// The session the chosen user had the last time, or the first one (Jantar).
+    fn last_session(&mut self) {
+        self.session = self
+            .name()
+            .and_then(|n| self.last.session_of(n))
+            .and_then(|id| self.sessions.iter().position(|s| s.id == id))
+            .unwrap_or(0);
+    }
+
+    fn give_up(&mut self) {
+        if let Some((mut login, ..)) = self.asked.take() {
+            login.cancel();
+        }
+    }
+
+    fn change_user(&mut self, by: isize) {
+        self.give_up();
+        let all = self.users.len() as isize + 1;
+        self.user = (self.user as isize + by).rem_euclid(all) as usize;
+        self.other = None;
+        self.last_session();
+    }
+
+    fn change_session(&mut self) {
+        self.session = (self.session + 1) % self.sessions.len().max(1);
+    }
+
+    /// Tab: the next control, the arrows left out (the arrow keys change the user).
+    fn next_focus(&mut self, back: bool) {
+        let mut order = vec![Control::Field, Control::Restart, Control::PowerOff];
+        if !self.sessions.is_empty() {
+            order.insert(1, Control::Session);
+        }
+        let at = order.iter().position(|c| *c == self.focus).unwrap_or(0);
+        let step = if back { order.len() - 1 } else { 1 };
+        self.focus = order[(at + step) % order.len()];
+    }
+}
+
+/// `systemctl reboot` or `poweroff`; logind lets the login screen's account.
+fn power(what: &str) {
+    match std::process::Command::new("systemctl").arg(what).spawn() {
+        Ok(mut child) => {
+            let what = what.to_owned();
+            std::thread::spawn(move || match child.wait() {
+                Ok(s) if s.success() => {}
+                other => log::error!("systemctl {what}: {other:?}"),
+            });
+        }
+        Err(e) => log::error!("systemctl {what}: {e}"),
+    }
+}
+
+/// What comes back from the thread that checks the password.
+enum Checked {
+    /// The locker's PAM: right or wrong.
+    Pam(bool),
+    Greetd(Step),
+}
+
 /// One monitor's lock surface.
 struct Screen {
     output: WlOutput,
@@ -80,6 +223,8 @@ struct Screen {
     viewport: Option<WpViewport>,
     /// The blurred wallpaper at the current size and scale.
     backdrop: Option<tiny_skia::Pixmap>,
+    /// Where the login screen's controls are, in logical pixels.
+    hits: Vec<(Control, [f32; 4])>,
 }
 
 impl Drop for Screen {
@@ -106,6 +251,9 @@ pub struct Lock {
     session: Option<SessionLock>,
     screens: Vec<Screen>,
     keyboard: Option<WlKeyboard>,
+    /// Only on the login screen: the locker has nothing to click.
+    pointer: Option<ThemedPointer>,
+    shift: bool,
     /// For the key repeat timer.
     loop_handle: LoopHandle<'static, Lock>,
     /// Key repeat from the compositor (delay, interval); None: off.
@@ -114,13 +262,13 @@ pub struct Lock {
     repeating: Option<RegistrationToken>,
     config: Config,
     lang: Lang,
-    user: String,
+    purpose: For,
     picture: Option<Picture>,
     text: Text,
     password: String,
     field: Field,
     checking: bool,
-    answers: Sender<bool>,
+    answers: Sender<Checked>,
     /// Ended: unlocked, or the lock was refused.
     done: bool,
     /// The lock was refused (another locker holds it, or the compositor said no).
@@ -128,7 +276,7 @@ pub struct Lock {
 }
 
 /// Lock the session; returns when it is unlocked (Ok), or how it failed.
-pub fn run(config: Config, picture: Option<Picture>, user: String) -> Result<(), Failure> {
+pub fn run(config: Config, picture: Option<Picture>, purpose: For) -> Result<(), Failure> {
     // Everything that may fail comes before the lock is asked for: a failure then leaves
     // the session as it was.
     let setup = |what: &str, e: &dyn std::fmt::Display| Failure::NotLocked(format!("{what}: {e}"));
@@ -143,12 +291,12 @@ pub fn run(config: Config, picture: Option<Picture>, user: String) -> Result<(),
         .map_err(|e| setup("Wayland source", &e))?;
 
     // PAM's answers come back from its thread.
-    let (answers, answer_rx) = channel::channel::<bool>();
+    let (answers, answer_rx) = channel::channel::<Checked>();
     handle
-        .insert_source(answer_rx, |event, _, lock: &mut Lock| {
-            if let channel::Event::Msg(ok) = event {
-                lock.answered(ok);
-            }
+        .insert_source(answer_rx, |event, _, lock: &mut Lock| match event {
+            channel::Event::Msg(Checked::Pam(ok)) => lock.answered(ok),
+            channel::Event::Msg(Checked::Greetd(step)) => lock.greeted(step),
+            channel::Event::Closed => {}
         })
         .map_err(|e| setup("event loop", &e))?;
     // The clock: redraw at every full minute.
@@ -186,12 +334,14 @@ pub fn run(config: Config, picture: Option<Picture>, user: String) -> Result<(),
         session: Some(session),
         screens: Vec::new(),
         keyboard: None,
+        pointer: None,
+        shift: false,
         loop_handle: handle.clone(),
         repeat_info: Some((Duration::from_millis(600), Duration::from_millis(40))),
         repeating: None,
         lang: jantar_config::Lang::detect(),
         config,
-        user,
+        purpose,
         picture,
         text: Text::new(),
         // Room enough from the start: growing would leave copies in freed memory.
@@ -252,6 +402,7 @@ impl Lock {
             fractional,
             viewport,
             backdrop: None,
+            hits: Vec::new(),
         });
     }
 
@@ -288,16 +439,42 @@ impl Lock {
         let now = jantar_config::time::now();
         let time = now.strftime("%H:%M").to_string();
         let date = jantar_config::full_date(self.lang, now.date());
-        let view = View {
+        let mut view = View {
             theme: &self.config.theme,
             lang: self.lang,
             time: &time,
             date: &date,
-            user: &self.user,
+            user: "",
             field: self.field,
             scale: screen.scale120 as f32 / 120.0,
+            hint: None,
+            shown: None,
+            problem: None,
         };
-        draw::view(&mut pm, &mut self.text, &view);
+        match &self.purpose {
+            For::Session(user) => {
+                view.user = user;
+                draw::view(&mut pm, &mut self.text, &view);
+            }
+            For::Greeter(g) => {
+                view.user = g.label(self.lang);
+                view.problem = g.broken.then(|| tr(self.lang, Msg::LoginBroken));
+                match &g.asked {
+                    Some((_, question, secret)) => {
+                        view.hint = (!question.is_empty()).then_some(question.as_str());
+                        view.shown = (!secret).then_some(self.password.as_str());
+                    }
+                    None if g.name().is_none() => {
+                        view.hint = Some(tr(self.lang, Msg::UserName));
+                        view.shown = Some(&self.password);
+                    }
+                    None => {}
+                }
+                draw::view(&mut pm, &mut self.text, &view);
+                let session = g.sessions.get(g.session).map(|s| s.name.as_str());
+                screen.hits = draw::controls(&mut pm, &mut self.text, &view, session, g.focus);
+            }
+        }
 
         let len = (w * h * 4) as usize;
         let pool = match &mut self.pool {
@@ -335,20 +512,29 @@ impl Lock {
         if self.checking {
             return;
         }
+        if self.greeter_key(event.keysym) {
+            self.redraw_all();
+            return;
+        }
         match event.keysym {
             Keysym::Return | Keysym::KP_Enter => {
+                let For::Session(user) = &self.purpose else {
+                    self.log_in();
+                    self.redraw_all();
+                    return;
+                };
                 if self.password.is_empty() {
                     return;
                 }
                 self.checking = true;
                 self.field = Field::Checking;
                 let password = std::mem::take(&mut self.password);
-                let user = self.user.clone();
+                let user = user.clone();
                 let answers = self.answers.clone();
                 let spawned = std::thread::Builder::new()
                     .name("jantar-lock-pam".into())
                     .spawn(move || {
-                        let _ = answers.send(auth::check(&user, password));
+                        let _ = answers.send(Checked::Pam(auth::check(&user, password)));
                     });
                 if let Err(e) = spawned {
                     log::error!("cannot start the password check: {e}");
@@ -360,8 +546,11 @@ impl Lock {
                 self.field = self.typed();
             }
             Keysym::Escape => {
-                auth::wipe(&mut self.password);
-                self.field = Field::Empty;
+                self.clear();
+                if let For::Greeter(g) = &mut self.purpose {
+                    g.give_up();
+                    g.other = None;
+                }
             }
             _ => {
                 let Some(text) = &event.utf8 else { return };
@@ -376,6 +565,143 @@ impl Lock {
             }
         }
         self.redraw_all();
+    }
+
+    fn clear(&mut self) {
+        auth::wipe(&mut self.password);
+        self.password.reserve(MAX_PASSWORD * 4);
+        self.field = Field::Empty;
+    }
+
+    /// The login screen's own keys; false: the key is for the field.
+    fn greeter_key(&mut self, key: Keysym) -> bool {
+        let For::Greeter(g) = &mut self.purpose else {
+            return false;
+        };
+        match key {
+            Keysym::Up => self.act(Control::PreviousUser),
+            Keysym::Down => self.act(Control::NextUser),
+            Keysym::Tab | Keysym::ISO_Left_Tab => g.next_focus(self.shift || key == Keysym::ISO_Left_Tab),
+            Keysym::Return | Keysym::KP_Enter | Keysym::space if g.focus != Control::Field => {
+                let control = g.focus;
+                self.act(control);
+            }
+            Keysym::Left | Keysym::Right if g.focus == Control::Session => self.act(Control::Session),
+            _ => {
+                // Typing goes to the field wherever the focus was.
+                g.focus = Control::Field;
+                return false;
+            }
+        }
+        true
+    }
+
+    /// A control of the login screen used, by a click or a key.
+    fn act(&mut self, control: Control) {
+        let For::Greeter(g) = &mut self.purpose else {
+            return;
+        };
+        match control {
+            Control::Field => g.focus = Control::Field,
+            Control::PreviousUser | Control::NextUser => {
+                g.change_user(if control == Control::NextUser { 1 } else { -1 });
+                g.focus = Control::Field;
+                self.clear();
+            }
+            Control::Session => g.change_session(),
+            Control::Restart => power("reboot"),
+            Control::PowerOff => power("poweroff"),
+        }
+    }
+
+    /// Enter on the login screen: the typed name, the password, or an answer to greetd.
+    fn log_in(&mut self) {
+        let For::Greeter(g) = &mut self.purpose else {
+            return;
+        };
+        let mut typed = std::mem::take(&mut self.password);
+        self.password.reserve(MAX_PASSWORD * 4);
+        self.field = Field::Empty;
+        let Some(user) = g.name().map(str::to_owned) else {
+            typed = typed.trim().to_owned();
+            if !typed.is_empty() {
+                g.other = Some(typed);
+                g.last_session();
+            }
+            return;
+        };
+        let asked = g.asked.take();
+        g.broken = false;
+        self.checking = true;
+        self.field = Field::Checking;
+        let answers = self.answers.clone();
+        let spawned = std::thread::Builder::new()
+            .name("jantar-greetd".into())
+            .spawn(move || {
+                let step = match asked {
+                    Some((login, ..)) => login.answer(typed),
+                    // Nothing typed: PAM may let in without a password, or ask for a fingerprint.
+                    None => Login::begin(&user, (!typed.is_empty()).then_some(typed)),
+                };
+                let _ = answers.send(Checked::Greetd(step));
+            });
+        if let Err(e) = spawned {
+            self.greeted(Step::Broken(format!("cannot start a thread: {e}")));
+        }
+    }
+
+    /// greetd's answer.
+    fn greeted(&mut self, step: Step) {
+        self.checking = false;
+        let For::Greeter(g) = &mut self.purpose else {
+            return;
+        };
+        self.field = Field::Wrong;
+        match step {
+            Step::No => log::info!("login refused"),
+            Step::Broken(e) => {
+                log::error!("login: {e}");
+                g.broken = true;
+            }
+            Step::Ask { login, text, secret } => {
+                g.asked = Some((login, text, secret));
+                self.field = Field::Empty;
+            }
+            Step::In(login) => match (g.name().map(str::to_owned), g.sessions.get(g.session)) {
+                (Some(user), Some(session)) => match login.start(&session.command, &session.env()) {
+                    Ok(()) => {
+                        log::info!("logged in, session {}", session.id);
+                        g.last.note(&user, &session.id);
+                        if let Some(path) = Last::path()
+                            && let Err(e) = g.last.save(&path)
+                        {
+                            log::warn!("{}: {e}", path.display());
+                        }
+                        self.finish();
+                        return;
+                    }
+                    Err(e) => {
+                        log::error!("session: {e}");
+                        g.broken = true;
+                    }
+                },
+                _ => {
+                    log::error!("no session to start in {:?}", greeter::session_dirs());
+                    let mut login = login;
+                    login.cancel();
+                    g.broken = true;
+                }
+            },
+        }
+        self.redraw_all();
+    }
+
+    fn finish(&mut self) {
+        if let Some(session) = self.session.take() {
+            session.unlock();
+        }
+        self.screens.clear();
+        self.done = true;
     }
 
     fn stop_repeat(&mut self) {
@@ -396,11 +722,7 @@ impl Lock {
         self.checking = false;
         if ok {
             log::info!("unlocked");
-            if let Some(session) = self.session.take() {
-                session.unlock();
-            }
-            self.screens.clear();
-            self.done = true;
+            self.finish();
             return;
         }
         self.field = Field::Wrong;
@@ -510,6 +832,23 @@ impl SeatHandler for Lock {
                 Err(e) => log::warn!("keyboard: {e}"),
             }
         }
+        if capability == Capability::Pointer
+            && self.pointer.is_none()
+            && matches!(self.purpose, For::Greeter(_))
+        {
+            let surface = self.compositor.create_surface(qh);
+            let theme = ThemeSpec::default();
+            match self.seat_state.get_pointer_with_theme::<_, ()>(
+                qh,
+                &seat,
+                self.shm.wl_shm(),
+                surface,
+                theme,
+            ) {
+                Ok(p) => self.pointer = Some(p),
+                Err(e) => log::warn!("pointer: {e}"),
+            }
+        }
     }
 
     fn remove_capability(
@@ -523,6 +862,9 @@ impl SeatHandler for Lock {
             && let Some(k) = self.keyboard.take()
         {
             k.release();
+        }
+        if capability == Capability::Pointer {
+            self.pointer = None;
         }
     }
 
@@ -579,10 +921,11 @@ impl KeyboardHandler for Lock {
         _: &QueueHandle<Self>,
         _: &WlKeyboard,
         _: u32,
-        _: Modifiers,
+        modifiers: Modifiers,
         _: RawModifiers,
         _: u32,
     ) {
+        self.shift = modifiers.shift;
     }
 
     fn update_repeat_info(
@@ -599,6 +942,43 @@ impl KeyboardHandler for Lock {
             )),
             RepeatInfo::Disable => None,
         };
+    }
+}
+
+impl PointerHandler for Lock {
+    fn pointer_frame(
+        &mut self,
+        conn: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for event in events {
+            match event.kind {
+                PointerEventKind::Enter { .. } => {
+                    if let Some(p) = &self.pointer
+                        && let Err(e) = p.set_cursor(conn, CursorIcon::Default)
+                    {
+                        log::debug!("pointer image: {e}");
+                    }
+                }
+                PointerEventKind::Press { button: 0x110, .. } if !self.checking => {
+                    let (x, y) = (event.position.0 as f32, event.position.1 as f32);
+                    let hit = self.screen_of(&event.surface).and_then(|i| {
+                        let hits = &self.screens[i].hits;
+                        let inside = |r: &[f32; 4]| {
+                            (r[0]..r[0] + r[2]).contains(&x) && (r[1]..r[1] + r[3]).contains(&y)
+                        };
+                        hits.iter().find(|(_, r)| inside(r)).map(|(c, _)| *c)
+                    });
+                    if let Some(control) = hit {
+                        self.act(control);
+                        self.redraw_all();
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }
 

@@ -26,7 +26,7 @@ use crate::remote_login::{self, RemoteLogin};
 use crate::tr::{Msg, tr};
 
 /// Panel widgets a new plugin is put in front of (the right end of the panel).
-const RIGHT_END: [&str; 9] = [
+pub const RIGHT_END: [&str; 9] = [
     "tray",
     "clipboard",
     "disks",

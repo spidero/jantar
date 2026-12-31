@@ -3,7 +3,7 @@
 # system installed from the image: the installer copies the image's file system, not the
 # running one.
 #
-# - SDDM logs the live user straight into the Jantar session (0085-sddm left the session out);
+# - greetd logs the live user straight into the Jantar session;
 # - the live user's jantar.toml never locks the screen (the live user has no password of
 #   their own: "live");
 # - the weather and the sensors as tiles in the desktop's top right corner; the weather's
@@ -24,11 +24,12 @@ if component_was_executed "jantar" || [ -z "${LIVE_USERNAME}" ]; then
 fi
 echo -n " jantar"
 
-if [ "${LIVE_CONFIG_NOAUTOLOGIN}" != true ] && pkg_is_installed sddm; then
-    cat >/etc/sddm.conf <<CONF
-[Autologin]
-User=${LIVE_USERNAME}
-Session=jantar
+if [ "${LIVE_CONFIG_NOAUTOLOGIN}" != true ] && pkg_is_installed greetd; then
+    cat >>/etc/greetd/config.toml <<CONF
+
+[initial_session]
+command = "jantar-session"
+user = "${LIVE_USERNAME}"
 CONF
 fi
 

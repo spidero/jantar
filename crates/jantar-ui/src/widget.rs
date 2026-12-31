@@ -129,6 +129,8 @@ pub enum Request {
     Disks,
     /// The clipboard history popup next to the widget.
     Clipboard,
+    /// Show the on-screen keyboard, or hide it.
+    ScreenKeyboard,
     /// The notification history and "do not disturb" next to the widget.
     Notifications,
     /// The panel's own menu (edit mode, settings) at this position (logical px).

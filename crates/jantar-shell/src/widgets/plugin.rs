@@ -77,6 +77,22 @@ impl PluginWidget {
         }
         self.icon.as_ref().and_then(|(_, _, _, p)| p.as_ref())
     }
+
+    /// The icon's size (physical px) when it takes room: an icon the theme does not have
+    /// takes none, unless the plugin shows nothing else (its place can still be clicked).
+    fn icon_room(&mut self, view: &plugins::View, ctx: &Ctx) -> Option<u32> {
+        let name = view.icon.as_ref()?;
+        let px = (Self::icon_size(ctx.thickness) as f32 * ctx.scale).round() as u32;
+        let found = self
+            .icon(name, px, (ctx.theme.foreground, ctx.theme.background))
+            .is_some();
+        (found || only_icon(view)).then_some(px)
+    }
+}
+
+/// Whether the plugin shows its icon and nothing beside it.
+fn only_icon(view: &plugins::View) -> bool {
+    view.text.is_empty() && view.graph.len() < 2 && view.value.is_none()
 }
 
 impl Widget for PluginWidget {
@@ -85,7 +101,8 @@ impl Widget for PluginWidget {
     }
 
     fn size(&mut self, ctx: &mut Ctx) -> Size {
-        let plugin = self.plugin.borrow();
+        let shared = Rc::clone(&self.plugin);
+        let plugin = shared.borrow();
         let view = plugin.view();
         if view.hidden {
             return Size::Fixed(0);
@@ -93,7 +110,7 @@ impl Widget for PluginWidget {
         if !ctx.horizontal {
             return Size::Fixed(ctx.thickness);
         }
-        let icon = if view.icon.is_some() {
+        let icon = if self.icon_room(view, ctx).is_some() {
             Self::icon_size(ctx.thickness) + if view.text.is_empty() { 0 } else { GAP }
         } else {
             0
@@ -123,8 +140,9 @@ impl Widget for PluginWidget {
         }
         let f = ctx.scale;
         let mut x = rect.x + (PAD as f32 * f).round() as u32;
-        if let Some(name) = &view.icon {
-            let px = (Self::icon_size(ctx.thickness) as f32 * f).round() as u32;
+        if let Some(px) = self.icon_room(&view, ctx)
+            && let Some(name) = &view.icon
+        {
             let (ix, iy) = if ctx.horizontal {
                 (x, rect.y + rect.h.saturating_sub(px) / 2)
             } else {

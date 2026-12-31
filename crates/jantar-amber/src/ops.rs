@@ -24,6 +24,9 @@ pub enum Kind {
     Extract,
     /// Into a new archive.
     Pack,
+    /// Into parts, and parts into one file.
+    Split,
+    Join,
     /// Into or out of an archive that is there (a ZIP).
     Update,
 }
@@ -124,6 +127,16 @@ pub enum Report {
         right: PathBuf,
         result: Result<(Vec<crate::sync::Diff>, bool), String>,
     },
+    /// Files that are the same: how far it is, at the end the groups.
+    Duplicates {
+        at: crate::dup::Progress,
+        groups: Option<Vec<Vec<crate::panel::Entry>>>,
+    },
+    /// The quick view's file read.
+    Quick {
+        what: crate::quick::Shown,
+        viewer: Box<crate::viewer::Viewer>,
+    },
     /// A server's folder read in a thread (`id` of the [`crate::app`] loading).
     DirRead {
         id: u64,
@@ -207,6 +220,8 @@ pub struct Search {
     pub time: (Option<i64>, Option<i64>),
     /// Hidden files and folders too.
     pub hidden: bool,
+    /// Every file but no folders ("All files from subfolders").
+    pub flat: bool,
 }
 
 /// Which names a search takes.
@@ -229,6 +244,24 @@ pub enum Holds {
 }
 
 impl Search {
+    /// All the files under `root` in one list.
+    pub fn all_files(root: PathBuf, hidden: bool) -> Self {
+        Self {
+            root,
+            names: Names::All,
+            text: Holds::Anything,
+            size: (None, None),
+            time: (None, None),
+            hidden,
+            flat: true,
+        }
+    }
+
+    /// At most this many results; the search stops there.
+    pub fn limit(&self) -> usize {
+        if self.flat { MAX_FLAT } else { MAX_FOUND }
+    }
+
     fn takes_name(&self, name: &str) -> bool {
         match &self.names {
             Names::All => true,
@@ -242,7 +275,9 @@ impl Search {
             from.is_none_or(|f| v >= f) && to.is_none_or(|t| v <= t)
         }
         let sized = self.size.0.is_some() || self.size.1.is_some();
-        (!sized || (!e.dir && within(e.size, self.size))) && within(e.mtime, self.time)
+        !(self.flat && e.dir)
+            && (!sized || (!e.dir && within(e.size, self.size)))
+            && within(e.mtime, self.time)
     }
 
     /// Whether the regular file at `path` holds what is looked for.
@@ -256,8 +291,9 @@ impl Search {
     }
 }
 
-/// At most this many results; the search stops there.
-pub const MAX_FOUND: usize = 10_000;
+/// [`Search::limit`] of a search, and of all the files in one list.
+const MAX_FOUND: usize = 10_000;
+const MAX_FLAT: usize = 50_000;
 
 /// Folders of the system that are not files on a disk: not searched from "/".
 const PSEUDO: [&str; 4] = ["/proc", "/sys", "/dev", "/run"];
@@ -276,52 +312,63 @@ pub fn search(
         }
         let mut found = Vec::new();
         let (mut total, mut scanned) = (0, 0);
-        let mut todo = vec![what.root.clone()];
         let mut last = Instant::now();
-        while let Some(d) = todo.pop() {
-            let Ok(items) = std::fs::read_dir(&d) else {
-                continue;
-            };
-            for item in items.flatten() {
-                if stop.load(Ordering::Relaxed) {
-                    return;
-                }
-                let name = item.file_name().to_string_lossy().into_owned();
-                if !what.hidden && name.starts_with('.') {
-                    continue;
-                }
-                let path = item.path();
-                let Ok(kind) = item.file_type() else { continue };
-                if kind.is_dir() && !PSEUDO.iter().any(|p| path == Path::new(p)) {
-                    todo.push(path.clone());
-                }
-                scanned += 1;
-                if what.takes_name(&name)
-                    && let Ok(rel) = path.strip_prefix(&what.root)
-                    && let Some(entry) = crate::panel::Entry::of(&path, rel.to_string_lossy().into_owned())
-                    && what.takes_entry(&entry)
-                    && (matches!(what.text, Holds::Anything)
-                        || (kind.is_file() && what.takes_file(&path, &stop)))
-                {
-                    found.push(entry);
-                    total += 1;
-                }
-                if total >= MAX_FOUND {
-                    break;
-                }
-                if last.elapsed() >= Duration::from_millis(100) {
-                    last = Instant::now();
-                    send(std::mem::take(&mut found), scanned, false);
-                }
+        walk(&what.root, what.hidden, &stop, |path, name, kind| {
+            scanned += 1;
+            if what.takes_name(name)
+                && let Ok(rel) = path.strip_prefix(&what.root)
+                && let Some(entry) = crate::panel::Entry::of(path, rel.to_string_lossy().into_owned())
+                && what.takes_entry(&entry)
+                && (matches!(what.text, Holds::Anything) || (kind.is_file() && what.takes_file(path, &stop)))
+            {
+                found.push(entry);
+                total += 1;
             }
-            if total >= MAX_FOUND {
-                break;
+            if last.elapsed() >= Duration::from_millis(100) {
+                last = Instant::now();
+                send(std::mem::take(&mut found), scanned, false);
             }
-        }
+            total < what.limit()
+        });
         if !stop.load(Ordering::Relaxed) {
             send(found, scanned, true);
         }
     });
+}
+
+/// Everything under `root` (links not followed, [`PSEUDO`] not entered) given to `each`
+/// with its path, name and kind, until that says `false` or `stop` is set. Folders that
+/// cannot be read are left out.
+pub(crate) fn walk(
+    root: &Path,
+    hidden: bool,
+    stop: &AtomicBool,
+    mut each: impl FnMut(&Path, &str, std::fs::FileType) -> bool,
+) {
+    let mut todo = vec![root.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        let Ok(items) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for item in items.flatten() {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let name = item.file_name();
+            let name = name.to_string_lossy();
+            if !hidden && name.starts_with('.') {
+                continue;
+            }
+            let path = item.path();
+            let Ok(kind) = item.file_type() else { continue };
+            if !each(&path, &name, kind) {
+                return;
+            }
+            if kind.is_dir() && !PSEUDO.iter().any(|p| path == Path::new(p)) {
+                todo.push(path);
+            }
+        }
+    }
 }
 
 /// Whether the file at `path` holds `needle` (already in lower case), read a piece at
@@ -606,7 +653,7 @@ impl Worker<'_> {
                 (Kind::Trash, _) => jantar_xdg::trash::put(item).map(|_| ()),
                 (Kind::Delete, _) => delete(item, self.cancel),
                 // Archives run through `start_task`.
-                (Kind::Extract | Kind::Pack | Kind::Update, _) => {
+                (Kind::Extract | Kind::Pack | Kind::Update | Kind::Split | Kind::Join, _) => {
                     Err(io::Error::new(io::ErrorKind::Unsupported, "archive work"))
                 }
             };
@@ -1149,11 +1196,16 @@ mod tests {
             size: (None, None),
             time: (None, None),
             hidden,
+            flat: false,
         };
         assert_eq!(found(what("*.txt", "", false)), ["a/b/y.txt", "x.txt"]);
         assert_eq!(found(what("", "Mleko", false)), ["a/big.log", "a/z.md", "x.txt"]);
         assert_eq!(found(what("*.txt", "mleko", true)), [".hidden/w.txt", "x.txt"]);
         assert_eq!(found(what("b", "", false)), ["a/b"]);
+        assert_eq!(
+            found(Search::all_files(root.clone(), false)),
+            ["a/b/y.txt", "a/big.log", "a/z.md", "x.txt"]
+        );
 
         // By size (files only), by time, by regular expressions.
         let mut w = what("", "", false);
