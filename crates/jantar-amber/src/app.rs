@@ -85,6 +85,8 @@ const HOMEPAGE: &str = "https://github.com/spidero/jantar";
 const SETTLE: Duration = Duration::from_millis(200);
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// While text is being selected past the edge of the viewer, it scrolls this often.
+const PULL_EVERY: Duration = Duration::from_millis(50);
 /// Rows a wheel notch scrolls.
 const WHEEL_ROWS: isize = 3;
 const DEFAULT_SIZE: (u32, u32) = (980, 620);
@@ -169,6 +171,10 @@ pub struct App {
     popup: Option<Popup>,
     /// F3: a file over the whole window.
     viewer: Option<Viewer>,
+    /// The last clicks at one place in the viewer: where, how many, when.
+    view_clicks: Option<((i32, i32), u8, Instant)>,
+    /// The timer that scrolls the viewer while text is selected past its edge runs.
+    pulling: bool,
     /// Stops the counting of a folder whose properties are shown.
     counting: Option<Arc<AtomicBool>>,
     pub(crate) dnd: crate::dnd::Dnd,
@@ -584,6 +590,8 @@ pub fn run(start: Start) -> Result<(), String> {
         menu: None,
         popup: None,
         viewer: None,
+        view_clicks: None,
+        pulling: false,
         filtering: false,
         to_size: Default::default(),
         sizing: None,
@@ -2049,6 +2057,24 @@ impl App {
         };
         let page = rows.saturating_sub(1).max(1) as isize;
         let alt = self.modifiers.alt;
+        if self.modifiers.ctrl {
+            match sym {
+                Keysym::c | Keysym::C | Keysym::Insert | Keysym::KP_Insert => {
+                    if let Some(text) = v.copy() {
+                        log::info!("viewer: {} character(s) copied", text.chars().count());
+                        self.clip_put_text(text);
+                        self.redraw();
+                    }
+                    return;
+                }
+                Keysym::a | Keysym::A => {
+                    v.select_all();
+                    self.redraw();
+                    return;
+                }
+                _ => {}
+            }
+        }
         // As in Total Commander's Lister.
         let how = match sym {
             Keysym::_1 | Keysym::KP_1 => Some(How::Text(None)),
@@ -2096,6 +2122,70 @@ impl App {
             _ => return,
         }
         self.redraw();
+    }
+
+    /// The left button in the viewer: text is selected.
+    fn viewer_click(&mut self) {
+        let at = self.device(self.pointer_at);
+        let s = self.scale_factor() as f32;
+        let now = Instant::now();
+        let near = (4.0 * s) as i32;
+        let clicks = match self.view_clicks {
+            Some(((x, y), n, t))
+                if n < 3
+                    && now - t < DOUBLE_CLICK
+                    && (x - at.0).abs() <= near
+                    && (y - at.1).abs() <= near =>
+            {
+                n + 1
+            }
+            _ => 1,
+        };
+        self.view_clicks = Some((at, clicks, now));
+        let extend = self.modifiers.shift;
+        if let Some(v) = &mut self.viewer {
+            v.press(&mut self.text, &self.look, s, at, clicks, extend);
+            self.redraw();
+        }
+    }
+
+    /// The pointer moved in the viewer: the selection being made follows it, past the edge
+    /// the text scrolls.
+    fn viewer_select(&mut self) {
+        let at = self.device(self.pointer_at);
+        let s = self.scale_factor() as f32;
+        let Some(v) = &mut self.viewer else { return };
+        let changed = v.select_to(&mut self.text, &self.look, s, at);
+        let pull = v.pull(at.1) != 0;
+        if changed {
+            self.redraw();
+        }
+        if pull && !self.pulling {
+            let timer = self
+                .handle
+                .insert_source(Timer::from_duration(PULL_EVERY), |_, _, app| app.viewer_pull());
+            match timer {
+                Ok(_) => self.pulling = true,
+                Err(e) => log::warn!("event loop: {e}"),
+            }
+        }
+    }
+
+    fn viewer_pull(&mut self) -> TimeoutAction {
+        let at = self.device(self.pointer_at);
+        let s = self.scale_factor() as f32;
+        let rows = Viewer::rows(self.layout.h, s, &self.look);
+        let by = self.viewer.as_ref().map_or(0, |v| v.pull(at.1));
+        let Some(v) = self.viewer.as_mut().filter(|_| by != 0) else {
+            self.pulling = false;
+            return TimeoutAction::Drop;
+        };
+        let top = v.top;
+        v.scroll(by, rows);
+        if v.select_to(&mut self.text, &self.look, s, at) || v.top != top {
+            self.redraw();
+        }
+        TimeoutAction::ToDuration(PULL_EVERY)
     }
 
     /// Change permissions: the mode typed as a number or as chmod's clauses, shown
@@ -5073,6 +5163,10 @@ impl App {
     }
 
     fn click(&mut self) {
+        if self.viewer.is_some() {
+            self.viewer_click();
+            return;
+        }
         let (x, y) = self.device(self.pointer_at);
         let spot = self.geo.at(x, y);
         self.filtering = false;
@@ -5490,6 +5584,10 @@ impl App {
     fn update_shape(&mut self) {
         let (x, y) = self.device(self.pointer_at);
         let over = || {
+            if let Some(v) = &self.viewer {
+                let text = v.selecting || v.over_text(x, y);
+                return if text { Shape::Text } else { Shape::Default };
+            }
             let mut lines = self.geo.rows.iter().filter(|(_, _, stops)| !stops.is_empty());
             if self.dialog.is_some()
                 && (self
@@ -5501,7 +5599,7 @@ impl App {
             {
                 return Shape::Text;
             }
-            if self.dialog.is_some() || self.menu.is_some() || self.popup.is_some() || self.viewer.is_some() {
+            if self.dialog.is_some() || self.menu.is_some() || self.popup.is_some() {
                 return Shape::Default;
             }
             if self.geo.edges.iter().any(|e| draw::inside(&e.rect, x, y)) {
@@ -5618,6 +5716,7 @@ impl App {
             if let Some(v) = &mut self.viewer {
                 v.scroll(steps * WHEEL_ROWS, rows);
             }
+            self.viewer_select();
             self.redraw();
             return;
         }
@@ -6706,6 +6805,9 @@ impl PointerHandler for App {
                 }
                 PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                     self.pressed = None;
+                    if let Some(v) = &mut self.viewer {
+                        v.selecting = false;
+                    }
                     if std::mem::take(&mut self.resizing) {
                         // The percentage on the line goes away.
                         self.redraw();
@@ -6724,6 +6826,8 @@ impl PointerHandler for App {
                         self.resize_side();
                     } else if self.widening.is_some() {
                         self.widen();
+                    } else if self.viewer.is_some() {
+                        self.viewer_select();
                     } else {
                         self.drag_maybe();
                         self.hover();
@@ -6732,6 +6836,9 @@ impl PointerHandler for App {
                 }
                 PointerEventKind::Leave { .. } => {
                     self.pressed = None;
+                    if let Some(v) = &mut self.viewer {
+                        v.selecting = false;
+                    }
                     if std::mem::take(&mut self.resizing) {
                         // The percentage on the line goes away.
                         self.redraw();

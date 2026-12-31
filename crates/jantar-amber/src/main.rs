@@ -21,6 +21,7 @@ mod perms;
 mod plugins;
 mod query;
 mod rename;
+mod select;
 mod servers;
 mod state;
 mod sums;

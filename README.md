@@ -92,7 +92,7 @@ It is under active development; a compositor of our own (**jantar-wm**, on Smith
   with its MD5, SHA-1, SHA-256 or SHA-512 sum. Copies keep tags and access lists.
   **Icons with thumbnails** instead of the list (Alt+I), kept where other programs look for them too, made only for
   what is on the screen and never for servers. **Two files compared** side by side, text line by line, anything else
-  in hex; the viewer (F3) reads Windows and DOS encodings and shows hex. **Archives built in**: zip and tar open like folders (7z and RAR through
+  in hex; the viewer (F3) reads Windows and DOS encodings and shows hex, and text in it can be selected with the mouse and copied. **Archives built in**: zip and tar open like folders (7z and RAR through
   the system's programs), files are taken out, added and deleted, and folders packed and unpacked. **Synchronize
   folders** compares the two panels and copies what you choose, never deleting anything. The path line can be
   typed in, with folders and recent places offered, and its folders are links. Columns are made wider or
