@@ -21,6 +21,15 @@ fn path() -> Option<PathBuf> {
     Some(jantar_xdg::dirs::state_home()?.join("jantar/qt/kdeglobals"))
 }
 
+/// What jantar-session sets for Qt to read the file, besides `XDG_CONFIG_DIRS`.
+pub const SESSION_VARS: [&str; 2] = ["QT_QPA_PLATFORMTHEME", "KDE_SESSION_VERSION"];
+
+/// Whether jantar-session told Qt about our file (not where the user chose Qt's theme).
+pub fn in_session() -> bool {
+    let first = std::env::var_os("XDG_CONFIG_DIRS").and_then(|d| std::env::split_paths(&d).next());
+    first.is_some() && first.as_deref() == path().as_deref().and_then(Path::parent)
+}
+
 /// `jantar-shell qt-colors`: jantar-session runs it before anything else starts, and tells Qt
 /// about the file when it is there afterwards. Only here it goes away: programs of a session
 /// that was told would be left without any colours.

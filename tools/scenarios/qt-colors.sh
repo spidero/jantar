@@ -65,6 +65,27 @@ PY
 }
 ground() { grep -A1 -m1 '^\[Colors:Window\]$' "$QT/kdeglobals" | sed -n 's/.*=//p' | { IFS=, read -r r g b; printf '#%02x%02x%02x' "$r" "$g" "$b"; }; }
 DARK=$(ground)
+
+# Autostart: a program with a window gets Qt's colours, a service without one does not (with
+# Plasma installed they cost it 50 MB); the user's own choice reaches both.
+mkdir -p "$XDG_CONFIG_HOME/autostart" "$SCRATCH/as"
+for n in window service polkit-gnome-authentication-agent-1; do
+    printf '#!/bin/sh\nenv >"%s/as/%s"\n' "$SCRATCH" "$n" >"$SCRATCH/as/$n.sh"
+    [[ $n == polkit* ]] && mv "$SCRATCH/as/$n.sh" "$SCRATCH/as/$n-run"
+done
+mkdir -p "$SCRATCH/as/bin"; mv "$SCRATCH/as/polkit-gnome-authentication-agent-1-run" "$SCRATCH/as/bin/polkit-gnome-authentication-agent-1"
+chmod +x "$SCRATCH"/as/*.sh "$SCRATCH"/as/bin/*
+entry() { printf '[Desktop Entry]\nType=Application\nName=x\nExec=%s\n%s\n' "$2" "${3:-}" >"$XDG_CONFIG_HOME/autostart/$1.desktop"; }
+entry window "$SCRATCH/as/window.sh"
+entry service "$SCRATCH/as/service.sh" NoDisplay=true
+entry agent "$SCRATCH/as/bin/polkit-gnome-authentication-agent-1" NoDisplay=true
+told() { grep -q "^QT_QPA_PLATFORMTHEME=${2:-}" "$SCRATCH/as/$1"; }
+QT_QPA_PLATFORMTHEME=kde KDE_SESSION_VERSION=6 XDG_CONFIG_DIRS=$QT:/nowhere "$BIN" autostart >>"$SCRATCH/as.log" 2>&1
+sleep 0.5
+check "autostart: windows get the colours, a service does not" 'told window kde && told polkit-gnome-authentication-agent-1 kde && [[ -s $SCRATCH/as/service ]] && ! told service'
+QT_QPA_PLATFORMTHEME=qt6ct XDG_CONFIG_DIRS=/nowhere "$BIN" autostart >>"$SCRATCH/as.log" 2>&1
+sleep 0.5
+check "autostart: the user's own choice reaches a service too" 'told service qt6ct'
 for v in 5 6; do
     python3 -c "import PyQt$v.QtWidgets" 2>/dev/null || { echo "no PyQt$v: skipped" >>"$RESULT"; continue; }
     check "Qt $v takes the scheme and the accent" '[[ "$(palette $v)" == "$DARK #ff8c00" ]]'
