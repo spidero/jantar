@@ -1,5 +1,6 @@
-//! The clipboard history popup a click on the clipboard widget opens: the texts copied
-//! last, newest first, one row each (the first line, and how many more there are). A
+//! The clipboard history popup a click on the clipboard widget opens: the texts and
+//! pictures copied last, newest first, one row each (the first line, and how many more
+//! there are; a small picture with its size). A
 //! click on a row makes it the clipboard again; its × takes it out of the history;
 //! "Clear" empties the history.
 
@@ -7,7 +8,9 @@ use jantar_config::{Color, Theme};
 use jantar_ui::{Rect, Style, Text, line_height};
 use tiny_skia::{PathBuilder, Pixmap, Stroke, Transform};
 
-use crate::clipboard::{MAX, preview};
+use std::sync::Arc;
+
+use crate::clipboard::{Entry, Image, MAX, preview};
 use crate::tr::{Lang, Msg, tr};
 use crate::wifi_popup::{circle, rounded, skia, with_alpha};
 
@@ -20,6 +23,8 @@ const BTN_W: u32 = 96;
 const BTN_H: u32 = 26;
 /// The round × of a row.
 const X_SIZE: u32 = 24;
+/// The place of a row's small picture.
+const THUMB_W: u32 = 60;
 /// Characters of a row's first line kept before it is cut (the drawing cuts it to fit).
 const PREVIEW: usize = 200;
 
@@ -42,17 +47,24 @@ pub enum Press {
     Clear,
 }
 
+/// What a row shows.
+#[derive(Debug, Clone, PartialEq)]
+enum Row {
+    /// The first line, and how many more there are.
+    Text(String, usize),
+    Image(Arc<Image>),
+}
+
 pub struct ClipPopup {
     lang: Lang,
-    /// First lines and how many more lines each entry has.
-    rows: Vec<(String, usize)>,
+    rows: Vec<Row>,
     /// Rows the popup has room for (from the list it opened with).
     room: usize,
     hovered: Option<Spot>,
 }
 
 impl ClipPopup {
-    pub fn new(lang: Lang, history: &[String]) -> Self {
+    pub fn new(lang: Lang, history: &[Entry]) -> Self {
         Self {
             lang,
             room: history.len().clamp(1, MAX),
@@ -70,7 +82,7 @@ impl ClipPopup {
     }
 
     /// The history now; true when the popup shows something else.
-    pub fn set(&mut self, history: &[String]) -> bool {
+    pub fn set(&mut self, history: &[Entry]) -> bool {
         let rows = rows_of(history);
         if rows == self.rows {
             return false;
@@ -206,7 +218,7 @@ impl ClipPopup {
             let y = px(top + ROW * self.room as u32 / 2) - slh / 2;
             text.draw(pm, label, &small, px(WIDTH / 2) - tw as i32 / 2, y, full);
         }
-        for (row, (line, more)) in self.rows.iter().take(self.room).enumerate() {
+        for (row, shown) in self.rows.iter().take(self.room).enumerate() {
             let y0 = top + row as u32 * ROW;
             let hovered = matches!(self.hovered, Some(Spot::Row(i) | Spot::Remove(i)) if i == row);
             if hovered {
@@ -224,6 +236,28 @@ impl ClipPopup {
             }
             let x = PAD + 8;
             let right = Self::remove_x() - 6;
+            let (line, more) = match shown {
+                Row::Text(line, more) => (line, more),
+                Row::Image(image) => {
+                    let label = format!(
+                        "{}×{} · {}",
+                        image.width,
+                        image.height,
+                        crate::disks::human_size(image.bytes.len() as u64)
+                    );
+                    draw_picture(
+                        pm,
+                        &image.preview,
+                        (s(x), s(y0 + 4)),
+                        (s(THUMB_W), s(ROW - 8)),
+                        scale,
+                    );
+                    let x = x + THUMB_W + 10;
+                    let label = text.ellipsize(&label, &small, s(right.saturating_sub(x)) as u32);
+                    text.draw(pm, &label, &small, px(x), px(y0 + ROW / 2) - slh / 2, full);
+                    continue;
+                }
+            };
             let more_label = (*more > 0).then(|| format!("+{more}"));
             let more_w = more_label
                 .as_ref()
@@ -247,8 +281,29 @@ impl ClipPopup {
     }
 }
 
-fn rows_of(history: &[String]) -> Vec<(String, usize)> {
-    history.iter().map(|t| preview(t, PREVIEW)).collect()
+fn rows_of(history: &[Entry]) -> Vec<Row> {
+    let row = |e: &Entry| match e {
+        Entry::Text(t) => {
+            let (line, more) = preview(t, PREVIEW);
+            Row::Text(line, more)
+        }
+        Entry::Image(i) => Row::Image(i.clone()),
+    };
+    history.iter().map(row).collect()
+}
+
+/// `picture` fitted into `room` at `at` (a small one is not made larger than its pixels
+/// at the scale), centered.
+fn draw_picture(pm: &mut Pixmap, picture: &Pixmap, at: (f32, f32), room: (f32, f32), scale: f32) {
+    let (w, h) = (picture.width() as f32, picture.height() as f32);
+    let k = (room.0 / w).min(room.1 / h).min(scale);
+    let (x, y) = (at.0 + (room.0 - w * k) / 2.0, at.1 + (room.1 - h * k) / 2.0);
+    let paint = tiny_skia::PixmapPaint {
+        quality: tiny_skia::FilterQuality::Bilinear,
+        ..tiny_skia::PixmapPaint::default()
+    };
+    let place = Transform::from_row(k, 0.0, 0.0, k, x, y);
+    pm.draw_pixmap(0, 0, picture.as_ref(), &paint, place, None);
 }
 
 /// The round × of row `y0`.
@@ -284,7 +339,7 @@ mod tests {
 
     #[test]
     fn spots() {
-        let history = vec!["one\ntwo".to_string(), "three".into()];
+        let history = ["one\ntwo", "three"].map(|t| Entry::Text(t.into()));
         let mut p = ClipPopup::new(Lang::En, &history);
         assert_eq!(p.size().1, PAD + HEAD + GAP + 2 * ROW + PAD);
         let x = f64::from(PAD + 30);

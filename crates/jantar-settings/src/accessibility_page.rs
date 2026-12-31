@@ -10,7 +10,7 @@ use jantar_config::{Config, KeyCombo, Lang, Scheme, find_program};
 
 use crate::cursor_page::{SizeChoice, sizes};
 use crate::keys_page::readable;
-use crate::panel_page::Write;
+use crate::panel_page::{SCREEN_KEYBOARD, Write};
 use crate::tr::{Msg, tr};
 
 /// Percentages offered; one written by hand shows too.
@@ -50,6 +50,7 @@ pub enum Message {
     FullScreen(bool),
     Speech(bool),
     Reader(bool),
+    Keyboard(bool),
     Drag(Slider, f32),
     Release,
 }
@@ -59,6 +60,8 @@ pub struct AccessibilityPage {
     /// Speech Dispatcher and Orca are installed.
     can_speak: bool,
     can_read: bool,
+    /// wvkbd too.
+    can_type: bool,
 }
 
 impl Default for AccessibilityPage {
@@ -67,6 +70,7 @@ impl Default for AccessibilityPage {
             dragged: None,
             can_speak: false,
             can_read: false,
+            can_type: false,
         };
         page.look_for_programs();
         page
@@ -78,6 +82,7 @@ impl AccessibilityPage {
     pub fn look_for_programs(&mut self) {
         self.can_speak = find_program("", &["speech-dispatcher"]).is_some();
         self.can_read = find_program("", &["orca"]).is_some();
+        self.can_type = find_program("", &["wvkbd-mobintl"]).is_some();
     }
 
     /// The write a message makes, if any.
@@ -90,6 +95,7 @@ impl AccessibilityPage {
             Message::FullScreen(on) => Write::Bool(&["accessibility", "magnifier", "full_screen"], on),
             Message::Speech(on) => Write::Bool(&["accessibility", "speech"], on),
             Message::Reader(on) => Write::Bool(&["accessibility", "screen_reader"], on),
+            Message::Keyboard(on) => Write::ScreenKeyboard(on),
             Message::Drag(s, v) => {
                 self.dragged = Some((s, v));
                 return None;
@@ -209,6 +215,17 @@ impl AccessibilityPage {
             ));
         }
 
+        let button = config.panel.widgets.iter().any(|w| w == SCREEN_KEYBOARD);
+        let hands = column![
+            text(t(Msg::WKeyboard)).size(18),
+            checkbox(button)
+                .label(t(Msg::AccessKeyboard))
+                .on_toggle_maybe((self.can_type || button).then_some(Message::Keyboard)),
+            (!self.can_type).then(|| missing(Msg::AccessNoKeyboard)),
+            help(t(Msg::AccessKeyboardHelp).into()),
+        ]
+        .spacing(12);
+
         // One that is on can be turned off, installed or not.
         let blind = column![
             text(t(Msg::AccessBlind)).size(18),
@@ -239,6 +256,8 @@ impl AccessibilityPage {
             seeing,
             rule::horizontal(1),
             magnifier,
+            rule::horizontal(1),
+            hands,
             rule::horizontal(1),
             blind,
         ]
@@ -275,6 +294,21 @@ mod tests {
             vec![Write::HighContrast(false)],
         );
         assert_ne!(config.theme.scheme, Scheme::Contrast);
+    }
+
+    #[test]
+    fn the_keyboards_button_comes_and_goes() {
+        let start = "version = 1\n[panel]\nwidgets = [\"launcher\", \"spacer\", \"clock\"]\n";
+        let (text, config) = after(
+            start,
+            vec![Write::ScreenKeyboard(true), Write::ScreenKeyboard(true)],
+        );
+        assert_eq!(
+            config.panel.widgets,
+            ["launcher", "spacer", SCREEN_KEYBOARD, "clock"]
+        );
+        let (_, config) = after(&text, vec![Write::ScreenKeyboard(false)]);
+        assert_eq!(config.panel.widgets, ["launcher", "spacer", "clock"]);
     }
 
     #[test]

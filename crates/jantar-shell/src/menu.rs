@@ -631,7 +631,13 @@ impl ContextMenu {
     }
 
     /// The clipboard history changed to `history`: a clipboard popup shows it.
-    pub fn clip_set(&mut self, globals: &Globals, text: &mut Text, theme: &Theme, history: &[String]) {
+    pub fn clip_set(
+        &mut self,
+        globals: &Globals,
+        text: &mut Text,
+        theme: &Theme,
+        history: &[crate::clipboard::Entry],
+    ) {
         let Body::Clip(c) = &mut self.body else { return };
         if c.set(history) && self.configured {
             self.draw(globals, text, theme);

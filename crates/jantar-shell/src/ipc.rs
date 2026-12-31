@@ -59,12 +59,14 @@ pub enum Command {
     /// once, also with speech off.
     SpeechToggle,
     SpeakStatus,
+    /// The on-screen keyboard shown or hidden.
+    ScreenKeyboardToggle,
     /// Write a disk image to a USB stick (asks which stick and whether to overwrite it).
     WriteImage(PathBuf),
 }
 
 impl Command {
-    pub const ALL: [&str; 32] = [
+    pub const ALL: [&str; 33] = [
         "reload",
         "run",
         "plugins",
@@ -96,6 +98,7 @@ impl Command {
         "do-not-disturb-toggle",
         "speech-toggle",
         "speak-status",
+        "screen-keyboard-toggle",
         "write-image PATH",
     ];
 
@@ -142,6 +145,7 @@ impl Command {
             "do-not-disturb-toggle" => Ok(Self::Quiet(None)),
             "speech-toggle" => Ok(Self::SpeechToggle),
             "speak-status" => Ok(Self::SpeakStatus),
+            "screen-keyboard-toggle" => Ok(Self::ScreenKeyboardToggle),
             "" => Err("empty command".into()),
             other => Err(format!(
                 "unknown command \"{other}\" (known: {})",

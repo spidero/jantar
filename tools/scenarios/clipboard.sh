@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The clipboard widget in headless labwc: texts copied with wl-copy go to the history
 # (newest first, a text copied again moves up, blank text and the primary selection are
-# not kept, at most 10 entries); the widget's popup lists them, a click on a row puts
+# not kept, at most 10 entries), and pictures (a PNG as it was copied, with its size and a
+# small preview, only as many and as large as the settings say); the widget's popup lists them, a click on a row puts
 # that text on the clipboard again, the × removes one, "Clear" empties the history (and closes the popup).
 #
 #   tools/scenarios/clipboard.sh [--no-build]
@@ -30,13 +31,14 @@ widgets = ["launcher", "spacer", "clipboard", "clock"]
 [term]
 autostart = false
 TOML
+    cp "$ROOT/docs/screenshots/lock.png" "$ROOT/docs/screenshots/plugins.png" "$SCRATCH/"
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
     if [[ ${1:-} != --no-build ]]; then
         cargo build -q --release --manifest-path "$ROOT/Cargo.toml" -p jantar-shell -p jantar-testinput || exit 1
     fi
     export XDG_CONFIG_HOME=$SCRATCH/config XDG_DATA_HOME=$SCRATCH/data XDG_DATA_DIRS=/usr/share \
-        XDG_STATE_HOME=$SCRATCH/state JANTAR_LOG=debug LANG=en_US.UTF-8
-    dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 40 \
+        XDG_STATE_HOME=$SCRATCH/state SCRATCH JANTAR_LOG=debug LANG=en_US.UTF-8
+    dbus-run-session -- "$ROOT/tools/run-nested.sh" --release --no-build --headless --timeout 60 \
         --script "$ROOT/tools/scenarios/clipboard.sh"
     ! grep -q '^FAIL' "$ROOT/target/run-nested/result.txt"
     exit
@@ -105,6 +107,36 @@ $TI move $((PX + 320)) $((PY + 30)) sleep 200 click left sleep 600 >>"$D/ti.log"
 check "Clear empties the history ($(count))" "[[ \$(count) == 0 ]]"
 popup
 shot "$D/clipboard-cleared.png"
+
+$TI move 600 300 click left sleep 400 >>"$D/ti.log" 2>&1
+
+# Pictures: two of them and a text between.
+wl-copy -t image/png <"$SCRATCH/lock.png"
+sleep 0.8
+copy "a text between"
+wl-copy -t image/png <"$SCRATCH/plugins.png"
+sleep 0.8
+check "two pictures and a text ($(count))" "[[ \$(count) == 3 ]]"
+popup
+$TI move $((PX + 150)) "$(row_y 2)" sleep 400 >>"$D/ti.log" 2>&1
+shot "$D/clipboard-pictures.png"
+$TI click left sleep 800 >>"$D/ti.log" 2>&1
+timeout 2 wl-paste -t image/png >"$SCRATCH/back.png" 2>/dev/null
+check "a click puts the same file on the clipboard" 'cmp -s "$SCRATCH/lock.png" "$SCRATCH/back.png"'
+check "the history keeps three ($(count))" "[[ \$(count) == 3 ]]"
+popup
+shot "$D/clipboard-picture-first.png"
+$TI move 600 300 click left sleep 400 >>"$D/ti.log" 2>&1
+# Not a picture, though it says so; then pictures off: only the text is left.
+printf 'nothing' | wl-copy -t image/png
+sleep 0.5
+check "a broken picture is not kept ($(count))" "[[ \$(count) == 3 ]]"
+printf '[panel.widget.clipboard]\nimages = false\n' >>"$XDG_CONFIG_HOME/jantar/jantar.toml"
+sleep 1.5
+check "turned off, the pictures go ($(count))" "[[ \$(count) == 1 ]]"
+wl-copy -t image/png <"$SCRATCH/lock.png"
+sleep 0.8
+check "and no new one is kept ($(count))" "[[ \$(count) == 1 ]]"
 
 check "no warnings about the clipboard" "! grep -i 'warn' '$LOG' | grep -qi 'clipboard\|data.control'"
 check "no panics" "! grep -q panicked '$LOG'"

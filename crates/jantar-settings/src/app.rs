@@ -265,6 +265,8 @@ pub enum Message {
     /// A second passed (only while the clock page is shown: its previews follow).
     ClockTick,
     Scheme(Scheme),
+    /// Qt programs in the scheme's colours.
+    QtColors(bool),
     Accent(Color),
     AccentText(String),
     /// "From the wallpaper": the accent found in the wallpaper's thumbnail.
@@ -919,6 +921,7 @@ impl App {
                     self.write(|d| w.apply(d));
                 }
             }
+            Message::QtColors(on) => self.write(|d| d.set(&["theme", "qt"], on)),
             Message::Scheme(scheme) => {
                 self.accent_request += 1;
                 self.accent = scheme.colors()[0].to_string();
@@ -1898,6 +1901,10 @@ impl App {
                 .then(|| text(t(Msg::AccessContrastNote)).size(13)),
             labeled(t(Msg::Accent), accent.into()),
             text(t(Msg::AccentHelp)).size(12).style(text::secondary),
+            checkbox(theme.qt)
+                .label(t(Msg::QtColors))
+                .on_toggle(Message::QtColors),
+            text(t(Msg::QtColorsHelp)).size(12).style(text::secondary),
             rule::horizontal(1),
             self.windows.view(&self.config, lang).map(Message::Windows),
             rule::horizontal(1),

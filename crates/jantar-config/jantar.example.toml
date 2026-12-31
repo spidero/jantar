@@ -12,6 +12,7 @@ scheme = "light"           # light | jantar | dark | contrast
 # foreground = "#f0e1c8"
 font = "sans-serif"
 font_size = 14             # logical pixels, 6-72
+qt = true                  # Qt programs in these colors too (those started later)
 
 # How labwc draws windows: title bars, borders, its menus and the window switcher.
 [windows]
@@ -124,6 +125,11 @@ desktop = "current"        # "current": the windows of the current virtual deskt
 percent = true             # the charge in percent next to the icon
 low = 10                   # below it (percent): accent colour and a notification
 critical = 5               # an urgent notification
+
+[panel.widget.clipboard]
+images = true              # copied pictures in the clipboard history too (in memory only)
+max_images = 5             # at most this many
+max_mb = 20                # and this many megabytes together; a larger picture is not kept
 
 [notifications]
 enabled = true             # false: leave notifications to another daemon (mako, dunst...)

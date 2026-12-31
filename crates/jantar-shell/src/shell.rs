@@ -202,6 +202,8 @@ case $t in "'$1'") ;; "'Adwaita'"|"'Adwaita-dark'"|"'HighContrastInverse'"|"''")
 /// Notification id of the question about files dropped on the trash, and its button.
 const TRASH_NOTE: u32 = u32::MAX - 4;
 const TRASH_ACTION: &str = "trash";
+/// Notification id of the on-screen keyboard's program missing.
+const OSK_NOTE: u32 = u32::MAX - 10;
 /// Notification id of a screenshot taken, and its "show in folder" button (a click on
 /// the note opens the picture).
 const SHOT_NOTE: u32 = u32::MAX - 5;
@@ -338,6 +340,7 @@ pub struct Shell {
     /// The application menu, when open.
     app_menu: Option<AppMenu>,
     speech: crate::speech::Speech,
+    osk: crate::osk::Keyboard,
     /// The window and desktop said last.
     spoken: (Option<u64>, Option<usize>),
     /// The level said last since a media key: the worker's answer mostly confirms it.
@@ -640,12 +643,13 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         })
         .map_err(|e| StartError(format!("cannot watch the VPN import: {e}")))?;
 
+    let clip_settings = config.panel.widget.clipboard.clone();
     let (clip_tx, clip_rx) = channel::channel::<crate::clipboard::Copied>();
     event_loop
         .handle()
         .insert_source(clip_rx, |event, _, shell: &mut Shell| {
-            if let channel::Event::Msg(crate::clipboard::Copied(text)) = event {
-                shell.clipboard_read(text);
+            if let channel::Event::Msg(crate::clipboard::Copied(entry)) = event {
+                shell.clipboard_read(entry);
             }
         })
         .map_err(|e| StartError(format!("cannot watch the clipboard: {e}")))?;
@@ -722,6 +726,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         last_press: 0,
         app_menu: None,
         speech: crate::speech::Speech::default(),
+        osk: crate::osk::Keyboard::default(),
         spoken: (None, None),
         spoken_level: None,
         runner: None,
@@ -731,7 +736,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
         keyboard: None,
         toplevels: toplevels::Toplevels::bind(&globals, &qh),
         night: crate::night::Night::bind(&globals, &qh),
-        clipboard: crate::clipboard::Clipboard::bind(&globals, &qh, clip_tx),
+        clipboard: crate::clipboard::Clipboard::bind(&globals, &qh, clip_tx, clip_settings),
         night_place,
         night_override: None,
         night_timer: None,
@@ -799,6 +804,7 @@ pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), StartErro
     // After a restart with a changed jantar.toml, or an update of the shipped rc.xml.
     shell.sync_labwc();
     shell.tell_toolkits();
+    crate::qt::sync(&shell.config.theme);
     shell.tell_cursor();
     shell.tell_accessibility(&jantar_config::Accessibility::default());
     shell.autostart_terminal();
@@ -1566,6 +1572,10 @@ impl Shell {
                 self.say_status();
                 "ok".into()
             }
+            ipc::Command::ScreenKeyboardToggle => match self.toggle_osk() {
+                Ok(shown) => format!("ok: keyboard {}", if shown { "shown" } else { "hidden" }),
+                Err(e) => format!("error: wvkbd: {e}"),
+            },
             ipc::Command::Version => format!("ok: jantar-shell {}", env!("CARGO_PKG_VERSION")),
             ipc::Command::WallpaperNext | ipc::Command::WallpaperPrev => {
                 if self.slideshows.is_empty() {
@@ -1613,6 +1623,13 @@ impl Shell {
         }
         if old.accessibility != self.config.accessibility {
             self.tell_accessibility(&old.accessibility);
+        }
+        if old.theme != self.config.theme
+            || old.accessibility.text_scale != self.config.accessibility.text_scale
+        {
+            let scale = self.config.accessibility.text_scale.get();
+            crate::qt::sync(&self.config.theme);
+            self.osk.restyle(&self.config.theme, scale);
         }
         if old.night_light != self.config.night_light {
             self.night_place = crate::night::place(&self.config.night_light);
@@ -1694,6 +1711,10 @@ impl Shell {
         self.sync_bluetooth();
         if toolkit_theme(old.theme.scheme) != toolkit_theme(self.config.theme.scheme) {
             self.tell_toolkits();
+        }
+        let clipboard = &self.config.panel.widget.clipboard;
+        if old.panel.widget.clipboard != *clipboard && self.clipboard.set_images(clipboard.clone()) {
+            self.clipboard_changed();
         }
         if old.notifications != self.config.notifications {
             self.sync_notes();
@@ -2028,6 +2049,9 @@ impl Shell {
             jantar_ui::Request::Bluetooth => self.open_bluetooth(output, r.widget),
             jantar_ui::Request::Disks => self.open_disks(output, r.widget),
             jantar_ui::Request::Clipboard => self.open_clipboard(output, r.widget),
+            jantar_ui::Request::ScreenKeyboard => {
+                let _ = self.toggle_osk();
+            }
             jantar_ui::Request::Notifications => self.open_notes(output, r.widget),
             jantar_ui::Request::PanelMenu { x, y } => {
                 self.open_panel_menu(output, (f64::from(x), f64::from(y)))
@@ -2092,9 +2116,9 @@ impl Shell {
         &mut self.clipboard
     }
 
-    /// Text copied by some program: first in the history, and in an open popup.
-    fn clipboard_read(&mut self, text: String) {
-        if self.clipboard.add(text) {
+    /// Text or a picture copied by some program: first in the history, and in an open popup.
+    fn clipboard_read(&mut self, entry: crate::clipboard::Entry) {
+        if self.clipboard.add(entry) {
             self.clipboard_changed();
         }
     }
@@ -2589,6 +2613,30 @@ impl Shell {
             );
             self.speech_now(tr(self.lang, msg));
         }
+    }
+
+    /// Show or hide the on-screen keyboard; a notification when it cannot be started.
+    fn toggle_osk(&mut self) -> Result<bool, String> {
+        let scale = self.config.accessibility.text_scale.get();
+        let done = self.osk.toggle(&self.config.theme, scale);
+        if let Err(e) = &done {
+            log::warn!("wvkbd: {e}");
+            let note = notifications::Note {
+                id: OSK_NOTE,
+                app: "Jantar".into(),
+                summary: tr(self.lang, Msg::KeyboardMissing).into(),
+                body: tr(self.lang, Msg::KeyboardMissingBody).into(),
+                icon: Some("input-keyboard".into()),
+                image: None,
+                actions: Vec::new(),
+                timeout: None,
+                critical: false,
+                transient: false,
+                progress: None,
+            };
+            self.notification(notifications::Event::Show(note));
+        }
+        done
     }
 
     /// Say `text` now, whether speech is on or not.
