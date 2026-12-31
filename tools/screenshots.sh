@@ -128,6 +128,8 @@ for e in "\$rt"/*; do
     case \${e##*/} in jantar | gvfs | doc) continue ;; esac
     add "\$e"
 done
+# DEMO_HOME=1: the demo's home as /home/demo, so that no temporary path shows (the films).
+[[ -z \${DEMO_HOME:-} ]] || args+=(--tmpfs /home --bind "$H" /home/demo --setenv HOME /home/demo)
 exec bwrap --die-with-parent --unshare-pid "\${args[@]}" --ro-bind "$SCRATCH/passwd" /etc/passwd --ro-bind "$SCRATCH/group" /etc/group "\$@"
 SH
     chmod +x "$SCRATCH/bin/demo-sandbox"
