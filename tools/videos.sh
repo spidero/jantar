@@ -4,7 +4,7 @@
 #
 #   tools/videos.sh OUT [CLIP...]      clips: menu look amber shot term saver (default: all)
 #
-# DEMO_LANG=pl_PL.UTF-8 films in Polish. Needs wf-recorder, wlr-randr and built release
+# DEMO_LANG=pl_PL.UTF-8 films in Polish, WALLPAPER=FILE as for tools/screenshots.sh. Needs wf-recorder, wlr-randr and built release
 # binaries; the rest as tools/screenshots.sh.
 set -uo pipefail
 
@@ -16,7 +16,7 @@ if [[ -z ${RESULT:-} ]]; then
     VIDEO_OUT=$(realpath "$1")
     shift
     export VIDEO_OUT CLIPS="${*:-menu look amber shot term saver}" DEMO_SCRIPT="$ROOT/tools/videos.sh"
-    exec "$ROOT/tools/screenshots.sh" --no-build
+    exec "$ROOT/tools/screenshots.sh" --no-build ${WALLPAPER:+"$WALLPAPER"}
 fi
 
 # Inside labwc (sourced by run-nested.sh).
