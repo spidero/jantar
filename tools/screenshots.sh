@@ -76,6 +76,28 @@ autostart = false
 url = "https://example.org"
 TOML
     printf 'XDG_DESKTOP_DIR="%s/desk"\n' "$SCRATCH" >"$SCRATCH/config/user-dirs.dirs"
+    # The films in Polish (tools/videos.sh): the demo's folders and files too.
+    if [[ ${DEMO_LANG:-} == pl* ]]; then
+        (
+            cd "$H" || exit
+            mv Documents Dokumenty; mv Music Muzyka; mv Pictures Obrazy; mv Projects Projekty; mv Downloads Pobrane; mv Videos Wideo
+            cd Dokumenty || exit
+            mv Invoices Faktury; mv "Photo album" "Album ze zdjęciami"; mv "Budget 2027.ods" "Budżet 2027.ods"
+            mv Letter.odt List.odt; mv Manual.pdf Instrukcja.pdf; mv todo.txt "do zrobienia.txt"
+            cd ../Obrazy || exit
+            mv Holidays Wakacje; mv Mountains.webp Góry.webp; mv "Photos to print" "Zdjęcia do druku"
+            for f in "Zdjęcia do druku"/mountains-*; do mv "$f" "${f/mountains/góry}"; done
+            mv ../Pobrane/photos.zip ../Pobrane/zdjęcia.zip
+            touch -d '2026-12-14 18:20' "$H"/*/*
+            touch -d '2026-12-18 09:41' "$H"/*
+            cd "$SCRATCH" && mv desk Pulpit && cd Pulpit || exit
+            mv Projects Projekty; mv Photos Zdjęcia; mv notes.txt notatki.txt; mv "Quarterly report.pdf" "Raport kwartalny.pdf"
+        )
+        {
+            printf 'XDG_DESKTOP_DIR="%s/Pulpit"\n' "$SCRATCH"
+            printf 'XDG_%s_DIR="$HOME/%s"\n' DOCUMENTS Dokumenty MUSIC Muzyka PICTURES Obrazy DOWNLOAD Pobrane VIDEOS Wideo
+        } >"$SCRATCH/config/user-dirs.dirs"
+    fi
     # The catalog's plugins (../jantar-plugins) for the tiles, with recorded answers: the
     # weather from the weather plugin's test data (curl never goes out), the wireless
     # devices from a recorded upower.

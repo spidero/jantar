@@ -56,7 +56,8 @@ end() { kill "$1" 2>/dev/null; wait "$1" 2>/dev/null; sleep 0.5; }
 # The demo's home as /home/demo, so that no temporary path shows.
 amber() { DEMO_HOME=1 demo-sandbox "$REL/jantar-amber" "${@/#$HOME_DEMO//home/demo}" >>"$D/amber.log" 2>&1 & AP=$!; }
 end_amber() { end "$AP"; pkill -f -- "jantar-amber /home/demo/" 2>/dev/null; sleep 0.4; }
-PRINTS="$HOME_DEMO/Pictures/Photos to print"
+PRINTS="$HOME_DEMO/Pictures/Photos to print" DOCS="$HOME_DEMO/Documents" FIND=photo
+[[ ${DEMO_LANG:-} != pl* ]] || PRINTS="$HOME_DEMO/Obrazy/Zdjęcia do druku" DOCS="$HOME_DEMO/Dokumenty" FIND=zdj
 
 clip_menu() {
     amber "$PRINTS" "$HOME_DEMO"; sleep 2
@@ -65,7 +66,7 @@ clip_menu() {
     tap "$(widget_x launcher)" 700 40 900
     typed '12*7'; pause 1500
     keys BackSpace BackSpace BackSpace BackSpace
-    typed photo; pause 2600
+    typed "$FIND"; pause 2600
     keys Escape Escape; pause 500; go
     cut_; end_amber
 }
@@ -110,7 +111,7 @@ clip_settings() {
     go; cut_; end_settings
 }
 clip_amber() {
-    amber "$PRINTS" "$HOME_DEMO/Documents"; sleep 2
+    amber "$PRINTS" "$DOCS"; sleep 2
     act move 900 640 key Shift_L sleep 500; MX=900 MY=640; go
     rec amber
     pause 500; keys Down; act key ctrl+shift+q; pause 1400          # quick view
@@ -121,7 +122,7 @@ clip_amber() {
 }
 # Shift+Print: an area, an arrow, a text and a blurred part, saved.
 clip_shot() {
-    amber "$PRINTS" "$HOME_DEMO/Documents"; sleep 2
+    amber "$PRINTS" "$DOCS"; sleep 2
     act move 1262 640 key Shift_L sleep 400; MX=1262 MY=640; go
     rec shot
     "$BIN" msg screenshot-area >>"$D/msg.log" 2>&1; sleep 0.8
