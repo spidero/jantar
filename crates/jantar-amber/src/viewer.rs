@@ -144,6 +144,17 @@ pub struct Viewer {
     /// The selection was copied (said in the foot).
     copied: bool,
     place: Option<Place>,
+    /// Beside a panel (the quick view), not over the window: what the foot says in
+    /// place of the keys, which go to the panel.
+    pub beside: Option<String>,
+}
+
+impl std::fmt::Debug for Viewer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Viewer")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
 }
 
 /// How to show a file.
@@ -183,9 +194,39 @@ impl Viewer {
             selecting: false,
             copied: false,
             place: None,
+            beside: None,
         };
         v.read_body();
         v
+    }
+
+    /// These lines, called `path` (what is not a file to read).
+    pub fn of_lines(path: &Path, size: u64, lines: Vec<String>, lang: Lang) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            size,
+            body: Body::Lines {
+                lines,
+                originals: Originals::new(),
+                cut: false,
+            },
+            top: 0,
+            preview: None,
+            raw: false,
+            how: How::Auto,
+            encoding: None,
+            lang,
+            selection: None,
+            selecting: false,
+            copied: false,
+            place: None,
+            beside: None,
+        }
+    }
+
+    /// Whether a file's own contents are shown (as text, hex or a picture).
+    pub fn of_file(&self) -> bool {
+        self.encoding.is_some() || matches!(self.body, Body::Picture(_))
     }
 
     /// Two files compared, at the first difference.
@@ -204,6 +245,7 @@ impl Viewer {
             selecting: false,
             copied: false,
             place: None,
+            beside: None,
         }
     }
 
@@ -592,8 +634,13 @@ impl Viewer {
         fill(pm, 0, 0, w, h, page_bg);
 
         // Head: the name, its size and what it is shown as.
-        fill(pm, 0, 0, w, head, look.accent);
-        let fg = crate::draw::on(look.accent);
+        let band = if self.beside.is_some() {
+            mix(look.bg, look.fg, 0.12)
+        } else {
+            look.accent
+        };
+        fill(pm, 0, 0, w, head, band);
+        let fg = crate::draw::on(band);
         let name = self
             .path
             .file_name()
@@ -735,7 +782,9 @@ impl Viewer {
             _ => Msg::ViewerText,
         };
         line = format!("{line} · {}", tr(lang, keys));
-        if self.preview.as_ref().is_some_and(|p| p.lines.is_some()) {
+        if let Some(text) = &self.beside {
+            line = text.clone();
+        } else if self.preview.as_ref().is_some_and(|p| p.lines.is_some()) {
             line = format!("{line} · {}", tr(lang, Msg::ViewerTab));
         }
         if let Some(note) = note.filter(|_| self.plugin_view().is_none()) {
@@ -748,7 +797,7 @@ impl Viewer {
             let end = (self.top + rows).min(len);
             line = format!("{}–{} / {} · {line}", self.top + 1, end, len);
         }
-        if has_lines && len > 0 {
+        if has_lines && len > 0 && self.beside.is_none() {
             let selected = self.selection.is_some_and(|s| !s.is_empty());
             line = match (self.copied, selected) {
                 (true, _) => format!("{} · {line}", tr(lang, Msg::ViewerCopied)),

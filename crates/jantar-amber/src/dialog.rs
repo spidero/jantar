@@ -57,6 +57,12 @@ pub enum Action {
         path: PathBuf,
         mime: String,
     },
+    /// Split this file (of this size): the form has the parts' size and the folder.
+    Split(PathBuf, u64),
+    /// Join these parts into the typed file.
+    Join(crate::split::Parts),
+    /// Looking for files that are the same: any button stops it.
+    Duplicates,
     /// The two folders being compared (synchronizing): any button stops it.
     Comparing,
     /// Copy the differences between the two folders, each its chosen way; the list's

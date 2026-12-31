@@ -125,19 +125,19 @@ pub struct App {
     dirty: bool,
     title: String,
 
-    look: Look,
+    pub(crate) look: Look,
     pub(crate) lang: Lang,
     home: Option<PathBuf>,
     text: Text,
-    icons: IconCache,
+    pub(crate) icons: IconCache,
     pub(crate) layout: Layout,
     pub(crate) panels: [Panel; 2],
     /// Each side's tabs; the shown one's slot holds a placeholder while the panel
     /// itself is in `panels`.
     tabs: [Vec<Panel>; 2],
     tab: [usize; 2],
-    active: usize,
-    single: bool,
+    pub(crate) active: usize,
+    pub(crate) single: bool,
     /// The left panel's part of the width; the line between the panels is dragged
     /// (`resizing`), a double click on it (the last click's time) makes them equal.
     split: f32,
@@ -163,7 +163,7 @@ pub struct App {
     free: [Option<u64>; 2],
     pub(crate) dialog: Option<Dialog>,
     pub(crate) job: Option<Job>,
-    reports: channel::Sender<Report>,
+    pub(crate) reports: channel::Sender<Report>,
     /// Where the menus, heads and buttons were drawn.
     geo: Geometry,
     menu: Option<menu::Open>,
@@ -192,6 +192,10 @@ pub struct App {
     sums: Option<Summing>,
     /// Alt+F7 running.
     searching: Option<Searching>,
+    /// The quick view (Ctrl+Shift+Q) in the place of the panel without the keys.
+    pub(crate) quick: Option<crate::quick::Quick>,
+    /// Looking for the same files, for this panel: set to stop it.
+    duplicates: Option<(Arc<AtomicBool>, usize)>,
     /// Comparing the two folders to synchronize them: set to stop it.
     comparing: Option<Arc<AtomicBool>>,
     /// A server being mounted.
@@ -210,7 +214,7 @@ pub struct App {
     /// The search form as filled in last.
     last_search: Option<Vec<Row>>,
     /// The shortcuts, with those of `[amber.keys]`.
-    keys: Keymap,
+    pub(crate) keys: Keymap,
     /// Small pictures for the icon view, and which panels show them now.
     thumbs: Thumbs,
     pictured: [bool; 2],
@@ -230,7 +234,7 @@ pub struct App {
     /// The programs for 7z and RAR (`[amber.archivers]`).
     tools: archive::Tools,
     /// Plugins' columns (`[amber] columns`) and the plugins running for them.
-    plugins: crate::plugins::Plugins,
+    pub(crate) plugins: crate::plugins::Plugins,
     /// An archive being read for Enter: its stop flag and file.
     opening: Option<(Arc<AtomicBool>, PathBuf)>,
     /// A file being taken out of an archive, viewed (true) or opened when it is out.
@@ -599,6 +603,8 @@ pub fn run(start: Start) -> Result<(), String> {
         counting: None,
         search: String::new(),
         searching: None,
+        quick: None,
+        duplicates: None,
         comparing: None,
         connecting: None,
         loading: [None, None],
@@ -769,7 +775,7 @@ impl App {
         self.redraw();
     }
 
-    fn scale_factor(&self) -> f64 {
+    pub(crate) fn scale_factor(&self) -> f64 {
         if self.fractional.is_some() {
             f64::from(self.scale120) / 120.0
         } else {
@@ -789,6 +795,9 @@ impl App {
             let (i, Some(g)) = (b.index, b.grid) else {
                 continue;
             };
+            if self.layout.cover == Some(i) {
+                continue;
+            }
             let p = &self.panels[i];
             if !self.prefs.thumbnails || p.arc.is_some() || servers::root_of(&p.dir).is_some() {
                 continue;
@@ -936,6 +945,9 @@ impl App {
             self.split,
             self.prefs.sidebar.then_some(self.side_w),
         );
+        if self.quick.is_some() && !self.single {
+            self.layout.cover = Some(1 - self.active);
+        }
         for i in self.visible() {
             if self.panels[i].icons {
                 self.layout.set_grid(i, self.prefs.icon_size.get());
@@ -993,6 +1005,22 @@ impl App {
         if self.layout.side.is_some() {
             self.follow_info();
         }
+        self.follow_quick();
+        let s = self.scale_factor() as f32;
+        let quick = self.layout.cover_rect().and_then(|r| {
+            let mut pm = Pixmap::new(r.w, r.h)?;
+            pm.fill(tiny_skia::Color::from_rgba8(
+                self.look.bg.r,
+                self.look.bg.g,
+                self.look.bg.b,
+                255,
+            ));
+            if let Some(v) = self.quick.as_mut().and_then(|q| q.viewer.as_mut()) {
+                v.draw(&mut pm, &mut self.text, &self.look, s, self.lang);
+            }
+            Some(pm)
+        });
+        let quick_on = quick.is_some();
         let tabs = [self.tab_labels(0), self.tab_labels(1)];
         let (panels, active, single, busy) = (&self.panels, self.active, self.single, self.job.is_some());
         let tab_count = self.tabs[active].len();
@@ -1004,10 +1032,17 @@ impl App {
                     checked: Some(sidebar),
                 };
             }
+            if cmd == Cmd::QuickView {
+                return menu::State {
+                    enabled: true,
+                    checked: Some(quick_on),
+                };
+            }
             state_of(panels, active, single, busy, tab_count, cmd)
         };
         let scene = Scene {
             panels: [&self.panels[0], &self.panels[1]],
+            quick: quick.as_ref(),
             active: self.active,
             free: self.free,
             dialog: self.dialog.as_ref(),
@@ -1347,6 +1382,12 @@ impl App {
             self.finish_search();
             return;
         }
+        if d.action == Action::Duplicates {
+            if let Some((stop, _)) = self.duplicates.take() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
         if matches!(d.action, Action::Comparing | Action::ComparingFiles) {
             if let Some(stop) = self.comparing.take() {
                 stop.store(true, Ordering::Relaxed);
@@ -1414,6 +1455,16 @@ impl App {
                     // Typed wrong: the dialog stays, its line says what.
                     Err(_) => self.dialog = Some(d),
                 }
+            }
+            return;
+        }
+        if let (Action::Split(file, size), Outcome::Accept(_), Some(form)) = (&d.action, &outcome, &d.form) {
+            let part = query::size(form.text(0)).filter(|p| crate::split::count(*size, *p).is_some());
+            let (file, dir) = (file.clone(), self.resolve(form.text(1)));
+            match part {
+                // Typed wrong: the dialog stays, its line says what.
+                None => self.dialog = Some(d),
+                Some(part) => self.split(file, dir, part),
             }
             return;
         }
@@ -1759,6 +1810,9 @@ impl App {
             Cmd::Reload => {
                 self.panels.iter_mut().for_each(Panel::forget_sizes);
                 self.reload();
+                if self.panels[a].flat {
+                    self.all_files();
+                }
             }
             Cmd::Swap => {
                 self.panels.swap(0, 1);
@@ -1809,6 +1863,10 @@ impl App {
                 self.panels[1].marked = right;
             }
             Cmd::Sync => self.start_sync(),
+            // Again: back to the folder.
+            Cmd::AllFiles if self.panels[a].flat => self.up(),
+            Cmd::AllFiles => self.all_files(),
+            Cmd::Duplicates => self.find_duplicates(),
             // The active panel's: the session takes Alt+F2 (run a command), so with the left
             // one's here, as in Total Commander, the right panel would be left without.
             Cmd::Places => self.places(a),
@@ -1849,7 +1907,15 @@ impl App {
                 }
                 self.reload();
             }
-            Cmd::Panels => self.single = !self.single,
+            Cmd::Panels => {
+                self.single = !self.single;
+                if self.single {
+                    self.quick = None;
+                }
+            }
+            Cmd::QuickView => self.toggle_quick(),
+            Cmd::Split => self.split_dialog(),
+            Cmd::Join => self.join_dialog(),
             Cmd::Sidebar => self.toggle_sidebar(),
             Cmd::Menu => {
                 let (panels, single, busy) = (&self.panels, self.single, self.job.is_some());
@@ -1902,6 +1968,14 @@ impl App {
                     Err(e) => self.show_error(e.to_string(), Vec::new()),
                 }
             }
+            Action::Join(parts) if !line.trim().is_empty() => {
+                let to = self.resolve(&line);
+                let wrong = tr(self.lang, Msg::BadCrc).to_string();
+                self.run_archive(Kind::Join, 1, move |w, _| {
+                    crate::split::join(w, parts, &to, &wrong);
+                });
+            }
+            Action::Join(_) => {}
             Action::Copy(_) | Action::Move(_) | Action::Pack(_) | Action::Extract { .. }
                 if line.trim().is_empty() => {}
             Action::Extract { file, format, pick } => {
@@ -1976,6 +2050,8 @@ impl App {
             | Action::Loading
             | Action::Gone { .. }
             | Action::Comparing
+            | Action::Duplicates
+            | Action::Split(..)
             | Action::OpenWith { .. }
             | Action::Quit
             | Action::Close => {}
@@ -2227,6 +2303,14 @@ impl App {
                 tr(lang, Msg::SearchHint).into(),
                 wrong.map(|w| format!("✗ {w}")).unwrap_or_default(),
             ];
+            return;
+        }
+        if let (Action::Split(_, size), Some(form)) = (&d.action, &d.form) {
+            let n = query::size(form.text(0)).and_then(|p| crate::split::count(*size, p));
+            d.lines = vec![n.map_or_else(
+                || format!("✗ {}", tr(lang, Msg::SplitBad)),
+                |n| format!("{}\t{n}", tr(lang, Msg::SplitParts)),
+            )];
             return;
         }
         if d.action == Action::Connect {
@@ -2652,6 +2736,7 @@ impl App {
     /// Look for `search`, called `what`, from the active panel's folder.
     fn start_search(&mut self, search: ops::Search, what: String) {
         let side = self.active;
+        let (flat, limit) = (search.flat, search.limit());
         log::info!("search: {what} in {}", search.root.display());
         let stop = Arc::new(AtomicBool::new(false));
         let tx = self.reports.clone();
@@ -2666,6 +2751,8 @@ impl App {
             stop,
             side,
             what,
+            flat,
+            limit,
             entries: Vec::new(),
             scanned: 0,
         });
@@ -3200,8 +3287,106 @@ impl App {
             self.dialog = Some(d);
             return;
         }
-        self.panels[s.side].show_found(s.what, s.entries);
+        let mut what = s.what;
+        if s.entries.len() >= s.limit {
+            what += &format!(
+                " ({})",
+                tr(self.lang, Msg::FirstOnly).replace("{n}", &s.limit.to_string())
+            );
+        }
+        let p = &mut self.panels[s.side];
+        // Read again: the marks and the cursor stay.
+        let before = (s.flat && p.flat).then(|| (std::mem::take(&mut p.marked), p.current().cloned()));
+        p.show_found(what, s.entries);
+        p.flat = s.flat;
+        if let Some((mut marked, current)) = before {
+            let there: std::collections::HashSet<&str> = p.entries.iter().map(|e| e.name.as_str()).collect();
+            marked.retain(|m| there.contains(m.as_str()));
+            p.marked = marked;
+            if let Some(i) = current.and_then(|c| p.entries.iter().position(|e| e.name == c.name)) {
+                p.set_cursor(i);
+            }
+        }
         self.active = s.side;
+    }
+
+    /// Ctrl+Shift+B: every file under the active panel's folder in one list.
+    fn all_files(&mut self) {
+        let p = &self.panels[self.active];
+        let search = ops::Search::all_files(p.dir.clone(), p.show_hidden);
+        self.start_search(search, tr(self.lang, Msg::AllFiles).to_lowercase());
+    }
+
+    /// Commands > Find duplicates: in the marked folders and files, else in the whole
+    /// folder of the active panel.
+    fn find_duplicates(&mut self) {
+        let side = self.active;
+        let p = &self.panels[side];
+        let roots = if p.marked.is_empty() {
+            vec![p.dir.clone()]
+        } else {
+            p.targets()
+        };
+        log::info!("duplicates: looking in {}", p.dir.display());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, end) = (self.reports.clone(), self.reports.clone());
+        crate::dup::start(
+            p.dir.clone(),
+            roots,
+            p.show_hidden,
+            stop.clone(),
+            move |at| {
+                let _ = tx.send(Report::Duplicates { at, groups: None });
+            },
+            move |groups| {
+                let _ = end.send(Report::Duplicates {
+                    at: Default::default(),
+                    groups: Some(groups),
+                });
+            },
+        );
+        self.duplicates = Some((stop, side));
+        let mut d = Dialog::message(tr(self.lang, Msg::DuplicatesNow).into(), Vec::new());
+        d.action = Action::Duplicates;
+        d.icon = Some("system-search");
+        d.buttons = vec![(tr(self.lang, Msg::Stop).into(), Press::Cancel)];
+        self.dialog = Some(d);
+        self.duplicates_at(Default::default(), None);
+    }
+
+    /// How far the duplicates are; at the end they go into their panel.
+    fn duplicates_at(&mut self, at: crate::dup::Progress, groups: Option<Vec<Vec<Entry>>>) {
+        let lang = self.lang;
+        let Some((_, side)) = self.duplicates else {
+            return;
+        };
+        let Some(groups) = groups else {
+            if let Some(d) = self.dialog.as_mut().filter(|d| d.action == Action::Duplicates) {
+                let part = at.part.map_or("…".into(), |p| tr::percent(lang, p));
+                d.lines = vec![
+                    format!("{}\t{}", tr(lang, Msg::Scanned), at.scanned),
+                    format!("{}\t{part}", tr(lang, Msg::Compared)),
+                ];
+            }
+            return;
+        };
+        self.duplicates = None;
+        if self
+            .dialog
+            .as_ref()
+            .is_some_and(|d| d.action == Action::Duplicates)
+        {
+            self.dialog = None;
+        }
+        log::info!("duplicates: {} group(s)", groups.len());
+        if groups.is_empty() {
+            let mut d = Dialog::message(tr(lang, Msg::NoDuplicates).into(), Vec::new());
+            d.icon = Some("system-search");
+            self.dialog = Some(d);
+            return;
+        }
+        self.panels[side].show_groups(groups);
+        self.active = side;
     }
 
     fn stop_counting(&mut self) {
@@ -4742,6 +4927,94 @@ impl App {
         });
     }
 
+    /// File > Split file…: into parts of the typed size, in the other panel's folder.
+    fn split_dialog(&mut self) {
+        let Some(file) = self.current_path() else {
+            return;
+        };
+        let size = file.metadata().map_or(0, |m| m.len());
+        let lang = self.lang;
+        let dir = self.panels[1 - self.active].dir.display().to_string();
+        // The first usual size that gives parts; for a small file about half of it.
+        let usual = [
+            (4_000_000_000, "4 GB"),
+            (700_000_000, "700 MB"),
+            (100_000_000, "100 MB"),
+            (10_000_000, "10 MB"),
+        ];
+        let part = usual
+            .iter()
+            .find(|(p, _)| crate::split::count(size, *p).is_some())
+            .map_or_else(|| size.div_ceil(2).to_string(), |(_, t)| (*t).to_string());
+        let mut d = Dialog::form(
+            tr(lang, Msg::SplitAsk)
+                .replace("{name}", &file_name(&file))
+                .replace("{size}", &tr::size(lang, size)),
+            vec![
+                Row::line(tr(lang, Msg::SplitSize), &part),
+                Row::line(tr(lang, Msg::SplitTo), &dir),
+            ],
+            Action::Split(file, size),
+            tr(lang, Msg::Split).trim_end_matches('…'),
+            tr(lang, Msg::Cancel),
+        );
+        d.icon = Some("edit-cut");
+        self.dialog = Some(d);
+        self.dialog_typed();
+    }
+
+    fn split(&mut self, file: PathBuf, dir: PathBuf, part: u64) {
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            self.show_error(format!("{}: {e}", dir.display()), Vec::new());
+            return;
+        }
+        // Nothing is written over; parts of an earlier splitting would get mixed up.
+        let there = crate::split::in_the_way(&dir, &file_name(&file));
+        if !there.is_empty() {
+            self.show_error(tr(self.lang, Msg::Exists).into(), there);
+            return;
+        }
+        self.run_archive(Kind::Split, 1, move |w, _| {
+            crate::split::split(w, &file, &dir, part)
+        });
+    }
+
+    /// File > Join files…: the parts of the one under the cursor, in the other panel's
+    /// folder.
+    fn join_dialog(&mut self) {
+        let Some(file) = self.current_path() else {
+            return;
+        };
+        let lang = self.lang;
+        let parts = match crate::split::parts_of(&file) {
+            Ok(p) => p,
+            Err(problem) => {
+                use crate::split::Problem;
+                let text = match problem {
+                    Problem::Missing(name) => tr(lang, Msg::PartMissing).replace("{name}", &name),
+                    Problem::Size { are, should } => tr(lang, Msg::PartsShort)
+                        .replace("{are}", &tr::size(lang, are))
+                        .replace("{should}", &tr::size(lang, should)),
+                    Problem::Failed(e) => e,
+                };
+                self.show_error(text, Vec::new());
+                return;
+            }
+        };
+        let to = self.panels[1 - self.active].dir.join(&parts.name);
+        let prompt = tr(lang, Msg::JoinAsk)
+            .replace("{n}", &parts.files.len().to_string())
+            .replace("{size}", &tr::size(lang, parts.size));
+        let hint = if parts.sum.is_some() {
+            Msg::JoinChecked
+        } else {
+            Msg::JoinUnchecked
+        };
+        let mut d = Dialog::input(prompt, to.display().to_string(), Action::Join(parts));
+        d.lines = vec![tr(lang, hint).into()];
+        self.dialog = Some(d);
+    }
+
     /// Alt+F9: the whole archive under the cursor (or the one shown) out.
     fn unpack_dialog(&mut self) {
         let a = self.active;
@@ -4774,13 +5047,18 @@ impl App {
     fn report(&mut self, report: Report) {
         match report {
             Report::Plugin(crate::plugins::Answer::Preview { plugin, path, lines }) => {
-                if let Some(v) = &mut self.viewer {
-                    v.previewed(&plugin, &path, lines);
+                let quick = self.quick.as_mut().and_then(|q| q.viewer.as_mut());
+                for v in self.viewer.iter_mut().chain(quick) {
+                    v.previewed(&plugin, &path, lines.clone());
                 }
             }
+            Report::Quick { what, viewer } => self.quick_read(what, *viewer),
             Report::Plugin(answer) => {
-                if let (Some(v), crate::plugins::Answer::Off { plugin }) = (&mut self.viewer, &answer) {
-                    v.plugin_off(plugin);
+                if let crate::plugins::Answer::Off { plugin } = &answer {
+                    let quick = self.quick.as_mut().and_then(|q| q.viewer.as_mut());
+                    for v in self.viewer.iter_mut().chain(quick) {
+                        v.plugin_off(plugin);
+                    }
                 }
                 self.plugins.answered(answer);
             }
@@ -4810,6 +5088,7 @@ impl App {
                 inner,
                 items,
             } => self.listed(side, file, format, inner, items),
+            Report::Duplicates { at, groups } => self.duplicates_at(at, groups),
             Report::Diffed(result) => self.diffed(result),
             Report::Thumb(done) => self.thumbs.done(done),
             Report::Compared { left, right, result } => self.compared(left, right, result),
@@ -4981,6 +5260,12 @@ impl App {
             Keysym::Down | Keysym::KP_Down => self.panel().move_rows(1),
             Keysym::Left | Keysym::KP_Left if self.panel().icons => self.panel().move_by(-1),
             Keysym::Right | Keysym::KP_Right if self.panel().icons => self.panel().move_by(1),
+            Keysym::Page_Up | Keysym::KP_Page_Up if shift && self.quick.is_some() => {
+                self.scroll_quick(-1, true);
+            }
+            Keysym::Page_Down | Keysym::KP_Page_Down if shift && self.quick.is_some() => {
+                self.scroll_quick(1, true);
+            }
             Keysym::Page_Up | Keysym::KP_Page_Up => self.panel().move_rows(-page),
             Keysym::Page_Down | Keysym::KP_Page_Down => self.panel().move_rows(page),
             Keysym::Home | Keysym::KP_Home => self.panel().set_cursor(0),
@@ -5411,7 +5696,7 @@ impl App {
                     self.side_resizing = true;
                 }
             }
-            Hit::Menu | Hit::Side | Hit::Nothing => {}
+            Hit::Menu | Hit::Side | Hit::Cover | Hit::Nothing => {}
         }
         self.redraw();
     }
@@ -5723,6 +6008,11 @@ impl App {
         let (x, y) = self.device(self.pointer_at);
         let panel = match self.layout.hit(x, y) {
             Hit::Row { panel, .. } | Hit::Panel(panel) => panel,
+            Hit::Cover => {
+                self.scroll_quick(steps * WHEEL_ROWS, false);
+                self.redraw();
+                return;
+            }
             _ => return,
         };
         let rows = self.layout.rows_of(panel);
@@ -6330,6 +6620,7 @@ fn search_of(lang: Lang, f: &Form, root: PathBuf, hidden: bool) -> Result<(ops::
         time: (time(4, false)?, time(5, true)?),
         root,
         hidden,
+        flat: false,
     };
     let mut what = if names.is_empty() { "*" } else { names }.to_string();
     if !text.is_empty() {
@@ -6386,6 +6677,10 @@ struct Searching {
     stop: Arc<AtomicBool>,
     side: usize,
     what: String,
+    /// All the files from the subfolders, not a search.
+    flat: bool,
+    /// It stops at this many.
+    limit: usize,
     entries: Vec<Entry>,
     scanned: usize,
 }
@@ -6459,8 +6754,19 @@ fn state_of(
         Cmd::ClipCopy => (has_targets, None),
         Cmd::ClipCut => (has_targets && !in_trash, None),
         Cmd::Search => (!busy, None),
+        Cmd::AllFiles => (!busy && !in_trash, Some(p.flat)),
+        Cmd::Duplicates => (!busy && !in_trash, None),
         Cmd::NewFolder | Cmd::NewFile | Cmd::Paste => (!in_trash && !results, None),
         Cmd::Checksums => (on_file, None),
+        Cmd::Split => (on_file && !busy && !in_trash, None),
+        Cmd::Join => (
+            on_file
+                && !busy
+                && !in_trash
+                && p.current()
+                    .is_some_and(|e| crate::split::number(&e.name).is_some()),
+            None,
+        ),
         Cmd::FolderSizes => (p.entries.iter().any(|e| e.dir && !e.is_parent()), None),
         Cmd::Back => (!p.back.is_empty(), None),
         Cmd::Forward => (!p.forward.is_empty(), None),
@@ -6502,6 +6808,8 @@ fn arc_state(p: &Panel, other: &Panel, busy: bool, cmd: Cmd) -> Option<bool> {
         | Cmd::NewFolder
         | Cmd::NewFile
         | Cmd::Checksums
+        | Cmd::Split
+        | Cmd::Join
         | Cmd::CompareFiles
         | Cmd::FolderSizes
         | Cmd::Pack
@@ -6509,6 +6817,8 @@ fn arc_state(p: &Panel, other: &Panel, busy: bool, cmd: Cmd) -> Option<bool> {
         | Cmd::ClipCut
         | Cmd::Paste
         | Cmd::Search
+        | Cmd::AllFiles
+        | Cmd::Duplicates
         | Cmd::AddFavourite
         | Cmd::Restore
         | Cmd::Delete => false,

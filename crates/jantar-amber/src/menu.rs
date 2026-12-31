@@ -20,6 +20,9 @@ pub enum Cmd {
     NewFile,
     /// A terminal window in the shown folder.
     Terminal,
+    /// The file under the cursor into parts, and parts into a file.
+    Split,
+    Join,
     /// The checksums of the file under the cursor.
     Checksums,
     Trash,
@@ -38,6 +41,10 @@ pub enum Cmd {
     /// Two files side by side.
     CompareFiles,
     Sync,
+    /// All the files from the subfolders in one list, and back.
+    AllFiles,
+    /// Files that are the same.
+    Duplicates,
     ClipCopy,
     ClipCut,
     Paste,
@@ -82,6 +89,8 @@ pub enum Cmd {
     Panels,
     /// The sidebar on the left (`[amber] sidebar`).
     Sidebar,
+    /// The file under the cursor shown in the other panel's place.
+    QuickView,
     /// View > Columns…: which plugins' columns the panels show.
     Columns,
     Menu,
@@ -125,6 +134,8 @@ pub const MENUS: [Menu; 5] = [
             item(Msg::ToTrash, Cmd::Trash),
             item(Msg::Pack, Cmd::Pack),
             item(Msg::Unpack, Cmd::Unpack),
+            item(Msg::Split, Cmd::Split),
+            item(Msg::Join, Cmd::Join),
             item(Msg::WriteImage, Cmd::WriteImage),
             item(Msg::Properties, Cmd::Properties),
             item(Msg::ChangePerms, Cmd::Perms),
@@ -159,6 +170,8 @@ pub const MENUS: [Menu; 5] = [
             item(Msg::Connect, Cmd::Connect),
             item(Msg::Search, Cmd::Search),
             item(Msg::Sync, Cmd::Sync),
+            item(Msg::AllFiles, Cmd::AllFiles),
+            item(Msg::Duplicates, Cmd::Duplicates),
             item(Msg::Terminal, Cmd::Terminal),
             item(Msg::Favourites, Cmd::Favourites),
             item(Msg::Back, Cmd::Back),
@@ -193,6 +206,7 @@ pub const MENUS: [Menu; 5] = [
             item(Msg::TwoPanels, Cmd::Panels),
             item(Msg::Columns, Cmd::Columns),
             item(Msg::Sidebar, Cmd::Sidebar),
+            item(Msg::QuickView, Cmd::QuickView),
             None,
             item(Msg::Settings, Cmd::Settings),
         ],

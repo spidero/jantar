@@ -1337,6 +1337,7 @@ version = "0.17.0"
 dependencies = [
  "brotli-decompressor",
  "bzip2",
+ "crc32fast",
  "flate2",
  "image",
  "inotify",

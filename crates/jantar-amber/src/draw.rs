@@ -92,6 +92,8 @@ pub struct Layout {
     pub side_edge: Option<Rect>,
     /// Where the panels are: from `area_x`, `area_w` wide.
     pub area_x: u32,
+    /// The panel whose place the quick view takes.
+    pub cover: Option<usize>,
     pub area_w: u32,
 }
 
@@ -133,6 +135,8 @@ pub enum Hit {
     Side,
     /// Elsewhere on a panel.
     Panel(usize),
+    /// The quick view, in a panel's place.
+    Cover,
     Key(Cmd),
     /// The menu bar (which title: [`Geometry`]).
     Menu,
@@ -253,8 +257,20 @@ impl Layout {
             side,
             side_edge,
             area_x,
+            cover: None,
             area_w,
         }
+    }
+
+    /// Where the quick view is: the whole of the panel it covers.
+    pub fn cover_rect(&self) -> Option<Rect> {
+        let p = self.panels.iter().find(|p| Some(p.index) == self.cover)?;
+        Some(Rect {
+            x: p.x,
+            y: self.menu.h,
+            w: p.w,
+            h: self.bar.y.saturating_sub(self.menu.h),
+        })
     }
 
     /// Panel `index` as icons `icon` logical pixels large, the cells filling its width
@@ -314,6 +330,9 @@ impl Layout {
         }
         for p in &self.panels {
             if x >= p.x && x < p.x + p.w {
+                if self.cover == Some(p.index) {
+                    return Hit::Cover;
+                }
                 if y >= p.top_y && y < p.top_y + self.path_h {
                     return Hit::Path(p.index);
                 }
@@ -344,6 +363,8 @@ impl Layout {
 /// What to draw.
 pub struct Scene<'a> {
     pub panels: [&'a Panel; 2],
+    /// The quick view, as large as [`Layout::cover_rect`].
+    pub quick: Option<&'a Pixmap>,
     pub active: usize,
     /// Free bytes on each panel's file system.
     pub free: [Option<u64>; 2],
@@ -728,6 +749,12 @@ pub fn outline(pm: &mut Pixmap, x: u32, y: u32, w: u32, h: u32, t: u32, c: Color
 /// A path for the title line: `~` for the home folder, the Trash by its name.
 pub fn shown_path(panel: &Panel, lang: Lang, home: Option<&Path>) -> String {
     let path = folder_path(panel, lang, home);
+    if let Some((n, extra)) = panel.duplicates() {
+        let what = tr(lang, Msg::DuplicatesFound)
+            .replace("{n}", &n.to_string())
+            .replace("{size}", &tr::size(lang, extra));
+        return format!("{path} — {}: {what}", tr(lang, Msg::Results));
+    }
     match &panel.found {
         Some(what) => format!("{path} — {}: {what}", tr(lang, Msg::Results)),
         None => path,
@@ -856,8 +883,18 @@ pub fn draw(
     pm.fill(tiny_skia::Color::from_rgba8(look.bg.r, look.bg.g, look.bg.b, 255));
     let divider = mix(look.bg, look.fg, 0.15);
     fill(pm, 0, 0, lay.w, lay.bar.y, divider);
-    for b in &lay.panels {
+    for b in lay.panels.iter().filter(|b| lay.cover != Some(b.index)) {
         draw_panel(pm, text, icons, look, lay, b, scene, &mut geo);
+    }
+    if let (Some(r), Some(quick)) = (lay.cover_rect(), scene.quick) {
+        pm.draw_pixmap(
+            r.x as i32,
+            r.y as i32,
+            quick.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
     }
     if let Some(side) = lay.side {
         draw_sidebar(pm, text, icons, look, lay, side, scene, &mut geo);
@@ -1718,6 +1755,10 @@ fn draw_panel(
         if (row - panel.top) % 2 == 1 {
             fill(pm, b.x, y, b.w, lay.row_h, zebra);
         }
+        if panel.starts_group(row) {
+            let line = mix(look.bg, look.fg, 0.25);
+            fill(pm, b.x + pad, y, b.w - 2 * pad, dp(s, 1.0).max(1), line);
+        }
         let mut fg = if marked { look.accent } else { look.fg };
         let mut paper = look.bg;
         let mut sub = muted;
@@ -2183,6 +2224,8 @@ fn draw_bar(pm: &mut Pixmap, text: &mut Text, look: &Look, lay: &Layout, scene: 
             Kind::Extract => Msg::Extracting,
             Kind::Pack => Msg::Packing,
             Kind::Update => Msg::Updating,
+            Kind::Split => Msg::Splitting,
+            Kind::Join => Msg::Joining,
         };
         let p = &job.progress;
         let part = p.part();

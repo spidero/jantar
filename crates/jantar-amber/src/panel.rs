@@ -279,6 +279,11 @@ pub struct Panel {
     /// Search results (Alt+F7) in place of the listing: what was looked for. The
     /// names are then paths under `dir`, and ".." leaves the results.
     pub found: Option<String>,
+    /// The results are all the files from the subfolders: reading again looks anew.
+    pub flat: bool,
+    /// The results are groups of the same files (Commands > Find duplicates): each
+    /// name's group. They stay together, in this order, whatever the sorting.
+    groups: HashMap<String, usize>,
     /// An archive shown in place of the folder; `dir` is then the folder it is in.
     pub arc: Option<ArcView>,
     /// Only names with this text (or matching these masks) are shown; "" shows all.
@@ -322,6 +327,8 @@ impl Panel {
             back: Vec::new(),
             forward: Vec::new(),
             found: None,
+            flat: false,
+            groups: HashMap::new(),
             arc: None,
             filter: String::new(),
             filtered_out: Vec::new(),
@@ -336,6 +343,39 @@ impl Panel {
         self.filter.clear();
         self.filtered_out.clear();
         self.dir_sizes.clear();
+        self.flat = false;
+        self.groups.clear();
+    }
+
+    /// The entries in the panel's order, a group's files together.
+    fn arrange(&self, entries: &mut [Entry]) {
+        sort_entries(self.sort, &self.sort_values, entries);
+        if !self.groups.is_empty() {
+            entries.sort_by_key(|e| self.groups.get(&e.name));
+        }
+    }
+
+    /// Of groups of the same files shown: how many there are now, and the bytes that all
+    /// but one of each take. `None` when something else is shown.
+    pub fn duplicates(&self) -> Option<(usize, u64)> {
+        if self.groups.is_empty() {
+            return None;
+        }
+        let (mut seen, mut extra) = (HashSet::new(), 0);
+        for e in self.entries.iter().chain(&self.filtered_out) {
+            if let Some(g) = self.groups.get(&e.name)
+                && !seen.insert(g)
+            {
+                extra += e.size;
+            }
+        }
+        Some((seen.len(), extra))
+    }
+
+    /// Whether the entry at `i` is the first of its group (a line is drawn above it).
+    pub fn starts_group(&self, i: usize) -> bool {
+        let group = |i: usize| self.entries.get(i).and_then(|e| self.groups.get(&e.name));
+        i > 0 && group(i).is_some_and(|g| group(i - 1) != Some(g))
     }
 
     /// Give the counted folders of `entries` their sizes; one changed since is not
@@ -427,7 +467,7 @@ impl Panel {
         let mut entries = std::mem::take(&mut self.entries);
         entries.append(&mut self.filtered_out);
         let start = usize::from(entries.first().is_some_and(Entry::is_parent));
-        sort_entries(self.sort, &self.sort_values, &mut entries[start..]);
+        self.arrange(&mut entries[start..]);
         self.entries = entries;
         self.filter = text.to_string();
         self.sift();
@@ -575,9 +615,9 @@ impl Panel {
 
     /// Show search results: `entries` named by their paths under `dir`.
     pub fn show_found(&mut self, what: String, mut entries: Vec<Entry>) {
-        sort_entries(self.sort, &self.sort_values, &mut entries);
-        entries.insert(0, Entry::parent());
         self.forget();
+        self.arrange(&mut entries);
+        entries.insert(0, Entry::parent());
         self.entries = entries;
         self.found = Some(what);
         self.marked.clear();
@@ -585,16 +625,43 @@ impl Panel {
         self.cursor = usize::from(self.entries.len() > 1);
     }
 
-    /// The results again: entries gone are left out, the rest stat'ed anew.
+    /// [`Panel::show_found`] for groups of the same files.
+    pub fn show_groups(&mut self, groups: Vec<Vec<Entry>>) {
+        let numbers = groups
+            .iter()
+            .enumerate()
+            .flat_map(|(n, g)| g.iter().map(move |e| (e.name.clone(), n)))
+            .collect();
+        self.show_found(String::new(), Vec::new());
+        self.groups = numbers;
+        let mut entries = groups.concat();
+        self.arrange(&mut entries);
+        self.entries.extend(entries);
+        self.cursor = usize::from(self.entries.len() > 1);
+    }
+
+    /// The results again: entries gone are left out, the rest stat'ed anew. A file
+    /// that changed leaves its group, and so does the last one left in it.
     fn refresh_found(&mut self) -> Vec<Entry> {
         let mut entries: Vec<Entry> = self
             .entries
             .iter()
             .chain(&self.filtered_out)
             .filter(|e| !e.is_parent())
-            .filter_map(|e| Entry::of(&self.dir.join(&e.name), e.name.clone()))
+            .filter_map(|e| {
+                let new = Entry::of(&self.dir.join(&e.name), e.name.clone())?;
+                let same = (new.size, new.mtime) == (e.size, e.mtime);
+                (self.groups.is_empty() || same).then_some(new)
+            })
             .collect();
-        sort_entries(self.sort, &self.sort_values, &mut entries);
+        if !self.groups.is_empty() {
+            let mut left: HashMap<usize, usize> = HashMap::new();
+            for g in entries.iter().filter_map(|e| self.groups.get(&e.name)) {
+                *left.entry(*g).or_default() += 1;
+            }
+            entries.retain(|e| self.groups.get(&e.name).is_some_and(|g| left[g] > 1));
+        }
+        self.arrange(&mut entries);
         entries.insert(0, Entry::parent());
         entries
     }
@@ -624,7 +691,8 @@ impl Panel {
             self.resort();
         }
         self.sift();
-        self.marked.retain(|m| self.entries.iter().any(|e| &e.name == m));
+        let there: HashSet<&str> = self.entries.iter().map(|e| e.name.as_str()).collect();
+        self.marked.retain(|m| there.contains(m.as_str()));
         self.cursor = current
             .and_then(|n| self.entries.iter().position(|e| e.name == n))
             .unwrap_or(self.cursor)
@@ -751,7 +819,9 @@ impl Panel {
     fn resort(&mut self) {
         let current = self.current().map(|e| e.name.clone());
         let start = usize::from(self.entries.first().is_some_and(Entry::is_parent));
-        sort_entries(self.sort, &self.sort_values, &mut self.entries[start..]);
+        let mut entries = std::mem::take(&mut self.entries);
+        self.arrange(&mut entries[start..]);
+        self.entries = entries;
         if let Some(i) = current.and_then(|n| self.entries.iter().position(|e| e.name == n)) {
             self.cursor = i;
         }
@@ -1059,6 +1129,49 @@ mod tests {
 
     fn names(p: &Panel) -> Vec<&str> {
         p.entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn groups_of_the_same_files_stay_together() {
+        let dir = tmp("groups");
+        for (name, data) in [
+            ("a", "xx"),
+            ("b", "yyyy"),
+            ("c", "xx"),
+            ("d", "yyyy"),
+            ("e", "yyyy"),
+        ] {
+            std::fs::write(dir.join(name), data).expect("write");
+        }
+        let of = |n: &str| Entry::of(&dir.join(n), n.into()).expect("entry");
+        let mut p = Panel::new(&dir, None).expect("panel");
+        p.show_groups(vec![vec![of("b"), of("d"), of("e")], vec![of("a"), of("c")]]);
+        assert_eq!(names(&p), ["..", "b", "d", "e", "a", "c"]);
+        let starts = |p: &Panel| {
+            (0..p.entries.len())
+                .filter(|&i| p.starts_group(i))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(starts(&p), [1, 4]);
+        assert_eq!(p.duplicates(), Some((2, 10)));
+        // Another order sorts within the groups.
+        p.set_sort(Sort {
+            key: SortKey::Name,
+            reverse: true,
+        })
+        .expect("sort");
+        assert_eq!(names(&p), ["..", "e", "d", "b", "c", "a"]);
+        // One of two is gone, one of three changed: only what is still the same is left.
+        std::fs::remove_file(dir.join("a")).expect("remove");
+        std::fs::write(dir.join("d"), "longer now").expect("write");
+        p.reload().expect("reload");
+        assert_eq!(names(&p), ["..", "e", "b"]);
+        assert_eq!(p.duplicates(), Some((1, 4)));
+        // Out of the results: the folder, no groups.
+        assert!(p.up().expect("up"));
+        assert_eq!(names(&p), ["..", "e", "d", "c", "b"]);
+        assert!(starts(&p).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
