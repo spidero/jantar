@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 rustix = { workspace = true, features = ["net", "process", "rand", "stdio", "termios"] }
-base64 = { version = "0.22.1", default-features = false, features = ["std"] }
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
