@@ -126,7 +126,7 @@ SH
         echo "no ../jantar-plugins: tiles.png and settings-plugins.png are skipped" >&2
     fi
     # The terminal's shell (every tab): a neutral prompt, no personal settings.
-    printf '#!/bin/sh\ncd /tmp\nPS1="demo@jantar:\\w\\$ " exec bash --norc --noprofile\n' >"$SCRATCH/demo-shell"
+    printf '#!/bin/sh\ncd /tmp\nexport LC_ALL=%s\nPS1="demo@jantar:\\w\\$ " exec bash --norc --noprofile\n' "${DEMO_LANG:-en_US.UTF-8}" >"$SCRATCH/demo-shell"
     chmod +x "$SCRATCH/demo-shell"
     # amber's sidebar shows the drives and the file's owner: run it where /mnt and /media are
     # empty and this user is called demo (bubblewrap; without it amber runs as it is).
