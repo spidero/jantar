@@ -1347,7 +1347,7 @@ dependencies = [
  "jantar-xdg",
  "jiff",
  "log",
- "lzma-rust2",
+ "lzma-rust2 0.27.0",
  "md-5",
  "png",
  "regex",
@@ -1798,6 +1798,15 @@ name = "lzma-rust2"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77b1ef24c57b441d91c7f70c72848ba55b1cf17838843d0a4ea75a9115284221"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
+name = "lzma-rust2"
+version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20067898f0c218545f6e00c366a15d9e266ef4214de13dd68923f4d57a62ce9f"
 dependencies = [
  "sha2",
 ]
@@ -4279,7 +4288,7 @@ dependencies = [
  "getrandom",
  "indexmap",
  "libc",
- "lzma-rust2",
+ "lzma-rust2 0.26.1",
  "memchr",
  "nix",
  "typed-path",
